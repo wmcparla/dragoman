@@ -12,11 +12,13 @@ config texts) lives in STATE_DIR so an adoption survives a restart. Logs show me
 never a key or a config text.
 """
 
+import http.client
 import json
 import logging
 import os
 import random
 import signal
+import socket
 import sys
 import threading
 import time
@@ -74,11 +76,12 @@ SIM_FEATURES = [f for f in os.environ.get("DEVICE_FEATURES", ",".join(
      "vlan-tagging", "lldp-med", "egress-rate-limit", "loop-protection", "dot1x", "l3-routing",
      "acl-ip"))).split(",") if f]
 FLAGS = inform.ENCRYPTED | inform.GCM | inform.ZLIB
-# A run of empty-body HTTP 400s on the adopted key means the controller forgot the device (lifecycle.py).
-FORGET_ON_REJECT = os.environ.get("DEVICE_FORGET_ON_REJECT", "1") == "1"
+# Whether a run of empty-body HTTP 400s on the adopted key is acted on as a Forget (lifecycle.py).
+FORGET_ON_REJECT = os.environ.get("DEVICE_FORGET_ON_REJECT", "0") == "1"
 CFG_HISTORY = int(os.environ.get("DEVICE_CFG_HISTORY", "0"))   # past config texts kept under cfg/, secrets redacted
 MESSAGE_LOG_MAX = 4 << 20   # bytes: a fuller messages.jsonl becomes messages.jsonl.1, replacing the older one
 BEAT_EVERY = 30             # seconds between heartbeats while the loop waits (an accepted upgrade's silence)
+ANSWER_DEADLINE = 30        # seconds an inform may take in all, however slowly its answer trickles in
 MAX_INTERVAL = 300          # seconds: the longest wait a controller's noop can ask for
 
 log = logging.getLogger("dragoman")
@@ -326,7 +329,6 @@ def caps_fields(ports):
 def local_ip():
     if os.environ.get("DEVICE_IP"):   # an address published for the agent, when the controller is outside Docker
         return os.environ["DEVICE_IP"]
-    import socket
     host = INFORM_URL.split("//", 1)[1].split("/", 1)[0].split(":")[0]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect((host, 8080))
@@ -341,14 +343,59 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(NoRedirect)
+def _capturing(base, socks):
+    """`base` (an http.client connection class) that puts its socket in `socks` once connected."""
+    class Conn(base):
+        def connect(self):
+            super().connect()
+            socks.append(self.sock)
+    return Conn
+
+
+def opener(socks):
+    class HTTP(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_capturing(http.client.HTTPConnection, socks), req)
+
+    class HTTPS(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(_capturing(http.client.HTTPSConnection, socks), req, context=self._context)
+    return urllib.request.build_opener(NoRedirect, HTTP, HTTPS)
+
+
+def cut(socks, late):
+    """The deadline passed: end the connection, which ends whatever read is waiting on it."""
+    late.set()
+    for s in socks:
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 def post(url, body):
+    """One inform: (HTTP status, answer). The socket timeout counts from the last byte, so an answer sent a byte at a
+    time would hold the loop for as long as it lasts; ANSWER_DEADLINE ends it. Every failure is an OSError
+    (urllib.error.HTTPError included) or an InformError."""
+    socks, late = [], threading.Event()
+    timer = threading.Timer(ANSWER_DEADLINE, cut, (socks, late))
+    timer.daemon = True
+    timer.start()
+    try:
+        return _post(opener(socks), url, body, late)
+    except http.client.HTTPException as exc:   # not HTTP at all: http.client's own errors are no OSErrors
+        raise OSError(f"bad HTTP answer ({type(exc).__name__})") from None
+    finally:
+        timer.cancel()
+
+
+def _post(opener_, url, body, late):
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/x-binary", "User-Agent": "AirControl Agent v1.0"})
-    with OPENER.open(req, timeout=15) as resp:
+    with opener_.open(req, timeout=15) as resp:
         raw = resp.read(inform.MAX_PACKET + 1)
+        if late.is_set():
+            raise OSError(f"answer not complete after {ANSWER_DEADLINE} s")
         if len(raw) > inform.MAX_PACKET:
             raise inform.InformError(f"answer over {inform.MAX_PACKET} bytes")
         return resp.status, raw
@@ -357,13 +404,23 @@ def post(url, body):
 def take_mgmt(mgmt, state, backend):
     """The key and inform URL from a mgmt_cfg (lifecycle.py). Returns False when an adoption over inform is refused
     (the backend's adopt_guard), in which case nothing else of the reply is taken."""
+    # The inform URL this mgmt_cfg would leave the agent on: an adoption is judged by it, not by the one before.
+    target = state["inform_url"]
+    for name in ("mgmt.servers.1.url", "servers.1.url"):
+        url = mgmt.get(name)
+        if url and url != target:
+            problem = lifecycle.url_problem(url)
+            if problem:
+                log.info("mgmt_cfg inform URL ignored: %s", problem)
+            else:
+                target = url
     key = mgmt.get("authkey")
     if key and key != state["authkey"]:
         if not inform.valid_key(key):
             log.info("mgmt_cfg authkey ignored: not 32 hex digits")
         elif lifecycle.accept_authkey(state, key):
             guard = getattr(backend, "adopt_guard", None)
-            reason = guard("inform", state["inform_url"]) if guard else None
+            reason = guard("inform", target) if guard else None
             if reason:
                 log.info("adoption over inform refused: %s", reason)
                 return False
@@ -373,14 +430,7 @@ def take_mgmt(mgmt, state, backend):
         else:
             log.info("mgmt_cfg carries another authkey while this device is adopted: ignored (only a device on the "
                      "default key takes one)")
-    for name in ("mgmt.servers.1.url", "servers.1.url"):
-        url = mgmt.get(name)
-        if url and url != state["inform_url"]:
-            problem = lifecycle.url_problem(url)
-            if problem:
-                log.info("mgmt_cfg inform URL ignored: %s", problem)
-            else:
-                state["inform_url"] = url
+    state["inform_url"] = target
     return True
 
 
@@ -463,6 +513,7 @@ def adopted(backend, state):
         pass
     state["cfgversion"] = "?"
     state.pop("pending_cfg", None)
+    state.pop("last_answer", None)
     hook = getattr(backend, "adopted", None)
     if hook:
         hook()
@@ -533,6 +584,7 @@ def handle(reply, state, backend):
         log.info("%s: forgetting the adoption", reply.get("_reason") or "controller asked for factory defaults")
         state.update({"authkey": inform.DEFAULT_KEY, "cfgversion": "?", "adopted": False, "inform_url": INFORM_URL})
         state.pop("pending_cfg", None)
+        state.pop("last_answer", None)
         save_state(state)
         AUTH.reset()
         DEVICE.note_restart()
@@ -688,7 +740,7 @@ def main():
             # not know (a forgotten device) and to an inform_url it refuses.
             try:
                 body_len = len(exc.read(inform.MAX_PACKET + 1) or b"")
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 body_len = -1   # unknown: not counted as an empty answer
             log.info("inform: HTTP %s%s", exc.code, "" if body_len else " (empty)")
             answered(exc.code, body_len, snap["authkey"], state, ports)
@@ -710,13 +762,25 @@ def main():
         # The controller answers with the key the inform was sent with: the default key only while the device
         # still held it (adoption over inform). Never fall back to the public default key once adopted.
         try:
-            reply = json.loads(inform.decode(raw, snap["authkey"])[1])
+            reply = json.loads(inform.decode_answer(raw, snap["authkey"])[1])
         except (ValueError, RecursionError):
             reply = None
+        if state["authkey"] != snap["authkey"]:
+            # Adopted over SSH while this answer was on its way: it was sealed with the key before (the public default
+            # one), which no longer counts.
+            log.info("inform: answer to the key before the adoption ignored")
+            wait = 1
+            continue
         if not isinstance(reply, dict):
             log.info("inform: answer not readable (%d bytes); ignored", len(raw))
             wait = 10
             continue
+        if state["adopted"] and reply.get("_type") != "noop":
+            if lifecycle.replayed(state, reply):
+                log.info("inform: %r answer ignored: not newer than the last one (played back?)", reply.get("_type"))
+                wait = 10
+                continue
+            save_state(state)
         try:
             wait = handle(reply, state, ports)
         except Exception:

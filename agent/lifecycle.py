@@ -7,8 +7,11 @@
   authkey      `mgmt_cfg.authkey` is taken only while the device still holds the default key (adoption over
                inform). Once adopted, a stray or replayed one is ignored: taking it is the stuck-adopt bug. The
                SSH `set-adopt` key is not gated.
+  Replay       Every answer but a noop carries the controller's clock (`server_time_in_utc`). On an adopted key one that
+               is not newer than the last one taken is a recording played back, and is ignored (replayed).
   Forget       Network 10.6.109 sends a forgotten device one setdefault (in one lab trial none at all) and answers
-               every later inform on its key with HTTP 400 and an empty body. A run of those on an adopted key is
+               every later inform on its key with HTTP 400 and an empty body. Anyone on the path can send
+               those, so a run of them on an adopted key is only logged, unless DEVICE_FORGET_ON_REJECT=1 has it
                treated as the setdefault it missed (RejectedKey).
   URLs         An inform URL the controller hands over (mgmt_cfg, set-adopt) must be http(s) with an IP-literal
                host; anything else is ignored and the old URL kept. The URL the agent reports always carries an IP
@@ -66,6 +69,25 @@ def url_problem(url):
     except ValueError:
         return f"host {parts.hostname!r} is not an IP address"
     return None
+
+
+CLOCK_LEAD = 300 * 1000   # ms: how far past our own clock an answer's time can move the replay mark
+
+
+def replayed(state, reply, now=None):
+    """Whether an answer on an adopted key is one the agent has had before (or older): its server_time_in_utc is not
+    past the newest one taken. Otherwise its time is kept as state["last_answer"] (saved by the caller), at most
+    CLOCK_LEAD ahead of our clock, so a controller whose clock was once far in the future is not ignored after it is
+    set right. A controller that never sent a time is not checked; once one has, an answer without it is refused."""
+    last = state.get("last_answer")
+    try:
+        sent = int(reply["server_time_in_utc"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return last is not None
+    if last is not None and sent <= last:
+        return True
+    state["last_answer"] = min(sent, int((time.time() if now is None else now) * 1000) + CLOCK_LEAD)
+    return False
 
 
 _resolved = {}   # url -> (time, url with an IP literal)
@@ -180,7 +202,7 @@ class RejectedKey:
 
     note() returns True once the run reads as a Forget (and `act` is set); without `act` it logs a warning once."""
 
-    def __init__(self, act=True, informs=REJECTED_INFORMS, after=REJECTED_AFTER):
+    def __init__(self, act=False, informs=REJECTED_INFORMS, after=REJECTED_AFTER):
         self.act, self.informs, self.after = act, informs, after
         self.run, self.since, self.warned = 0, 0.0, False
 
@@ -199,13 +221,14 @@ class RejectedKey:
         span = int(now - self.since)
         if self.act:
             log.info("the controller has refused this device's key %d times over %d s (HTTP 400, empty body): it "
-                     "has forgotten the device; back to the default key (DEVICE_FORGET_ON_REJECT=0 keeps it)",
+                     "has forgotten the device; back to the default key (DEVICE_FORGET_ON_REJECT=1)",
                      self.run, span)
             self.run = 0
             return True
         if not self.warned:
             self.warned = True
             log.info("WARNING: the controller has refused this device's key %d times over %d s (HTTP 400, empty "
-                     "body), which is how it answers a forgotten device. Keeping the key (DEVICE_FORGET_ON_REJECT=0); "
-                     "remove state.json from STATE_DIR and restart to adopt it again", self.run, span)
+                     "body), which is how it answers a forgotten device. Keeping the key, since anyone on the path "
+                     "could answer so; if you did forget it, remove state.json from STATE_DIR and restart to adopt "
+                     "it again", self.run, span)
         return False

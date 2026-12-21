@@ -78,7 +78,7 @@ _SECRETS = set()
 # A `key` command as typed (`key 0 s3cret`) or as IOS shows it (`key s3cret`, `key 7 0822455D0A16`), where the
 # agent logs a command: at the start of a line, after ": " (drift, held pushes), after "<- " (IOS errors) or a quote
 # (a session error). Prose such as "new key received" is left alone.
-_KEY_RE = re.compile(r"(^|: |<- |['\"])(\s*)key(?: [0-7])? +[^\n'\"]+", re.M)
+_KEY_RE = re.compile(r"(^|: |<- |['\"])([ \t]*)key(?: [0-7])? +[^\n'\"]+", re.M)
 
 
 def remember(secret):

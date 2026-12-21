@@ -101,10 +101,13 @@ class Controller:
             reply = {k: text(v) for k, v in answer.items()}
             # "sealed": "default" seals this answer with the public default key whatever the device holds: a forged
             # answer from someone on the path, not the controller.
-            seal = inform.DEFAULT_KEY if step.get("sealed") == "default" else self.key
-            packet = inform.encode(json.dumps(reply).encode(), self.mac, seal, inform.ENCRYPTED | inform.GCM)
+            # "sealed": "none" sends it unencrypted and says so in the flags, "cbc" with the right key but no proof.
+            sealed = step.get("sealed")
+            seal = inform.DEFAULT_KEY if sealed == "default" else self.key
+            flags = {"none": 0, "cbc": inform.ENCRYPTED}.get(sealed, inform.ENCRYPTED | inform.GCM)
+            packet = inform.encode(json.dumps(reply).encode(), self.mac, seal, flags)
             # "refused": the agent is expected to turn this down, so the controller's key stays as it was.
-            keep = step.get("refused") or step.get("sealed") == "default"
+            keep = step.get("refused") or sealed
             if reply.get("_type") == "setdefault" and not keep:
                 self.key = inform.DEFAULT_KEY
             mgmt = dragoman.kv(reply.get("mgmt_cfg") or "")

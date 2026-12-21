@@ -151,9 +151,10 @@ SPEC = [
     Setting("FIRST_PUSH", "hold", "cisco", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
             "`apply`: as it comes (`docs/seed.md`)."),
-    Setting("DEVICE_FORGET_ON_REJECT", "1", "all", flag,
-            "`1`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) puts "
-            "the agent back on the default key, pending; `0` only logs a warning (`docs/protocol.md`, "
+    Setting("DEVICE_FORGET_ON_REJECT", "0", "all", flag,
+            "`0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only "
+            "logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send "
+            "such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "
             "\"Lifecycle\")."),
     Setting("DEVICE_CONSOLE", "0", "all", flag,
             "`1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The "

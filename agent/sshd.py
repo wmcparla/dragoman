@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import threading
+import weakref
 
 import asyncssh
 
@@ -29,13 +30,55 @@ log = logging.getLogger("dragoman.ssh")
 HEX_KEY = re.compile(r"\b[0-9a-fA-F]{32}\b")
 FAIL_DELAY = 2         # seconds before a refused password is answered
 LOGIN_TIMEOUT = 30     # seconds a client has to authenticate
+MAX_PENDING = 32       # connections not logged in yet, in all; one more drops the oldest of them
+MAX_PENDING_SOURCE = 8 # the same from one address (behind Docker's port publishing every client may share one)
 MAX_COMMAND = 4096     # characters; set-adopt with a URL and a key is about 150
 
 
+class Gate:
+    """What the connections of one server share: those not logged in yet, and a lock per source address that lets one
+    password be checked at a time. A refusal holds the lock for FAIL_DELAY, so guessing over many connections is no
+    faster than over one. At the limit the oldest waiting connection goes, not the new one: idle connections
+    cannot keep the controller out."""
+
+    def __init__(self):
+        self.pending = {}   # connection -> source address, oldest first
+        self.locks = weakref.WeakValueDictionary()
+
+    def add(self, conn, source):
+        self.pending[conn] = source
+        same = [c for c, s in self.pending.items() if s == source]
+        old = same[0] if len(same) > MAX_PENDING_SOURCE else \
+            next(iter(self.pending)) if len(self.pending) > MAX_PENDING else None
+        if old is not None:
+            del self.pending[old]
+            old.abort()
+
+    def done(self, conn):
+        self.pending.pop(conn, None)
+
+    def lock(self, source):
+        lock = self.locks.get(source)
+        if lock is None:
+            lock = self.locks[source] = asyncio.Lock()
+        return lock
+
+
 class Server(asyncssh.SSHServer):
-    def __init__(self, auth):
-        self.auth = auth
+    def __init__(self, auth, gate=None):
+        self.auth, self.gate = auth, gate or Gate()
+        self.conn = self.source = None
         self.login = None    # 'factory' or 'site' once a password was accepted
+
+    def connection_made(self, conn):
+        self.conn, self.source = conn, (conn.get_extra_info("peername") or ("?",))[0]
+        self.gate.add(conn, self.source)
+
+    def connection_lost(self, exc):
+        self.gate.done(self.conn)
+
+    def auth_completed(self):
+        self.gate.done(self.conn)
 
     def begin_auth(self, username):
         return True
@@ -46,11 +89,12 @@ class Server(asyncssh.SSHServer):
     async def validate_password(self, username, password):
         # The crypt check runs off the event loop, and a refusal costs the client FAIL_DELAY: guessing is slow and
         # cannot stall the other sessions.
-        self.login = await asyncio.to_thread(self.auth.check, username, password)
-        if self.login is None:
-            log.info("ssh: password refused (%s)",
-                     "site credentials only" if self.auth.adopted else "factory login only")
-            await asyncio.sleep(FAIL_DELAY)
+        async with self.gate.lock(self.source):
+            self.login = await asyncio.to_thread(self.auth.check, username, password)
+            if self.login is None:
+                log.info("ssh: password refused (%s)",
+                         "site credentials only" if self.auth.adopted else "factory login only")
+                await asyncio.sleep(FAIL_DELAY)
         return self.login is not None
 
 
@@ -144,7 +188,8 @@ async def create(on_adopt, state_dir, port=22, auth=None, shell=None, adopt_guar
             os.chmod(path, 0o600)
         paths.append(path)
     # No line editor: a console passes keystrokes through raw, so IOS does its own echo, "?" help and completion.
-    return await asyncssh.create_server(lambda: Server(auth), "", port, server_host_keys=paths,
+    gate = Gate()
+    return await asyncssh.create_server(lambda: Server(auth, gate), "", port, server_host_keys=paths,
                                         process_factory=lambda p: handle(p, on_adopt, shell, adopt_guard),
                                         encoding="utf-8", line_editor=False, login_timeout=LOGIN_TIMEOUT,
                                         **LEGACY)

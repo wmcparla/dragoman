@@ -140,18 +140,28 @@ simulated switch, adopted over inform):
 - **Answers are read with the key the inform was sent with.** The controller seals its answer with the key of the
   inform it answers, so the agent tries no other: the default key only while it still holds it. Once adopted, an
   answer sealed with the public default key (anyone on the path between the agent and the controller can make one)
-  is ignored as unreadable, whatever it asks (`setdefault`, a config, a reboot).
-- **Forget.** Forgetting an adopted device in the controller, four trials: in three the next inform got
-  `setdefault` once, and a device told to ignore it got HTTP 400 with an empty body on every later inform; in the
-  first (the device's process restarted seconds before the Forget) no setdefault came at all, only the 400s, 51 of
-  them over 8 minutes until stopped. Back on the default key the
-  device got 404 (pending) at once. So a device that misses the one setdefault, or never gets it, stays refused
-  for good. The agent treats three or more empty-body 400s on its adopted key over at least two minutes as that
-  setdefault (disunified's rule); seen: 13 informs over 120 s, then the default key, 404, and a new adoption
-  worked. `DEVICE_FORGET_ON_REJECT=0` only logs a warning instead. A 400 with a body, a refused connection or a 503
-  (a controller starting) do not count. The other empty-body 400 seen, `invalid inform_ip`, cannot reach an
-  adopted key while the reported `inform_url` carries an IP literal. A device adopted over SSH (the 3850-12XS
-  agent, twice) got its `setdefault` on the first inform after the Forget, 4 to 7 s later.
+  is ignored as unreadable, whatever it asks (`setdefault`, a config, a reboot). So is one whose flags do not say
+  encrypted with AES-GCM: the flags are the sender's word, and an answer that calls itself unencrypted needs no key
+  at all. An answer to the default key that arrives after an adoption over SSH is ignored too.
+- **No answer twice.** Every answer but a noop carries the controller's clock, `server_time_in_utc` in milliseconds
+  (all 240 the lab agents logged on 10.6.109 and 11.2.51). On an adopted key the agent takes only one newer than the
+  last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json`, never more than
+  five minutes ahead of the agent's own clock, and starts again with each adoption. A controller whose clock is set
+  back is ignored (logged) until it passes the mark.
+- **An answer has 30 seconds**, however slowly it arrives, and one that is not HTTP is logged like a failed inform.
+- **Forget.** Forgetting an adopted device in the controller, four trials: in three the next inform got `setdefault`
+  once, and a device told to ignore it got HTTP 400 with an empty body on every later inform; in the first (the
+  device's process restarted seconds before the Forget) no setdefault came at all, only the 400s, 51 of them over 8
+  minutes until stopped. Back on the default key the device got 404 (pending) at once. So a device that misses the one
+  setdefault, or never gets it, stays refused for good. With `DEVICE_FORGET_ON_REJECT=1` the agent treats three or
+  more empty-body 400s on its adopted key over at least two minutes as that setdefault (disunified's rule); seen: 13
+  informs over 120 s, then the default key, 404, and a new adoption worked. The default, `0`, only logs a warning:
+  nothing proves who sent a 400, so with `1` anyone on the path can make the agent drop its key and then adopt it.
+  Without it, a device whose Forget was missed is adopted again after deleting `state.json` and restarting the agent.
+  A 400 with a body, a refused connection or a 503 (a controller starting) do not count. The other empty-body 400
+  seen, `invalid inform_ip`, cannot reach an adopted key while the reported `inform_url` carries an IP literal. A
+  device adopted over SSH (the 3850-12XS agent, twice) got its `setdefault` on the first inform after the Forget, 4 to
+  7 s later.
   Network 11.2.51 (a UDM Pro) does the same, checked with a scratch device adopted over inform: a Forget sent one
   `setdefault` on the next inform (25 and 33 s later, at the device's inform interval); with that setdefault
   ignored, every later inform got HTTP 400 with an empty body, and the rule above took 13 of them over 120 s as the
@@ -450,7 +460,7 @@ Commands are parsed for `set-adopt` / `set-inform` and answered with exit 0; the
 the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digits). An adopted device takes them
 only from a login with the site's credentials: the factory login, which stays valid until a `system_cfg` with a
 `users.` section arrives, cannot move it to another controller or key (a controller that forgot the device without
-telling it gets it back after the missed-Forget rule under "Lifecycle"). Commands over 4096 characters are refused;
+telling it gets it back as described under "Lifecycle"). Commands over 4096 characters are refused;
 a refused password is answered after 2 s and a client has 30 s to log in. The Catalyst backend also refuses an adoption
 made with the factory login while `CISCO_APPLY=1` (exit 1, logged), since before adoption, or after a Forget, that
 login is public and whoever adopts the agent would run the switch. It lets one through only when the first push is

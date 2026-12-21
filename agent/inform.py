@@ -61,8 +61,21 @@ def mac_str(raw):
     return ":".join(f"{b:02x}" for b in raw)
 
 
+def decode_answer(packet, key_hex):
+    """decode() for what a controller answers: the packet must be sealed with AES-GCM. The flags are the sender's word,
+    so a packet that says it is not encrypted, or only CBC-encrypted (which proves nothing about who wrote it), would
+    otherwise be read without the key having vouched for it. Every controller answer we have seen is GCM."""
+    if len(packet) < HEADER.size:
+        raise InformError("short packet")
+    flags = HEADER.unpack_from(packet)[3]
+    if flags & (ENCRYPTED | GCM) != ENCRYPTED | GCM:
+        raise InformError(f"answer not sealed with AES-GCM (flags 0x{flags:02x})")
+    return decode(packet, key_hex)
+
+
 def decode(packet, key_hex):
-    """Return (header dict, payload bytes) for one packet. Raises InformError on a bad packet or key."""
+    """Return (header dict, payload bytes) for one packet. Raises InformError on a bad packet or key. What the packet
+    says of itself is taken as it is (captures, tests); the agent reads answers with decode_answer()."""
     if len(packet) < HEADER.size:
         raise InformError("short packet")
     if len(packet) > MAX_PACKET:

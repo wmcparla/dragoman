@@ -7,7 +7,7 @@ key=value lines inside config texts whose keys look secret, become "<redacted>".
 import re
 
 SECRET_KEY = re.compile(r"(auth|pass|secret|token|hash|psk|cert|private|^x_|key$|_key|ssh|community)", re.I)
-SECRET_LINE = re.compile(r"(?im)^([^=\n]*(?:pass|key|secret|token|hash|psk|community)[^=\n]*)=.*$")
+SECRET_NAME = re.compile(r"pass|key|secret|token|hash|psk|community", re.I)
 
 
 def redact(obj):
@@ -16,7 +16,7 @@ def redact(obj):
     if isinstance(obj, list):
         return [redact(v) for v in obj]
     if isinstance(obj, str) and "=" in obj:
-        return SECRET_LINE.sub(r"\1=<redacted>", obj)
+        return redact_text(obj)
     return obj
 
 
@@ -30,4 +30,9 @@ def _blank(value):
 
 
 def redact_text(text):
-    return SECRET_LINE.sub(r"\1=<redacted>", text)
+    # Line by line, not one expression over the text: that took time with the square of a line's length.
+    out = []
+    for line in text.split("\n"):
+        name, sep, _ = line.partition("=")
+        out.append(f"{name}=<redacted>" if sep and SECRET_NAME.search(name) else line)
+    return "\n".join(out)

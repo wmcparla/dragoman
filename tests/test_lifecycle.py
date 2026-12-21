@@ -175,6 +175,14 @@ class AuthkeyTest(AgentCase):
         self.assertEqual((self.state["authkey"], self.state["adopted"], self.state["cfgversion"]),
                          (inform.DEFAULT_KEY, False, "?"))
 
+    def test_the_guard_judges_the_url_the_same_message_sets(self):
+        self.state.update(authkey=inform.DEFAULT_KEY, adopted=False, cfgversion="?")
+        before = self.state["inform_url"]
+        guard = mock.Mock(**{"adopt_guard.return_value": "another controller"})
+        self.mgmt(guard, extra="mgmt.servers.1.url=http://198.51.100.7:8080/inform\n")
+        guard.adopt_guard.assert_called_with("inform", "http://198.51.100.7:8080/inform")
+        self.assertEqual((self.state["adopted"], self.state["inform_url"]), (False, before))
+
     def test_catalyst_refuses_inform_adoption_while_applying(self):
         env = {"CISCO_HOST": "192.0.2.10", "CISCO_USER": "u", "CISCO_PW": "p", "CISCO_PORTS": "Te1/0/1-12",
                "CISCO_APPLY": "1"}
@@ -233,7 +241,7 @@ class UrlTest(unittest.TestCase):
 
 class RejectedKeyTest(unittest.TestCase):
     def test_run_of_empty_400s_over_two_minutes(self):
-        r = lifecycle.RejectedKey()
+        r = lifecycle.RejectedKey(act=True)
         self.assertFalse(r.note(400, 0, True, now=0))
         self.assertFalse(r.note(400, 0, True, now=10))
         self.assertFalse(r.note(400, 0, True, now=20))      # three, but within 20 s (a fast start-up cadence)
@@ -241,7 +249,7 @@ class RejectedKeyTest(unittest.TestCase):
         self.assertFalse(r.note(400, 0, True, now=130))     # a new run starts
 
     def test_what_breaks_or_does_not_count(self):
-        r = lifecycle.RejectedKey()
+        r = lifecycle.RejectedKey(act=True)
         r.note(400, 0, True, now=0)
         r.note(400, 0, True, now=60)
         self.assertFalse(r.note(200, 120, True, now=100))   # an answer ends the run
@@ -249,7 +257,7 @@ class RejectedKeyTest(unittest.TestCase):
         self.assertFalse(r.note(400, 0, True, now=200))
         self.assertFalse(r.note(400, 0, True, now=240))     # the new run counts from 130: 110 s so far
         self.assertTrue(r.note(400, 0, True, now=250))
-        r2 = lifecycle.RejectedKey()
+        r2 = lifecycle.RejectedKey(act=True)
         for t in range(0, 400, 10):
             self.assertFalse(r2.note(400, 12, True, now=t))  # a 400 with a body is about the inform
             self.assertFalse(r2.note(400, 0, False, now=t))  # the default key: a pending or just forgotten device
@@ -263,10 +271,20 @@ class RejectedKeyTest(unittest.TestCase):
 
 
 class MissedForgetAgentTest(AgentCase):
+    def test_by_default_a_run_of_400s_changes_nothing(self):
+        # Anyone on the path can send an empty 400: it must not cost the device its key.
+        self.assertFalse(dragoman.FORGET_ON_REJECT)
+        self.push("v2")
+        with mock.patch("time.time", side_effect=[0, 60, 120] + [130] * 20):
+            for _ in range(3):
+                dragoman.answered(400, 0, KEY, self.state, self.ports)
+        self.assertEqual((self.state["authkey"], self.state["adopted"]), (KEY, True))
+
     def test_run_resets_the_device(self):
         from tests.test_cmdssh import site_cfg, SITE_USER, SITE_PW
         self.push("v2", cfg=site_cfg())
-        with mock.patch("time.time", side_effect=[0, 60, 120] + [130] * 20):
+        with mock.patch("time.time", side_effect=[0, 60, 120] + [130] * 20), \
+                mock.patch.object(dragoman, "REJECTED", lifecycle.RejectedKey(act=True)):
             for _ in range(3):
                 dragoman.answered(400, 0, KEY, self.state, self.ports)
         self.assertEqual((self.state["authkey"], self.state["adopted"]), (inform.DEFAULT_KEY, False))

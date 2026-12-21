@@ -34,4 +34,4 @@ LABEL org.opencontainers.image.title="dragoman" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.source="${SOURCE}" \
-      org.opencontainers.image.base.name="docker.io/library/python:3.13.17-slim-trixie"
+      org.opencontainers.image.base.name="docker.io/library/python:3.13.18-slim-trixie"
