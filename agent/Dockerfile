@@ -1,6 +1,6 @@
 # The agent image (docs/deploy.md). Build context: this folder, e.g. docker build -t dragoman agent/
 # Base pinned by digest (the multi-arch index of python:3.13.17-slim-trixie); packages pinned with hashes.
-FROM python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
