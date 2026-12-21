@@ -1,6 +1,7 @@
-# Unit tests and the agent image (docs/deploy.md) on every push and pull request; the image for linux/amd64 and
-# linux/arm64. Only a tag v<major>.<minor>.<patch> publishes it, to this repository's GitHub container registry.
-# Actions are pinned by commit, with their release in a comment.
+# Unit tests, a check of the Python packages against known vulnerabilities (pip-audit) and the agent image
+# (docs/deploy.md) on every push and pull request, and weekly so an advisory published later still fails a run; the
+# image for linux/amd64 and linux/arm64. Only a tag v<major>.<minor>.<patch> publishes it, to this repository's GitHub
+# container registry. Actions are pinned by commit, with their release in a comment.
 name: ci
 
 on:
@@ -8,6 +9,8 @@ on:
     branches: ["**"]
     tags: ["v*.*.*"]
   pull_request:
+  schedule:
+    - cron: "17 9 * * 1"   # Mondays 09:17 UTC
 
 permissions:
   contents: read
@@ -32,6 +35,10 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -W ignore -m unittest discover -s tests -t . -v
       - run: python tools/env-table.py --check
+      - name: Known vulnerabilities (pip-audit)
+        run: |
+          pip-audit -r agent/requirements.txt --require-hashes --no-deps --disable-pip --progress-spinner off
+          pip-audit -r requirements-dev.txt --progress-spinner off
 
   image:
     needs: test

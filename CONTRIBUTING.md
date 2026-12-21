@@ -10,10 +10,12 @@ Python 3.13, from the repository root:
     pip install -r requirements-dev.txt
     python -W ignore -m unittest discover -s tests -t .
     python tools/env-table.py --check
+    pip-audit -r agent/requirements.txt --require-hashes --no-deps --disable-pip
+    pip-audit -r requirements-dev.txt
 
-That is what CI runs, and it needs no switch and no controller (`docs/testing.md`). To try the agent against a
-controller, use a throwaway one in Docker (`docs/testing.md`, "Lab controller"), never the one that runs your
-network.
+That is what CI runs (the last two check the pinned packages against published advisories), and it needs no switch
+and no controller (`docs/testing.md`). To try the agent against a controller, use a throwaway one in Docker
+(`docs/testing.md`, "Lab controller"), never the one that runs your network.
 
 ## What a change needs
 
