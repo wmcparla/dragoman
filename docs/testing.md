@@ -14,7 +14,9 @@ example settings in `examples/` pass the check.
 ## The image
 
 CI (`.github/workflows/ci.yml`) builds the amd64 image, runs it once with a wrong setting (it must exit 78 and name
-it), imports every module in it and checks it runs as uid 1000, then builds amd64 and arm64 together. By hand:
+it), imports every module in it, checks it runs as uid 1000 and scans its operating-system packages with trivy (a
+HIGH or CRITICAL advisory that has a fix fails the job), then builds amd64 and arm64 together. The Python packages are
+checked with pip-audit in the test job. Both also run weekly. By hand:
 
     docker build -t dragoman:test agent/
     docker run --rm --read-only -e DEVICE_BACKEND=cisco -e CISCO_APPLY=yes dragoman:test; echo $?
