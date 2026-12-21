@@ -45,5 +45,5 @@ and reported to the controller as a failed config.
 6. Identity: pin whatever the switch presents (TLS certificate, SSH host key) on first use, as `pin.py` does.
 7. Tests in `tests/test_<name>*.py`, fixtures from the real switch with addresses and serials replaced.
 8. `docs/<name>.md`: what is translated to what, proven on which model and firmware, and what is not supported.
-9. The image needs nothing new unless the backend needs a Python package: add it to `agent/requirements.txt` with
-   its hashes (the file's header says how).
+9. The image needs nothing new unless the backend needs a Python package: add it to `agent/requirements.in` and
+   regenerate `agent/requirements.txt` with its hashes (the header of `requirements.in` says how).

@@ -1,0 +1,5 @@
+# The agent image's direct dependencies. agent/requirements.txt is generated from this file, every package pinned
+# with its hashes:  pip-compile --generate-hashes --allow-unsafe --strip-extras agent/requirements.in
+asyncssh==2.25.0
+cryptography==51.0.1
+passlib==1.9.6

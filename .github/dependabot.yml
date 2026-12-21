@@ -1,5 +1,5 @@
-# Weekly update pull requests for the pinned actions in ci.yml and the agent image's pinned base. The agent's
-# Python packages are pinned with hashes in agent/requirements.txt and updated by hand (its header says how).
+# Weekly update pull requests: the pinned actions in ci.yml, the agent image's base, the image's Python packages
+# (agent/requirements.in, compiled with hashes into agent/requirements.txt) and the test requirements.
 # The base image stays on Python 3.13 (what CI tests): only its patch releases and digest are proposed.
 version: 2
 updates:
@@ -14,3 +14,11 @@ updates:
     ignore:
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: pip
+    directory: /agent
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly

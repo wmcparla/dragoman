@@ -1,5 +1,5 @@
-cryptography==46.0.3
-asyncssh==2.21.0
+cryptography==51.0.1
+asyncssh==2.25.0
 dpkt
 python-snappy
 passlib==1.9.6
