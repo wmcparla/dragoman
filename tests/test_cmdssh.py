@@ -246,7 +246,7 @@ class AgentSSHTest(unittest.TestCase):
             process.stdout.write("console\r\n")
             process.exit(0)
 
-        self.server = self.loop.run(sshd.create(lambda url, key: self.adopted.append((url, key)), self.tmp.name,
+        self.server = self.loop.run(sshd.create(lambda url, key, login: self.adopted.append((url, key, login)), self.tmp.name,
                                                 0, self.auth, shell))
         self.port = ipv4_port(self.server)
 
@@ -265,7 +265,7 @@ class AgentSSHTest(unittest.TestCase):
                 r = await c.run("/usr/bin/syswrapper.sh set-adopt http://ctl:8080/inform " + "a" * 32)
                 return r.exit_status
         self.assertEqual(asyncio.run(adopt()), 0)
-        self.assertEqual(self.adopted, [("http://ctl:8080/inform", "a" * 32)])
+        self.assertEqual(self.adopted, [("http://ctl:8080/inform", "a" * 32, "factory")])
         self.auth.configure(site_cfg())
         with self.assertRaises(asyncssh.PermissionDenied):
             asyncio.run(adopt())

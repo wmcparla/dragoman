@@ -60,6 +60,11 @@ module read keeps its last good answer and is not retried until its cache expire
 
 ## Write
 
+Numbers and addresses from the controller are checked before they reach a command (`cisco_num.py`): a whole number
+is ASCII digits only and in its range (a VLAN id 1-4094, a lag, a mirror source, a RADIUS port, an idle timeout, a
+lease time), an address is an IPv4 address. A bad value skips that one setting or VLAN with a note in the log; the
+rest of the config is still translated.
+
 Each `system_cfg` is translated (`render()`), compared with the switch's running config, and only the blocks
 the switch does not run are sent as IOS commands over SSH (`cisco_session.py`, below). The record of the last push
 (`cisco-applied.json` in the state directory) adds what the running config cannot say: which VLANs, port-channels
@@ -566,7 +571,7 @@ switch static route. Nothing is rendered while `switch.routing_enabled` is false
 | `switch.routing_enabled=true` | `ip routing` |
 | each `switch.routing_interface.N` (the routed networks and the controller's transit, VLAN 4040) | `vlan <id>` (even if no port carries it), `interface Vlan<id>` with `description <name>`, `ip address <ip> <mask>`, `no shutdown` |
 | `opmode=dhcp_relay`, `dhcp_relay.K.ip` | `ip helper-address <ip>` per server on the SVI |
-| `opmode=dhcp_server`, `dhcp_server.*` | `ip dhcp pool UNIFI-<vlan>` with `network`, `default-router`, `dns-server`, `lease <d> [<h> [<m>]]` (none for one day, IOS's default); `ip dhcp excluded-address` for the rest of the subnet (IOS leases from all of it otherwise) and for the SVI's own address if it lies in the range |
+| `opmode=dhcp_server`, `dhcp_server.*` | `ip dhcp pool UNIFI-<vlan>` with `network`, `default-router`, `dns-server`, `lease <d> [<h> [<m>]]` (none for one day, IOS's default; a gateway that is not an IPv4 address becomes the SVI's own address, and a lease time that is not whole seconds up to a year leaves the default, each logged); `ip dhcp excluded-address` for the rest of the subnet (IOS leases from all of it otherwise) and for the SVI's own address if it lies in the range |
 | `purpose=guest` (Isolate Network) | `ip access-list extended UNIFI-ISOLATE-<vlan>`: `deny` to and from each other network routed on the switch, then `permit ip any any`; applied `in` and `out` on the network's SVI |
 | `route.K` with `gateway=<ip>` / `gateway=Null0` / `interface=<id>` | `ip route <prefix> <mask> <ip>` / `... Null0` / `... Vlan<id of that network>`; the transit's route 1 is the switch's default route |
 
@@ -734,7 +739,7 @@ messages"):
 | Controller | Catalyst |
 |---|---|
 | Locate on / off | `hw-module beacon on switch N` / `... off switch N` in config mode, for each stack member that holds a mapped port. Not part of the running config, so nothing to undo. `show beacon all` reads the state; the 3850-24T answers `NOT SUPPORTED` (no beacon LED), and the agent then only logs |
-| PoE power-cycle | the controller sends it only for a port that reports PoE: presented as a USW Pro Aggregation, the lab controller refuses it with `api.err.InvalidTargetPort` and nothing reaches the agent. If it arrives: no PoE on these switches, logged. With `CISCO_POWERCYCLE_BOUNCE=1` the link is bounced instead: `shutdown`, `CISCO_POWERCYCLE_PAUSE` seconds (default 5), `no shutdown`, each in its own session so a dropped session cannot leave the port down. Never on the uplink (`CISCO_UPLINK`, or the detected one; a channel's MACs count for its lowest member), a port that is already shut down, or before the first port table read, when the uplink is not known yet |
+| PoE power-cycle | the port is a whole number from 1 to the number of mapped ports, as an integer or ASCII digits (0, negatives, booleans, fractions and other digits are refused and logged, like an unmapped port); the controller sends it only for a port that reports PoE: presented as a USW Pro Aggregation, the lab controller refuses it with `api.err.InvalidTargetPort` and nothing reaches the agent. If it arrives: no PoE on these switches, logged. With `CISCO_POWERCYCLE_BOUNCE=1` the link is bounced instead: `shutdown`, `CISCO_POWERCYCLE_PAUSE` seconds (default 5), `no shutdown`, each in its own session so a dropped session cannot leave the port down. Never on the uplink (`CISCO_UPLINK`, or the detected one; a channel's MACs count for its lowest member), a port that is already shut down, or before the first port table read, when the uplink is not known yet |
 | Restart | logged. With `CISCO_ALLOW_RELOAD=1`: `reload`, answering `no` to "System configuration has been modified. Save?" and Enter to `[confirm]`; once RESTCONF answers, the agent compares the controller's config with what the switch runs and pushes the difference |
 | Re-enable an err-disabled port (`port-recovery`, `port`) | only if `show interfaces status err-disabled` lists the port at that moment: `shutdown`, `no shutdown`, then the list is read again and the result logged; the port's state is read again at the next inform. Runs whatever `CISCO_APPLY` says, like locate. The controller sends it only in the case described under Alerts |
 | Reset stats (`clear-counters` with `port`, `clear-all-counters`) | `clear counters <port>` / `clear counters`, answering `[confirm]` with Enter. The RESTCONF counters follow at once (in-octets 0 on the next read) |
@@ -805,6 +810,9 @@ prompt after the echo; the text in between is that line's output. The login prom
 typed, so a reader that stops at the first prompt it sees runs one command behind from then on and reads each
 error with the next command. Behaviour proven on the 3850-12XS (16.12.07):
 
+- A line holding a character outside printable ASCII (a control character, a tab, a newline) or a `?` is refused
+  before anything is written (`SessionError`): the first would end the line early or leave configuration mode, the
+  second calls up IOS's help. The translators already keep both out of what they build.
 - Refusals come as `% Invalid input detected at '^' marker.` (after a caret line), and some without a `%`:
   `vlan 4095` answers `Command rejected: Bad VLAN list ...`. Both count as errors.
 - A line wider than the terminal is echoed scrolled: backspaces, rewrites and a `$` for the cut-off start. The

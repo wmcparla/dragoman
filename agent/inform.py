@@ -22,6 +22,7 @@ it is expanded (a controller's answer is a few tens of kilobytes; a real switch'
 """
 
 import os
+import re
 import struct
 import zlib
 
@@ -41,6 +42,11 @@ ENCRYPTED, ZLIB, SNAPPY, GCM = 0x01, 0x02, 0x04, 0x08
 HEADER = struct.Struct(">4sI6sH16sII")  # 40 bytes
 MAX_PACKET = 2 * 1024 * 1024
 MAX_PAYLOAD = 8 * 1024 * 1024
+
+
+def valid_key(key):
+    """Whether `key` can be an authkey: 32 hex digits (16 bytes of AES key), as every controller sends."""
+    return isinstance(key, str) and re.fullmatch(r"[0-9a-fA-F]{32}", key) is not None
 
 
 class InformError(ValueError):
@@ -67,6 +73,8 @@ def decode(packet, key_hex):
     body = packet[HEADER.size:HEADER.size + length]
     if len(body) != length:
         raise InformError("truncated payload")
+    if not valid_key(key_hex):
+        raise InformError("key is not 32 hex digits")
     key = bytes.fromhex(key_hex)
     if flags & GCM:
         try:
@@ -74,8 +82,11 @@ def decode(packet, key_hex):
         except Exception as exc:
             raise InformError("GCM decrypt failed (wrong key?)") from exc
     elif flags & ENCRYPTED:
-        dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
-        body = dec.update(body) + dec.finalize()
+        try:
+            dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+            body = dec.update(body) + dec.finalize()
+        except ValueError as exc:
+            raise InformError("CBC payload not a whole number of blocks") from exc
         unpad = padding.PKCS7(128).unpadder()
         try:
             body = unpad.update(body) + unpad.finalize()

@@ -18,7 +18,10 @@ switch.multicast.forward_unk_mcast_router_ports=false (IOS always sends multicas
 flood_known_protocols (not claimed, so not sent).
 """
 
+import ipaddress
 import re
+
+from cisco_num import ascii_int
 
 MROUTER_RE = re.compile(r"ip igmp snooping vlan (\d+) mrouter interface (\S+)")
 DROP_RE = re.compile(r"mac address-table static ([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}) vlan (\d+) drop")
@@ -38,8 +41,10 @@ def parse(kv, vlans):
             continue
         d = per.setdefault(int(vlans[int(m.group(1))]["id"]), {})
         key, k_idx = m.group(2), m.group(3)
-        if key in ("igmp_mroute_port", "igmp_mroute_lag") and k_idx and v.isdigit():
-            d.setdefault(key[5:], {})[int(k_idx)] = int(v)
+        if key in ("igmp_mroute_port", "igmp_mroute_lag") and k_idx:
+            n = ascii_int(v, 1, 10**6)   # a bad value skips that one mrouter port
+            if n is not None:
+                d.setdefault(key[5:], {})[int(k_idx)] = n
         elif not k_idx:
             d[key] = v
     glob = {k[len("switch.multicast."):]: v for k, v in kv.items() if k.startswith("switch.multicast.")}
@@ -54,12 +59,12 @@ def short_name(ifname):
     return ifname
 
 
-def _int(text, lo, hi):
+def _is_ip(text):
     try:
-        n = int(text)
-    except (TypeError, ValueError):
-        return None
-    return n if lo <= n <= hi else None
+        ipaddress.IPv4Address(text)
+        return True
+    except ValueError:
+        return False
 
 
 def render(cfg, port_names, member_of, masters, notes):
@@ -90,7 +95,7 @@ def render(cfg, port_names, member_of, masters, notes):
         if vid in queriers:
             g.append(q)   # the inherited state; IOS shows only its "no" form
             addr = i.get("igmp_querier", "")
-            if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", addr):
+            if _is_ip(addr):
                 g.append(f"{q} address {addr}")
             else:
                 g.append(f"no {q} address")
@@ -129,9 +134,9 @@ def querier_timers(vid, i, notes):
     interval is (membership - response) / 2 (125 s for UniFi's 260 and 10, the RFC's default)."""
     q = f"ip igmp snooping vlan {vid} querier"
     out = []
-    mrt = _int(i.get("igmp_maxresponse"), 1, 25)   # IOS's range and UniFi's
+    mrt = ascii_int(i.get("igmp_maxresponse"), 1, 25)   # IOS's range and UniFi's
     out.append(f"{q} max-response-time {mrt}" if mrt else f"no {q} max-response-time")
-    gmi = _int(i.get("igmp_groupmembership"), 2, 3600)
+    gmi = ascii_int(i.get("igmp_groupmembership"), 2, 3600)
     qi = (gmi - (mrt or 10)) // 2 if gmi else None
     if qi and qi > (mrt or 10):
         out.append(f"{q} query-interval {qi}")

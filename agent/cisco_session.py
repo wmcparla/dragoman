@@ -11,6 +11,8 @@ applied.
 import asyncio
 import re
 
+from cisco_num import ascii_int
+
 # hostname, optional mode in brackets, then # or >. Matched only at the end of the buffer, after a line break.
 PROMPT_RE = re.compile(r"(?:^|[\r\n])([\w.\-]+)(?:\(([\w\-]+)\))?([#>])[ \t]*$")
 CTRL_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x07\x0b\x0c\x0e-\x1f]")   # keeps \b and \r: render()
@@ -47,7 +49,10 @@ def vlan_ids(text):
     out = set()
     for part in text.split(","):
         a, _, b = part.partition("-")
-        out.update(range(int(a), int(b or a) + 1))
+        lo, hi = ascii_int(a, 1, 4094), ascii_int(b or a, 1, 4094)
+        if lo is None or hi is None:
+            continue   # not a VLAN list element (a sign, an empty field): left out, not a crash
+        out.update(range(lo, hi + 1))
     return out
 
 
@@ -154,6 +159,10 @@ class Session:
     async def run(self, cmd, timeout=None):
         """Send one line and return its Result once the prompt after its echo has arrived."""
         timeout = timeout or self.timeout
+        if not re.fullmatch(r"[\x20-\x7e]*", cmd) or "?" in cmd:
+            # Defence in depth: a control character would end the line early or leave configuration mode, and a
+            # "?" calls up IOS's help instead of completing the line. Nothing the agent builds contains either.
+            raise SessionError(f"refused to send a line with a control, non-ASCII or '?' character: {cmd[:60]!r}")
         self.proc.stdin.write(cmd + "\n")
         try:
             return await self._result(cmd, timeout)

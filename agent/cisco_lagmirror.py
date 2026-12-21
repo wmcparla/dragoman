@@ -9,6 +9,8 @@ commands(). Nothing here talks to the switch, and nothing imports cisco.py, so t
 
 import re
 
+from cisco_num import ascii_int
+
 MAX_CHANNEL = 128   # port-channel numbers on a 3850
 MAX_SESSION = 66    # monitor session numbers
 CHANNEL_RE = re.compile(r"Port-channel(\d+)$")
@@ -31,8 +33,9 @@ def lags(ports):
     """{lag id: [member port idx, ...]} for every port UniFi put in an aggregation."""
     out = {}
     for idx, p in sorted(ports.items()):
-        if p.get("opmode") == "aggregate" and p.get("lag", "").isdigit():
-            out.setdefault(int(p["lag"]), []).append(idx)
+        lag = ascii_int(p.get("lag", ""), 0, 10**6) if p.get("opmode") == "aggregate" else None
+        if lag is not None:
+            out.setdefault(lag, []).append(idx)
     return out
 
 
@@ -51,7 +54,7 @@ def plan(ports, port_names):
     for dst, p in sorted(ports.items()):
         if p.get("opmode") != "mirror":
             continue
-        src = int(p["mirror_port"]) if p.get("mirror_port", "").isdigit() else 0
+        src = ascii_int(p.get("mirror_port", ""), 0, 10**6) or 0
         if not 1 <= src <= len(port_names) or src == dst or dst > MAX_SESSION:
             notes.append(f"port {dst}: mirror of port {p.get('mirror_port')!r} is not possible here; not translated")
             continue

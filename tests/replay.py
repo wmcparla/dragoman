@@ -99,17 +99,23 @@ class Controller:
         answer = step["inform"]
         if isinstance(answer, dict):
             reply = {k: text(v) for k, v in answer.items()}
-            packet = inform.encode(json.dumps(reply).encode(), self.mac, self.key, inform.ENCRYPTED | inform.GCM)
-            if reply.get("_type") == "setdefault":
+            # "sealed": "default" seals this answer with the public default key whatever the device holds: a forged
+            # answer from someone on the path, not the controller.
+            seal = inform.DEFAULT_KEY if step.get("sealed") == "default" else self.key
+            packet = inform.encode(json.dumps(reply).encode(), self.mac, seal, inform.ENCRYPTED | inform.GCM)
+            # "refused": the agent is expected to turn this down, so the controller's key stays as it was.
+            keep = step.get("refused") or step.get("sealed") == "default"
+            if reply.get("_type") == "setdefault" and not keep:
                 self.key = inform.DEFAULT_KEY
             mgmt = dragoman.kv(reply.get("mgmt_cfg") or "")
-            if mgmt.get("authkey"):
+            if mgmt.get("authkey") and not keep:
                 self.key = mgmt["authkey"]
         while self.steps and "ssh" in self.steps[0]:
-            cmd = self.steps.pop(0)["ssh"]
+            ssh = self.steps.pop(0)
+            cmd = ssh["ssh"]
             sshd.parse(cmd, self.on_adopt)
             words = cmd.split()
-            if "set-adopt" in words and len(words) > words.index("set-adopt") + 2:
+            if "set-adopt" in words and len(words) > words.index("set-adopt") + 2 and not ssh.get("refused"):
                 self.key = words[words.index("set-adopt") + 2]
         if isinstance(answer, int):
             raise urllib.error.HTTPError(url, answer, "replayed", {}, io.BytesIO(b""))
@@ -121,13 +127,17 @@ class Result:
         self.informs = [r for _, r in controller.informs]
         self.keys = [k for k, _ in controller.informs]
         self.backend, self.auth, self.logs = backend, auth, logs
-        with open(os.path.join(state_dir, "state.json")) as fh:
-            self.state = json.load(fh)
+        try:
+            with open(os.path.join(state_dir, "state.json")) as fh:
+                self.state = json.load(fh)
+        except FileNotFoundError:   # nothing changed that the agent saves
+            self.state = {}
 
 
-def replay(name, testcase):
-    """Run the sequence `name` through dragoman.main(); returns a Result. `testcase` captures the logs."""
-    meta, steps = load(name)
+def replay(name, testcase, sequence=None):
+    """Run the sequence `name` through dragoman.main() (or `sequence`, (meta, steps) given inline); returns a Result.
+    `testcase` captures the logs."""
+    meta, steps = sequence or load(name)
     start = meta.get("start", {})
     with tempfile.TemporaryDirectory() as state_dir:
         if start.get("adopted"):

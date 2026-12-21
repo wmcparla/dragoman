@@ -44,6 +44,7 @@ import blocklist
 import cisco_edgeport as edgeport
 import cisco_dot1x as dot1x
 import cisco_l3
+from cisco_num import ascii_int
 import cisco_acl
 import cisco_mgmt
 import cisco_objects
@@ -91,6 +92,14 @@ def parse_cfg(text):
         if m:
             vlans.setdefault(int(m.group(1)), {})[m.group(2)] = v
     vlans = {i: d for i, d in vlans.items() if d.get("status", "enabled") == "enabled" and d.get("id")}
+    notes = []
+    for i, d in list(vlans.items()):
+        vid = ascii_int(d["id"], 1, 4094)
+        if vid is None:
+            notes.append(f"VLAN {d['id']!r}: not a VLAN id (1-4094); left out")
+            del vlans[i]
+        else:
+            d["id"] = str(vid)
     ports = {}
     for k, v in kv.items():
         m = re.fullmatch(r"switch\.port\.(\d+)\.([\w.\-]+)", k)
@@ -100,7 +109,7 @@ def parse_cfg(text):
         if m:
             ports.setdefault(int(m.group(2)), {}).setdefault("vlan_modes", {})[int(m.group(1))] = v
     edgeport.parse_voice(kv, vlans, ports)
-    return {"vlans": vlans, "ports": ports, "site": cisco_site.parse(kv, vlans), "dot1x": dot1x.parse(kv),
+    return {"notes": notes, "vlans": vlans, "ports": ports, "site": cisco_site.parse(kv, vlans), "dot1x": dot1x.parse(kv),
             "multicast": multicast.parse(kv, vlans), "l3": cisco_l3.parse(kv), "acl": cisco_acl.parse(kv),
             "qos": sorted({m.group(1) for m in map(re.compile(r"switch\.qos\.(\d+)\.mode").fullmatch, kv) if m}),
             "stp_status": kv.get("switch.stp.status"), "stp_version": kv.get("switch.stp.version"),
@@ -118,8 +127,9 @@ def port_vlans(cfg, idx):
             native = int(d["id"])
         elif mode == "tagged":
             tagged.append(int(d["id"]))
-    if p.get("pvid"):
-        native = int(p["pvid"])
+    pvid = ascii_int(p.get("pvid"), 1, 4094)
+    if pvid:
+        native = pvid
     return native, sorted(set(tagged) - {native})
 
 
@@ -180,7 +190,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     `keep_open` (the management addresses of a switch managed in band), `hand_svis` and `hand_routing` (an SVI or
     `ip routing` the agent did not make) come from the running config (cisco_mgmt.py). Returns (blocks, notes);
     commands() turns two of these into the IOS commands between them."""
-    out, notes = {}, []
+    out, notes = {}, list(cfg.get("notes", []))
     claimed = (lambda name: True) if features is None else features.__contains__
     # Port keys of the withheld edge-port features (the controller sends the voice line even without the LLDP-MED
     # claim, so it is dropped here, not left to the controller).

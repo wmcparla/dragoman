@@ -21,8 +21,11 @@ What IOS gets:
 import ipaddress
 import re
 
+from cisco_num import ascii_int
+
 POOL = "UNIFI-{vid}"
 ISOLATE = "UNIFI-ISOLATE-{vid}"
+MAX_LEASE = 365 * 86400   # a year; IOS counts days up to 365
 SVI_RE = re.compile(r"Vlan(\d+)$")
 # Only the agent's own access lists (UNIFI-ACL, UNIFI-ISOLATE-<vlan>): an operator's access group on a port stays.
 SET_LINE_RE = re.compile(r"ip helper-address \S+|ip access-group UNIFI-\S+ (?:in|out)")
@@ -191,15 +194,26 @@ def _dhcp_pool(vid, addr, i):
     if start <= addr.ip <= end:
         excl.append(f"ip dhcp excluded-address {addr.ip}")
     pool = [f"ip dhcp pool {POOL.format(vid=vid)}", f" network {net.network_address} {net.netmask}"]
+    notes = []
     gw = i.get("dhcp_server.gateway") or str(addr.ip)
+    if not _is_ip(gw):
+        notes.append(f"vlan {vid}: DHCP gateway {gw!r} is not an IPv4 address; the network's own address {addr.ip} "
+                     "is the default router")
+        gw = str(addr.ip)
     pool.append(f" default-router {gw}")
     dns = [d for d in i["dns"] if _is_ip(d)]
     if dns:
         pool.append(f" dns-server {' '.join(dns)}")
-    lease = _lease(i.get("dhcp_server.leasetime") or 86400)
+    raw = i.get("dhcp_server.leasetime")
+    seconds = ascii_int(raw or 86400, 0, MAX_LEASE)
+    if seconds is None:
+        notes.append(f"vlan {vid}: DHCP lease time {raw!r} is not a number of seconds up to {MAX_LEASE}; "
+                     "the lease stays at IOS's default of one day")
+        seconds = 86400
+    lease = _lease(seconds)
     if lease:
         pool.append(f" {lease}")
-    return pool, excl, []
+    return pool, excl, notes
 
 
 def _isolation(vid, others):

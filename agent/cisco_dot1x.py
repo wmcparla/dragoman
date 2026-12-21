@@ -36,7 +36,10 @@ passes mask(), which hides each secret seen and every `key ...` line, whatever f
 
 import logging
 import os
+import ipaddress
 import re
+
+from cisco_num import ascii_int
 
 BLOCK = "@dot1x"                      # the global block's key in render()'s output and the applied record
 GROUP = "unifi"                       # the agent's server group; its servers are unifi-1, unifi-2, ...
@@ -166,7 +169,7 @@ def parse(kv):
         remember(s.get("secret"))
     guest = kv.get("switch.dot1x.guest_vlan", "")
     return {"enabled": status == "enabled", "dynvlan": kv.get("switch.dot1x.dynvlan") == "enabled",
-            "guest_vlan": int(guest) if guest.isdigit() and 1 <= int(guest) <= 4094 else None,
+            "guest_vlan": ascii_int(guest, 1, 4094),
             "servers": [servers[n] for n in sorted(servers)]}
 
 
@@ -199,11 +202,14 @@ def settings(vrf=None, source=None):
 def _server(n, s, notes):
     """The lines of one RADIUS server, or None when IOS cannot take it."""
     ip, port, secret = s.get("ip", ""), s.get("port", "1812"), s.get("secret", "")
-    if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip) or any(int(o) > 255 for o in ip.split(".")):
+    try:
+        ip = str(ipaddress.IPv4Address(ip))
+    except ValueError:
         notes.append(f"RADIUS server {n}: address {ip!r} is not an IPv4 address; not translated")
         return None
-    if not port.isdigit() or not 1 <= int(port) <= 65534:
-        notes.append(f"RADIUS server {n} ({ip}): port {port!r} is not usable; not translated")
+    port = ascii_int(port, 1, 65534)
+    if port is None:
+        notes.append(f"RADIUS server {n} ({ip}): port {s.get('port')!r} is not usable; not translated")
         return None
     # Typed on a vty, `?` calls up IOS's help (the line never completes). Spaces and keys over 128 characters were
     # not tried on IOS; UniFi makes its secrets from letters and digits. Such a key is refused, not half-typed.
@@ -269,8 +275,9 @@ def port_lines(d, p, idx, access, notes, why_not=None):
     if mode == "mac_based":
         lines.append("mab")
         t = p.get("dot1x.idle_timeout", "")
-        if t.isdigit() and IDLE_MIN <= int(t) <= IDLE_MAX:
-            lines.append(f"authentication timer inactivity {int(t)}")
+        secs = ascii_int(t, IDLE_MIN, IDLE_MAX)
+        if secs is not None:
+            lines.append(f"authentication timer inactivity {secs}")
         elif t:
             notes.append(f"port {idx}: 802.1X idle timeout {t!r} is outside {IDLE_MIN}-{IDLE_MAX} s; not set")
     if d["guest_vlan"]:

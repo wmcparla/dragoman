@@ -29,7 +29,9 @@ with `CISCO_APPLY=0`), then adopt each device in the controller.
 controller's current config (`system_cfg.txt`, whole: it holds the device login hash and any RADIUS secret, and the
 agent applies it again at start), the record of the last push (`cisco-applied.json`, which holds the RADIUS key
 too), the message log, the switch's pinned certificate and host key, the SSH server's host keys and the heartbeat.
-Every file is mode 0600. Back it up as a secret. It does not grow: the message log (`messages.jsonl`, secrets
+Every file is mode 0600 and the agent creates the directory 0700. Back it up as a secret. A `state.json` that
+cannot be read stops the agent with a message saying so, rather than starting it unadopted; deleting the file
+forgets the adoption. It does not grow: the message log (`messages.jsonl`, secrets
 redacted) moves to `messages.jsonl.1` at 4 MB, and past configs are kept only with `DEVICE_CFG_HISTORY=N` (the newest N,
 under `cfg/`, secrets redacted; copies beyond N, and whole copies an older agent kept, are deleted or redacted at
 start). Mount a volume there that uid 1000 can write. A named volume gets that from the image; a bind

@@ -27,6 +27,9 @@ from devauth import DeviceAuth
 
 log = logging.getLogger("dragoman.ssh")
 HEX_KEY = re.compile(r"\b[0-9a-fA-F]{32}\b")
+FAIL_DELAY = 2         # seconds before a refused password is answered
+LOGIN_TIMEOUT = 30     # seconds a client has to authenticate
+MAX_COMMAND = 4096     # characters; set-adopt with a URL and a key is about 150
 
 
 class Server(asyncssh.SSHServer):
@@ -40,11 +43,14 @@ class Server(asyncssh.SSHServer):
     def password_auth_supported(self):
         return True
 
-    def validate_password(self, username, password):
-        self.login = self.auth.check(username, password)
+    async def validate_password(self, username, password):
+        # The crypt check runs off the event loop, and a refusal costs the client FAIL_DELAY: guessing is slow and
+        # cannot stall the other sessions.
+        self.login = await asyncio.to_thread(self.auth.check, username, password)
         if self.login is None:
             log.info("ssh: password refused (%s)",
                      "site credentials only" if self.auth.adopted else "factory login only")
+            await asyncio.sleep(FAIL_DELAY)
         return self.login is not None
 
 
@@ -66,7 +72,8 @@ def parse(command, on_adopt):
 
 
 # The controller's SSH client is old (no ed25519 host keys), so offer RSA and ECDSA host keys and keep the
-# older key exchanges and ciphers it may need. Lab only: the server is unreachable outside the stack.
+# older key exchanges and ciphers it may need, as a real UniFi device's server does. The weak ones protect only the
+# factory login (public anyway) and the controller's set-adopt; keep the port off networks you do not trust.
 HOST_KEYS = (("ssh_host_rsa_key", "ssh-rsa", {"key_size": 2048}), ("ssh_host_ecdsa_key", "ecdsa-sha2-nistp256", {}))
 def _names(algs):
     return [a.decode("ascii") for a in algs]
@@ -100,6 +107,10 @@ async def handle(process, on_adopt, shell, adopt_guard=None):
         return
     command = process.command
     log.info("ssh command: %s", HEX_KEY.sub("<key>", command)[:300])
+    if len(command) > MAX_COMMAND:
+        process.stderr.write("command too long\n")
+        process.exit(1)
+        return
     login = process.get_extra_info("connection").get_owner().login
     refused = []
 
@@ -109,7 +120,7 @@ async def handle(process, on_adopt, shell, adopt_guard=None):
             refused.append(reason)
             log.info("ssh: adoption refused: %s", reason)
         else:
-            on_adopt(url, key)
+            on_adopt(url, key, login)
     out = parse(command, guarded)
     if refused:
         process.stderr.write(f"adoption refused: {refused[0]}\n")
@@ -135,7 +146,8 @@ async def create(on_adopt, state_dir, port=22, auth=None, shell=None, adopt_guar
     # No line editor: a console passes keystrokes through raw, so IOS does its own echo, "?" help and completion.
     return await asyncssh.create_server(lambda: Server(auth), "", port, server_host_keys=paths,
                                         process_factory=lambda p: handle(p, on_adopt, shell, adopt_guard),
-                                        encoding="utf-8", line_editor=False, **LEGACY)
+                                        encoding="utf-8", line_editor=False, login_timeout=LOGIN_TIMEOUT,
+                                        **LEGACY)
 
 
 async def serve(*args):

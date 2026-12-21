@@ -64,10 +64,15 @@ class _PinnedHTTPS(urllib.request.HTTPSHandler):
         return self.do_open(Conn, req, context=self._context)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Controller:
     def __init__(self, url, site, api_key=None, user=None, password=None, ca=None, insecure=False, pin=None,
                  timeout=20):
-        if not url.startswith(("https://", "http://")):
+        if not url.startswith("https://"):
             raise ValueError("CONTROLLER_URL must start with https://")
         if bool(api_key) == bool(user):
             raise ValueError("set either CONTROLLER_API_KEY or CONTROLLER_USER and CONTROLLER_PASS")
@@ -85,7 +90,8 @@ class Controller:
             handlers = [urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca or None))]
         if not api_key:
             handlers.append(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        self.opener = urllib.request.build_opener(*handlers)
+        # Redirects are not followed: urllib would resend the API key to wherever the answer points.
+        self.opener = urllib.request.build_opener(*handlers, _NoRedirect)
         self.timeout = timeout
         self._logged_in = False
 

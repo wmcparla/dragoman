@@ -135,7 +135,12 @@ simulated switch, adopted over inform):
 - **authkey gate.** `mgmt_cfg.authkey` is taken only while the device still holds the default key. An adopted
   device ignores another one: taking a stray or replayed key is unifi-emu's "stuck-adopt" bug. The controller
   sent no authkey in `mgmt_cfg` to an adopted device in any test, and it can only answer an inform it could
-  decrypt, so an adopted device it answers already holds the key it knows. `set-adopt` over SSH is not gated.
+  decrypt, so an adopted device it answers already holds the key it knows. A key that is not 32 hex digits is
+  refused, from `mgmt_cfg` or `set-adopt`.
+- **Answers are read with the key the inform was sent with.** The controller seals its answer with the key of the
+  inform it answers, so the agent tries no other: the default key only while it still holds it. Once adopted, an
+  answer sealed with the public default key (anyone on the path between the agent and the controller can make one)
+  is ignored as unreadable, whatever it asks (`setdefault`, a config, a reboot).
 - **Forget.** Forgetting an adopted device in the controller, four trials: in three the next inform got
   `setdefault` once, and a device told to ignore it got HTTP 400 with an empty body on every later inform; in the
   first (the device's process restarted seconds before the Forget) no setdefault came at all, only the 400s, 51 of
@@ -442,7 +447,11 @@ enabled accounts with a real crypt hash and a login shell are accepted (the hash
 `users.` lines leaves the factory login in place.
 
 Commands are parsed for `set-adopt` / `set-inform` and answered with exit 0; their URL is taken only if it passes
-the checks under "Lifecycle" (the key is taken either way). One exception: the Catalyst backend refuses an adoption
+the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digits). An adopted device takes them
+only from a login with the site's credentials: the factory login, which stays valid until a `system_cfg` with a
+`users.` section arrives, cannot move it to another controller or key (a controller that forgot the device without
+telling it gets it back after the missed-Forget rule under "Lifecycle"). Commands over 4096 characters are refused;
+a refused password is answered after 2 s and a client has 30 s to log in. The Catalyst backend also refuses an adoption
 made with the factory login while `CISCO_APPLY=1` (exit 1, logged), since before adoption, or after a Forget, that
 login is public and whoever adopts the agent would run the switch. It lets one through only when the first push is
 held and the new inform URL reaches the controller in `INFORM_URL` (`docs/seed.md`); otherwise adopt with applying

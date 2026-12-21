@@ -27,6 +27,8 @@ import time
 import asyncssh
 
 import cisco_portstate
+from cisco_dot1x import mask
+from cisco_num import ascii_int
 from backend import dispatch
 
 log = logging.getLogger("dragoman.cisco")
@@ -98,7 +100,7 @@ class IOS:
                     return i, out
             left = end - loop.time()
             if left <= 0:
-                raise TimeoutError(f"no answer from {self.host} (last output {self.buf[-80:]!r})")
+                raise TimeoutError(f"no answer from {self.host} (last output {mask(self.buf[-80:])!r})")
             chunk = await asyncio.wait_for(self.proc.stdout.read(4096), left)
             if not chunk:
                 raise ConnectionError(f"{self.host} closed the session")
@@ -158,21 +160,21 @@ class Commands:
             log.info("locate: %s beacon %s", self.b.host, "on" if on else "off")
 
     def power_cycle(self, port):
-        try:
-            ifname = self.b.ports[int(port) - 1]
-        except (TypeError, ValueError, IndexError):
+        n = self._port_no(port)
+        if n is None:
             log.info("power-cycle: no port %r in the port map", port)
             return
+        ifname = self.b.ports[n - 1]
         if not self.bounce:
             log.info("power-cycle port %s (%s): no PoE on this switch; CISCO_POWERCYCLE_BOUNCE=1 bounces the link "
                      "instead", port, ifname)
             return
-        row = next((r for r in self.b._rows or [] if r["port_idx"] == int(port)), None)
+        row = next((r for r in self.b._rows or [] if r["port_idx"] == n), None)
         if row is None:
             log.info("power-cycle port %s (%s): refused, the port table has not been read yet (uplink unknown)",
                      port, ifname)
             return
-        if row["is_uplink"] or int(port) == self.b.uplink:
+        if row["is_uplink"] or n == self.b.uplink:
             log.info("power-cycle port %s (%s): refused, it is the uplink", port, ifname)
             return
         if not row["enable"]:
@@ -202,12 +204,16 @@ class Commands:
             await asyncio.sleep(5)
         log.info("power-cycle %s: PORT LEFT SHUT DOWN; run 'no shutdown' on it by hand", ifname)
 
+    def _port_no(self, port):
+        """The UniFi port number as an int when it is one in the port map, else None."""
+        return ascii_int(port, 1, len(self.b.ports))
+
     def _ifname(self, cmd, port):
-        try:
-            return self.b.ports[int(port) - 1]
-        except (TypeError, ValueError, IndexError):
+        n = self._port_no(port)
+        if n is None:
             log.info("%s: no port %r in the port map", cmd, port)
             return None
+        return self.b.ports[n - 1]
 
     def port_recovery(self, port):
         ifname = self._ifname("port-recovery", port)

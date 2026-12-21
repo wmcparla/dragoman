@@ -79,6 +79,7 @@ FORGET_ON_REJECT = os.environ.get("DEVICE_FORGET_ON_REJECT", "1") == "1"
 CFG_HISTORY = int(os.environ.get("DEVICE_CFG_HISTORY", "0"))   # past config texts kept under cfg/, secrets redacted
 MESSAGE_LOG_MAX = 4 << 20   # bytes: a fuller messages.jsonl becomes messages.jsonl.1, replacing the older one
 BEAT_EVERY = 30             # seconds between heartbeats while the loop waits (an accepted upgrade's silence)
+MAX_INTERVAL = 300          # seconds: the longest wait a controller's noop can ask for
 
 log = logging.getLogger("dragoman")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -91,11 +92,18 @@ REJECTED = lifecycle.RejectedKey(act=FORGET_ON_REJECT)
 
 
 def load_state():
+    """The saved state, or a new device's when there is none. A state file that cannot be read stops the agent
+    instead of starting it unadopted: falling back would silently drop an adoption (as pins.json does, pin.py)."""
     try:
         with open(STATE_FILE) as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+            state = json.load(fh)
+    except FileNotFoundError:
         return {"authkey": inform.DEFAULT_KEY, "cfgversion": "?", "adopted": False, "inform_url": INFORM_URL}
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{STATE_FILE} unreadable ({exc}); fix or delete it (deleting it forgets the adoption)")
+    if not isinstance(state, dict) or not inform.valid_key(state.get("authkey")):
+        raise SystemExit(f"{STATE_FILE} holds no valid authkey; fix or delete it (deleting it forgets the adoption)")
+    return state
 
 
 def save_state(state):
@@ -351,7 +359,9 @@ def take_mgmt(mgmt, state, backend):
     (the backend's adopt_guard), in which case nothing else of the reply is taken."""
     key = mgmt.get("authkey")
     if key and key != state["authkey"]:
-        if lifecycle.accept_authkey(state, key):
+        if not inform.valid_key(key):
+            log.info("mgmt_cfg authkey ignored: not 32 hex digits")
+        elif lifecycle.accept_authkey(state, key):
             guard = getattr(backend, "adopt_guard", None)
             reason = guard("inform", state["inform_url"]) if guard else None
             if reason:
@@ -458,11 +468,22 @@ def adopted(backend, state):
         hook()
 
 
+def interval(value, default=10):
+    """The wait a noop asks for, in whole seconds within 1..MAX_INTERVAL; anything else waits the default."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return default
+    try:
+        seconds = int(float(value))
+    except (ValueError, OverflowError):
+        return default
+    return min(max(seconds, 1), MAX_INTERVAL)
+
+
 def handle(reply, state, backend):
     """Act on one controller reply; return the seconds to wait before the next inform."""
     kind = reply.get("_type")
     if kind == "noop":
-        return int(reply.get("interval", 10))
+        return interval(reply.get("interval"))
     if kind == "setparam":
         mgmt = kv(reply["mgmt_cfg"]) if isinstance(reply.get("mgmt_cfg"), str) else {}
         version = str(reply.get("cfgversion") or mgmt.get("cfgversion") or "")
@@ -570,9 +591,14 @@ def console(backend):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    # Mask switch secrets (the RADIUS key) on the handlers too, so a logger added later cannot bypass it.
+    from cisco_dot1x import MaskFilter
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(MaskFilter())
     # asyncssh logs each command in full at INFO, which would print the authkey from set-adopt.
     logging.getLogger("asyncssh").setLevel(logging.WARNING)
-    os.makedirs(STATE_DIR, exist_ok=True)
+    os.umask(0o077)   # the state directory holds keys, the switch's config and the site's password hashes
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     state = load_state()
     if os.environ.get("DEVICE_BACKEND", "sim") == "cisco":
         from cisco import CiscoBackend
@@ -586,9 +612,16 @@ def main():
     lock = threading.Lock()
     adopt_now = threading.Event()
 
-    def on_adopt(url, key):
-        # Called from the SSH thread when the controller runs set-adopt / set-inform.
+    def on_adopt(url, key, login="factory"):
+        # Called from the SSH thread when the controller runs set-adopt / set-inform. The factory login is public,
+        # so it adopts only a device that is not adopted; once adopted, a site login is needed to move it.
+        if key is not None and not inform.valid_key(key):
+            log.info("set-adopt ignored: the key is not 32 hex digits")
+            return
         with lock:
+            if login != "site" and state["adopted"]:
+                log.info("set-adopt/set-inform with the factory login refused: this device is adopted")
+                return
             problem = lifecycle.url_problem(url)
             if problem:
                 log.info("set-adopt/set-inform URL ignored (%s); keeping the current one", problem)
@@ -674,20 +707,22 @@ def main():
         if not raw:
             wait = 10
             continue
-        reply = None
-        for key in (state["authkey"], inform.DEFAULT_KEY):   # right after adoption the reply may use the default key
-            try:
-                reply = json.loads(inform.decode(raw, key)[1])
-                break
-            except inform.InformError:
-                continue
-            except ValueError:
-                break
+        # The controller answers with the key the inform was sent with: the default key only while the device
+        # still held it (adoption over inform). Never fall back to the public default key once adopted.
+        try:
+            reply = json.loads(inform.decode(raw, snap["authkey"])[1])
+        except (ValueError, RecursionError):
+            reply = None
         if not isinstance(reply, dict):
             log.info("inform: answer not readable (%d bytes); ignored", len(raw))
             wait = 10
             continue
-        wait = handle(reply, state, ports)
+        try:
+            wait = handle(reply, state, ports)
+        except Exception:
+            # One reply the agent cannot act on must not stop it: log it and inform again.
+            log.exception("inform: answer %r not handled", reply.get("_type"))
+            wait = 10
 
 
 if __name__ == "__main__":
