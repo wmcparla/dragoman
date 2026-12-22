@@ -179,6 +179,12 @@ class Backend(abc.ABC):
         then stops informing, and the controller shows the device disconnected, as it would a real one."""
         return False
 
+    def cut_off(self):
+        """Why the switch has no way to reach the controller although the agent reaches it (its uplink is down), or
+        None. The agent then stops informing, as a real switch with its uplink unplugged would go silent. This is
+        not a problem(): the agent is doing its job, and the health check stays good."""
+        return None
+
     def adopt_guard(self, login, url=None):
         """Why an adoption must be refused, or None to allow it. `login` is "factory" or "site" (SSH set-adopt) or
         "inform" (a key in mgmt_cfg); `url` is the inform URL the adoption leaves the agent on."""

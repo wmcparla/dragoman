@@ -848,7 +848,9 @@ switch's identity on first use, in `pins.json` in the state directory:
   reason, the agent stops informing until a read works, so the controller shows the switch as disconnected (and
   raises its own alert) instead of its ports and clients as they were when it was last seen; the health check fails
   meanwhile and a warning names how long reads have failed. Before that limit the last table is reported, with its
-  rates repeated, so a short outage does not empty the controller's graphs. After replacing or
+  rates repeated, so a short outage does not empty the controller's graphs. An unplugged uplink (`CISCO_UPLINK`'s
+  port down, or no port up without it) stops the informs too, at once and without failing the health check: the
+  switch is fine, it just has no path to the controller (docs/deploy.md, "Health"). After replacing or
   resetting a switch, or giving it a new key or certificate, restart the agent once with `CISCO_REPIN=1`: the
   first connection of each kind takes the new identity (logged as a warning), later ones are checked. An
   unreadable `pins.json` stops the agent instead of trusting anything.

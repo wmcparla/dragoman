@@ -221,6 +221,10 @@ SPEC = [
             "trusts only this port (or its port-channel) and stays off without it; 802.1X is not claimed without "
             "it (it never closes the uplink). Never power-cycled.",
             empty_ok=True),
+    Setting("CISCO_REQUIRE_UPLINK", "1", "cisco", flag,
+            "`1` stops the informs while the uplink is down (`CISCO_UPLINK`'s port, or every port without it), so "
+            "the controller shows the switch disconnected, as a real one with its uplink unplugged; `0` keeps "
+            "informing (a bench switch managed only out of band)."),
     Setting("CISCO_STP_MODE", "rapid-pvst", "cisco", choice("rapid-pvst", "mst"),
             "`mst` runs one tree with UniFi's RSTP switches (`docs/cisco.md`)."),
     Setting("CISCO_QOS_SOFTMAX", None, "cisco", None,

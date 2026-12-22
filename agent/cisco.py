@@ -447,6 +447,7 @@ class CiscoBackend(Backend):
         self.password = os.environ["CISCO_PW"]
         self.ports = expand_ports(os.environ["CISCO_PORTS"])
         self.apply_enabled = os.environ.get("CISCO_APPLY", "0") == "1"
+        self.require_uplink = os.environ.get("CISCO_REQUIRE_UPLINK", "1") == "1"
         self.uplink = int(os.environ.get("CISCO_UPLINK", "0") or 0) or None   # UniFi port number, or None
         if self.uplink is not None and not 1 <= self.uplink <= len(self.ports):
             log.info("CISCO_UPLINK=%d is not a port in CISCO_PORTS (1-%d); ignored: no uplink is fixed and DHCP "
@@ -596,6 +597,23 @@ class CiscoBackend(Backend):
 
     def offline(self):
         return bool(self._stale_since) and time.time() - self._stale_since >= STALE_MAX
+
+    def cut_off(self):
+        """The switch is managed out of band, so the agent still reaches it when its uplink is unplugged; a real
+        UniFi switch would go silent then. With CISCO_UPLINK set, cut off means that port is down; without it, that
+        no port is up. Judged from the last port table, so a freshly started agent informs once. Off with
+        CISCO_REQUIRE_UPLINK=0, for a bench switch with nothing cabled."""
+        rows = self._rows
+        if not rows or not self.require_uplink:
+            return None
+        if self.uplink:
+            row = next((r for r in rows if r["port_idx"] == self.uplink), None)
+            if row is not None and not row["up"]:
+                return f"uplink port {self.uplink} ({row['name']}) is down"
+            return None
+        if not any(r["up"] for r in rows):
+            return "no port is up"
+        return None
 
     def problem(self):
         refused = self.pins.refused()

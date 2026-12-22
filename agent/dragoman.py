@@ -711,7 +711,7 @@ def main():
     sshd.start(on_adopt, STATE_DIR, int(os.environ.get("DEVICE_SSH_PORT", "22")), auth=AUTH, shell=console(ports),
                adopt_guard=getattr(ports, "adopt_guard", None))
     log.info("device %s %s at %s, adopted=%s", MODEL, MAC, INFORM_URL, state["adopted"])
-    wait, outcome, last_ok = 1, "starting", None
+    wait, outcome, last_ok, was_cut = 1, "starting", None, None
     while True:
         beat(outcome, last_ok, ports.problem())
         # An adoption cuts the wait short, as a real device informs at once.
@@ -725,6 +725,17 @@ def main():
                 # the controller shows the device disconnected, as it would a real switch that went away.
                 wait, outcome = 15, "not informing: switch unreachable"
                 continue
+        cut = ports.cut_off()
+        if cut:
+            ports.table()   # a fresh read: if the link is back, this inform goes out
+            cut = ports.cut_off()
+        if cut != was_cut:
+            log.info("%s", f"{cut}: not informing, so the controller shows the switch disconnected" if cut
+                     else "the uplink is up again: informing")
+            was_cut = cut
+        if cut:
+            wait, outcome = 15, f"not informing: {cut}"
+            continue
         try:
             ip = local_ip()
             # Only the state copy needs the lock: building the payload reads the switch (seconds, at worst a

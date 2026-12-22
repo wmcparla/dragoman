@@ -148,6 +148,33 @@ class BackendTest(unittest.TestCase):
         self.assertFalse(b.offline())
         self.assertIsNone(b.problem())
 
+    def test_an_unplugged_uplink_cuts_the_switch_off(self):
+        # Seen live: the 24T's uplink was unplugged, but the agent still reached it out of band and kept informing,
+        # so the controller showed the switch connected with its uplink up. A real switch would have gone silent.
+        b = self.backend(rc_for())
+        self.assertIsNone(b.cut_off())   # no table read yet: inform once
+        b.table()
+        b.uplink = 4                     # Te1/1/3, up in the capture
+        self.assertIsNone(b.cut_off())
+        b.uplink = 3                     # Te1/1/1, an empty cage
+        self.assertEqual(b.cut_off(), "uplink port 3 (TenGigabitEthernet1/1/1) is down")
+        self.assertIsNone(b.problem())   # the agent works: the health check stays good
+        b.require_uplink = False         # CISCO_REQUIRE_UPLINK=0: a bench switch keeps informing
+        self.assertIsNone(b.cut_off())
+
+    def test_without_a_fixed_uplink_it_is_cut_off_only_with_no_port_up(self):
+        rc = rc_for()
+        b = self.backend(rc)
+        b.uplink = None
+        b.table()
+        self.assertIsNone(b.cut_off())
+        d = load("telemetry_interfaces.json")
+        for i in d["Cisco-IOS-XE-interfaces-oper:interface"]:
+            i["oper-status"] = "if-oper-state-lower-layer-down"
+        rc.replies[tel.IF_PATH] = d
+        b.table()
+        self.assertEqual(b.cut_off(), "no port is up")
+
     def test_link_down_count_follows_polls(self):
         rc = rc_for()
         b = self.backend(rc)

@@ -175,6 +175,7 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO_APPLY` | `0` | cisco | `1` applies the translated config; `0` only logs the commands it would send. |
 | `CISCO_SAVE` | `0` | cisco | `1` runs `write memory` after every push IOS took without an error; `0` changes the running config only. |
 | `CISCO_UPLINK` | unset | cisco | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). DHCP snooping trusts only this port (or its port-channel) and stays off without it; 802.1X is not claimed without it (it never closes the uplink). Never power-cycled. |
+| `CISCO_REQUIRE_UPLINK` | `1` | cisco | `1` stops the informs while the uplink is down (`CISCO_UPLINK`'s port, or every port without it), so the controller shows the switch disconnected, as a real one with its uplink unplugged; `0` keeps informing (a bench switch managed only out of band). |
 | `CISCO_STP_MODE` | `rapid-pvst` | cisco | `mst` runs one tree with UniFi's RSTP switches (`docs/cisco.md`). |
 | `CISCO_QOS_SOFTMAX` | unset | cisco | `100`-`1200` sets `qos queue-softmax-multiplier`, `default` resets it, unset leaves it alone; 1200 stops a 3850's microburst drops behind a 10G uplink (`docs/cisco.md`). |
 | `CISCO_RADIUS_VRF` | unset | cisco | The VRF the switch sends 802.1X's RADIUS requests from, e.g. `Mgmt-vrf` for a Catalyst managed through Gi0/0 (unset: the global routing table). The servers come from the controller (`docs/cisco.md`, "802.1X"). |
@@ -210,6 +211,13 @@ scratch agent whose switch refused every connection (`CISCO_STALE_MAX=30`): the 
 it, and the check printing the problem with exit code 1. Docker only marks
 the container unhealthy; it does not restart it. Watch the health status (and the controller's device list) with
 whatever monitors the host.
+
+A Catalyst whose uplink is down also stops the informs, although the agent still reaches it out of band: a real switch
+with its uplink unplugged would go silent, and the controller would show it disconnected. The uplink is the port
+`CISCO_UPLINK` names; without it, the switch counts as cut off only when no port is up. The container stays healthy
+(the agent is working), the heartbeat reads `not informing: uplink port 25 (TenGigabitEthernet1/1/3) is down`, and
+the log has one line when the informs stop and one when the link comes back. A bench switch managed only out of
+band, with nothing cabled, needs `CISCO_REQUIRE_UPLINK=0` to stay in the controller.
 
 ## Upgrading
 
