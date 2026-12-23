@@ -30,6 +30,7 @@ const (
 	probationWait   = 5 * time.Second  // while an applied config waits for the controller's answer
 	maxInterval     = 300 * time.Second
 	fdbEvery        = 60 * time.Second // MAC table reads: one costs ~2 s of kernel time (telemetry.FDB)
+	overheatMargin  = 10               // degrees C below the critical trip point at which the switch reports overheating
 	maxBackoff      = 60 * time.Second
 	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
 	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
@@ -59,9 +60,11 @@ type Agent struct {
 	lastDrift   time.Time
 	restartedAt time.Time // a pretended upgrade: uptime counts from here
 	cpuBefore   telemetry.CPUTimes
-	learned     map[string]time.Time // MAC table entry -> first seen
-	fdb         []telemetry.FDBEntry // the last MAC table read
-	fdbAt       time.Time            // when it was read
+	learned     map[string]time.Time           // MAC table entry -> first seen
+	fdb         []telemetry.FDBEntry           // the last MAC table read
+	fdbAt       time.Time                      // when it was read
+	modules     map[string]telemetry.SFPModule // netdev -> the module in its cage
+	modulesAt   time.Time                      // when they were read
 }
 
 // Neighbours is the LLDP neighbour table (lldp.Service).

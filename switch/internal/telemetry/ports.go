@@ -19,6 +19,9 @@ type Reader struct {
 	// NeighDump returns the netlink messages answering an RTM_GETNEIGH dump of family AF_BRIDGE; nil asks the kernel.
 	// Tests set it.
 	NeighDump func() ([]byte, error)
+	// ModuleEEPROM returns the first bytes of the SFP module in a netdev's cage (syscall.ENODEV for an empty cage);
+	// nil asks the kernel. Tests set it.
+	ModuleEEPROM func(netdev string) ([]byte, error)
 }
 
 func (r Reader) path(p ...string) string { return filepath.Join(append([]string{r.Root}, p...)...) }

@@ -141,3 +141,40 @@ func TestLLDPTable(t *testing.T) {
 		t.Fatalf("lldp_table %v", got)
 	}
 }
+
+func TestTemperatureAndSFP(t *testing.T) {
+	r := newRig(t, false, true)
+	writeTree(t, r.a.tel.Root, map[string]string{
+		"sys/class/thermal/thermal_zone0/temp":              "97000\n",
+		"sys/class/thermal/thermal_zone0/trip_point_0_type": "critical\n",
+		"sys/class/thermal/thermal_zone0/trip_point_0_temp": "105000\n",
+	})
+	page := make([]byte, 256)
+	page[0], page[8] = 0x03, 0x04
+	copy(page[20:36], "OEM             ")
+	copy(page[40:56], "SFP-H10GB-CU3M  ")
+	copy(page[56:60], "R   ")
+	copy(page[68:84], "SN0001          ")
+	r.a.tel.ModuleEEPROM = func(dev string) ([]byte, error) {
+		if dev == "lan26" {
+			return page, nil
+		}
+		return nil, syscall.ENODEV
+	}
+	m := payload(t, r)
+	if m["has_temperature"] != true || m["general_temperature"] != 97.0 || m["overheating"] != true || m["sys_error_caps"] != 2.0 {
+		t.Errorf("temperature %v %v %v caps %v", m["has_temperature"], m["general_temperature"], m["overheating"], m["sys_error_caps"])
+	}
+	ports := m["port_table"].([]any)
+	if p25 := ports[24].(map[string]any); p25["sfp_found"] != false || p25["sfp_part"] != nil {
+		t.Errorf("empty cage %v", p25)
+	}
+	p26 := ports[25].(map[string]any)
+	if p26["sfp_found"] != true || p26["sfp_vendor"] != "OEM" || p26["sfp_part"] != "SFP-H10GB-CU3M" ||
+		p26["sfp_serial"] != "SN0001" || p26["sfp_rev"] != "R" || p26["sfp_compliance"] != "10GBASE-CX1" {
+		t.Errorf("module %v", p26)
+	}
+	if _, ok := ports[0].(map[string]any)["sfp_found"]; ok {
+		t.Error("a copper port reports sfp_found")
+	}
+}

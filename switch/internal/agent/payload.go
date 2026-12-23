@@ -75,7 +75,8 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	if a.cfg.SysID != 0 {
 		m["sysid"] = a.cfg.SysID
 	}
-	m["hw_caps"], m["fw2_caps"], m["fw3_caps"], m["sys_error_caps"] = 0, 0, 0, 0
+	m["hw_caps"], m["fw2_caps"], m["fw3_caps"] = 0, 0, 0
+	m["sys_error_caps"] = capbits.SysErrorCapOverheating // overheating comes from the switch's own sensor
 	m["switch_caps"] = switchCaps
 
 	sys, err := a.tel.System()
@@ -100,6 +101,13 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 		m["kernel_version"] = sys.Kernel
 	}
 	m["architecture"] = "mips"
+	if t, err := a.tel.Temperature(); err != nil {
+		a.logOnce("temperature", "temperature not read: %v", err)
+	} else {
+		a.logOnce("temperature", "")
+		m["has_temperature"], m["general_temperature"] = true, t.Celsius
+		m["overheating"] = t.Critical > 0 && t.Celsius >= t.Critical-overheatMargin
+	}
 	rows, uplinkSpeed, err := a.portTable(now)
 	if err != nil {
 		a.logOnce("ports", "port table not read: %v", err)
@@ -140,6 +148,10 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		}
 		a.fdb, a.fdbAt = fdb, now
 	}
+	if a.modulesAt.IsZero() || now.Sub(a.modulesAt) >= fdbEvery {
+		a.readModules()
+		a.modulesAt = now
+	}
 	pvids := a.show.PVIDs()
 	macs := a.macTables(a.fdb, pvids, now)
 	uplinkSpeed := 0
@@ -161,7 +173,7 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		if table == nil {
 			table = []map[string]any{}
 		}
-		rows = append(rows, map[string]any{
+		row := map[string]any{
 			"port_idx": idx, "media": media, "speed_caps": caps, "is_uplink": p.Netdev == a.cfg.Uplink,
 			"enable": p.Enabled, "up": p.Up, "speed": p.Speed, "full_duplex": p.FullDuplex,
 			"autoneg":  a.show.DeviceOption(p.Netdev, "autoneg") != "0",
@@ -169,9 +181,41 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			"rx_errors": p.RxErrors, "tx_errors": p.TxErrors, "rx_dropped": p.RxDropped, "tx_dropped": p.TxDropped,
 			"rx_multicast": p.RxMulticast, "stp_state": stp,
 			"mac_table": table, "mac_table_count": len(table),
-		})
+		}
+		if openwrt.Kind(idx) == openwrt.SFP {
+			mod, found := a.modules[p.Netdev]
+			row["sfp_found"] = found
+			if found {
+				row["sfp_vendor"], row["sfp_part"], row["sfp_serial"], row["sfp_rev"] = mod.Vendor, mod.Part, mod.Serial, mod.Revision
+				if mod.Compliance != "" {
+					row["sfp_compliance"] = mod.Compliance
+				}
+			}
+		}
+		rows = append(rows, row)
 	}
 	return rows, uplinkSpeed, nil
+}
+
+// readModules reads the ID page of the module in each SFP+ cage (an I2C read of 256 bytes, so seldom: with the MAC
+// tables). A cage whose module cannot be read is reported empty, and the error logged once.
+func (a *Agent) readModules() {
+	a.modules = map[string]telemetry.SFPModule{}
+	for idx := 1; idx <= openwrt.NumPorts; idx++ {
+		if openwrt.Kind(idx) != openwrt.SFP {
+			continue
+		}
+		dev := openwrt.Netdev(idx)
+		mod, found, err := a.tel.Module(dev)
+		if err != nil {
+			a.logOnce("sfp "+dev, "%s: SFP module not read: %v", dev, err)
+			continue
+		}
+		a.logOnce("sfp "+dev, "")
+		if found {
+			a.modules[dev] = mod
+		}
+	}
 }
 
 // macTables is each port's MAC table. "uptime" is how long the agent has seen the address on that port and VLAN

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -215,7 +216,8 @@ func telemetryTree(t *testing.T) telemetry.Reader {
 		}
 	}
 	// Nothing learned: never the test machine's own bridges.
-	return telemetry.Reader{Root: root, Bridge: "switch", NeighDump: func() ([]byte, error) { return nil, nil }}
+	return telemetry.Reader{Root: root, Bridge: "switch", NeighDump: func() ([]byte, error) { return nil, nil },
+		ModuleEEPROM: func(string) ([]byte, error) { return nil, syscall.ENODEV }}
 }
 
 func (r *rig) cycle(t *testing.T) time.Duration {

@@ -139,10 +139,16 @@ the MAC tables from netlink once a minute:
   bridge's own addresses are left out. The dump is read once a minute, not on every inform: the realtek driver walks
   the chip's whole table once per port, about 2 s of kernel time on the RTL9302D.
 - the LLDP neighbours heard on each port (LLDP, below), as `lldp_table`.
+- the temperature of the kernel's first thermal zone (the RTL9302D's own sensor) as `has_temperature` and
+  `general_temperature`, and `overheating` from 10 degrees C below that zone's critical trip point (105 on the
+  RTL9302D, where the kernel shuts the system down); the agent claims `sys_error_caps` OVERHEATING (2).
+- per SFP+ cage `sfp_found`, and for a module its vendor, part number, revision, serial and the first standard its ID
+  page claims (`sfp_compliance`, such as `10GBASE-SR`; a passive direct-attach cable is `10GBASE-CX1`), read once a
+  minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads. A module's diagnostics (temperature,
+  light levels) are not read.
 - uptime, load, memory and CPU from `/proc`, the kernel release.
 
-Not reported, because the switch has none or the agent cannot read them: PoE, temperature, fans, SFP module details,
-port names.
+Not reported, because the switch has none or the agent cannot read them: PoE, fans, SFP diagnostics, port names.
 
 ## LLDP
 
@@ -291,6 +297,8 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 - MTU 9216 written on every port by hand (as the agent writes it) and reloaded: the ports and the bridge went to
   9216, `eth0` to 9220, the management interface stayed at 1500; removing the option put all back to 1500. Jumbo
   frames through the chip are not tested end to end (no two jumbo-capable hosts on the test switch).
+- Temperature and SFP+: the controller showed 49 degrees C, and for a 3 m passive DAC in one cage its vendor, part,
+  revision, serial and `10GBASE-CX1`, the other cage empty.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the
