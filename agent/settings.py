@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "JUNOS_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -126,9 +126,9 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros"),
-            "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`) or `routeros` (a "
-            "MikroTik, `docs/routeros.md`)."),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "junos"),
+            "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
+            "MikroTik, `docs/routeros.md`) or `junos` (a Juniper EX or QFX, `docs/junos.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
@@ -153,7 +153,7 @@ SPEC = [
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
             "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
-            "MikroTik backend can withhold nothing.",
+            "MikroTik and Juniper backends can withhold nothing.",
             empty_ok=True),
     Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
@@ -274,11 +274,26 @@ SPEC = [
     Setting("ROUTEROS_REPIN", "0", "routeros", flag,
             "`1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Juniper backend
+    Setting("JUNOS_HOST", None, "junos", host, "The switch's management address.", required=True),
+    Setting("JUNOS_PORT", "22", "junos", integer(1, 65535), "The SSH port that answers NETCONF (22, or 830)."),
+    Setting("JUNOS_USER", None, "junos", None, "Its login (`docs/junos.md` has the class it needs).", required=True),
+    Setting("JUNOS_PW", None, "junos", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("JUNOS_PORTS", None, "junos", port_list,
+            "Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`.", required=True),
+    Setting("JUNOS_APPLY", "0", "junos", flag, "`1` applies the translated config; `0` only logs what differs."),
+    Setting("JUNOS_UPLINK", None, "junos", integer(0),
+            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("JUNOS_ROLLBACK", "2", "junos", integer(1, 60),
+            "Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, \"Applying\")."),
+    Setting("JUNOS_REPIN", "0", "junos", flag,
+            "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
+            "afterwards."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "image": "health check"}
+          "junos": "junos", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -354,13 +369,14 @@ def validate(env):
             cisco_dot1x.settings(env.get("CISCO_RADIUS_VRF", ""), env.get("CISCO_RADIUS_SOURCE", ""))
         except ValueError as exc:
             errors.append(str(exc))
-    if backend == "routeros":
-        count = len(portcfg.expand_ports(env["ROUTEROS_PORTS"]))
-        if int(env.get("ROUTEROS_UPLINK") or 0) > count:
-            errors.append(f"ROUTEROS_UPLINK={env['ROUTEROS_UPLINK']}: not a port in ROUTEROS_PORTS (1-{count})")
+    if backend in ("routeros", "junos"):
+        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend == "routeros" else ("JUNOS_UPLINK", "JUNOS_PORTS")
+        count = len(portcfg.expand_ports(env[ports]))
+        if int(env.get(up) or 0) > count:
+            errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
         off = sorted(f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f)
         if off:
-            errors.append(f"DEVICE_FEATURES_OFF: the MikroTik backend cannot withhold {', '.join(off)}; it can withhold "
+            errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
                           "nothing")
     if backend != "sim":
         import controller_api

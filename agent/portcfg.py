@@ -137,7 +137,7 @@ def seed_state(port):
 
 
 def expand_ports(spec):
-    """Interface names from "ether1-24,sfp-sfpplus1-2", UniFi port 1 first. Raises
+    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. Raises
     ValueError for anything else, a repeated name included."""
     out = []
     for part in spec.split(","):
