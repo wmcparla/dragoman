@@ -208,6 +208,12 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   batch was the takeover plus the same VLANs under the agent's names. With `apply '1'` the takeover (29 sections)
   went through `uci batch` as written, `network.lan` kept working, and the controller answered 36 s after the
   reload (the kernel STP's listening and learning took most of it), inside the 90 s rollback.
+- The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
+  the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
+  VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the
+  5 s probation cadence) it wrote back the network config from before and reloaded; the controller answered 3 s
+  later. The management address was unreachable for 98 s in all. Setting the port back in the controller then
+  arrived as a new config the switch already had, reported applied without a reload.
 - A later change (one port's native VLAN, and back) was applied and confirmed 11 s after the push with no lost
   pings to the management address: netifd changes the bridge VLANs without rebuilding the bridge.
 - `stp_proto 'rstp'` with no STP daemon installed: netifd turns on the kernel's STP regardless; the option only
@@ -223,7 +229,5 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 
 ## Not proven
 
-- The rollback itself has never fired: move the uplink out of the management VLAN by hand once, with someone at
-  the switch.
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
 - Drift repair, and what the controller does with the pretended upgrade.
