@@ -1,4 +1,5 @@
 """The OpenWrt translators: system_cfg to `uci batch` text (agent/openwrt_*.py, docs/openwrt.md). No switch needed."""
+import os
 import re
 import unittest
 
@@ -300,6 +301,21 @@ class WholeStateTest(unittest.TestCase):
         self.assertIn("lan1:u*", ports_of(batch, 1))
         self.assertIn("lan1:t", ports_of(batch, 30))
         self.assertIn("lan26:u*", ports_of(batch, 1))
+
+
+
+class SameAsGoTest(unittest.TestCase):
+    """The on-switch agent's Go port of these translators (switch/internal/openwrt, docs/switch.md) is tested against
+    the same batch files, so the two give the same output."""
+    GO_TESTDATA = os.path.join(os.path.dirname(__file__), "..", "switch", "internal", "openwrt", "testdata")
+
+    def test_fixtures(self):
+        for name in ("system_cfg_us24pro2_udm", "system_cfg_usaggpro_lab"):
+            with open(os.path.join(self.GO_TESTDATA, name + ".batch")) as fh:
+                want = fh.read()
+            batch, notes = openwrt_network.render(cfg_with(name + ".txt"))
+            self.assertEqual(notes, [])
+            self.assertEqual(batch, want, name)
 
 
 if __name__ == "__main__":

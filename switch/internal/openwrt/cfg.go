@@ -1,0 +1,116 @@
+package openwrt
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// VLAN is one enabled network of switch.vlan.N.*.
+type VLAN struct {
+	Index int
+	ID    string
+	Mode  string
+}
+
+// Port is switch.port.N.* (keys without the prefix) and the per-network modes switch.vlan.V.port.N.mode.
+type Port struct {
+	Keys      map[string]string
+	VLANModes map[int]string
+}
+
+// Cfg is the part of a system_cfg the translators read (agent/openwrt_cfg.py).
+type Cfg struct {
+	// VLANs in the order their first line appears, as the Python dict keeps them: the last untagged network of a
+	// port wins, so the order matters.
+	VLANs []VLAN
+	Ports map[int]*Port
+	// STP holds switch.stp.status, .version and .priority when present, keyed "status", "version", "priority".
+	STP map[string]string
+}
+
+var (
+	reVLAN     = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(id|mode|status)$`)
+	rePort     = regexp.MustCompile(`^switch\.port\.(\d+)\.([\w.\-]+)$`)
+	reVLANPort = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.mode$`)
+)
+
+// ParseCfg reads a system_cfg text. The later line of a key wins; disabled VLANs and VLANs without an id are left
+// out.
+func ParseCfg(text string) Cfg {
+	kv := map[string]string{}
+	var order []string
+	for _, line := range strings.Split(text, "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if _, seen := kv[k]; !seen {
+			order = append(order, k)
+		}
+		kv[k] = v
+	}
+	cfg := Cfg{Ports: map[int]*Port{}, STP: map[string]string{}}
+	vlans := map[int]map[string]string{}
+	var vlanOrder []int
+	port := func(idx int) *Port {
+		if cfg.Ports[idx] == nil {
+			cfg.Ports[idx] = &Port{Keys: map[string]string{}, VLANModes: map[int]string{}}
+		}
+		return cfg.Ports[idx]
+	}
+	for _, k := range order {
+		v := kv[k]
+		if m := reVLAN.FindStringSubmatch(k); m != nil {
+			i, _ := strconv.Atoi(m[1])
+			if vlans[i] == nil {
+				vlans[i] = map[string]string{}
+				vlanOrder = append(vlanOrder, i)
+			}
+			vlans[i][m[2]] = v
+		}
+		if m := rePort.FindStringSubmatch(k); m != nil {
+			i, _ := strconv.Atoi(m[1])
+			port(i).Keys[m[2]] = v
+		}
+		if m := reVLANPort.FindStringSubmatch(k); m != nil {
+			vi, _ := strconv.Atoi(m[1])
+			pi, _ := strconv.Atoi(m[2])
+			port(pi).VLANModes[vi] = v
+		}
+	}
+	for _, i := range vlanOrder {
+		d := vlans[i]
+		status, ok := d["status"]
+		if (ok && status != "enabled") || d["id"] == "" {
+			continue
+		}
+		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"]})
+	}
+	for _, name := range []string{"status", "version", "priority"} {
+		if v, ok := kv["switch.stp."+name]; ok {
+			cfg.STP[name] = v
+		}
+	}
+	return cfg
+}
+
+// portIndexes is the port indexes of cfg.Ports, sorted.
+func (c Cfg) portIndexes() []int {
+	out := make([]int, 0, len(c.Ports))
+	for i := range c.Ports {
+		out = append(out, i)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// port is cfg.Ports[idx], or an empty port.
+func (c Cfg) port(idx int) *Port {
+	if p := c.Ports[idx]; p != nil {
+		return p
+	}
+	return &Port{Keys: map[string]string{}, VLANModes: map[int]string{}}
+}
