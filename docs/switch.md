@@ -17,9 +17,9 @@ has and has not been checked there.
 | Runs | in a container beside the controller | on the switch, started by procd |
 | Talks to the switch | over SSH and RESTCONF (Catalyst) | locally: `uci`, `/proc`, `/sys` |
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
-| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, which the Python ones lack |
+| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation and IGMP snooping, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping |
 
 ## Installing
 
@@ -172,12 +172,38 @@ by the realtek driver in the chip. The controller sends the key only for an isol
 written, and netifd clears the flag. No PoE, LLDP-MED, link aggregation, mirroring, storm control, IGMP or DHCP
 snooping, 802.1X, ACLs or layer 3.
 
-IGMP snooping is not claimed although netifd and the bridge can do it, because on the RTL9302D the learned groups
-never reach the chip: the bridge learned a host's groups on its port (IGMPv3 reports do reach the CPU), but its
-entries carried no offload flag and the chip's table had no multicast entry, so the chip goes on flooding multicast
-in hardware and snooping would change nothing on the wire. Also, netifd's `network reload` does not apply a change
-to a VLAN's `mcast_snooping` alone; it took effect only after `network restart`. Both need fixing before the claim
-(the translators are on the branch `feat/switch-igmp`).
+IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below.
+
+## IGMP snooping
+
+The bridge snoops, and the realtek driver writes each group it learns into the chip's L2 table, so the chip sends a
+known group only to its member ports. That needs a kernel whose driver registers the MDB callbacks for RTL93xx
+(OpenWrt main from 8cf07bd664, 2026-12-22). Before it, the driver refused every group and the chip flooded all
+multicast whatever the bridge knew; the agent cannot tell the two kernels apart, so check before relying on it:
+with snooping on, `cat /sys/kernel/debug/realtek_otto_fdb/fdb` lists `L2_MULTICAST` entries.
+
+From the controller's per-VLAN keys (`switch.vlan.N.igmp_*`, docs/protocol.md "Multicast"):
+
+| Key | OpenWrt |
+|---|---|
+| any VLAN with `igmp_snooping=true` | the bridge: `igmp_snooping '1'`, `multicast_vlan_snooping '1'` (snooping per VLAN), `multicast_querier '0'`; every VLAN section gets `mcast_snooping` and `mcast_querier` (a VLAN without them would snoop by default) |
+| the keys, but no snooping VLAN | `igmp_snooping '0'` |
+| no keys (a controller that does not see the claim) | nothing written |
+| `igmp_querier_status=true` | that VLAN's `mcast_querier '1'`; the bridge queries from 0.0.0.0 |
+| `igmp_maxresponse`, `igmp_groupmembership` | `query_response_interval` and `query_interval` = (membership - response) / 2, robustness 2, in 1/100 s; one set for the bridge, the first snooping VLAN's (a note if another VLAN's differ) |
+
+Noted, not translated: `igmp_supression=true` (the bridge forwards every report to router ports), `igmp_fastleave`
+and `igmp_querier` (sent only with IGMP_SNOOPING_ADVANCED, not claimed), `igmp_mcrtrexpiretime` (the bridge's own
+timer), and `switch.multicast.forward_unk_mcast_router_ports=true`: the bridge floods unknown multicast in a
+snooping VLAN, as unknown-multicast flooding is per port, not per VLAN. Multicast router ports are not passed to the
+driver, so the chip does not send known groups to them.
+
+Without a querier on the network, hosts report a group only when they join: the chip then sends that group only to
+members that reported since the switch learned it (until 260 s pass without a report), and a member that joined
+earlier misses it. Run a querier on each snooping network (UniFi's IGMP setting, querier on this switch or another).
+
+With snooping on, an IGMP or MLD frame is trapped to the CPU before the L2 lookup, so the bridge keeps hearing reports
+for groups already in the chip.
 
 ## Commands
 
@@ -247,6 +273,11 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   throughout (the CPU port is not isolated). Turning isolation off removed the flag. A change to the uplink port's
   section re-adds it to the bridge, so its spanning tree waits again: about 40 s without management; a change to
   another port's section took about 9 s on that port alone.
+- IGMP snooping with the patched driver (8cf07bd664): a group pinned to an empty port by a permanent MDB entry,
+  2000 packets sent to it from another port: 2000 went out the uplink before, none after (only background traffic).
+  The same group pinned to the uplink carried all 2000. A group a host joined was written to the chip on its port
+  (the bridge's entry flagged offloaded), and deleting an entry took it out of the chip. A change to one VLAN's
+  `mcast_snooping` took effect on `network reload`.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the

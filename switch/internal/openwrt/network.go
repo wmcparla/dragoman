@@ -11,10 +11,15 @@ func Render(cfg Cfg) ([]Section, []string, error) {
 	bridge := newSection(BridgeDevice, "device").set("name", BridgeDevice).set("type", "bridge").
 		set("vlan_filtering", 1).list("ports", Netdevs())
 	stpOptions(bridge, cfg, &notes)
+	mc := multicastConfig(cfg, &notes)
+	mc.bridgeOptions(bridge)
 	out = append(out, *bridge)
 	vlans, err := vlanSections(cfg, &notes)
 	if err != nil {
 		return nil, nil, err
+	}
+	for i := range vlans {
+		mc.vlanOptions(&vlans[i])
 	}
 	return append(out, vlans...), notes, nil
 }

@@ -1,7 +1,9 @@
 package openwrt
 
 // Ported from tests/test_openwrt.py, case for case, so the Go and Python translators give the same batch for the
-// same system_cfg. The fixtures are the Python tests' own.
+// same system_cfg. The fixtures are the Python tests' own. IGMP snooping and port isolation are the Go translators'
+// alone (the Python OpenWrt backend has neither), so these tests read the fixtures without those keys
+// (goOnly) and multicast_test.go covers them.
 
 import (
 	"os"
@@ -15,6 +17,9 @@ import (
 )
 
 const fixtures = "../../../tests/fixtures"
+
+// goOnly is the key prefixes only the Go translators read.
+var goOnly = []string{"switch.multicast.", "switch.vlan.1.igmp_", "switch.vlan.1.forward_unknown_multicast"}
 
 // cfgWith is a fixture system_cfg with lines added, and the lines starting with any drop prefix removed; the later
 // line of a key wins.
@@ -34,11 +39,11 @@ func cfgWith(t *testing.T, name string, extra []string, drop ...string) Cfg {
 }
 
 func udm(t *testing.T, extra ...string) Cfg {
-	return cfgWith(t, "system_cfg_us24pro2_udm.txt", extra)
+	return cfgWith(t, "system_cfg_us24pro2_udm.txt", extra, goOnly...)
 }
 
 func agg(t *testing.T, extra ...string) Cfg {
-	return cfgWith(t, "system_cfg_usaggpro_lab.txt", extra)
+	return cfgWith(t, "system_cfg_usaggpro_lab.txt", extra, goOnly...)
 }
 
 func render(t *testing.T, cfg Cfg) (string, []string) {
@@ -404,7 +409,7 @@ func TestSTP(t *testing.T) {
 		}
 	})
 	t.Run("stp status absent is off", func(t *testing.T) {
-		lines, _ := bridge(t, cfgWith(t, "system_cfg_us24pro2_udm.txt", nil, "switch.stp.status"))
+		lines, _ := bridge(t, cfgWith(t, "system_cfg_us24pro2_udm.txt", nil, append(goOnly, "switch.stp.status")...))
 		if !slices.Contains(lines, "unifi_switch.stp='0'") {
 			t.Fatal(lines)
 		}
@@ -525,7 +530,7 @@ func TestSameBatchAsPython(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _ := render(t, cfgWith(t, name+".txt", nil))
+			got, _ := render(t, cfgWith(t, name+".txt", nil, goOnly...))
 			if got != string(want) {
 				t.Fatalf("batch differs from testdata/%s.batch:\n%s", name, got)
 			}

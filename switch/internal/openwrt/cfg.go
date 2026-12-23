@@ -12,6 +12,7 @@ type VLAN struct {
 	Index int
 	ID    string
 	Mode  string
+	IGMP  map[string]string // switch.vlan.N.igmp_* and .forward_unknown_multicast, keys without the prefix
 }
 
 // Port is switch.port.N.* (keys without the prefix) and the per-network modes switch.vlan.V.port.N.mode.
@@ -28,12 +29,16 @@ type Cfg struct {
 	Ports map[int]*Port
 	// STP holds switch.stp.status, .version and .priority when present, keyed "status", "version", "priority".
 	STP map[string]string
+	// Multicast holds switch.multicast.* (keys without the prefix).
+	Multicast map[string]string
 }
 
 var (
 	reVLAN     = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(id|mode|status)$`)
 	rePort     = regexp.MustCompile(`^switch\.port\.(\d+)\.([\w.\-]+)$`)
 	reVLANPort = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.mode$`)
+	reVLANIGMP = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(igmp_\w+|forward_unknown_multicast)$`)
+	reMcast    = regexp.MustCompile(`^switch\.multicast\.(\w+)$`)
 )
 
 // ParseCfg reads a system_cfg text. The later line of a key wins; disabled VLANs and VLANs without an id are left
@@ -52,7 +57,8 @@ func ParseCfg(text string) Cfg {
 		}
 		kv[k] = v
 	}
-	cfg := Cfg{Ports: map[int]*Port{}, STP: map[string]string{}}
+	cfg := Cfg{Ports: map[int]*Port{}, STP: map[string]string{}, Multicast: map[string]string{}}
+	igmp := map[int]map[string]string{}
 	vlans := map[int]map[string]string{}
 	var vlanOrder []int
 	port := func(idx int) *Port {
@@ -75,6 +81,16 @@ func ParseCfg(text string) Cfg {
 			i, _ := strconv.Atoi(m[1])
 			port(i).Keys[m[2]] = v
 		}
+		if m := reVLANIGMP.FindStringSubmatch(k); m != nil {
+			i, _ := strconv.Atoi(m[1])
+			if igmp[i] == nil {
+				igmp[i] = map[string]string{}
+			}
+			igmp[i][m[2]] = v
+		}
+		if m := reMcast.FindStringSubmatch(k); m != nil {
+			cfg.Multicast[m[1]] = v
+		}
 		if m := reVLANPort.FindStringSubmatch(k); m != nil {
 			vi, _ := strconv.Atoi(m[1])
 			pi, _ := strconv.Atoi(m[2])
@@ -87,7 +103,7 @@ func ParseCfg(text string) Cfg {
 		if (ok && status != "enabled") || d["id"] == "" {
 			continue
 		}
-		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"]})
+		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"], IGMP: igmp[i]})
 	}
 	for _, name := range []string{"status", "version", "priority"} {
 		if v, ok := kv["switch.stp."+name]; ok {

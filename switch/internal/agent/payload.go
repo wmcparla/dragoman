@@ -26,11 +26,11 @@ const (
 )
 
 // Capability claims: only what the translators do, removal included (docs/switch.md, "What is claimed"). STP
-// (switch.stp.*), port isolation (switch.port.N.isolation) and VLANs as access and tagged ports (vlan_caps 6, what
-// a USW Flex 2.5G claims). Port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's placeholder
-// bit, which nothing reads.
+// (switch.stp.*), port isolation (switch.port.N.isolation), IGMP snooping (switch.vlan.N.igmp_*, the basic claim,
+// not IGMP_SNOOPING_ADVANCED) and VLANs as access and tagged ports (vlan_caps 6, what a USW Flex 2.5G claims). Port
+// enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's placeholder bit, which nothing reads.
 var switchCaps = map[string]any{
-	"feature_caps":       capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation,
+	"feature_caps":       capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation | capbits.SwitchCapIGMPSnooping,
 	"feature_caps2":      0,
 	"stp_caps":           0,
 	"storm_control_caps": 0,
