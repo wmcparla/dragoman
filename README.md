@@ -31,8 +31,8 @@ to help:
 - **Have a MikroTik, Juniper, Omada or Netgear?** Run it in dry run (the default: it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
   did not. That turns "virtual only" into "works on this model".
-- **Can code, or work with an AI tool?** Pick something under "Not done" in that switch's doc (PoE and link aggregation are
-  the most wanted) and open a pull request.
+- **Can code, or work with an AI tool?** Pick something that switch's doc lists as not translated or not claimed (PoE and
+  link aggregation are the most wanted) and open a pull request.
 - **Have a different switch?** Aruba, Arista, Ubiquiti EdgeSwitch, Zyxel, Ruckus, Dell, anything with an API, a command
   line or SNMP: `docs/backends.md` is the checklist, and `agent/routeros.py` is an example to copy. Most of the work
   is translating VLANs and ports; the UniFi side is done.

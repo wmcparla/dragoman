@@ -1,7 +1,8 @@
 # Contributing
 
 Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. The MikroTik, Juniper and
-SNMP backends have run on virtual switches only: they are starting points for somebody with the hardware to finish. This page is what a change needs to be merged.
+SNMP backends have run on virtual switches only: they are starting points for somebody with the hardware to finish.
+This page is what a change needs to be merged.
 
 ## Setting up
 
