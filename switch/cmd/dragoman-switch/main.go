@@ -20,8 +20,13 @@ import (
 func main() {
 	path := flag.String("c", config.Path, "the settings file (UCI)")
 	check := flag.Bool("check", false, "check the settings file and exit")
+	fdb := flag.Bool("fdb", false, "print the MAC table the inform reports and exit")
 	flag.Parse()
 	logger := log.New(os.Stdout, "", 0) // procd hands stdout to syslog, which stamps the time
+	tel := telemetry.Reader{Root: "/", Bridge: openwrt.BridgeDevice}
+	if *fdb {
+		os.Exit(printFDB(tel))
+	}
 
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -42,7 +47,6 @@ func main() {
 		os.Exit(1)
 	}
 	host := agent.OpenWrt{NetworkFile: "/etc/config/network"}
-	tel := telemetry.Reader{Root: "/", Bridge: openwrt.BridgeDevice}
 	a, err := agent.New(cfg, host, tel, state, logger)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -51,4 +55,28 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	a.Run(ctx)
+}
+
+// printFDB prints every learned address, one per line: port, VLAN ("-" when the entry has none), MAC, age in seconds
+// ("-" when it is 0 or not known), and "static" for one added by hand. OpenWrt's image has no "bridge" tool.
+func printFDB(tel telemetry.Reader) int {
+	entries, err := tel.FDB()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	for _, e := range entries {
+		vlan, age, static := "-", "-", ""
+		if e.VLAN != 0 {
+			vlan = fmt.Sprint(e.VLAN)
+		}
+		if e.Age != 0 {
+			age = fmt.Sprint(e.Age)
+		}
+		if e.Static {
+			static = " static"
+		}
+		fmt.Printf("%-6s %-4s %s %s%s\n", e.Netdev, vlan, e.MAC, age, static)
+	}
+	return 0
 }

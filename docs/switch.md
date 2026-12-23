@@ -122,17 +122,21 @@ the controller has it off).
 
 ## What is reported
 
-Read on every inform from `/proc` and `/sys`, without starting a process (one `uci -q show network` per inform):
+Read on every inform from `/proc` and `/sys`, without starting a process (one `uci -q show network` per inform), and
+the MAC tables from netlink once a minute:
 
 - per port: link (`carrier`), administratively up (`flags`: netifd takes a port down for `enabled '0'`), speed and
   duplex, the counters from `/proc/net/dev` (the rtl930x driver fills them from the switch's hardware counters:
   on the test switch `lan1` counted 32 MB received while the CPU port saw 44 KB), and the bridge's STP state
   (`brport/state`). `autoneg` is what the network config says for the port (`autoneg '0'` is off), not read back.
   Copper ports are `media 2P5GE`, `speed_caps 1048687`; SFP+ `SFP+`, `1048928`.
-- each port's MAC table, from the bridge's forwarding database (`/sys/class/net/switch/brforward`, the bridge's own
-  addresses left out): `age` from the bridge, `uptime` since the agent first saw the address on that port (since
-  its own start at most). The VLAN is not in that file; each entry carries the port's native VLAN from the network
-  config.
+- each port's MAC table, from one `RTM_GETNEIGH` dump of family `AF_BRIDGE` (what `bridge fdb show` prints; the
+  image has no `bridge` tool, so `dragoman-switch -fdb` prints it). That dump holds the switch chip's own table,
+  through the DSA driver, with every address the chip learned, and the bridge's table, with the addresses the CPU
+  saw. Each entry has its VLAN; `age` is the time since the last frame from the address when the bridge saw one,
+  else 0; `uptime` is since the agent first saw the address on that port and VLAN (since its own start at most). The
+  bridge's own addresses are left out. The dump is read once a minute, not on every inform: the realtek driver walks
+  the chip's whole table once per port, about 2 s of kernel time on the RTL9302D.
 - uptime, load, memory and CPU from `/proc`, the kernel release.
 
 Not reported, because the switch has none or the agent cannot read them: PoE, LLDP neighbours, temperature, fans,
@@ -208,9 +212,12 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   pings to the management address: netifd changes the bridge VLANs without rebuilding the bridge.
 - `stp_proto 'rstp'` with no STP daemon installed: netifd turns on the kernel's STP regardless; the option only
   reaches a userspace daemon (ustpd) if one is listening.
-- `brforward` reads correctly on the big-endian MIPS, but holds only addresses the CPU itself saw (frames from the
-  uplink to the switch). Traffic the switch chip forwards between ports never reaches the bridge, so most port MAC
-  tables are empty; reading the chip's own table (the realtek driver's debugfs `fdb`) is the next step.
+- MAC tables: the bridge's own table (`brforward`, the first way tried) holds only addresses the CPU saw, so most
+  ports looked empty. The netlink dump adds the chip's table and listed every address on the test switch, each with
+  its VLAN, matching the driver's debugfs `fdb`. The request must carry a whole `struct ndmsg`: Go's
+  `syscall.NetlinkRIB` sends a one-byte header, which the kernel rejects with an error only `NLMSG_DONE` carries.
+  The bridge marks its own entries with no flag (not `NTF_MASTER`), and its `ndm_used` is the last time the address
+  was a destination: the age is `ndm_updated`.
 - A settings change needs `/etc/init.d/dragoman restart`: `reload_config` did not restart the agent.
 - At adoption the controller sent request 18, logged as not supported.
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -34,10 +35,20 @@ func payload(t *testing.T, r *rig) map[string]any {
 
 func TestAdoptedPayload(t *testing.T) {
 	r := newRig(t, false, true)
-	fdb := make([]byte, 16) // one struct __fdb_entry
-	copy(fdb, []byte{2, 0, 0, 0, 2, 1})
-	fdb[6] = 1                                     // port_no
-	binary.NativeEndian.PutUint32(fdb[8:12], 1500) // 15 s since the last frame
+	// One RTM_NEWNEIGH from the bridge's table: 02:00:00:00:02:01 on lan1 (ifindex 3), no VLAN, last frame 15 s ago.
+	neigh := make([]byte, 16+12+12+20)
+	binary.NativeEndian.PutUint32(neigh[0:4], uint32(len(neigh)))
+	binary.NativeEndian.PutUint16(neigh[4:6], syscall.RTM_NEWNEIGH)
+	neigh[16] = syscall.AF_BRIDGE
+	binary.NativeEndian.PutUint32(neigh[20:24], 3)
+	binary.NativeEndian.PutUint16(neigh[24:26], 0x02) // NUD_REACHABLE
+	binary.NativeEndian.PutUint16(neigh[28:30], 10)   // NDA_LLADDR
+	binary.NativeEndian.PutUint16(neigh[30:32], 2)
+	copy(neigh[32:38], []byte{2, 0, 0, 0, 2, 1})
+	binary.NativeEndian.PutUint16(neigh[40:42], 20) // NDA_CACHEINFO
+	binary.NativeEndian.PutUint16(neigh[42:44], 3)
+	binary.NativeEndian.PutUint32(neigh[52:56], 1500) // ndm_updated, USER_HZ
+	r.a.tel.NeighDump = func() ([]byte, error) { return neigh, nil }
 	writeTree(t, r.a.tel.Root, map[string]string{
 		"proc/net/dev":                           "Inter-|\n face |\n  lan1: 1000 10 1 2 0 0 0 3 2000 20 4 5 0 0 0 0\n",
 		"sys/class/net/lan1/flags":               "0x1003\n",
@@ -50,7 +61,7 @@ func TestAdoptedPayload(t *testing.T) {
 		"sys/class/net/lan24/speed":              "1000\n",
 		"sys/class/net/lan24/duplex":             "full\n",
 		"sys/class/net/switch/brif/lan1/port_no": "0x1\n",
-		"sys/class/net/switch/brforward":         string(fdb),
+		"sys/class/net/lan1/ifindex":             "3\n",
 	})
 	r.a.readShow()
 	m := payload(t, r)

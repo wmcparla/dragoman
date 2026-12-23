@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 )
 
@@ -64,47 +65,82 @@ func TestPorts(t *testing.T) {
 	}
 }
 
-func fdbRecord(order binary.ByteOrder, mac []byte, port int, local bool, ageCentis uint32) []byte {
-	b := make([]byte, fdbEntrySize)
-	copy(b, mac)
-	b[6] = byte(port)
-	if local {
-		b[7] = 1
+// neighMsg is one RTM_NEWNEIGH message of family AF_BRIDGE as the kernel sends it, in host byte order. vlan 0 and
+// age -1 leave those attributes out.
+func neighMsg(ifindex int32, state uint16, flags uint8, mac []byte, vlan uint16, age int) []byte {
+	attr := func(typ uint16, v []byte) []byte {
+		b := make([]byte, (4+len(v)+3)&^3)
+		binary.NativeEndian.PutUint16(b[0:2], uint16(4+len(v)))
+		binary.NativeEndian.PutUint16(b[2:4], typ)
+		copy(b[4:], v)
+		return b
 	}
-	order.PutUint32(b[8:12], ageCentis)
-	b[12] = byte(port >> 8)
-	return b
+	body := make([]byte, ndmsgLen)
+	body[0] = syscall.AF_BRIDGE
+	binary.NativeEndian.PutUint32(body[4:8], uint32(ifindex))
+	binary.NativeEndian.PutUint16(body[8:10], state)
+	body[10] = flags
+	body = append(body, attr(ndaLLAddr, mac)...)
+	if vlan != 0 {
+		v := make([]byte, 2)
+		binary.NativeEndian.PutUint16(v, vlan)
+		body = append(body, attr(ndaVLAN, v)...)
+	}
+	if age >= 0 {
+		ci := make([]byte, 16)
+		binary.NativeEndian.PutUint32(ci[8:12], uint32(age*userHZ))
+		body = append(body, attr(ndaCacheInfo, ci)...)
+	}
+	hdr := make([]byte, syscall.NLMSG_HDRLEN)
+	binary.NativeEndian.PutUint32(hdr[0:4], uint32(len(hdr)+len(body)))
+	binary.NativeEndian.PutUint16(hdr[4:6], syscall.RTM_NEWNEIGH)
+	return append(hdr, body...)
 }
 
-func TestParseFDB(t *testing.T) {
-	ports := map[int]string{1: "lan1", 2: "lan2", 0x101: "lan26"}
-	for _, order := range []binary.ByteOrder{binary.BigEndian, binary.LittleEndian} {
-		var b []byte
-		b = append(b, fdbRecord(order, []byte{2, 0, 0, 0, 1, 1}, 1, false, 1234)...)
-		b = append(b, fdbRecord(order, []byte{2, 0, 0, 0, 0, 1}, 1, true, 0)...) // the bridge's own
-		b = append(b, fdbRecord(order, []byte{2, 0, 0, 0, 1, 2}, 0x101, false, 99)...)
-		b = append(b, fdbRecord(order, []byte{2, 0, 0, 0, 1, 3}, 7, false, 0)...) // no such port
-		b = append(b, 0, 0, 0)                                                    // a torn record
-		got := parseFDB(b, order, ports)
-		want := []FDBEntry{{MAC: "02:00:00:00:01:01", Netdev: "lan1", Age: 12}, {MAC: "02:00:00:00:01:02", Netdev: "lan26", Age: 0}}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("%v: got %+v", order, got)
-		}
+func TestFDB(t *testing.T) {
+	mac := func(last byte) []byte { return []byte{2, 0, 0, 0, 1, last} }
+	var rib []byte
+	for _, m := range [][]byte{
+		neighMsg(5, 0x02, ntfSelf, mac(1), 30, -1),      // learned by the chip on lan1, VLAN 30
+		neighMsg(5, 0x02, 0, mac(1), 30, 12),            // the same address in the bridge's table, with its age
+		neighMsg(5, 0x02, ntfSelf, mac(1), 1, -1),       // the same address on another VLAN
+		neighMsg(28, 0x02, ntfSelf, mac(2), 0, -1),      // no VLAN, on lan24
+		neighMsg(28, nudNoARP, ntfSelf, mac(3), 30, -1), // added by hand
+		neighMsg(5, nudPermanent, 0, mac(4), 1, 0),      // the bridge's own address
+		neighMsg(99, 0x02, ntfSelf, mac(5), 30, -1),     // not a bridge port
+	} {
+		rib = append(rib, m...)
 	}
-}
-
-func TestFDBNamesPortsByTheirNumber(t *testing.T) {
-	rec := fdbRecord(binary.NativeEndian, []byte{2, 0, 0, 0, 1, 1}, 3, false, 500)
 	r := tree(t, map[string]string{
-		"sys/class/net/switch/brforward":          string(rec),
-		"sys/class/net/switch/brif/lan7/port_no":  "0x3\n",
-		"sys/class/net/switch/brif/lan24/port_no": "0x18\n",
+		"sys/class/net/switch/brif/lan1/x":  "",
+		"sys/class/net/switch/brif/lan24/x": "",
+		"sys/class/net/lan1/ifindex":        "5\n",
+		"sys/class/net/lan24/ifindex":       "28\n",
 	})
+	r.NeighDump = func() ([]byte, error) { return rib, nil }
 	got, err := r.FDB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got, []FDBEntry{{MAC: "02:00:00:00:01:01", Netdev: "lan7", Age: 5}}) {
+	want := []FDBEntry{
+		{MAC: "02:00:00:00:01:01", Netdev: "lan1", VLAN: 30, Age: 12},
+		{MAC: "02:00:00:00:01:01", Netdev: "lan1", VLAN: 1},
+		{MAC: "02:00:00:00:01:02", Netdev: "lan24"},
+		{MAC: "02:00:00:00:01:03", Netdev: "lan24", VLAN: 30, Static: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestFDBTornMessage(t *testing.T) {
+	m := neighMsg(5, 0x02, ntfSelf, []byte{2, 0, 0, 0, 1, 1}, 30, -1)
+	binary.NativeEndian.PutUint16(m[syscall.NLMSG_HDRLEN+ndmsgLen:], 200) // an attribute longer than the message
+	msgs, err := syscall.ParseNetlinkMessage(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseNeigh(msgs, map[int32]string{5: "lan1"}); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
 }

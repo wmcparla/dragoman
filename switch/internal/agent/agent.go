@@ -28,6 +28,7 @@ const (
 	soonWait        = 2 * time.Second  // after a config push or an adoption, as a real device informs again at once
 	probationWait   = 5 * time.Second  // while an applied config waits for the controller's answer
 	maxInterval     = 300 * time.Second
+	fdbEvery        = 60 * time.Second // MAC table reads: one costs ~2 s of kernel time (telemetry.FDB)
 	maxBackoff      = 60 * time.Second
 	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
 	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
@@ -57,6 +58,8 @@ type Agent struct {
 	restartedAt time.Time // a pretended upgrade: uptime counts from here
 	cpuBefore   telemetry.CPUTimes
 	learned     map[string]time.Time // MAC table entry -> first seen
+	fdb         []telemetry.FDBEntry // the last MAC table read
+	fdbAt       time.Time            // when it was read
 }
 
 // probation is an applied config waiting for proof that the controller can still be reached.

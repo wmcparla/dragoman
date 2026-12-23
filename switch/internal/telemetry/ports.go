@@ -1,5 +1,5 @@
-// Package telemetry reads the switch's state for the inform from /proc and /sys: no processes are started
-// (docs/switch.md, "What is reported").
+// Package telemetry reads the switch's state for the inform from /proc, /sys and one netlink dump for the MAC
+// tables: no processes are started (docs/switch.md, "What is reported").
 package telemetry
 
 import (
@@ -16,6 +16,9 @@ import (
 type Reader struct {
 	Root   string
 	Bridge string // the bridge netdev: "switch"
+	// NeighDump returns the netlink messages answering an RTM_GETNEIGH dump of family AF_BRIDGE; nil asks the kernel.
+	// Tests set it.
+	NeighDump func() ([]byte, error)
 }
 
 func (r Reader) path(p ...string) string { return filepath.Join(append([]string{r.Root}, p...)...) }

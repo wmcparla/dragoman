@@ -190,13 +190,13 @@ func telemetryTree(t *testing.T) telemetry.Reader {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]string{
-		"proc/net/dev":                   "Inter-|   Receive\n face |bytes\n",
-		"proc/uptime":                    "100.00 100.00\n",
-		"proc/loadavg":                   "0.00 0.00 0.00 1/80 1\n",
-		"proc/meminfo":                   "MemTotal: 506064 kB\nMemAvailable: 433512 kB\n",
-		"proc/stat":                      "cpu  1 0 1 100 0 0 0 0 0 0\n",
-		"sys/class/net/switch/brforward": "",
+		"proc/net/dev": "Inter-|   Receive\n face |bytes\n",
+		"proc/uptime":  "100.00 100.00\n",
+		"proc/loadavg": "0.00 0.00 0.00 1/80 1\n",
+		"proc/meminfo": "MemTotal: 506064 kB\nMemAvailable: 433512 kB\n",
+		"proc/stat":    "cpu  1 0 1 100 0 0 0 0 0 0\n",
 		"sys/class/net/switch/brif/lan24/port_no": "0x18\n",
+		"sys/class/net/lan24/ifindex":             "4\n",
 	}
 	for name, text := range files {
 		p := filepath.Join(root, name)
@@ -207,7 +207,8 @@ func telemetryTree(t *testing.T) telemetry.Reader {
 			t.Fatal(err)
 		}
 	}
-	return telemetry.Reader{Root: root, Bridge: "switch"}
+	// Nothing learned: never the test machine's own bridges.
+	return telemetry.Reader{Root: root, Bridge: "switch", NeighDump: func() ([]byte, error) { return nil, nil }}
 }
 
 func (r *rig) cycle(t *testing.T) time.Duration {

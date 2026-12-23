@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"time"
 
 	"oddparts.dev/unifi-emu/catalog/capbits"
@@ -123,12 +124,17 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	fdb, err := a.tel.FDB()
-	if err != nil {
-		a.logOnce("fdb", "MAC table not read: %v", err)
+	if a.fdbAt.IsZero() || now.Sub(a.fdbAt) >= fdbEvery {
+		fdb, err := a.tel.FDB()
+		if err != nil {
+			a.logOnce("fdb", "MAC table not read: %v", err)
+		} else {
+			a.logOnce("fdb", "")
+		}
+		a.fdb, a.fdbAt = fdb, now
 	}
 	pvids := a.show.PVIDs()
-	macs := a.macTables(fdb, pvids, now)
+	macs := a.macTables(a.fdb, pvids, now)
 	uplinkSpeed := 0
 	rows := make([]map[string]any, 0, len(ports))
 	for i, p := range ports {
@@ -161,14 +167,21 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	return rows, uplinkSpeed, nil
 }
 
-// macTables is each port's MAC table. "uptime" is how long the agent has seen the address on that port (since its
-// own start at most), "age" the bridge's time since the address's last frame; the VLAN is the port's native one,
-// as the bridge's table does not say.
+// macTables is each port's MAC table. "uptime" is how long the agent has seen the address on that port and VLAN
+// (since its own start at most), "age" the time since the address's last frame when the kernel knows it. An entry
+// without a VLAN is put on the port's native one.
 func (a *Agent) macTables(fdb []telemetry.FDBEntry, pvids map[string]int, now time.Time) map[string][]map[string]any {
 	seen := make(map[string]time.Time, len(fdb))
 	out := map[string][]map[string]any{}
 	for _, e := range fdb {
-		key := e.MAC + "|" + e.Netdev
+		vlan := e.VLAN
+		if vlan == 0 {
+			vlan = pvids[e.Netdev]
+		}
+		if vlan == 0 {
+			vlan = 1
+		}
+		key := e.MAC + "|" + e.Netdev + "|" + strconv.Itoa(vlan)
 		first, ok := a.learned[key]
 		if !ok {
 			first = now
@@ -176,11 +189,7 @@ func (a *Agent) macTables(fdb []telemetry.FDBEntry, pvids map[string]int, now ti
 		seen[key] = first
 		up := int(now.Sub(first).Seconds())
 		up = max(up, e.Age)
-		vlan := pvids[e.Netdev]
-		if vlan == 0 {
-			vlan = 1
-		}
-		out[e.Netdev] = append(out[e.Netdev], map[string]any{"mac": e.MAC, "vlan": vlan, "static": false,
+		out[e.Netdev] = append(out[e.Netdev], map[string]any{"mac": e.MAC, "vlan": vlan, "static": e.Static,
 			"age": e.Age, "uptime": up})
 	}
 	a.learned = seen
