@@ -7,12 +7,44 @@ switch: it reports the switch's ports, counters, MAC table and LLDP neighbours, 
 configuration into the switch's own. The controller adopts it, shows it in its device list and topology, and
 configures it like any of its own switches.
 
-There are two agents:
+## Which switches
+
+| Switch | State | Run on | Docs |
+|---|---|---|---|
+| Cisco Catalyst 3850 | **Working** | real switches, production traffic | `docs/cisco.md` |
+| OpenWrt on a Realtek RTL9302D | **Working** | a real switch, in daily use | `docs/switch.md` |
+| MikroTik, RouterOS 7 | Starting point | **a virtual switch only** | `docs/routeros.md` |
+| Juniper EX and QFX (ELS) | Starting point | **a virtual switch only, and only in part** | `docs/junos.md` |
+| TP-Link Omada, Netgear, others with SNMP | Starting point, read-only | **other vendors' virtual switches; no TP-Link or Netgear** | `docs/snmp.md` |
+| Anything else | **Your pull request** | | `docs/backends.md` |
+
+> [!IMPORTANT]
+> **The starting points are there for people with the hardware to finish.** They were built and tested without a
+> physical switch, so expect rough edges and missing features, and do not put one on a network you need. If you have
+> one of these switches, you can take it further than we can: see "Help wanted".
+
+## Help wanted
+
+**Pull requests are open for any other hardware, and for finishing the ones above.** You do not need to write much code
+to help:
+
+- **Have a MikroTik, Juniper, Omada or Netgear?** Run it in dry run (the default: it changes nothing) and open a
+  [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
+  did not. That turns "virtual only" into "works on this model".
+- **Can code, or work with an AI tool?** Pick something under "Not done" in that switch's doc (PoE and link aggregation are
+  the most wanted) and open a pull request.
+- **Have a different switch?** Aruba, Arista, Ubiquiti EdgeSwitch, Zyxel, Ruckus, Dell, anything with an API, a command
+  line or SNMP: `docs/backends.md` is the checklist, and `agent/routeros.py` is an example to copy. Most of the work
+  is translating VLANs and ports; the UniFi side is done.
+
+`CONTRIBUTING.md` has the setup and what a pull request needs.
+
+## The two agents
 
 | | On the switch: `dragoman-switch` | Beside the controller: the container |
 |---|---|---|
 | For | switches running OpenWrt | switches whose own system stays on them |
-| Runs on so far | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Cisco Catalyst 3850; as starting points, tested on virtual switches only: MikroTik RouterOS 7, Juniper EX/QFX; read-only: TP-Link Omada, Netgear and others with SNMP |
+| Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Catalyst, and as starting points MikroTik, Juniper and SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
 | Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
@@ -62,15 +94,15 @@ The container holds the keys to your network: a full-privilege login on the swit
 API key that can change anything on the controller. Run it on a host only you can reach. The on-switch agent runs as
 root on the switch and keeps only its own inform key.
 
-Start either one in dry run, `CISCO_APPLY=0` or `ROUTEROS_APPLY=0` or `JUNOS_APPLY=0` (the defaults) for the container and `apply '0'` on the switch: it then logs what it would
-change instead of changing it.
+Start either one in dry run: `CISCO_APPLY=0`, `ROUTEROS_APPLY=0` or `JUNOS_APPLY=0` (the defaults) for the container, and
+`apply '0'` on the switch. It then logs what it would change instead of changing it.
 
 ## How it was written
 
 The code, tests and docs were written by Claude, Anthropic's model, working in Claude Code. The maintainer chose
-what to build, reviewed the work and ran it on real equipment. Commits are authored by the maintainer with Claude as
-co-author. What the docs call proven was run on a real switch (a Catalyst 3850 or the RTL9302D switch) against a real
-controller, with the versions given. What could not be tested (802.1X with a real supplicant, LACP with a partner,
+what to build, reviewed the work and ran the Catalyst and OpenWrt agents on real equipment. Commits are authored by the maintainer with Claude as
+co-author. What the docs call proven was run against a real controller, with the versions given: on a real switch for
+the Catalyst and OpenWrt, and on a virtual one for MikroTik, Juniper and SNMP, whose docs say so at the top. What could not be tested (802.1X with a real supplicant, LACP with a partner,
 optics with DOM) is marked as not proven. Treat it as you would any code from a stranger: read what it will send
 before you let it send it.
 
@@ -181,8 +213,8 @@ login (it is public) or over inform unless the first push is held and the adopti
 
 ## Contributing
 
-`CONTRIBUTING.md` covers setting up, the tests, what a change needs and how to add a switch backend
-(`docs/backends.md`). Report security problems privately (`SECURITY.md`), not in an issue.
+Pull requests for any switch are welcome ("Help wanted", above). `CONTRIBUTING.md` covers setting up, the tests, what a
+change needs and how to add a switch backend (`docs/backends.md`). Report security problems privately (`SECURITY.md`), not in an issue.
 
 ## Licence
 

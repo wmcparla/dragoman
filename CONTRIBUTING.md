@@ -1,6 +1,7 @@
 # Contributing
 
-Bug reports, fixes and new backends are all welcome. This page is what a change needs to be merged.
+Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. The MikroTik, Juniper and
+SNMP backends have run on virtual switches only: they are starting points for somebody with the hardware to finish. This page is what a change needs to be merged.
 
 ## Setting up
 
@@ -56,7 +57,9 @@ they are what the protocol docs record.
 ## Adding a backend
 
 `docs/backends.md` is the checklist. The agent around the backend (inform, adoption, capability claims) stays the
-same, so a backend is mostly translators plus a way to read the switch's state. Backends we would like:
+same, so a backend is mostly translators plus a way to read the switch's state. **Any other switch is welcome** (Aruba,
+Arista, Zyxel, Ruckus, Dell and so on). A backend may start on a virtual switch, or read-only, as long as its doc says so
+at the top. These exist and need somebody with the hardware:
 
 - **MikroTik RouterOS 7** exists and has run on a virtual MikroTik only (`docs/routeros.md`): reports from real
   switches, and PoE, link aggregation, isolation and storm control, are what it needs next.
@@ -72,8 +75,8 @@ Open an issue before you start a large one, so two people don't build the same t
 
 This repository was written by Claude (see the README), so AI-assisted contributions are fine. They meet the
 same bar as any other: you have read the change, you have run it, and the pull request describes in your own
-words what you checked. Say that a tool wrote it. A change nobody has run against anything real will be sent
-back, whoever or whatever wrote it.
+words what you checked. Say that a tool wrote it. A change nobody has run against a switch, real or
+virtual, will be sent back, whoever or whatever wrote it. Say which of the two it was.
 
 ## Reporting a bug
 
