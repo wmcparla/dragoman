@@ -1,0 +1,349 @@
+"""Read-only backend for any managed switch with SNMP: TP-Link Omada, Netgear and others (docs/snmp.md).
+
+It shows the switch in the controller (ports, traffic, clients, spanning tree, LLDP neighbours) and compares its VLANs
+with the controller's config, but never changes it: how a switch takes a VLAN change over SNMP differs from vendor to
+vendor, and a wrong guess cuts off a network. Only standard MIBs are read: IF-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB.
+
+SNMPv2c with a small client of its own (GetBulk over UDP, no package needed). The community travels in clear text:
+give the switch a read-only one that answers this host alone.
+"""
+
+import logging
+import os
+import random
+import re
+import socket
+import time
+
+import polled
+import portcfg
+from polled import PolledBackend
+
+log = logging.getLogger("dragoman.snmp")
+
+TIMEOUT, TRIES, BULK = 3, 3, 25
+MAX_ROWS = 20000       # of one table: a switch that never ends a walk must not hold the agent
+READ_EVERY = 20
+ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
+
+IF, IFX = "1.3.6.1.2.1.2.2.1", "1.3.6.1.2.1.31.1.1.1"
+D1D, D1Q, LLDP = "1.3.6.1.2.1.17", "1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1"
+UPTIME = "1.3.6.1.2.1.1.3"
+PORT_COLUMNS = {
+    "descr": f"{IF}.2", "type": f"{IF}.3", "admin": f"{IF}.7", "oper": f"{IF}.8", "speed": f"{IFX}.15",
+    "name": f"{IFX}.1", "alias": f"{IFX}.18"}
+COUNTERS = {
+    "rx_bytes": (f"{IFX}.6", f"{IF}.10"), "tx_bytes": (f"{IFX}.10", f"{IF}.16"),   # 64-bit, else 32-bit
+    "rx_unicast": (f"{IFX}.7", f"{IF}.11"), "tx_unicast": (f"{IFX}.11", f"{IF}.17"),
+    "rx_multicast": (f"{IFX}.8", f"{IFX}.2"), "tx_multicast": (f"{IFX}.12", f"{IFX}.4"),
+    "rx_broadcast": (f"{IFX}.9", f"{IFX}.3"), "tx_broadcast": (f"{IFX}.13", f"{IFX}.5"),
+    "rx_dropped": (f"{IF}.13",), "tx_dropped": (f"{IF}.19",), "rx_errors": (f"{IF}.14",), "tx_errors": (f"{IF}.20",)}
+STP_STATES = {1: "disabled", 2: "discarding", 3: "discarding", 4: "learning", 5: "forwarding", 6: "disabled"}
+
+
+class SnmpError(ValueError):
+    """The switch answered something that is not the SNMP answer asked for."""
+
+
+# --- BER ------------------------------------------------------------------------------------------------------------
+
+def tlv(tag, body):
+    n = len(body)
+    size = bytes([n]) if n < 128 else (lambda b: bytes([0x80 | len(b)]) + b)(n.to_bytes((n.bit_length() + 7) // 8))
+    return bytes([tag]) + size + body
+
+
+def ber_int(n):
+    return tlv(2, n.to_bytes(n.bit_length() // 8 + 1, signed=True))
+
+
+def ber_oid(oid):
+    first, second, *rest = map(int, oid.split("."))
+    out = bytearray()
+    for n in (first * 40 + second, *rest):
+        part = [n & 0x7F]
+        while n := n >> 7:
+            part.append(0x80 | n & 0x7F)
+        out += bytes(reversed(part))
+    return tlv(6, bytes(out))
+
+
+def read_tlv(data, at):
+    """(tag, value, position after it). Raises SnmpError for a value that runs past the data."""
+    try:
+        tag, size, at = data[at], data[at + 1], at + 2
+        if size & 0x80:
+            n = size & 0x7F
+            size, at = int.from_bytes(data[at:at + n]), at + n
+    except IndexError:
+        raise SnmpError("answer cut short") from None
+    if at + size > len(data):
+        raise SnmpError("answer cut short")
+    return tag, data[at:at + size], at + size
+
+
+def items(data):
+    at = 0
+    while at < len(data):
+        tag, value, at = read_tlv(data, at)
+        yield tag, value
+
+
+def text_oid(raw):
+    out, n = [], 0
+    for b in raw:
+        n = n << 7 | b & 0x7F
+        if not b & 0x80:
+            out.append(n)
+            n = 0
+    if not out:
+        raise SnmpError("empty OID")
+    first = min(out[0] // 40, 2)
+    return ".".join(map(str, [first, out[0] - 40 * first, *out[1:]]))
+
+
+def value(tag, raw):
+    """int for the number types, bytes for strings, None for "no such object" and "end of the MIB"."""
+    if tag == 2:
+        return int.from_bytes(raw, signed=True)
+    if tag in (0x41, 0x42, 0x43, 0x46):   # Counter32, Gauge32, TimeTicks, Counter64
+        return int.from_bytes(raw)
+    return None if tag in (5, 0x80, 0x81, 0x82) else raw
+
+
+def request(community, number, oids, bulk):
+    names = b"".join(tlv(0x30, ber_oid(o) + tlv(5, b"")) for o in oids)
+    pdu = tlv(0xA5, ber_int(number) + ber_int(0) + ber_int(bulk) + tlv(0x30, names))
+    return tlv(0x30, ber_int(1) + tlv(4, community.encode()) + pdu)
+
+
+def response(data, number):
+    """[(OID, value)] of the answer to request `number`; None for the answer to another one."""
+    tag, body, _ = read_tlv(data, 0)
+    parts = list(items(body))
+    if tag != 0x30 or len(parts) != 3 or parts[2][0] != 0xA2:
+        raise SnmpError("not an SNMP answer")
+    pdu = list(items(parts[2][1]))
+    if len(pdu) != 4 or value(*pdu[0]) != number:
+        return None
+    if value(*pdu[1]):
+        raise SnmpError(f"SNMP error {value(*pdu[1])}")
+    out = []
+    for _, bind in items(pdu[3][1]):
+        pair = list(items(bind))
+        if len(pair) != 2:
+            raise SnmpError("odd variable in the answer")
+        out.append((text_oid(pair[0][1]), value(*pair[1])))
+    return out
+
+
+class Client:
+    def __init__(self, host, port, community):
+        self.address, self.community = (host, port), community
+
+    def _ask(self, sock, oid):
+        number = random.randrange(1, 1 << 31)
+        for _ in range(TRIES):
+            sock.send(request(self.community, number, [oid], BULK))
+            end = time.monotonic() + TIMEOUT
+            while (left := end - time.monotonic()) > 0:
+                sock.settimeout(left)
+                try:
+                    got = response(sock.recv(65535), number)
+                except TimeoutError:
+                    break
+                if got is not None:
+                    return got
+        raise ConnectionError("no SNMP answer (address, community, or the switch's SNMP access list)")
+
+    def walk(self, column):
+        """{index: value} of one table column; {} when the switch does not have it."""
+        out, at = {}, column
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(self.address)   # answers from any other address are dropped by the kernel
+            while True:
+                for oid, v in self._ask(sock, at):
+                    if v is None or not oid.startswith(column + ".") or oid[len(column) + 1:] in out:
+                        return out
+                    out[oid[len(column) + 1:]] = v
+                    at = oid
+                if len(out) > MAX_ROWS:
+                    raise SnmpError(f"{column} has more than {MAX_ROWS} rows")
+
+
+# --- meaning --------------------------------------------------------------------------------------------------------
+
+def label(raw):
+    return raw.decode("utf-8", "replace").strip("\0 ") if isinstance(raw, bytes) else ""
+
+
+def ports_in(bitmap):
+    """The bridge port numbers set in a PortList: the first bit is port 1."""
+    return {i * 8 + bit + 1 for i, byte in enumerate(bitmap or b"") for bit in range(8) if byte & 0x80 >> bit}
+
+
+def mac(numbers):
+    return ":".join(f"{int(n):02x}" for n in numbers)
+
+
+def pick(ifs, spec):
+    """The ifIndexes of the mapped ports, in order: "auto" is every Ethernet interface, else a list like "1-24,49"."""
+    if spec == "auto":
+        return [i for i in sorted(ifs["type"], key=int) if ifs["type"][i] in ETHERNET]
+    out = []
+    for part in spec.split(","):
+        lo, _, hi = part.strip().partition("-")
+        out += [str(n) for n in range(int(lo), int(hi or lo) + 1)]
+    return out
+
+
+def vlans_of(tables, base):
+    """({bridge port: {VLAN ids}}, {bridge port: {VLAN ids sent untagged}}, all VLAN ids), from the static VLAN table,
+    or the current one where a switch has no static table."""
+    egress, untagged = tables["egress"], tables["untagged"]
+    if not egress:   # indexed by a time filter and the VLAN id
+        egress = {k.rpartition(".")[2]: v for k, v in tables["egress_now"].items()}
+        untagged = {k.rpartition(".")[2]: v for k, v in tables["untagged_now"].items()}
+    member, plain = {p: set() for p in base}, {p: set() for p in base}
+    for vid, bitmap in egress.items():
+        for p in ports_in(bitmap) & set(base):
+            member[p].add(int(vid))
+        for p in ports_in(bitmap) & ports_in(untagged.get(vid)) & set(base):
+            plain[p].add(int(vid))
+    return member, plain, {int(v) for v in egress}
+
+
+class SnmpBackend(PolledBackend):
+    label, docs = "snmp", "docs/snmp.md"
+    read_only, read_every = True, READ_EVERY
+    features = frozenset({"device-ssh"})
+
+    def __init__(self, state_dir, mac=None):
+        self.spec = os.environ.get("SNMP_PORTS", "auto")
+        super().__init__(state_dir, mac, os.environ["SNMP_HOST"], [], int(os.environ.get("SNMP_UPLINK", "0") or 0),
+                         False, False, "")
+        self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
+        self._ifs = {}
+
+    def _ports(self):
+        """The interface table; the port map is made from it once, and logged so it can be checked."""
+        ifs = {k: self.client.walk(oid) for k, oid in PORT_COLUMNS.items()}
+        if not ifs["type"]:
+            raise SnmpError("no interface table (IF-MIB)")
+        if not self.ports:
+            found = [i for i in pick(ifs, self.spec) if i in ifs["type"]]
+            if not found:
+                raise SnmpError(f"no interface matches SNMP_PORTS={self.spec}")
+            self.ports = found
+            for idx, i in enumerate(found, start=1):
+                log.info("snmp: UniFi port %d is interface %s (%s)", idx, i, label(ifs["name"].get(i)) or
+                         label(ifs["descr"].get(i)))
+        self._ifs = ifs
+        return ifs
+
+    def _bridge(self):
+        """{bridge port number: ifIndex}; the same number where the switch has no such table."""
+        return {int(p): str(i) for p, i in self.client.walk(f"{D1D}.1.4.1.2").items()} or \
+            {int(i): i for i in self.ports}
+
+    def read_state(self):
+        ifs, base = self._ports(), self._bridge()
+        counters = {}
+        for key, columns in COUNTERS.items():
+            counters[key] = next((t for t in map(self.client.walk, columns) if t), {})
+        macs = self._macs(base)
+        state, cost = self.client.walk(f"{D1D}.2.15.1.3"), self.client.walk(f"{D1D}.2.15.1.5")
+        port_of, root = {i: p for p, i in base.items()}, next(iter(self.client.walk(f"{D1D}.2.7").values()), 0)
+        rows = []
+        for idx, i in enumerate(self.ports, start=1):
+            up, name = ifs["oper"].get(i) == 1, label(ifs["name"].get(i)) or label(ifs["descr"].get(i))
+            mbps, p = ifs["speed"].get(i, 0), port_of.get(i, 0)
+            sfp = mbps >= 10000 or bool(re.search(r"sfp|ten|xg|10g", name, re.I))
+            c = {k: t[i] for k, t in counters.items() if i in t}
+            for way in ("rx", "tx"):
+                if f"{way}_unicast" in c:
+                    c[f"{way}_packets"] = c.pop(f"{way}_unicast") + c.get(f"{way}_multicast", 0) + \
+                        c.get(f"{way}_broadcast", 0)
+            s = STP_STATES.get(state.get(str(p)))
+            role = None if s in (None, "disabled") else "root" if p == root else "designated" if s == "forwarding" \
+                else "alternate"
+            rows.append(polled.row(idx, name, up, mbps, sfp, True, ifs["admin"].get(i) != 2, macs.get(i, []), c,
+                                   **polled.stp_fields(role, s, cost.get(str(p), 0), False, up)))
+        ticks = next(iter(self.client.walk(UPTIME).values()), None)
+        return rows, {} if ticks is None else {"uptime": ticks // 100}, self._neighbours(ifs, base), {}
+
+    def _macs(self, base):
+        """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one."""
+        out = {}
+        table = self.client.walk(f"{D1D}.7.1.2.2.1.2")      # index: filtering database, then the MAC
+        kind = self.client.walk(f"{D1D}.7.1.2.2.1.3") if table else self.client.walk(f"{D1D}.4.3.1.3")
+        databases = {str(v): int(k.rpartition(".")[2]) for k, v in self.client.walk(f"{D1Q}.2.1.3").items()}
+        for key, p in (table or self.client.walk(f"{D1D}.4.3.1.2")).items():
+            parts = key.split(".")
+            if kind.get(key, 3) != 3 or p not in base or len(parts) < 6:   # 3: learned
+                continue
+            vid = databases.get(parts[0], int(parts[0])) if len(parts) == 7 else 1
+            out.setdefault(base[p], []).append({"mac": mac(parts[-6:]), "vlan": vid, "static": False, "age": 0})
+        return out
+
+    def _neighbours(self, ifs, base):
+        """LLDP numbers its ports itself: matched by the interface name it gives, else as an ifIndex or bridge port."""
+        chassis = self.client.walk(f"{LLDP}.4.1.1.5")
+        if not chassis:
+            return []
+        kinds, remote = self.client.walk(f"{LLDP}.4.1.1.4"), self.client.walk(f"{LLDP}.4.1.1.7")
+        local = self.client.walk(f"{LLDP}.3.7.1.3")
+        named = {label(ifs[k].get(i)): i for k in ("descr", "name") for i in self.ports if label(ifs[k].get(i))}
+        out = []
+        for key, raw in chassis.items():
+            number = key.split(".")[1]
+            i = named.get(label(local.get(number))) or (number if number in self.ports else base.get(int(number)))
+            if kinds.get(key) != 4 or len(raw) != 6 or i not in self.ports:   # 4: a MAC address
+                continue
+            idx, port = self.ports.index(i) + 1, remote.get(key, b"")
+            printable = all(32 <= b < 127 for b in port)
+            out.append({"chassis_id": mac(raw).upper(), "is_wired": True, "local_port_idx": idx,
+                        "local_port_name": f"Port {idx}", "port_descr": "",
+                        "port_id": port.decode() if printable else mac(port)})
+        return out
+
+    def read_config(self):
+        ifs, base = self._ports(), self._bridge()
+        tables = {"egress": f"{D1Q}.3.1.2", "untagged": f"{D1Q}.3.1.4", "egress_now": f"{D1Q}.2.1.4",
+                  "untagged_now": f"{D1Q}.2.1.5"}
+        tables = {k: self.client.walk(oid) for k, oid in tables.items()}
+        pvid, port_of = self.client.walk(f"{D1Q}.5.1.1"), {i: p for p, i in base.items()}
+        member, plain, vlans = vlans_of(tables, base)
+        if not vlans or not pvid:
+            raise SnmpError("the switch does not report its VLANs (Q-BRIDGE-MIB), so they are not compared")
+        ports = {}
+        for idx, i in enumerate(self.ports, start=1):
+            p = port_of.get(i)
+            if p is None:
+                ports[idx] = portcfg.Port(odd="not a bridge port (in a link aggregation, or routed)")
+                continue
+            native = pvid.get(str(p), 1)
+            also = sorted(plain[p] - {native})
+            ports[idx] = portcfg.Port(
+                enabled=ifs["admin"].get(i) != 2, name=portcfg.clean_name(label(ifs["alias"].get(i))),
+                native=native if native in plain[p] else None, tagged=frozenset(member[p] - plain[p]),
+                odd=f"also untagged in VLAN {also}" if also else "")
+        return portcfg.Config(ports, frozenset(vlans))
+
+    def fit(self, want, notes):
+        """Standard MIBs do not say how a port's spanning tree is set up, so it is not compared."""
+        return want._replace(ports={i: p._replace(edge="auto", guard=False, stp=True) for i, p in want.ports.items()},
+                             priority=None)
+
+    def _reconcile(self, drift=False):
+        if not self.ports:   # the port map comes from the switch
+            try:
+                self._ports()
+            except polled.ERRORS as exc:
+                log.info("snmp: cannot read %s (%s)", self.host, exc)
+                return None
+        super()._reconcile(drift)
+        return True   # nothing is ever sent, whatever the comparison said
+
+    def push(self, want, live):
+        raise AssertionError("the SNMP backend is read-only")

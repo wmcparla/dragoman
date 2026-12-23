@@ -2,9 +2,10 @@
 
 A backend is the part of the agent that knows one kind of switch: it reads the switch for the inform and turns the
 controller's `system_cfg` into the switch's own configuration. The agent around it (inform, adoption, lifecycle,
-capability claims, the heartbeat) is the same for every switch. Four exist: the simulated switch (`Ports` in
+capability claims, the heartbeat) is the same for every switch. Five exist: the simulated switch (`Ports` in
 `agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`),
-MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`) and Juniper (`agent/junos.py`, `junos`, `docs/junos.md`). This page is the checklist for
+MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`) and
+read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
 another.
 
 ## The interface
@@ -43,7 +44,8 @@ controller, repairs drift and handles a switch that stops answering. The backend
 | `read_config()` | the switch's configuration as a `portcfg.Config` |
 | `push(want, live)` | `True` once the switch runs `want`, read back over a new connection; it must undo a change that cuts the agent off |
 
-and `fit(want, notes)` where the switch cannot do everything `portcfg.Port` can say.
+A backend that cannot change its switch sets `read_only`: every config is then only compared and logged. `fit(want,
+notes)` is for where the switch cannot do everything `portcfg.Port` can say: it returns what the switch gets instead.
 
 ## Checklist
 

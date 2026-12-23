@@ -61,6 +61,8 @@ same, so a backend is mostly translators plus a way to read the switch's state. 
 - **MikroTik RouterOS 7** exists and has run on a virtual MikroTik only (`docs/routeros.md`): reports from real
   switches, and PoE, link aggregation, isolation and storm control, are what it needs next.
 - **Juniper EX and QFX** likewise (`docs/junos.md`): a report of what it reads from live ports comes first.
+- **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`). Setting VLANs on them needs somebody with
+  the switch, to see what each model accepts and what undoes a change that cuts the agent off.
 - **OpenWrt on Realtek RTL930x switches**: the VLAN and port-state translators exist and are untested on
   hardware (`docs/openwrt.md`); the on-switch agent runs a Go port of them on the switch (`docs/switch.md`).
 

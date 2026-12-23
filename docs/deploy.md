@@ -132,7 +132,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`) or `junos` (a Juniper EX or QFX, `docs/junos.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only, `docs/snmp.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -141,7 +141,7 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_HOSTNAME` | `lab-sw01` | all | Initial device name, until the controller names it. |
 | `DEVICE_IP` | unset | all | The address to report when the controller cannot reach the container's own (bridge networking); publish the adoption SSH port there (`docs/deploy.md`, "Networking"). |
 | `DEVICE_SSH_PORT` | `22` | all | The port of the agent's SSH server, which a controller's SSH adoption reaches on port 22 of `DEVICE_IP`. Below 1024 the container needs `net.ipv4.ip_unprivileged_port_start=0`. |
-| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik and Juniper backends can withhold nothing. |
+| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the other backends can withhold nothing. |
 | `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
@@ -205,6 +205,11 @@ the two differ or when the code reads a variable that is not in it.
 | `JUNOS_UPLINK` | unset | junos | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
 | `JUNOS_ROLLBACK` | `2` | junos | Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, "Applying"). |
 | `JUNOS_REPIN` | `0` | junos | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
+| `SNMP_HOST` | required | snmp | The switch's management address. |
+| `SNMP_PORT` | `161` | snmp | Its SNMP port. |
+| `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
+| `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
+| `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
 <!-- env-table:end -->
 
 ## Health

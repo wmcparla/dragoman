@@ -36,6 +36,7 @@ class PolledBackend(Backend, abc.ABC):
     label = docs = ""
     optional = frozenset()
     read_every = READ_EVERY
+    read_only = False          # the backend cannot change its switch: every config is only compared and logged
 
     def __init__(self, state_dir, mac, host, ports, uplink, apply, repin, repin_var):
         self.host, self.ports, self.apply_enabled = host, ports, apply
@@ -50,7 +51,7 @@ class PolledBackend(Backend, abc.ABC):
         self.table_stale, self._stale_since, self._read_t, self._check_t, self._repair_t = False, 0, 0, 0, 0
         self._said = None
         log.info("%s backend: %s, %d ports mapped, apply %s, first push %s", self.label, host, len(ports),
-                 "ON" if apply else "off (dry run)",
+                 "ON" if apply else "off (read-only)" if self.read_only else "off (dry run)",
                  "HELD until it matches the switch" if self.first.held else self.first.policy)
 
     # --- what a backend implements ---------------------------------------------------------------------------------
@@ -164,6 +165,9 @@ class PolledBackend(Backend, abc.ABC):
             for n in notes:
                 log.info("translator: %s", n)
         if self.first.held:
+            if self.read_only:
+                self._hold([f for f in found if not f[2]], live, words if news else [])
+                return True   # nothing will ever be sent: holding would show the switch as Provisioning for good
             if any(not harmless for *_, harmless in found):
                 return self._hold(found, live, words if news else [])
             log.info("first push: the controller's config matches %s; applying from now on", self.host)
@@ -196,7 +200,8 @@ class PolledBackend(Backend, abc.ABC):
         """The first config after an adoption would change the switch: nothing is sent, and the switch's own
         settings for the ports that differ are written into the controller, when there is access to it."""
         if words:
-            log.info("first push: HOLDING the controller's config, it would change %s:", self.host)
+            log.info("first push: %s the controller's config, which differs from %s:",
+                     "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
             if not self.seeder:
