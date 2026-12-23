@@ -6,11 +6,13 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +41,9 @@ const (
 
 // Agent is one switch presenting itself to one controller.
 type Agent struct {
+	Loops LoopGuard // loop protection; nil: none
+	MED   MEDSender // LLDP-MED; nil: none
+
 	cfg     config.Config
 	host    Host
 	tel     telemetry.Reader
@@ -67,6 +72,8 @@ type Agent struct {
 	modulesAt    time.Time                      // when they were read
 	tcApplied    []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
 	tcKnown      bool                           // false until the first syncTC: the ports' rules are unknown
+	tcRefused    map[string]bool                // ports with a rule the chip did not take
+	tcAt         time.Time                      // when syncTC last changed something
 	aliases      map[string]string              // the port names as the agent last set them
 	aliasesKnown bool
 	counterBase  map[string]telemetry.Counters // per port, the counters at its last Reset Stats
@@ -75,6 +82,18 @@ type Agent struct {
 // Neighbours is the LLDP neighbour table (lldp.Service).
 type Neighbours interface {
 	Neighbours() []lldp.Heard
+}
+
+// LoopGuard is loop protection (loopguard.Service).
+type LoopGuard interface {
+	Watch(ports []string)
+	Down() map[string]bool
+	Recover(netdev string) bool
+}
+
+// MEDSender takes what each port tells phones (lldp.Service).
+type MEDSender interface {
+	SetMED(map[string]lldp.MED)
 }
 
 // probation is an applied config waiting for proof that the controller can still be reached.
@@ -308,8 +327,17 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			a.restartedAt = a.now()
 		case inform.EffectLocate:
 			a.log.Printf("locate %s requested: not supported (no LED is driven)", e.Text)
-		case inform.EffectPowerCycle, inform.EffectPortRecovery, inform.EffectRPSPortRecovery, inform.EffectRelayCtl,
-			inform.EffectSpeedTest, inform.EffectWireGuardKeypair, inform.EffectBlockedSTA, inform.EffectOutletState:
+		case inform.EffectBlockedSTA:
+			a.log.Printf("blocked clients: %s", cmp.Or(e.Text, "none"))
+			wait = time.Second // the rules are set at the start of the next cycle
+		case inform.EffectPortRecovery:
+			idx, _ := strconv.Atoi(e.Text)
+			if dev := openwrt.Netdev(idx); a.Loops == nil || dev == "" || !a.Loops.Recover(dev) {
+				a.log.Printf("re-enable of port %s: not shut by loop protection", e.Text)
+			}
+			wait = soonWait
+		case inform.EffectPowerCycle, inform.EffectRPSPortRecovery, inform.EffectRelayCtl,
+			inform.EffectSpeedTest, inform.EffectWireGuardKeypair, inform.EffectOutletState:
 			a.log.Printf("controller request %d (%s) not supported; ignored", e.Kind, e.Text)
 		case inform.EffectUnknownCmd:
 			if e.Text != "clear-counters" && e.Text != "clear-all-counters" { // resetCounters has them

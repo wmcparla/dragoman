@@ -3,6 +3,7 @@
 package lldp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -26,13 +27,34 @@ const (
 	tlvSystemName  = 5
 	tlvSystemDescr = 6
 	tlvSystemCaps  = 7
+	tlvOrg         = 127
 
 	chassisMAC = 4
 	portMAC    = 3
 	portLocal  = 7
 
 	capBridge = 0x0004
+
+	// LLDP-MED (ANSI/TIA-1057)
+	medCaps       = 1
+	medPolicy     = 2
+	medConnectors = 4      // device type: network connectivity
+	medCapCaps    = 0x0001 // capabilities bits: LLDP-MED capabilities, network policy
+	medCapPolicy  = 0x0002
+	medVoice      = 1  // application type
+	voicePriority = 5  // 802.1p, the usual class for voice
+	voiceDSCP     = 46 // EF
+	medPolicyTag  = 1 << 22
+	medVLANShift  = 9
+	medPrioShift  = 6
 )
+
+var medOUI = []byte{0x00, 0x12, 0xbb}
+
+// MED is what a port tells an LLDP-MED endpoint (a phone).
+type MED struct {
+	VoiceVLAN int // tagged; 0 for none
+}
 
 // Local is what this switch says about itself.
 type Local struct {
@@ -44,7 +66,8 @@ type Local struct {
 // Encode is one LLDP frame, Ethernet header included, for the port named portID ("Port 24"). It carries what a
 // UniFi switch sends: chassis ID (MAC), port ID (locally assigned, the port's name), TTL, port description (the
 // same name), system name, system description and the bridge capability. A TTL of 0 tells neighbours to forget it.
-func Encode(l Local, portID string, ttl uint16) []byte {
+// With med, the LLDP-MED capabilities and, for a voice VLAN, its network policy are added.
+func Encode(l Local, portID string, ttl uint16, med *MED) []byte {
 	b := make([]byte, 0, 128)
 	b = append(b, Multicast...)
 	b = append(b, l.MAC...)
@@ -67,6 +90,18 @@ func Encode(l Local, portID string, ttl uint16) []byte {
 		tlv(tlvSystemDescr, []byte(l.SystemDescr))
 	}
 	tlv(tlvSystemCaps, []byte{0, capBridge, 0, capBridge})
+	if med != nil {
+		org := func(subtype byte, v ...byte) { tlv(tlvOrg, append(append(append([]byte{}, medOUI...), subtype), v...)) }
+		caps := byte(medCapCaps)
+		if med.VoiceVLAN != 0 {
+			caps |= medCapPolicy
+		}
+		org(medCaps, 0, caps, medConnectors)
+		if med.VoiceVLAN != 0 {
+			p := uint32(medPolicyTag | med.VoiceVLAN<<medVLANShift | voicePriority<<medPrioShift | voiceDSCP)
+			org(medPolicy, medVoice, byte(p>>16), byte(p>>8), byte(p))
+		}
+	}
 	tlv(tlvEnd, nil)
 	return b
 }
@@ -78,7 +113,8 @@ type Neighbour struct {
 	PortID     string // a MAC as "AA:BB:CC:DD:EE:FF", else the ID as text
 	PortDescr  string
 	SystemName string
-	TTL        int // seconds; 0 is a neighbour saying goodbye
+	TTL        int  // seconds; 0 is a neighbour saying goodbye
+	MED        bool // it speaks LLDP-MED
 }
 
 // Decode reads an LLDP frame, Ethernet header included. The chassis ID, port ID and TTL are required.
@@ -126,6 +162,8 @@ func Decode(frame []byte) (Neighbour, error) {
 			n.PortDescr = text(v)
 		case tlvSystemName:
 			n.SystemName = text(v)
+		case tlvOrg:
+			n.MED = n.MED || bytes.HasPrefix(v, medOUI)
 		}
 		seen[typ] = true
 	}

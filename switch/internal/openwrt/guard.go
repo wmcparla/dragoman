@@ -1,0 +1,129 @@
+package openwrt
+
+import (
+	"fmt"
+	"strconv"
+)
+
+const (
+	prefLoop   = 48001
+	prefBlock  = 48002
+	prefSnoop  = 48003
+	ectpType   = "0x9000"            // loopguard.EtherType
+	ectpGroup  = "cf:00:00:00:00:00" // loopguard.Group
+	notGroup   = "00:00:00:00:00:00/01:00:00:00:00:00"
+	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the chip's 2048
+)
+
+// GuardRules is the tc rules of blocked clients, DHCP snooping and loop protection (docs/switch.md). The uplink gets
+// none: a rule there could cut the switch off its controller, and it is the port DHCP answers come from.
+//
+// Blocked clients: a drop of every frame from the client's MAC, on every port.
+//
+// DHCP snooping (switch.dhcp_snoop.status=enabled): a drop of what a DHCPv4 server sends (UDP from port 67), so only a
+// server behind the uplink is heard.
+//
+// Loop protection (LoopPorts): the probe is trapped to the CPU, whatever the port's spanning tree state.
+//
+// The chip does not take a rule that could match a broadcast on a port whose broadcasts it limits (storm control). On
+// such a port the drops match only frames to a single station, with a note.
+func GuardRules(cfg Cfg, uplink string, blocked []string, notes *[]string) []TCRule {
+	var out []TCRule
+	if len(blocked) > maxBlocked {
+		*notes = append(*notes, fmt.Sprintf("%d blocked clients: only the first %d are blocked here", len(blocked), maxBlocked))
+		blocked = blocked[:maxBlocked]
+	}
+	snoop := cfg.DHCPSnoop == "enabled"
+	loop := map[string]bool{}
+	for _, dev := range LoopPorts(cfg, uplink, notes) {
+		loop[dev] = true
+	}
+	limited := map[string]bool{}
+	for _, r := range TCRules(cfg, new([]string)) {
+		if r.Args[1] == strconv.Itoa(prefStorm) {
+			limited[r.Dev] = true
+		}
+	}
+	for idx := 1; idx <= NumPorts; idx++ {
+		dev := Netdev(idx)
+		if dev == uplink {
+			continue
+		}
+		var to []string
+		if limited[dev] && (snoop || len(blocked) > 0) {
+			to = []string{"dst_mac", notGroup}
+			*notes = append(*notes, fmt.Sprintf("port %d: with storm control on, broadcast and multicast frames of blocked "+
+				"clients and DHCP servers still pass", idx))
+		}
+		add := func(match, action []string) {
+			args := append(match, to...)
+			out = append(out, TCRule{Dev: dev, Hook: "ingress", Args: append(args, action...)})
+		}
+		if loop[dev] {
+			out = append(out, TCRule{Dev: dev, Hook: "ingress", Args: []string{"protocol", ectpType, "pref",
+				strconv.Itoa(prefLoop), "flower", "skip_sw", "dst_mac", ectpGroup, "action", "trap"}})
+		}
+		for _, mac := range blocked {
+			add([]string{"pref", strconv.Itoa(prefBlock), "flower", "skip_sw", "src_mac", mac}, []string{"action", "drop"})
+		}
+		if snoop {
+			add([]string{"protocol", "ip", "pref", strconv.Itoa(prefSnoop), "flower", "skip_sw", "ip_proto", "udp",
+				"src_port", "67"}, []string{"action", "drop"})
+		}
+	}
+	return out
+}
+
+// LoopPorts is the ports with loop protection on (switch.port.N.keepalive=enabled) that are not disabled. The uplink
+// is never one: shutting it would cut the switch off its controller.
+func LoopPorts(cfg Cfg, uplink string, notes *[]string) []string {
+	var out []string
+	for idx := 1; idx <= NumPorts; idx++ {
+		p := cfg.port(idx)
+		if p.Keys["keepalive"] != "enabled" || p.Keys["status"] == "disabled" {
+			continue
+		}
+		if Netdev(idx) == uplink {
+			*notes = append(*notes, fmt.Sprintf("port %d: loop protection not possible on the uplink", idx))
+			continue
+		}
+		out = append(out, Netdev(idx))
+	}
+	return out
+}
+
+// VoicePort is what LLDP-MED tells a phone on one port.
+type VoicePort struct {
+	VLAN int // the tagged voice VLAN, 0 for none
+}
+
+// MEDPorts is {netdev: VoicePort} of the ports with LLDP-MED on (switch.port.N.lldpmed.opmode=enabled), each with its
+// voice VLAN (switch.vlan.V.port.N.voice=enabled) if the port carries that VLAN tagged.
+func MEDPorts(cfg Cfg, notes *[]string) map[string]VoicePort {
+	out := map[string]VoicePort{}
+	for idx := 1; idx <= NumPorts; idx++ {
+		p := cfg.port(idx)
+		if p.Keys["lldpmed.opmode"] != "enabled" {
+			continue
+		}
+		v := VoicePort{}
+		for _, vlan := range cfg.VLANs {
+			if !p.Voice[vlan.Index] {
+				continue
+			}
+			id, err := strconv.Atoi(vlan.ID)
+			_, _, tagged, terr := PortVLANs(cfg, idx)
+			ok := false
+			for _, t := range tagged {
+				ok = ok || t == id
+			}
+			if err != nil || terr != nil || !ok {
+				*notes = append(*notes, fmt.Sprintf("port %d: voice VLAN %s is not tagged on the port; not advertised", idx, vlan.ID))
+				continue
+			}
+			v.VLAN = id
+		}
+		out[Netdev(idx)] = v
+	}
+	return out
+}

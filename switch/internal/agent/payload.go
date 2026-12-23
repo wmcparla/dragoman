@@ -29,11 +29,13 @@ const (
 // (switch.stp.*), port isolation (switch.port.N.isolation), storm control (switch.port.N.stormctrl.*, in packets per
 // second: storm_control_caps has no IN_PERCENTAGE), IGMP snooping (switch.vlan.N.igmp_*, the basic claim, not
 // IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu), egress rate limits
-// (switch.port.N.egress_rate_limit_kbps), one mirror session (max_mirror_sessions,
+// (switch.port.N.egress_rate_limit_kbps), LLDP-MED (switch.port.N.lldpmed.opmode, switch.vlan.N.port.N.voice), DHCP
+// snooping (switch.dhcp_snoop.status), loop protection (switch.port.N.keepalive, and the port-recovery command), one mirror session (max_mirror_sessions,
 // switch.port.N.opmode=mirror) and VLANs as access and tagged ports (vlan_caps 6, what a USW Flex 2.5G claims). Port
 // enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's placeholder bit, which nothing reads.
 var switchCaps = map[string]any{
 	"feature_caps": capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation | capbits.SwitchCapStormControl |
+		capbits.SwitchCapLLDPMED | capbits.SwitchCapDHCPSnooping | capbits.SwitchCapKeepaliveLoopProtection |
 		capbits.SwitchCapEgressRateLimit | capbits.SwitchCapIGMPSnooping | capbits.SwitchCapJumbo,
 	"feature_caps2":       0,
 	"stp_caps":            0,
@@ -159,6 +161,10 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	pvids := a.show.PVIDs()
 	macs := a.macTables(a.fdb, pvids, now)
 	uplinkSpeed := 0
+	var looped map[string]bool
+	if a.Loops != nil {
+		looped = a.Loops.Down()
+	}
 	rows := make([]map[string]any, 0, len(ports))
 	for i, p := range ports {
 		idx := i + 1
@@ -186,6 +192,10 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			"rx_errors": cnt.RxErrors, "tx_errors": cnt.TxErrors, "rx_dropped": cnt.RxDropped, "tx_dropped": cnt.TxDropped,
 			"rx_multicast": cnt.RxMulticast, "stp_state": stp,
 			"mac_table": table, "mac_table_count": len(table),
+		}
+		if looped[p.Netdev] {
+			// Down because the agent shut it, not by the controller's word. Reason 1 is a loop found by keepalive.
+			row["enable"], row["error_disabled"], row["error_disabled_reason"] = true, true, 1
 		}
 		if openwrt.Kind(idx) == openwrt.SFP {
 			mod, found := a.modules[p.Netdev]

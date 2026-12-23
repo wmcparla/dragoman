@@ -16,6 +16,7 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/agent"
 	"github.com/wmcparla/dragoman/switch/internal/config"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
+	"github.com/wmcparla/dragoman/switch/internal/loopguard"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
@@ -58,6 +59,21 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	a.MED = nb
+	loopsDone := make(chan struct{})
+	if cfg.Apply { // it shuts ports: not in a dry run
+		mac, _ := net.ParseMAC(cfg.MAC) // checked by config.Load
+		loops := &loopguard.Service{MAC: mac, Links: loopguard.Kernel{}, Log: logger}
+		a.Loops = loops
+		go func() {
+			defer close(loopsDone)
+			if err := loops.Run(ctx); err != nil {
+				logger.Printf("loop protection: not started: %v", err)
+			}
+		}()
+	} else {
+		close(loopsDone)
+	}
 	lldpDone := make(chan struct{})
 	go func() {
 		defer close(lldpDone)
@@ -66,9 +82,13 @@ func main() {
 		}
 	}()
 	a.Run(ctx)
-	select { // the goodbye frames, then exit
-	case <-lldpDone:
-	case <-time.After(3 * time.Second):
+	late := time.After(3 * time.Second)
+	for _, done := range []chan struct{}{lldpDone, loopsDone} { // the goodbye frames and the shut ports, then exit
+		select {
+		case <-done:
+		case <-late:
+			return
+		}
 	}
 }
 

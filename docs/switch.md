@@ -19,7 +19,7 @@ has and has not been checked there.
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
 | Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, IGMP snooping and MTU, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring, egress rate limits, port names, Reset Stats |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN over LLDP-MED, port names, Reset Stats |
 
 ## Installing
 
@@ -165,7 +165,10 @@ forward them between ports.
   one (USW Flex 2.5G 5, 7.4.12): chassis ID (the configured `mac`), port ID and description `Port N`, system name
   (`hostname`), system description `<version>, <model>`, and the bridge capability. The two IEEE 802.3 TLVs a UniFi
   switch adds are not sent. On a clean stop it sends TTL 0 on each port.
-- LLDP-MED is not claimed, so the controller sends no `lldpmed` settings.
+- LLDP-MED (`feature_caps` LLDP_MED, 16), on ports with `switch.port.N.lldpmed.opmode=enabled`: once a neighbour on the
+  port speaks LLDP-MED (a phone), our frames there carry the MED capabilities and, if the port has a voice VLAN
+  (`switch.vlan.V.port.N.voice=enabled`) that it carries tagged, the voice policy: that VLAN, priority 5, DSCP 46. A new
+  phone gets the frame at once instead of at the next 30 s round. `topology_notify` is ignored (an SNMP notification).
 
 ## What is claimed
 
@@ -175,8 +178,8 @@ placeholder bit, which nothing reads; no SSH, no firmware update, no debug termi
 isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` becomes `isolate '1'` on the port's
 device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
-written, and netifd clears the flag. No PoE, LLDP-MED, link aggregation, mirroring, storm control, IGMP or DHCP
-snooping, 802.1X, ACLs or layer 3.
+written, and netifd clears the flag. No PoE, link aggregation, port security, 802.1X, ACLs or
+layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -187,7 +190,8 @@ control, mirroring and egress rate limits, below.
 
 Neither is netifd config: the agent puts tc filters on the ports (`openwrt.TCRules`), each `skip_sw`, so a rule
 exists only if the switch chip took it. It owns each port's `clsact` qdisc: on the ports whose rules change it deletes
-the qdisc (and its filters) and adds the rules again; on its first pass after starting it clears every port. The
+the qdisc (and its filters) and adds the rules again; on its first pass after starting it clears every port. A port with
+a rule the chip refused is tried again every 10 minutes. The
 rules follow a config when it is applied (also when the network config itself is unchanged), are put back as they
 were on a rollback, and are checked with the drift check. The image needs `tc-tiny`, `kmod-sched-core`,
 `kmod-sched-flower` and `kmod-sched-act-police`.
@@ -204,6 +208,28 @@ were on a rollback, and are checked with the drift check. The image needs `tc-ti
   turns into the chip's per-port broadcast limiter. The driver offers no multicast or unknown-unicast limiter on the
   RTL930x: `.mcast` and `.ucast` are noted, not translated. Percentages (`type=level`) are not claimed. The chip
   cannot police broadcast on a port whose received frames it mirrors: the mirror wins, with a note.
+
+## Blocked clients, DHCP snooping and loop protection
+
+More `skip_sw` tc filters (`openwrt.GuardRules`), on the ingress of every port but the uplink: a drop there could cut the
+switch off its controller. They use the packages named above.
+
+- Blocked clients: a `flower src_mac <MAC>` drop per client and port, from the controller's list (`blocked_sta`, and the
+  `block-sta` / `unblock-sta` commands, which arrive with the answer to the next inform, up to half a minute later). No claim is needed. The list is the whole site's, so at most
+  32 are taken, with a note: each costs a rule on every port, of the chip's 2048.
+- DHCP snooping (DHCP_SNOOPING, 128; `switch.dhcp_snoop.status=enabled`, UniFi's default): a drop of IPv4 UDP from port 67,
+  what a DHCP server sends. Only a server behind the uplink is heard: with one on any other port, turn DHCP
+  snooping off in the controller first. IPv6 and the controller's DHCP guarding (`switch.dhcp_guard.*`) are not covered.
+- Loop protection (KEEPALIVE_LOOP_PROTECTION, 1048576; `switch.port.N.keepalive=enabled`; `switch/internal/loopguard`): a
+  probe (EtherType 0x9000, to `cf:00:00:00:00:00`) leaves each such port with a link every 5 s, and a filter traps it to the
+  CPU when one comes in. A port that gets back its own probe of this run is shut and reported as `error_disabled` with
+  reason 1. It opens again on the controller's Re-enable, after 5 minutes, when loop protection is turned off, and
+  when the agent stops. A probe that comes back on another port is a loop through two ports, which spanning tree
+  handles. The uplink is never probed (a note), and a dry run probes nothing.
+
+The chip refuses a filter that could match a broadcast on a port whose broadcasts it limits. On a port with storm control
+the drops above therefore match only frames to a single station, with a note: broadcast and multicast frames of a blocked
+client, and broadcast DHCP answers, still pass there.
 
 ## Not translated yet: link aggregation and flow control
 
@@ -276,7 +302,9 @@ for groups already in the chip.
 | Firmware upgrade | unifi-emu's pretended upgrade: nothing is downloaded or installed; the reported version becomes the one asked for (kept in `state.json`) and the reported uptime starts again. Not watched against a controller yet: whether this clears a pending or nightly upgrade |
 | Forget (`setdefault`) | back to the default key, pending; the network config is left alone |
 | Locate | logged as not supported; `locating` stays false |
-| Power cycle, port re-enable, blocked clients, others | logged as not supported |
+| Block, Unblock (`block-sta`, `unblock-sta`) | the client's drop rules are added or removed (Blocked clients) |
+| Re-enable (`port-recovery`) | a port shut by loop protection is opened |
+| Power cycle, others | logged as not supported |
 
 ## State
 
@@ -344,6 +372,13 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 - MTU 9216 written on every port by hand (as the agent writes it) and reloaded: the ports and the bridge went to
   9216, `eth0` to 9220, the management interface stayed at 1500; removing the option put all back to 1500. Jumbo
   frames through the chip are not tested end to end (no two jumbo-capable hosts on the test switch).
+- Blocked clients and DHCP snooping: a drop on UDP from a test port took 50 of 50 packets and none from the next port, and
+  a drop on a PC's MAC took its frames. A client blocked in the controller had its rule in hardware on all 25 ports about a
+  second after the agent heard of it, and lost it on Unblock; the uplink never had one. With the claims, the controller
+  pushed the DHCP snooping and loop protection settings with its next config, applied with no lost management. The drop
+  that leaves out broadcasts was taken beside a storm limit, in either order; the plain one was refused. No DHCP server
+  was put behind a snooped port.
+- Restart from the controller (`allow_reboot '1'`): the switch was back after 63 s with its rules in place.
 - Temperature and SFP+: the controller showed 49 degrees C, and for a 3 m passive DAC in one cage its vendor, part,
   revision, serial and its compliance, the other cage empty.
 - Storm control and mirroring, set in the controller: broadcast limited to 10 a second on a PC's port let 42 of 1000
@@ -380,6 +415,9 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 
 ## Not proven
 
+- Loop protection against a real loop on the switch: its trap is in the chip and passes frames to the CPU, and shutting,
+  reporting and opening a port were tested on a Linux host with a looped port, but no port of the switch was looped.
+- LLDP-MED with a phone.
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
 - Jumbo frames through the chip end to end (only the ports' MTU was checked).
 - What the controller does with the pretended upgrade.

@@ -4,14 +4,18 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
-// tcRules is the mirror, storm control and egress rate rules of a system_cfg; what cannot be done is logged with the
+// tcRules is the mirror, storm control and egress rate rules of a system_cfg, and those of its guards (DHCP snooping,
+// loop protection) and of the clients the controller blocks; what cannot be done is logged with the
 // config's other notes.
 func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	var notes []string
-	rules := openwrt.TCRules(openwrt.ParseCfg(systemCfg), &notes)
+	cfg := openwrt.ParseCfg(systemCfg)
+	rules := openwrt.TCRules(cfg, &notes)
+	rules = append(rules, openwrt.GuardRules(cfg, a.cfg.Uplink, a.session.State().BlockedSTA, &notes)...)
 	for _, n := range notes {
 		a.logOnce("tc "+n, "config %s: not translated: %s", version, n)
 	}
@@ -19,46 +23,79 @@ func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 }
 
 // syncTC makes the ports' tc filters the given rules. The agent owns each port's clsact qdisc: it deletes it (and
-// every filter on it) on the ports whose rules change, then adds the rules. On its first call it does not know what
+// every filter on it) on the ports whose rules change, then adds their rules. On its first call it does not know what
 // the ports have, so it clears all of them. A rule the chip refuses is logged and left out: every rule is skip_sw,
-// so nothing falls back to the CPU.
+// so nothing falls back to the CPU. A port with a refused rule is tried again after driftEvery.
 func (a *Agent) syncTC(rules []openwrt.TCRule) {
-	if a.tcKnown && slices.EqualFunc(rules, a.tcApplied, func(x, y openwrt.TCRule) bool {
-		return x.Dev == y.Dev && x.Hook == y.Hook && slices.Equal(x.Args, y.Args)
-	}) {
+	retry := len(a.tcRefused) > 0 && a.now().Sub(a.tcAt) >= driftEvery
+	var changed []string // port order, for a readable log
+	for _, dev := range openwrt.Netdevs() {
+		same := slices.EqualFunc(rulesOn(dev, rules), rulesOn(dev, a.tcApplied), func(x, y openwrt.TCRule) bool {
+			return x.Hook == y.Hook && slices.Equal(x.Args, y.Args)
+		})
+		if !a.tcKnown || !same || retry && a.tcRefused[dev] {
+			changed = append(changed, dev)
+		}
+	}
+	if len(changed) == 0 {
 		return
 	}
-	devs := map[string]bool{}
-	if !a.tcKnown {
-		for _, d := range openwrt.Netdevs() {
-			devs[d] = true
-		}
+	a.tcAt = a.now()
+	if a.tcRefused == nil {
+		a.tcRefused = map[string]bool{}
 	}
-	for _, r := range append(slices.Clone(a.tcApplied), rules...) {
-		devs[r.Dev] = true
-	}
-	for _, dev := range openwrt.Netdevs() { // port order, for a readable log
-		if devs[dev] {
-			_ = a.host.TC("qdisc", "del", "dev", dev, "clsact") // none there is no error worth logging
-		}
-	}
-	var applied []openwrt.TCRule
-	qdisc := map[string]bool{}
-	for _, r := range rules {
-		if !qdisc[r.Dev] {
-			if err := a.host.TC("qdisc", "add", "dev", r.Dev, "clsact"); err != nil {
-				a.log.Printf("tc: %v", err)
-				continue
-			}
-			qdisc[r.Dev] = true
-		}
-		if err := a.host.TC(append([]string{"filter", "add", "dev", r.Dev, r.Hook}, r.Args...)...); err != nil {
-			a.log.Printf("tc: %s %s %s refused: %v", r.Dev, r.Hook, strings.Join(r.Args, " "), err)
+	for _, dev := range changed {
+		delete(a.tcRefused, dev)
+		_ = a.host.TC("qdisc", "del", "dev", dev, "clsact") // none there is no error worth logging
+		mine := rulesOn(dev, rules)
+		if len(mine) == 0 {
 			continue
 		}
-		applied = append(applied, r)
+		if err := a.host.TC("qdisc", "add", "dev", dev, "clsact"); err != nil {
+			a.log.Printf("tc: %v", err)
+			a.tcRefused[dev] = true
+			continue
+		}
+		for _, r := range mine {
+			if err := a.host.TC(append([]string{"filter", "add", "dev", r.Dev, r.Hook}, r.Args...)...); err != nil {
+				a.log.Printf("tc: %s %s %s refused: %v", r.Dev, r.Hook, strings.Join(r.Args, " "), err)
+				a.tcRefused[dev] = true
+			}
+		}
 	}
-	a.tcApplied, a.tcKnown = applied, true
+	a.tcApplied, a.tcKnown = rules, true
+}
+
+// rulesOn is the rules of one port, in order.
+func rulesOn(dev string, rules []openwrt.TCRule) []openwrt.TCRule {
+	var out []openwrt.TCRule
+	for _, r := range rules {
+		if r.Dev == dev {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// syncPorts gives the parts that are not network config their share of a system_cfg: the ports' aliases, the ports
+// loop protection watches, and what LLDP-MED tells phones.
+func (a *Agent) syncPorts(systemCfg string) {
+	cfg := openwrt.ParseCfg(systemCfg)
+	a.syncAliases(openwrt.PortNames(cfg))
+	if a.Loops != nil {
+		a.Loops.Watch(openwrt.LoopPorts(cfg, a.cfg.Uplink, new([]string))) // tcRules logs the note
+	}
+	if a.MED != nil {
+		var notes []string
+		med := map[string]lldp.MED{}
+		for dev, v := range openwrt.MEDPorts(cfg, &notes) {
+			med[dev] = lldp.MED{VoiceVLAN: v.VLAN}
+		}
+		for _, n := range notes {
+			a.logOnce("med "+n, "not translated: %s", n)
+		}
+		a.MED.SetMED(med)
+	}
 }
 
 // syncAliases makes the ports' aliases (ifalias, what `ip link` shows) the controller's port names. The first call

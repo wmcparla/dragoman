@@ -40,6 +40,7 @@ type fakeHost struct {
 	reloads, writes       int
 	failBatch, failReboot bool
 	tc                    []string // tc calls, arguments joined
+	refuse                string   // filters with this in them are refused
 	aliases               map[string]string
 	aliasWrites           int
 }
@@ -476,6 +477,9 @@ func (h *fakeHost) TC(args ...string) error {
 	if strings.HasPrefix(strings.Join(args, " "), "qdisc del") {
 		return fmt.Errorf("tc: Cannot delete qdisc with handle of zero")
 	}
+	if h.refuse != "" && args[0] == "filter" && strings.Contains(strings.Join(args, " "), h.refuse) {
+		return fmt.Errorf("RTNETLINK answers: Not supported")
+	}
 	return nil
 }
 
@@ -491,7 +495,7 @@ func countPrefix(calls []string, prefix string) int {
 
 func TestTCRulesFollowTheConfig(t *testing.T) {
 	r := newRig(t, true, true)
-	storm := fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.13.stormctrl.status=enabled", "switch.port.13.stormctrl.bcast=100")
+	storm := fixture(t, "system_cfg_us24pro2_udm.txt", "switch.dhcp_snoop.status=disabled", "switch.port.13.stormctrl.status=enabled", "switch.port.13.stormctrl.bcast=100")
 	r.ctl.queue(push("c1", storm))
 	r.cycle(t)
 	r.cycle(t) // applied, on probation
@@ -512,7 +516,7 @@ func TestTCRulesFollowTheConfig(t *testing.T) {
 		t.Fatalf("tc ran again with nothing changed: %q", r.host.tc[calls:])
 	}
 	// The next config drops the rule: only that port is touched.
-	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.dhcp_snoop.status=disabled")))
 	r.cycle(t)
 	r.cycle(t)
 	if got := r.host.tc[calls:]; !slices.Equal(got, []string{"qdisc del dev lan13 clsact"}) {
@@ -522,12 +526,12 @@ func TestTCRulesFollowTheConfig(t *testing.T) {
 
 func TestRollbackPutsTheOldTCRulesBack(t *testing.T) {
 	r := newRig(t, true, true)
-	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.dhcp_snoop.status=disabled")))
 	r.cycle(t)
 	r.cycle(t)
 	r.now = r.now.Add(settle)
 	r.cycle(t) // c1 confirmed, no rules
-	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.11.opmode=mirror", "switch.port.11.mirror_port=12")))
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.dhcp_snoop.status=disabled", "switch.port.11.opmode=mirror", "switch.port.11.mirror_port=12")))
 	r.cycle(t)
 	r.ctl.setStatus(503)
 	r.cycle(t) // applied with the mirror
@@ -590,5 +594,112 @@ func TestResetStats(t *testing.T) {
 	r.logged(t, "reset stats of every port")
 	if strings.Contains(r.logs.String(), "not supported") {
 		t.Error("a reset logged as not supported")
+	}
+}
+
+type fakeLoops struct {
+	watched   []string
+	down      map[string]bool
+	recovered []string
+}
+
+func (f *fakeLoops) Watch(p []string)      { f.watched = p }
+func (f *fakeLoops) Down() map[string]bool { return f.down }
+func (f *fakeLoops) Recover(dev string) bool {
+	f.recovered = append(f.recovered, dev)
+	return f.down[dev]
+}
+
+type fakeMED struct{ med map[string]lldp.MED }
+
+func (f *fakeMED) SetMED(m map[string]lldp.MED) { f.med = m }
+
+func TestBlockedClients(t *testing.T) {
+	r := newRig(t, true, true)
+	cfg := push("c1", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.dhcp_snoop.status=disabled"))
+	cfg["blocked_sta"] = "02:00:00:00:00:aa"
+	r.ctl.queue(cfg)
+	r.cycle(t)
+	r.cycle(t)
+	r.now = r.now.Add(settle)
+	r.cycle(t) // confirmed
+	rule := func(dev, mac string) string {
+		return "filter add dev " + dev + " ingress pref 48002 flower skip_sw src_mac " + mac + " action drop"
+	}
+	if !slices.Contains(r.host.tc, rule("lan1", "02:00:00:00:00:aa")) || countPrefix(r.host.tc, "filter add") != 25 ||
+		countPrefix(r.host.tc, "filter add dev lan24") != 0 {
+		t.Fatalf("%q", r.host.tc)
+	}
+	calls := len(r.host.tc)
+	r.ctl.queue(map[string]any{"_type": "cmd", "cmd": "block-sta", "mac": "02:00:00:00:00:bb"})
+	if wait := r.cycle(t); wait != time.Second {
+		t.Fatalf("the block waits %s", wait)
+	}
+	r.cycle(t)
+	if got := r.host.tc[calls:]; !slices.Contains(got, rule("lan1", "02:00:00:00:00:bb")) || countPrefix(got, "filter add") != 50 {
+		t.Fatalf("%q", got)
+	}
+	calls = len(r.host.tc)
+	r.ctl.queue(map[string]any{"_type": "cmd", "cmd": "unblock-sta", "mac": "02:00:00:00:00:aa"},
+		map[string]any{"_type": "cmd", "cmd": "unblock-sta", "mac": "02:00:00:00:00:bb"})
+	r.cycle(t)
+	r.cycle(t)
+	r.cycle(t)
+	if got := r.host.tc[calls:]; got[len(got)-1] != "qdisc del dev lan26 clsact" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestLoopProtectionAndVoice(t *testing.T) {
+	r := newRig(t, true, true)
+	loops, med := &fakeLoops{down: map[string]bool{"lan5": true}}, &fakeMED{}
+	r.a.Loops, r.a.MED = loops, med
+	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.5.keepalive=enabled",
+		"switch.port.6.lldpmed.opmode=disabled")))
+	r.cycle(t)
+	r.cycle(t)
+	if !slices.Equal(loops.watched, []string{"lan5"}) {
+		t.Fatalf("watched %v", loops.watched)
+	}
+	if _, on := med.med["lan5"]; !on || len(med.med) == 0 {
+		t.Fatalf("LLDP-MED %v", med.med)
+	}
+	if _, on := med.med["lan6"]; on {
+		t.Fatal("LLDP-MED on port 6, where it is off")
+	}
+	row := payload(t, r)["port_table"].([]any)[4].(map[string]any)
+	if row["error_disabled"] != true || row["error_disabled_reason"] != 1.0 || row["enable"] != true {
+		t.Fatalf("%v", row)
+	}
+	if row := payload(t, r)["port_table"].([]any)[5].(map[string]any); row["error_disabled"] != nil {
+		t.Fatal("port 6 reported shut")
+	}
+	r.ctl.queue(map[string]any{"_type": "cmd", "cmd": "port-recovery", "port": 5})
+	r.cycle(t)
+	if !slices.Equal(loops.recovered, []string{"lan5"}) {
+		t.Fatalf("recovered %v", loops.recovered)
+	}
+}
+
+// A rule the chip refuses is not tried on every inform: that would take the port's other rules off each time.
+func TestARefusedRuleIsRetriedSeldom(t *testing.T) {
+	r := newRig(t, true, true)
+	r.host.refuse = "lan3 ingress"
+	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.cycle(t)
+	r.now = r.now.Add(settle)
+	r.cycle(t)
+	calls := len(r.host.tc)
+	r.now = r.now.Add(time.Minute)
+	r.cycle(t)
+	if len(r.host.tc) != calls {
+		t.Fatalf("tried again after a minute: %q", r.host.tc[calls:])
+	}
+	r.host.refuse = ""
+	r.now = r.now.Add(driftEvery)
+	r.cycle(t)
+	if got := r.host.tc[calls:]; len(got) != 3 || !strings.HasPrefix(got[2], "filter add dev lan3 ") {
+		t.Fatalf("%q", got)
 	}
 }

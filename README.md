@@ -47,7 +47,7 @@ to help:
 | Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Catalyst, and as starting points MikroTik, Juniper and SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
-| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
+| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
 | Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/junos.md`, `docs/snmp.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
@@ -62,12 +62,12 @@ nothing.
 - **On the switch (OpenWrt): working.** Since 2026-12-23 `dragoman-switch` runs on an RTL9302D switch, adopted by a UDM
   Pro on Network 11.2 and in everyday use, with no container or other host involved. Checked there, through the
   controller: adoption, VLAN changes, the switch chip's MAC tables, LLDP both ways, port isolation, IGMP snooping,
-  broadcast storm control, mirroring and egress rate limits (each done in the switch chip, and measured), the jumbo
-  frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
+  broadcast storm control, mirroring and egress rate limits (each done in the switch chip, and measured), blocked
+  clients, DHCP snooping, Restart, the jumbo frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
   switch off from the controller was undone by the agent after 98 seconds. Not done: PoE control, link aggregation, flow
   control, multicast and unknown-unicast storm control, per-port spanning tree settings, SFP+ diagnostics, 802.1X, ACLs,
-  routing (`docs/switch.md` says why for each). Forced port speed and jumbo frames end to end are written but not
-  proven. A release carries the binary for the RTL9302D (big-endian MIPS); its port layout is fixed to that switch
+  routing (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end,
+  loop protection against a real loop and LLDP-MED with a phone are written but not proven there. A release carries the binary for the RTL9302D (big-endian MIPS); its port layout is fixed to that switch
   ("Using it on another switch", below).
 - **Beside the controller (Catalyst): working.** Run against a Network 10.6 lab controller and a UDM Pro on Network 11.2
   with two Catalyst 3850s (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including

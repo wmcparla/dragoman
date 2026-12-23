@@ -27,7 +27,7 @@ func (a *Agent) applyDue() {
 		return
 	}
 	rules := a.tcRules(st.CfgVersion, st.SystemCfg)
-	a.syncAliases(openwrt.PortNames(openwrt.ParseCfg(st.SystemCfg)))
+	a.syncPorts(st.SystemCfg)
 	if plan.Empty() {
 		a.logOnce("drift", "")
 		a.syncTC(rules) // nothing when the ports already have them
@@ -94,7 +94,7 @@ func (a *Agent) applyConfig(version, systemCfg string) {
 		return
 	}
 	rules := a.tcRules(version, systemCfg)
-	a.syncAliases(openwrt.PortNames(openwrt.ParseCfg(systemCfg)))
+	a.syncPorts(systemCfg)
 	if plan.Empty() {
 		a.log.Printf("config %s: the switch already has it", version)
 		a.syncTC(rules)

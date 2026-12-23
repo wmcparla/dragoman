@@ -19,6 +19,7 @@ type VLAN struct {
 type Port struct {
 	Keys      map[string]string
 	VLANModes map[int]string
+	Voice     map[int]bool // switch.vlan.V.port.N.voice=enabled
 }
 
 // Cfg is the part of a system_cfg the translators read (agent/openwrt_cfg.py).
@@ -33,12 +34,15 @@ type Cfg struct {
 	Multicast map[string]string
 	// Jumbo is switch.jumboframes ("enabled", "disabled", "" when absent) and MTU switch.mtu, as sent.
 	Jumbo, MTU string
+	// DHCPSnoop is switch.dhcp_snoop.status, as sent.
+	DHCPSnoop string
 }
 
 var (
 	reVLAN     = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(id|mode|status)$`)
 	rePort     = regexp.MustCompile(`^switch\.port\.(\d+)\.([\w.\-]+)$`)
 	reVLANPort = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.mode$`)
+	reVoice    = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.voice$`)
 	reVLANIGMP = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(igmp_\w+|forward_unknown_multicast)$`)
 	reMcast    = regexp.MustCompile(`^switch\.multicast\.(\w+)$`)
 )
@@ -65,7 +69,7 @@ func ParseCfg(text string) Cfg {
 	var vlanOrder []int
 	port := func(idx int) *Port {
 		if cfg.Ports[idx] == nil {
-			cfg.Ports[idx] = &Port{Keys: map[string]string{}, VLANModes: map[int]string{}}
+			cfg.Ports[idx] = &Port{Keys: map[string]string{}, VLANModes: map[int]string{}, Voice: map[int]bool{}}
 		}
 		return cfg.Ports[idx]
 	}
@@ -98,6 +102,11 @@ func ParseCfg(text string) Cfg {
 			pi, _ := strconv.Atoi(m[2])
 			port(pi).VLANModes[vi] = v
 		}
+		if m := reVoice.FindStringSubmatch(k); m != nil {
+			vi, _ := strconv.Atoi(m[1])
+			pi, _ := strconv.Atoi(m[2])
+			port(pi).Voice[vi] = v == "enabled"
+		}
 	}
 	for _, i := range vlanOrder {
 		d := vlans[i]
@@ -107,6 +116,7 @@ func ParseCfg(text string) Cfg {
 		}
 		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"], IGMP: igmp[i]})
 	}
+	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]
 	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]
 	for _, name := range []string{"status", "version", "priority"} {
 		if v, ok := kv["switch.stp."+name]; ok {

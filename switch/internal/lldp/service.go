@@ -39,6 +39,7 @@ type Service struct {
 	Log      *log.Logger
 
 	mu      sync.Mutex
+	med     map[string]MED   // per netdev, what LLDP-MED endpoints there are told; a port not in it has LLDP-MED off
 	table   map[string]Heard // port|chassis|port id
 	now     func() time.Time
 	sendErr map[string]string // the last send error logged per port, so a lasting one is logged once
@@ -69,8 +70,32 @@ func (s *Service) clock() time.Time {
 	return s.now()
 }
 
-// heard records one decoded frame from a port. Caller holds no lock.
-func (s *Service) heard(port string, n Neighbour) {
+// SetMED sets what each port tells LLDP-MED endpoints, from the next frame on.
+func (s *Service) SetMED(med map[string]MED) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.med = med
+}
+
+// frame is our frame for a port. The LLDP-MED part is there only while a neighbour on the port speaks LLDP-MED, as
+// the standard has it for a network device.
+func (s *Service) frame(p Port, ttl uint16) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var med *MED
+	if m, ok := s.med[p.Netdev]; ok {
+		for _, h := range s.table {
+			if h.Port == p.Netdev && h.MED {
+				med = &m
+			}
+		}
+	}
+	return Encode(s.Local, p.Name, ttl, med)
+}
+
+// heard records one decoded frame from a port. It is true for a new LLDP-MED endpoint, which gets our frame at once: a
+// phone waits only a few seconds for its voice VLAN. Caller holds no lock.
+func (s *Service) heard(port string, n Neighbour) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.table == nil {
@@ -83,7 +108,7 @@ func (s *Service) heard(port string, n Neighbour) {
 			delete(s.table, key)
 			s.Log.Printf("lldp: %s: %s %s left", port, n.ChassisID, n.PortID)
 		}
-		return
+		return false
 	}
 	if !known {
 		count := 0
@@ -93,11 +118,12 @@ func (s *Service) heard(port string, n Neighbour) {
 			}
 		}
 		if count >= maxPerPort {
-			return
+			return false
 		}
 		s.Log.Printf("lldp: %s: neighbour %s %s (%s)", port, n.ChassisID, n.PortID, n.SystemName)
 	}
 	s.table[key] = Heard{Port: port, Neighbour: n, expires: s.clock().Add(time.Duration(n.TTL) * time.Second)}
+	return !known && n.MED
 }
 
 // forget drops every neighbour of a port (its link went down).
@@ -167,6 +193,13 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
+// address is where our frames go on one interface.
+func address(ifindex int) *syscall.SockaddrLinklayer {
+	to := &syscall.SockaddrLinklayer{Protocol: htons(EtherType), Ifindex: ifindex, Halen: 6}
+	copy(to.Addr[:], Multicast)
+	return to
+}
+
 // receive reads frames until ctx ends. A frame from a netdev that is not one of the ports is ignored.
 func (s *Service) receive(ctx context.Context, fd int, byIndex map[int]string) {
 	buf := make([]byte, 1600)
@@ -188,7 +221,13 @@ func (s *Service) receive(ctx context.Context, fd int, byIndex map[int]string) {
 			continue
 		}
 		if nb, err := Decode(buf[:n]); err == nil {
-			s.heard(port, nb)
+			if s.heard(port, nb) && s.Transmit {
+				for _, p := range s.Ports {
+					if p.Netdev == port {
+						_ = syscall.Sendto(fd, s.frame(p, TTL), 0, address(ll.Ifindex)) // the next round logs an error
+					}
+				}
+			}
 		}
 	}
 }
@@ -215,10 +254,8 @@ func (s *Service) send(fd int, ttl uint16) {
 		if !s.Transmit {
 			continue
 		}
-		to := &syscall.SockaddrLinklayer{Protocol: htons(EtherType), Ifindex: ifc.Index, Halen: 6}
-		copy(to.Addr[:], Multicast)
 		msg := ""
-		if err := syscall.Sendto(fd, Encode(s.Local, p.Name, ttl), 0, to); err != nil {
+		if err := syscall.Sendto(fd, s.frame(p, ttl), 0, address(ifc.Index)); err != nil {
 			msg = err.Error()
 		}
 		if s.sendErr == nil {

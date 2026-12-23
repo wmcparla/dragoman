@@ -14,7 +14,7 @@ import (
 var testMAC = net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01}
 
 func TestEncodeDecode(t *testing.T) {
-	f := Encode(Local{MAC: testMAC, SystemName: "sw1", SystemDescr: "7.4.12.1073, USPM24P"}, "Port 24", TTL)
+	f := Encode(Local{MAC: testMAC, SystemName: "sw1", SystemDescr: "7.4.12.1073, USPM24P"}, "Port 24", TTL, nil)
 	if !bytes.Equal(f[0:6], Multicast) || !bytes.Equal(f[6:12], testMAC) {
 		t.Fatalf("header % x", f[:14])
 	}
@@ -78,7 +78,7 @@ func TestDecodeOther(t *testing.T) {
 }
 
 func TestDecodeRefuses(t *testing.T) {
-	good := Encode(Local{MAC: testMAC}, "Port 1", TTL)
+	good := Encode(Local{MAC: testMAC}, "Port 1", TTL, nil)
 	for name, f := range map[string][]byte{
 		"short":      good[:10],
 		"not LLDP":   append(append([]byte{}, good[:12]...), 0x08, 0x00),
@@ -137,5 +137,32 @@ func TestHtons(t *testing.T) {
 	binary.NativeEndian.PutUint16(b, htons(EtherType))
 	if !bytes.Equal(b, []byte{0x88, 0xcc}) {
 		t.Fatalf("% x in memory", b)
+	}
+}
+
+func TestMED(t *testing.T) {
+	s := &Service{Local: Local{MAC: testMAC}, Log: log.New(&bytes.Buffer{}, "", 0)}
+	p := Port{Netdev: "lan5", Name: "Port 5"}
+	s.SetMED(map[string]MED{"lan5": {VoiceVLAN: 30}})
+	plain := s.frame(p, TTL)
+	if n, _ := Decode(plain); n.MED {
+		t.Fatal("LLDP-MED sent with no endpoint on the port")
+	}
+	phone := Neighbour{ChassisID: "02:00:00:00:00:09", ChassisMAC: true, PortID: "1", TTL: 120, MED: true}
+	if !s.heard("lan5", phone) || s.heard("lan5", phone) {
+		t.Fatal("a new endpoint is answered at once, a known one is not")
+	}
+	// Capabilities (MED + policy, network connectivity), then voice: tagged, VLAN 30, priority 5, DSCP 46.
+	want, _ := hex.DecodeString("fe07" + "0012bb01" + "000304" + "fe08" + "0012bb02" + "01" + "403d6e")
+	f := s.frame(p, TTL)
+	if !bytes.Contains(f, want) {
+		t.Fatalf("% x", f)
+	}
+	if n, err := Decode(f); err != nil || !n.MED {
+		t.Fatalf("%+v %v", n, err)
+	}
+	s.SetMED(nil)
+	if !bytes.Equal(s.frame(p, TTL), plain) {
+		t.Error("LLDP-MED sent on a port with it off")
 	}
 }
