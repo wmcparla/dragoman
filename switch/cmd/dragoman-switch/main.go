@@ -7,12 +7,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/wmcparla/dragoman/switch/internal/agent"
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
@@ -47,14 +50,44 @@ func main() {
 		os.Exit(1)
 	}
 	host := agent.OpenWrt{NetworkFile: "/etc/config/network"}
-	a, err := agent.New(cfg, host, tel, state, logger)
+	nb := lldpService(cfg, tel, logger)
+	a, err := agent.New(cfg, host, tel, nb, state, logger)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	lldpDone := make(chan struct{})
+	go func() {
+		defer close(lldpDone)
+		if err := nb.Run(ctx); err != nil {
+			logger.Printf("lldp: not started: %v", err)
+		}
+	}()
 	a.Run(ctx)
+	select { // the goodbye frames, then exit
+	case <-lldpDone:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// lldpService is the LLDP sender and listener on every port: the switch's MAC, host name and, as a UniFi switch
+// says it, "<version>, <model>".
+func lldpService(cfg config.Config, tel telemetry.Reader, logger *log.Logger) *lldp.Service {
+	name := cfg.Hostname
+	if name == "" {
+		if sys, err := tel.System(); err == nil {
+			name = sys.Hostname
+		}
+	}
+	mac, _ := net.ParseMAC(cfg.MAC) // checked by config.Load
+	s := &lldp.Service{Local: lldp.Local{MAC: mac, SystemName: name, SystemDescr: cfg.Version + ", " + cfg.Model},
+		Transmit: cfg.LLDPTransmit, Log: logger}
+	for _, dev := range openwrt.Netdevs() {
+		s.Ports = append(s.Ports, lldp.Port{Netdev: dev, Name: fmt.Sprintf("Port %d", openwrt.PortIndex(dev))})
+	}
+	return s
 }
 
 // printFDB prints every learned address, one per line: port, VLAN ("-" when the entry has none), MAC, age in seconds

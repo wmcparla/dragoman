@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/wmcparla/dragoman/switch/internal/lldp"
 )
 
 func writeTree(t *testing.T, root string, files map[string]string) {
@@ -101,10 +104,11 @@ func TestAdoptedPayload(t *testing.T) {
 		t.Errorf("serial %v uptime %v locating %v", m["serial"], m["uptime"], m["locating"])
 	}
 	b, _ := json.Marshal(m)
-	for _, never := range []string{"poe", "lldp"} {
-		if strings.Contains(string(b), never) {
-			t.Errorf("the payload claims %s", never)
-		}
+	if strings.Contains(string(b), "poe") {
+		t.Error("the payload claims PoE")
+	}
+	if lt := m["lldp_table"].([]any); len(lt) != 0 {
+		t.Errorf("lldp_table %v with no neighbours", lt)
 	}
 
 	// A minute later the agent has seen the address for a minute; it learned it with the first read.
@@ -120,5 +124,20 @@ func TestPendingPayloadIsIdentityOnly(t *testing.T) {
 	m := payload(t, r)
 	if m["port_table"] != nil || m["sys_stats"] != nil || m["mac"] != testMAC || m["model"] != "US24PRO" || m["default"] != true {
 		t.Fatalf("%v", m)
+	}
+}
+
+func TestLLDPTable(t *testing.T) {
+	r := newRig(t, false, true)
+	r.lldp.heard = []lldp.Heard{
+		{Port: "lan24", Neighbour: lldp.Neighbour{ChassisID: "02:00:00:00:00:02", ChassisMAC: true, PortID: "Port 1",
+			PortDescr: "Port 1", SystemName: "sw2", TTL: 120}},
+		{Port: "lan3", Neighbour: lldp.Neighbour{ChassisID: "c0000201", PortID: "eth0", TTL: 120}}, // not a MAC
+	}
+	got := payload(t, r)["lldp_table"].([]any)
+	want := map[string]any{"chassis_id": "02:00:00:00:00:02", "is_wired": true, "local_port_idx": 24.0,
+		"local_port_name": "Port 24", "port_descr": "Port 1", "port_id": "Port 1"}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("lldp_table %v", got)
 	}
 }

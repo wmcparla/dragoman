@@ -41,7 +41,8 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{InformURL: "http://192.0.2.1:8080/inform", MAC: "02:00:00:00:00:0a", Model: "US24PRO",
-		ModelDisplay: "USW-Pro-24-PoE", Version: "8.0.8.17876", Uplink: "lan24", Rollback: 90, StateDir: "/etc/dragoman"}
+		ModelDisplay: "USW-Pro-24-PoE", Version: "8.0.8.17876", Uplink: "lan24", Rollback: 90, StateDir: "/etc/dragoman",
+		LLDPTransmit: true}
 	if c != want {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}

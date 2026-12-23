@@ -19,7 +19,7 @@ has and has not been checked there.
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
 | Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`) |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP |
 
 ## Installing
 
@@ -45,6 +45,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
 | `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
 | `allow_reboot` | `0` | `1` lets the controller's Restart reboot the switch |
+| `lldp_transmit` | `1` | `0` stops the switch sending LLDP frames; neighbours are still heard and reported |
 | `state_dir` | `/etc/dragoman` | where the state is kept (on flash: see "State") |
 
 ## Adoption
@@ -137,16 +138,34 @@ the MAC tables from netlink once a minute:
   else 0; `uptime` is since the agent first saw the address on that port and VLAN (since its own start at most). The
   bridge's own addresses are left out. The dump is read once a minute, not on every inform: the realtek driver walks
   the chip's whole table once per port, about 2 s of kernel time on the RTL9302D.
+- the LLDP neighbours heard on each port (LLDP, below), as `lldp_table`.
 - uptime, load, memory and CPU from `/proc`, the kernel release.
 
-Not reported, because the switch has none or the agent cannot read them: PoE, LLDP neighbours, temperature, fans,
-SFP module details, port names.
+Not reported, because the switch has none or the agent cannot read them: PoE, temperature, fans, SFP module details,
+port names.
+
+## LLDP
+
+The agent runs LLDP itself (`switch/internal/lldp`), with no daemon: one raw socket for EtherType 0x88cc on all
+ports. The realtek DSA driver traps LLDP frames to the CPU on every port, so they reach it; the chip does not
+forward them between ports.
+
+- Heard: chassis ID, port ID, port description, system name and TTL of each neighbour, kept until its TTL runs out,
+  a TTL-0 frame says it left, or the port loses its link; at most 8 per port. Reported as `lldp_table` entries with
+  `chassis_id` (upper-case MAC), `local_port_idx`, `local_port_name`, `port_id`, `port_descr` and `is_wired`, the
+  fields the Python agent sends; a neighbour whose chassis ID is not a MAC is left out. The controller draws the
+  topology from them: an entry whose `chassis_id` is a known device's MAC places this switch under that device.
+- Sent (with `lldp_transmit '1'`), every 30 s on each port with a link, TTL 120: what a UniFi switch sends, read from
+  one (USW Flex 2.5G 5, 7.4.12): chassis ID (the configured `mac`), port ID and description `Port N`, system name
+  (`hostname`), system description `<version>, <model>`, and the bridge capability. The two IEEE 802.3 TLVs a UniFi
+  switch adds are not sent. On a clean stop it sends TTL 0 on each port.
+- LLDP-MED is not claimed, so the controller sends no `lldpmed` settings.
 
 ## What is claimed
 
 Only what the translators do, removal included (`switch/internal/agent/payload.go`): `switch_caps.feature_caps` STP
 and `vlan_caps` access and tagging (6). Port enable/disable and forced speed need no bit. `fw_caps` is unifi-emu's
-placeholder bit, which nothing reads; no SSH, no firmware update, no debug terminal. No PoE, LLDP, link
+placeholder bit, which nothing reads; no SSH, no firmware update, no debug terminal. LLDP needs no claim. No PoE, LLDP-MED, link
 aggregation, mirroring, storm control, isolation, IGMP or DHCP snooping, 802.1X, ACLs or layer 3.
 
 ## Commands
@@ -208,6 +227,10 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   batch was the takeover plus the same VLANs under the agent's names. With `apply '1'` the takeover (29 sections)
   went through `uci batch` as written, `network.lan` kept working, and the controller answered 36 s after the
   reload (the kernel STP's listening and learning took most of it), inside the 90 s rollback.
+- LLDP, between the switch and the UniFi switch above it: each heard the other within a cycle. The controller then
+  listed the upstream switch in this switch's `lldp_table` on its uplink port, gave it the uplink record (upstream
+  device and port), and listed this switch in the upstream switch's table under its configured MAC. The TTL-0
+  frames went out on stop (seen on the wire), but the UniFi switch kept the entry until the TTL ran out.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the

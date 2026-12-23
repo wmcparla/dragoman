@@ -23,4 +23,6 @@ config dragoman 'main'
 	#option ip '192.0.2.10'
 	# 1 lets the controller's Restart reboot the switch.
 	#option allow_reboot '0'
+	# 0 stops sending LLDP frames; neighbours are still heard and reported.
+	#option lldp_transmit '1'
 	#option state_dir '/etc/dragoman'

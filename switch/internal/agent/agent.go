@@ -17,6 +17,7 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
@@ -40,6 +41,7 @@ type Agent struct {
 	cfg     config.Config
 	host    Host
 	tel     telemetry.Reader
+	nb      Neighbours // LLDP; nil: none reported
 	session *inform.Session
 	log     *log.Logger
 	now     func() time.Time
@@ -62,6 +64,11 @@ type Agent struct {
 	fdbAt       time.Time            // when it was read
 }
 
+// Neighbours is the LLDP neighbour table (lldp.Service).
+type Neighbours interface {
+	Neighbours() []lldp.Heard
+}
+
 // probation is an applied config waiting for proof that the controller can still be reached.
 type probation struct {
 	cfgversion string // "" for a re-apply after drift
@@ -71,8 +78,9 @@ type probation struct {
 }
 
 // New makes the agent. state is what LoadState returned (nil for a device never adopted).
-func New(cfg config.Config, host Host, tel telemetry.Reader, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
-	a := &Agent{cfg: cfg, host: host, tel: tel, log: logger, now: time.Now,
+func New(cfg config.Config, host Host, tel telemetry.Reader, nb Neighbours, state *inform.SessionState,
+	logger *log.Logger) (*Agent, error) {
+	a := &Agent{cfg: cfg, host: host, tel: tel, nb: nb, log: logger, now: time.Now,
 		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{}}
 	hostname := cfg.Hostname
 	if hostname == "" {

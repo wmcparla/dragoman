@@ -6,11 +6,13 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"oddparts.dev/unifi-emu/catalog/capbits"
 	"oddparts.dev/unifi-emu/inform"
 
+	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
@@ -102,6 +104,9 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 		return
 	}
 	m["port_table"] = rows
+	if a.nb != nil {
+		m["lldp_table"] = lldpTable(a.nb.Neighbours())
+	}
 	// The management interface, as the Python agent reports it: the controller resolves "uplink" in if_table.
 	m["uplink"] = "eth0"
 	m["if_table"] = []map[string]any{{"name": "eth0", "mac": a.cfg.MAC, "ip": ip, "netmask": mask, "up": true,
@@ -193,6 +198,23 @@ func (a *Agent) macTables(fdb []telemetry.FDBEntry, pvids map[string]int, now ti
 			"age": e.Age, "uptime": up})
 	}
 	a.learned = seen
+	return out
+}
+
+// lldpTable is the neighbours as a UniFi switch reports them, the entries the Python agent sends (agent/cisco.py):
+// the controller places this switch under the device whose MAC is an entry's chassis_id, on its port_id. A
+// neighbour whose chassis ID is not a MAC is left out, as it cannot be a UniFi device.
+func lldpTable(heard []lldp.Heard) []map[string]any {
+	out := []map[string]any{}
+	for _, h := range heard {
+		idx := openwrt.PortIndex(h.Port)
+		if !h.ChassisMAC || idx == 0 {
+			continue
+		}
+		out = append(out, map[string]any{"chassis_id": strings.ToUpper(h.ChassisID), "is_wired": true,
+			"local_port_idx": idx, "local_port_name": fmt.Sprintf("Port %d", idx), "port_descr": h.PortDescr,
+			"port_id": h.PortID})
+	}
 	return out
 }
 

@@ -18,6 +18,7 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 	"github.com/wmcparla/dragoman/switch/internal/ucisim"
@@ -143,7 +144,13 @@ type rig struct {
 	logs *bytes.Buffer
 	now  time.Time
 	dir  string
+	lldp *fakeLLDP
 }
+
+// fakeLLDP is a fixed neighbour table.
+type fakeLLDP struct{ heard []lldp.Heard }
+
+func (f *fakeLLDP) Neighbours() []lldp.Heard { return f.heard }
 
 func handmadeShow(t *testing.T) string {
 	b, err := os.ReadFile("../openwrt/testdata/uci-show-handmade.txt")
@@ -167,7 +174,7 @@ func newRig(t *testing.T, apply, adopted bool) *rig {
 	ctl := &controller{t: t, key: inform.DefaultKey}
 	srv := httptest.NewServer(ctl)
 	t.Cleanup(srv.Close)
-	r := &rig{host: &fakeHost{committed: handmadeShow(t)}, ctl: ctl, logs: &bytes.Buffer{},
+	r := &rig{host: &fakeHost{committed: handmadeShow(t)}, ctl: ctl, logs: &bytes.Buffer{}, lldp: &fakeLLDP{},
 		now: time.Unix(1797866073, 0), dir: t.TempDir()}
 	cfg := config.Config{InformURL: srv.URL + "/inform", MAC: testMAC, Model: "US24PRO", ModelDisplay: "USW-Pro-24-PoE",
 		Version: "8.0.8.17876", Hostname: "sw", Uplink: "lan24", Apply: apply, Rollback: 90, StateDir: r.dir}
@@ -176,7 +183,7 @@ func newRig(t *testing.T, apply, adopted bool) *rig {
 		ctl.key = siteKey
 		st = &inform.SessionState{Key: siteKey, Adopted: true, CfgVersion: "old", InformURL: cfg.InformURL}
 	}
-	a, err := New(cfg, r.host, telemetryTree(t), st, log.New(r.logs, "", 0))
+	a, err := New(cfg, r.host, telemetryTree(t), r.lldp, st, log.New(r.logs, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +364,7 @@ func TestARestartOnProbationStillRollsBack(t *testing.T) {
 	r.cycle(t)
 	// The agent restarts (the old one is simply dropped) with the journal on disk.
 	st := r.a.session.State()
-	a, err := New(r.a.cfg, r.host, r.a.tel, &st, log.New(r.logs, "", 0))
+	a, err := New(r.a.cfg, r.host, r.a.tel, r.lldp, &st, log.New(r.logs, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

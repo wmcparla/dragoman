@@ -32,6 +32,7 @@ type Config struct {
 	Rollback     int // seconds
 	StateDir     string
 	AllowReboot  bool
+	LLDPTransmit bool // send LLDP frames; neighbours are heard either way
 }
 
 // defaults are the ones the Python agent uses for the identity (agent/dragoman.py).
@@ -44,11 +45,12 @@ var defaults = map[string]string{
 	"rollback":      "90",
 	"state_dir":     "/etc/dragoman",
 	"allow_reboot":  "0",
+	"lldp_transmit": "1",
 }
 
 var known = map[string]bool{"inform_url": true, "mac": true, "model": true, "model_display": true, "sysid": true,
 	"version": true, "hostname": true, "ip": true, "uplink": true, "apply": true, "rollback": true,
-	"state_dir": true, "allow_reboot": true}
+	"state_dir": true, "allow_reboot": true, "lldp_transmit": true}
 
 // Load reads and checks the file. The error lists every problem, one per line.
 func Load(path string) (Config, error) {
@@ -202,6 +204,9 @@ func check(opts map[string]string) (Config, error) {
 	}
 	if c.AllowReboot, err = flag(get("allow_reboot")); err != nil {
 		bad("allow_reboot: %v", err)
+	}
+	if c.LLDPTransmit, err = flag(get("lldp_transmit")); err != nil {
+		bad("lldp_transmit: %v", err)
 	}
 	if c.Rollback, err = strconv.Atoi(get("rollback")); err != nil || c.Rollback < 30 || c.Rollback > 3600 {
 		bad("rollback %q: seconds from 30 to 3600", get("rollback"))
