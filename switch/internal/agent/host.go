@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/wmcparla/dragoman/switch/internal/bridge"
 )
 
 // Host is what the agent changes on the switch. OpenWrt is the real one; tests use a model.
@@ -22,10 +24,16 @@ type Host interface {
 	TC(args ...string) error             // tc, for what netifd cannot express (openwrt.TCRules)
 	SetAlias(netdev, alias string) error // /sys/class/net/<netdev>/ifalias
 	Reboot() error
+	SetEdge(netdev, edge string) error      // ustpd's edge setting: auto, enabled, disabled
+	SetLocked(netdev string, on bool) error // the bridge port's lock (port security), and its static addresses
+	Locked() (map[string]bool, error)
+	AddStatic(netdev, mac string, vlan int) error
+	DelStatic(netdev, mac string, vlan int) error
 }
 
 // OpenWrt runs uci and the init scripts.
 type OpenWrt struct {
+	bridge.Netlink
 	NetworkFile string // /etc/config/network
 }
 
@@ -70,6 +78,17 @@ func (OpenWrt) SetIsolated(netdev string, on bool) error {
 		text = "1"
 	}
 	return os.WriteFile("/sys/class/net/"+netdev+"/brport/isolated", []byte(text), 0o644)
+}
+
+// TakesEdge says whether ustpd is the patched one (switch/openwrt/patches).
+func (OpenWrt) TakesEdge() bool {
+	out, err := run("", "ubus", "-v", "list", "ustp")
+	return err == nil && strings.Contains(out, `"port_config"`)
+}
+
+func (OpenWrt) SetEdge(netdev, edge string) error {
+	_, err := run("", "ubus", "call", "ustp", "port_config", fmt.Sprintf(`{"name":%q,"edge":%q}`, netdev, edge))
+	return err
 }
 
 func (OpenWrt) Batch(batch string) error {

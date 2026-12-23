@@ -19,12 +19,12 @@
  "serial": "020000000001",
  "state": 1,
  "switch_caps": {
-  "feature_caps": 1573372,
+  "feature_caps": 1573884,
   "feature_caps2": 0,
   "igmp_snoop_caps": 0,
   "max_mirror_sessions": 1,
   "storm_control_caps": 0,
-  "stp_caps": 0,
+  "stp_caps": 3,
   "vlan_caps": 6
  },
  "sys_error_caps": 2,

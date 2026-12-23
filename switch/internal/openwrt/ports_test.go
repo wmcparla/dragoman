@@ -86,7 +86,7 @@ func TestLimitLeavesOutWhatTheSwitchDoesNotDo(t *testing.T) {
 	}
 	// The config itself is untouched, and with every feature nothing is left out.
 	all := Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true,
-		BlockedClients: true, DHCPSnooping: true, LoopProtection: true}
+		BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true}
 	a, _, _ := RenderBatch(cfg, first)
 	b, _, _ := RenderBatch(cfg.Limit(all, nil), first)
 	if a != b || !strings.Contains(a, "isolate") {

@@ -26,16 +26,20 @@ const (
 	BlockedClients = "blocked_clients"
 	DHCPSnooping   = "dhcp_snooping"
 	LoopProtection = "loop_protection"
+	PortSecurity   = "port_security"
+	EdgePorts      = "edge_ports"
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, IGMPSnooping, Jumbo}
+var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, EdgePorts, IGMPSnooping, Jumbo}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
 	TC(args ...string) error
 	TCShow(args ...string) (string, error)
 	SetIsolated(netdev string, on bool) error
+	SetLocked(netdev string, on bool) error
+	TakesEdge() bool // ustpd has the port_config method
 }
 
 // Result is what was found about one feature.
@@ -75,6 +79,14 @@ func Features(q Request) (openwrt.Features, []Result) {
 		switch name {
 		case IGMPSnooping:
 			results = append(results, q.igmp())
+		case EdgePorts:
+			r := Result{Name: EdgePorts, Why: "ustpd has no port_config method"}
+			if q.Host == nil {
+				r.Why = "not tested"
+			} else if q.Host.TakesEdge() {
+				r.On, r.Why = true, "ustpd has the port_config method"
+			}
+			results = append(results, r)
 		case Jumbo:
 			results = append(results, q.jumbo())
 		default:
@@ -118,6 +130,10 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.DHCPSnooping = r.On
 		case LoopProtection:
 			f.LoopProtection = r.On
+		case PortSecurity:
+			f.PortSecurity = r.On
+		case EdgePorts:
+			f.EdgePorts = r.On
 		}
 		if r.On && r.Tested {
 			found = append(found, r.Name)
@@ -238,10 +254,39 @@ func (q Request) test(known []string) map[string]Result {
 			rule(r.name, free[0], []string{"ingress"}, r.args...)
 		}
 	}
+	if !slices.Contains(known, PortSecurity) {
+		out[PortSecurity] = q.testLock(free)
+	}
 	if !slices.Contains(known, Isolation) {
 		out[Isolation] = q.testIsolation(free, why)
 	}
 	return out
+}
+
+// testLock sets and clears the locked flag of a port without a link. The bridge asks the driver before it takes the flag.
+// It takes one of the free ports, or, as tc rules are not in its way, any without a link: with DHCP snooping on, every port
+// but the uplink has a rule.
+func (q Request) testLock(free []string) Result {
+	r := Result{Name: PortSecurity, Why: "not tested: no port without a link"}
+	ports := append(slices.Clone(free), q.Layout.Netdevs()...)
+	i := slices.IndexFunc(ports, func(dev string) bool {
+		return dev != q.Uplink && q.Reader.File("sys/class/net", dev, "carrier") != "1"
+	})
+	if i < 0 {
+		return r
+	}
+	dev := ports[i]
+	r.Tested = true
+	if err := q.Host.SetLocked(dev, true); err != nil {
+		r.Why = reason(err)
+		return r
+	}
+	if err := q.Host.SetLocked(dev, false); err != nil {
+		r.Why = fmt.Sprintf("not cleared again on %s: %s", dev, reason(err))
+		return r
+	}
+	r.On, r.Why = true, "the driver accepted a locked port on "+dev
+	return r
 }
 
 // testIsolation sets and clears the isolated flag of a free bridge port. A kernel before 6.18, the one this was read in,

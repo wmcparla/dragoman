@@ -60,7 +60,7 @@ var known = map[string]bool{"inform_url": true, "mac": true, "model": true, "mod
 	"state_dir": true, "allow_reboot": true, "lldp_transmit": true, "poe": true,
 	"poe_budget": true, "ports": true, detect.Isolation: true,
 	detect.StormControl: true, detect.EgressLimit: true, detect.Mirroring: true, detect.IGMPSnooping: true,
-	detect.Jumbo: true, detect.BlockedClients: true, detect.DHCPSnooping: true, detect.LoopProtection: true}
+	detect.Jumbo: true, detect.BlockedClients: true, detect.DHCPSnooping: true, detect.LoopProtection: true, detect.PortSecurity: true, detect.EdgePorts: true}
 
 // Load reads and checks the file. The error lists every problem, one per line.
 func Load(path string) (Config, error) {

@@ -1,0 +1,211 @@
+Subject: [PATCH] ubus: add port_config to set a port's edge mode
+
+Whether a port is an edge port was always found out from the BPDUs it receives. A switch's
+management software may want to set it. The new method port_config takes the port's name and
+edge: auto, enabled or disabled, and keeps it for ports that join a bridge later.
+---
+--- a/bridge_track.c
++++ b/bridge_track.c
+@@ -85,6 +85,66 @@
+     return NULL;
+ }
+ 
++/* The ports whose edge setting is not auto. Only the worker thread uses it. */
++struct port_edge_config {
++	struct list_head list;
++	char name[IFNAMSIZ];
++	enum port_edge edge;
++};
++
++static LIST_HEAD(port_edges);
++
++static void apply_port_edge(port_t *prt, enum port_edge edge)
++{
++	CIST_PortConfig cfg = {
++		.admin_edge_port = edge == PORT_EDGE_ENABLED,
++		.set_admin_edge_port = true,
++		.auto_edge_port = edge != PORT_EDGE_DISABLED,
++		.set_auto_edge_port = true,
++	};
++
++	MSTP_IN_set_cist_port_config(prt, &cfg);
++}
++
++static struct port_edge_config *find_port_edge(const char *name)
++{
++	struct port_edge_config *pe;
++
++	list_for_each_entry(pe, &port_edges, list)
++		if (!strcmp(pe->name, name))
++			return pe;
++
++	return NULL;
++}
++
++void bridge_set_port_edge(const char *name, enum port_edge edge)
++{
++	struct port_edge_config *pe = find_port_edge(name);
++	bridge_t *br;
++	port_t *prt;
++
++	if (edge == PORT_EDGE_AUTO) {
++		if (pe) {
++			list_del(&pe->list);
++			free(pe);
++		}
++	} else {
++		if (!pe) {
++			pe = calloc(1, sizeof(*pe));
++			if (!pe)
++				return;
++			strncpy(pe->name, name, sizeof(pe->name) - 1);
++			list_add_tail(&pe->list, &port_edges);
++		}
++		pe->edge = edge;
++	}
++
++	list_for_each_entry(br, &bridges, list)
++		list_for_each_entry(prt, &br->ports, br_list)
++			if (!strcmp(prt->sysdeps.name, name))
++				apply_port_edge(prt, edge);
++}
++
+ static port_t * create_if(bridge_t * br, int if_index)
+ {
+     port_t *prt;
+@@ -115,6 +175,10 @@
+     if(!MSTP_IN_port_create_and_add_tail(prt, portno))
+         goto err;
+ 
++    struct port_edge_config *pe = find_port_edge(prt->sysdeps.name);
++    if (pe)
++        apply_port_edge(prt, pe->edge);
++
+     return prt;
+ err:
+     free(prt);
+--- a/bridge_track.h
++++ b/bridge_track.h
+@@ -23,6 +23,17 @@
+ 
+ #include "mstp.h"
+ 
++/* Whether a port is an edge port: found out from the BPDUs it receives (the
++ * default), always, or never.
++ */
++enum port_edge {
++	PORT_EDGE_AUTO,
++	PORT_EDGE_ENABLED,
++	PORT_EDGE_DISABLED,
++};
++
++void bridge_set_port_edge(const char *name, enum port_edge edge);
++
+ int bridge_create(int bridge_idx, CIST_BridgeConfig *cfg,
+ 		  unsigned int priority);
+ void bridge_delete(int bridge_idx);
+--- a/ubus.c
++++ b/ubus.c
+@@ -159,9 +159,59 @@
+ 	return 0;
+ }
+ 
++enum port_config_attr {
++	PORT_CONFIG_NAME,
++	PORT_CONFIG_EDGE,
++	__PORT_CONFIG_MAX
++};
++
++static const struct blobmsg_policy port_config_policy[__PORT_CONFIG_MAX] = {
++	[PORT_CONFIG_NAME] = { "name", BLOBMSG_TYPE_STRING },
++	[PORT_CONFIG_EDGE] = { "edge", BLOBMSG_TYPE_STRING },
++};
++
++/* The setting is kept by name, so it holds for a port that joins a bridge later */
++static int
++ubus_port_config(struct ubus_context *ctx, struct ubus_object *obj,
++		 struct ubus_request_data *req, const char *method,
++		 struct blob_attr *msg)
++{
++	struct blob_attr *tb[__PORT_CONFIG_MAX];
++	struct worker_event ev = {
++		.type = WORKER_EV_PORT_EDGE,
++	};
++	const char *name, *edge;
++
++	blobmsg_parse(port_config_policy, __PORT_CONFIG_MAX, tb,
++		      blobmsg_data(msg), blobmsg_len(msg));
++
++	if (!tb[PORT_CONFIG_NAME] || !tb[PORT_CONFIG_EDGE])
++		return UBUS_STATUS_INVALID_ARGUMENT;
++
++	name = blobmsg_get_string(tb[PORT_CONFIG_NAME]);
++	if (!*name || strlen(name) >= sizeof(ev.port_name))
++		return UBUS_STATUS_INVALID_ARGUMENT;
++	strcpy(ev.port_name, name);
++
++	edge = blobmsg_get_string(tb[PORT_CONFIG_EDGE]);
++	if (!strcmp(edge, "auto"))
++		ev.port_edge = PORT_EDGE_AUTO;
++	else if (!strcmp(edge, "enabled"))
++		ev.port_edge = PORT_EDGE_ENABLED;
++	else if (!strcmp(edge, "disabled"))
++		ev.port_edge = PORT_EDGE_DISABLED;
++	else
++		return UBUS_STATUS_INVALID_ARGUMENT;
++
++	worker_queue_event(&ev);
++
++	return 0;
++}
++
+ static const struct ubus_method ustp_methods[] = {
+ 	UBUS_METHOD("add_bridge", ubus_add_bridge, bridge_config_policy),
+ 	UBUS_METHOD("bridge_state", ubus_bridge_state, bridge_state_policy),
++	UBUS_METHOD("port_config", ubus_port_config, port_config_policy),
+ };
+ 
+ static struct ubus_object_type ustp_object_type =
+--- a/worker.c
++++ b/worker.c
+@@ -73,6 +73,9 @@
+ 	case WORKER_EV_BRIDGE_REMOVE:
+ 		bridge_delete(ev->bridge_idx);
+ 		break;
++	case WORKER_EV_PORT_EDGE:
++		bridge_set_port_edge(ev->port_name, ev->port_edge);
++		break;
+ 	default:
+ 		return;
+ 	}
+--- a/worker.h
++++ b/worker.h
+@@ -14,7 +14,10 @@
+ #ifndef __WORKER_H
+ #define __WORKER_H
+ 
++#include <net/if.h>
++
+ #include "mstp.h"
++#include "bridge_track.h"
+ 
+ enum worker_event_type {
+ 	WORKER_EV_SHUTDOWN,
+@@ -23,6 +26,7 @@
+ 	WORKER_EV_BRIDGE_ADD,
+ 	WORKER_EV_BRIDGE_REMOVE,
+ 	WORKER_EV_ONE_SECOND,
++	WORKER_EV_PORT_EDGE,
+ };
+ 
+ struct worker_event {
+@@ -31,6 +35,9 @@
+ 	int bridge_idx;
+ 	CIST_BridgeConfig bridge_config;
+ 	unsigned int bridge_priority;
++
++	char port_name[IFNAMSIZ];
++	enum port_edge port_edge;
+ };
+ 
+ int worker_init(void);

@@ -19,6 +19,8 @@ type Features struct {
 	BlockedClients bool
 	DHCPSnooping   bool
 	LoopProtection bool
+	PortSecurity   bool // locked ports
+	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
 }
 
 // Limit is cfg without the settings of features the switch does not do. The controller can send them all the same (it
@@ -74,6 +76,9 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		if !f.LoopProtection {
 			drop(p.Keys["keepalive"] == "enabled", "loop protection", "keepalive")
+		}
+		if !f.PortSecurity {
+			drop(p.Keys["port-security"] == "enabled" && p.Keys["status"] != "disabled", "port security", "port-security")
 		}
 		if !f.Mirroring && p.Keys["opmode"] == "mirror" {
 			drop(true, "mirroring", "opmode", "mirror_port")

@@ -41,6 +41,9 @@ nothing is lost. For a sysupgrade to keep the agent's state (`/etc/dragoman/`: l
 it in `files/etc/sysupgrade.conf`; check that `sysupgrade -l` on the switch lists `/etc/config/dragoman` as well, and
 add it there too if not.
 
+For the controller's per-port edge setting, copy `patches/ustp/` here to `package/network/services/ustp/patches/` in the
+OpenWrt tree before building; without it the agent does not offer that setting.
+
 Add `ustp` to the image's packages too: with it the switch runs RSTP (OpenWrt's ustpd), without it the kernel's
 slower STP. Storm control, port mirroring and egress rate limits need tc and its modules in the image: add `tc-tiny kmod-sched-core kmod-sched-flower
 kmod-sched-act-police` to the image's packages (`DEVICE_PACKAGES`, or the Image Builder's `PACKAGES`). Without them

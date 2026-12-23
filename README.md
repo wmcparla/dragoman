@@ -50,7 +50,7 @@ to help:
 | Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+), and as a starting point other OpenWrt switches | Catalyst, and as starting points MikroTik, Juniper and SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
-| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats, PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also link aggregation, BPDU guard, loop protection, IGMP snooping and Reset Stats, and PoE that nobody has run yet. SNMP: shows the switch, changes nothing |
+| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, port security, loop protection, BPDU guard, edge ports (patched ustpd), voice VLAN (LLDP-MED), port names, Reset Stats, PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also link aggregation, BPDU guard, loop protection, IGMP snooping and Reset Stats, and PoE that nobody has run yet. SNMP: shows the switch, changes nothing |
 | Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/junos.md`, `docs/snmp.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
@@ -66,11 +66,11 @@ nothing.
   Pro on Network 11.2 and in everyday use, with no container or other host involved. Checked there, through the
   controller: adoption, VLAN changes, the switch chip's MAC tables, LLDP both ways, port isolation, IGMP snooping,
   broadcast storm control, mirroring and egress rate limits (each done in the switch chip, and measured), blocked
-  clients, DHCP snooping, Restart, the jumbo frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
+  clients, DHCP snooping, port security, edge ports, Restart, the jumbo frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
   switch off from the controller was undone by the agent after 98 seconds. Not done: link aggregation, flow
-  control, multicast and unknown-unicast storm control, per-port spanning tree settings, SFP+ diagnostics, 802.1X, ACLs,
+  control, multicast and unknown-unicast storm control, spanning tree off or its cost per port, SFP+ diagnostics, 802.1X, ACLs,
   routing (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end, loop protection against a
-  real loop and LLDP-MED with a phone are written but not proven there. On any other OpenWrt switch it is a starting
+  real loop, BPDU guard shutting a port and LLDP-MED with a phone are written but not proven there. On any other OpenWrt switch it is a starting
   point: the agent reads the ports from the switch and offers only the features the driver takes, tried in a virtual
   machine and on fake switches only ("Using it on another switch", below).
 - **Beside the controller (Catalyst): working.** Run against a Network 10.6 lab controller and a UDM Pro on Network 11.2

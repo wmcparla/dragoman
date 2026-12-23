@@ -45,14 +45,20 @@ func mediaOf(p openwrt.PortInfo) (string, int) {
 	return media, caps
 }
 
+// The stp_caps bits (agent/capabilities.py): BPDU guard, and the ports' edge setting (switch.port.N.stp.edge).
+const (
+	stpCapBPDUGuard = 1
+	stpCapAutoEdge  = 2
+)
+
 // switchCaps is the capability claims: only what the translators do, removal included, and this switch takes
 // (docs/switch.md, "What is claimed"). STP (switch.stp.*) and VLANs as access and tagged ports (vlan_caps 6, what a USW
 // Flex 2.5G claims) are the bridge's own, and LLDP-MED (switch.port.N.lldpmed.opmode,
-// switch.vlan.N.port.N.voice) is the agent's. By feature: port isolation (switch.port.N.isolation), storm control
+// switch.vlan.N.port.N.voice) is the agent's, and so is BPDU guard (switch.port.N.stp.bpdu_guard). By feature: port isolation (switch.port.N.isolation), storm control
 // (switch.port.N.stormctrl.*, in packets per second: storm_control_caps has no IN_PERCENTAGE), IGMP snooping
 // (switch.vlan.N.igmp_*, the basic claim, not IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu),
 // egress rate limits (switch.port.N.egress_rate_limit_kbps), DHCP snooping (switch.dhcp_snoop.status), loop protection
-// (switch.port.N.keepalive, and the port-recovery command) and one mirror session (max_mirror_sessions,
+// (switch.port.N.keepalive, and the port-recovery command), port security (switch.port.N.port-security) and one mirror session (max_mirror_sessions,
 // switch.port.N.opmode=mirror). Blocked clients, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
 // placeholder bit, which nothing reads.
 func switchCaps(f openwrt.Features) map[string]any {
@@ -63,10 +69,14 @@ func switchCaps(f openwrt.Features) map[string]any {
 	}{{f.Isolation, capbits.SwitchCapPortIsolation}, {f.StormControl, capbits.SwitchCapStormControl},
 		{f.EgressLimit, capbits.SwitchCapEgressRateLimit}, {f.IGMPSnooping, capbits.SwitchCapIGMPSnooping},
 		{f.Jumbo, capbits.SwitchCapJumbo}, {f.DHCPSnooping, capbits.SwitchCapDHCPSnooping},
-		{f.LoopProtection, capbits.SwitchCapKeepaliveLoopProtection}} {
+		{f.LoopProtection, capbits.SwitchCapKeepaliveLoopProtection}, {f.PortSecurity, capbits.SwitchCapPortSecurity}} {
 		if c.on {
 			caps |= c.bit
 		}
+	}
+	stp := stpCapBPDUGuard
+	if f.EdgePorts {
+		stp |= stpCapAutoEdge
 	}
 	if f.Mirroring {
 		mirrors = openwrt.MaxMirrorSessions
@@ -74,7 +84,7 @@ func switchCaps(f openwrt.Features) map[string]any {
 	return map[string]any{
 		"feature_caps":        caps,
 		"feature_caps2":       0,
-		"stp_caps":            0,
+		"stp_caps":            stp,
 		"storm_control_caps":  0,
 		"vlan_caps":           capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging,
 		"igmp_snoop_caps":     0,
@@ -198,9 +208,9 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	pvids := a.show.PVIDs()
 	macs := a.macTables(a.fdb, pvids, now)
 	uplinkSpeed := 0
-	var looped map[string]bool
+	var shut map[string]int
 	if a.Loops != nil {
-		looped = a.Loops.Down()
+		shut = a.Loops.Down()
 	}
 	rows := make([]map[string]any, 0, len(ports))
 	for i, p := range ports {
@@ -230,9 +240,9 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		if a.PoE != nil {
 			poeRow(row, a.poe, p.Netdev)
 		}
-		if looped[p.Netdev] {
-			// Down because the agent shut it, not by the controller's word. Reason 1 is a loop found by keepalive.
-			row["enable"], row["error_disabled"], row["error_disabled_reason"] = true, true, 1
+		if reason, ok := shut[p.Netdev]; ok {
+			// Down because the agent shut it, not by the controller's word.
+			row["enable"], row["error_disabled"], row["error_disabled_reason"] = true, true, reason
 		}
 		if a.layout.Kind(idx) == openwrt.SFP {
 			mod, found := a.modules[p.Netdev]

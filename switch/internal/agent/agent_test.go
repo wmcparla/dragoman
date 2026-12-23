@@ -43,6 +43,11 @@ type fakeHost struct {
 	refuse                string   // filters with this in them are refused
 	aliases               map[string]string
 	aliasWrites           int
+	locks                 map[string]bool
+	statics               map[string]bool // netdev|mac|vlan
+	security              []string        // calls
+	refuseStatic          bool
+	edges                 []string
 }
 
 func (h *fakeHost) SetAlias(dev, alias string) error {
@@ -599,15 +604,16 @@ func TestResetStats(t *testing.T) {
 
 type fakeLoops struct {
 	watched   []string
-	down      map[string]bool
+	guarded   []string
+	down      map[string]int
 	recovered []string
 }
 
-func (f *fakeLoops) Watch(p []string)      { f.watched = p }
-func (f *fakeLoops) Down() map[string]bool { return f.down }
+func (f *fakeLoops) Watch(p, b []string)  { f.watched, f.guarded = p, b }
+func (f *fakeLoops) Down() map[string]int { return f.down }
 func (f *fakeLoops) Recover(dev string) bool {
 	f.recovered = append(f.recovered, dev)
-	return f.down[dev]
+	return f.down[dev] != 0
 }
 
 type fakeMED struct{ med map[string]lldp.MED }
@@ -652,12 +658,20 @@ func TestBlockedClients(t *testing.T) {
 
 func TestLoopProtectionAndVoice(t *testing.T) {
 	r := newRig(t, true, true)
-	loops, med := &fakeLoops{down: map[string]bool{"lan5": true}}, &fakeMED{}
+	loops, med := &fakeLoops{down: map[string]int{"lan5": 1, "lan7": 2}}, &fakeMED{}
 	r.a.Loops, r.a.MED = loops, med
 	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.5.keepalive=enabled",
-		"switch.port.6.lldpmed.opmode=disabled")))
+		"switch.port.6.lldpmed.opmode=disabled", "switch.port.7.stp.bpdu_guard=enabled",
+		"switch.port.24.stp.bpdu_guard=enabled")))
 	r.cycle(t)
 	r.cycle(t)
+	if !slices.Equal(loops.guarded, []string{"lan7", "lan11"}) {
+		t.Fatalf("BPDU guard on %v", loops.guarded)
+	}
+	r.logged(t, "port 24: BPDU guard not possible on the uplink")
+	if row := payload(t, r)["port_table"].([]any)[6].(map[string]any); row["error_disabled_reason"] != 2.0 {
+		t.Fatalf("port 7 %v", row)
+	}
 	if !slices.Equal(loops.watched, []string{"lan5"}) {
 		t.Fatalf("watched %v", loops.watched)
 	}

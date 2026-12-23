@@ -78,12 +78,27 @@ func rulesOn(dev string, rules []openwrt.TCRule) []openwrt.TCRule {
 }
 
 // syncPorts gives the parts that are not network config their share of a system_cfg: the ports' aliases, the ports
-// loop protection watches, and what LLDP-MED tells phones.
+// loop protection and BPDU guard watch, port security (set by syncSecurity), and what LLDP-MED tells phones.
 func (a *Agent) syncPorts(systemCfg string) {
 	cfg := a.parse(systemCfg, nil)
 	a.syncAliases(openwrt.PortNames(cfg, a.layout))
 	if a.Loops != nil {
-		a.Loops.Watch(openwrt.LoopPorts(cfg, a.layout, a.cfg.Uplink, new([]string))) // tcRules logs the note
+		var notes []string
+		a.Loops.Watch(openwrt.LoopPorts(cfg, a.layout, a.cfg.Uplink, new([]string)), // tcRules logs the note
+			openwrt.GuardedPorts(cfg, a.layout, a.cfg.Uplink, &notes))
+		for _, n := range notes {
+			a.logOnce("bpdu "+n, "not translated: %s", n)
+		}
+	}
+	if a.features.EdgePorts && a.cfg.Apply {
+		a.syncEdges(openwrt.EdgePorts(cfg, a.layout))
+	}
+	if a.features.PortSecurity && a.cfg.Apply {
+		var notes []string
+		a.secured = openwrt.SecuredPorts(cfg, a.layout, a.cfg.Uplink, &notes)
+		for _, n := range notes {
+			a.logOnce("security "+n, "not translated: %s", n)
+		}
 	}
 	if a.MED != nil {
 		var notes []string

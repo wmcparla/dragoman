@@ -42,7 +42,7 @@ const (
 
 // Agent is one switch presenting itself to one controller.
 type Agent struct {
-	Loops LoopGuard  // loop protection; nil: none
+	Loops LoopGuard  // loop protection and BPDU guard; nil: none
 	MED   MEDSender  // LLDP-MED; nil: none
 	PoE   poe.Source // nil: the switch has no PoE
 
@@ -81,7 +81,11 @@ type Agent struct {
 	poeCycle     map[string]time.Time           // ports without power for a power cycle, and until when
 	poeTries     map[string]int                 // how often in a row a port was asked to switch
 	tcAt         time.Time                      // when syncTC last changed something
-	aliases      map[string]string              // the port names as the agent last set them
+	secured      map[string]openwrt.Allowed     // the last config's port security; nil before the first
+	allowed      map[string]openwrt.Allowed     // the addresses set on each locked port; nil: not known yet
+	edges        map[string]string              // the ports' edge setting as last sent to ustpd
+	edgesAt      time.Time
+	aliases      map[string]string // the port names as the agent last set them
 	aliasesKnown bool
 	counterBase  map[string]telemetry.Counters // per port, the counters at its last Reset Stats
 }
@@ -91,10 +95,10 @@ type Neighbours interface {
 	Neighbours() []lldp.Heard
 }
 
-// LoopGuard is loop protection (loopguard.Service).
+// LoopGuard is loop protection and BPDU guard (loopguard.Service).
 type LoopGuard interface {
-	Watch(ports []string)
-	Down() map[string]bool
+	Watch(loop, bpdu []string)
+	Down() map[string]int // netdev: error_disabled_reason
 	Recover(netdev string) bool
 }
 
@@ -189,6 +193,7 @@ func (a *Agent) cycle(ctx context.Context) time.Duration {
 	if a.probation == nil {
 		a.applyDue()
 	}
+	a.syncSecurity()
 	started := a.now()
 	answered, wait := a.inform(ctx)
 	if p := a.probation; p != nil {
@@ -344,7 +349,7 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 		case inform.EffectPortRecovery:
 			idx, _ := strconv.Atoi(e.Text)
 			if dev := a.layout.Netdev(idx); a.Loops == nil || dev == "" || !a.Loops.Recover(dev) {
-				a.log.Printf("re-enable of port %s: not shut by loop protection", e.Text)
+				a.log.Printf("re-enable of port %s: not shut by loop protection or BPDU guard", e.Text)
 			}
 			wait = soonWait
 		case inform.EffectPowerCycle:

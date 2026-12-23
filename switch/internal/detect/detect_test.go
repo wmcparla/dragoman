@@ -280,6 +280,22 @@ func (d *driver) SetIsolated(dev string, on bool) error {
 	return nil
 }
 
+func (d *driver) SetLocked(dev string, on bool) error {
+	d.calls++
+	d.used[dev] = true
+	if d.refuse["locked"] {
+		return errors.New("operation not supported")
+	}
+	if on {
+		d.now = append(d.now, dev+" locked")
+	} else {
+		d.now = slices.DeleteFunc(d.now, func(s string) bool { return s == dev+" locked" })
+	}
+	return nil
+}
+
+func (d *driver) TakesEdge() bool { return !d.refuse["edge"] }
+
 func newDriver(refuse ...string) *driver {
 	d := &driver{refuse: map[string]bool{}, qdiscs: map[string]string{}, used: map[string]bool{}}
 	for _, r := range refuse {
@@ -302,7 +318,7 @@ func request(t *testing.T, chip string, ports []fakePort, d *driver) Request {
 	return q
 }
 
-var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true}
+var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true}
 
 func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	d := newDriver()
@@ -317,7 +333,7 @@ func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	// RTL838x with the same driver: mirroring and drops, no policing.
 	d = newDriver("police-in", "police-out")
 	f, res := Features(request(t, "realtek,rtl8380-switch", board(8, modes1G, 2, 9970), d))
-	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true}) {
+	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true}) {
 		t.Errorf("RTL838x: %+v", f)
 	}
 	if !strings.Contains(res[1].Why, "refused:") || strings.Contains(res[1].Why, "\n") || len(d.now) != 0 {
@@ -325,21 +341,21 @@ func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	}
 
 	// Everything refused, and a driver with a small MTU.
-	d = newDriver("police-in", "police-out", "mirror", "drop", "isolated")
+	d = newDriver("police-in", "police-out", "mirror", "drop", "isolated", "locked", "edge")
 	if f, _ := Features(request(t, "other,switch", board(4, modes1G, 0, 1500), d)); f != (openwrt.Features{}) || len(d.now) != 0 {
 		t.Errorf("another chip: %+v, left %q", f, d.now)
 	}
 
 	// No switch chip: nothing is asked. Its MTU is read all the same.
 	d = newDriver()
-	if f, _ := Features(request(t, "", board(4, modes1G, 0, 65535), d)); f != (openwrt.Features{Jumbo: true}) || d.calls != 0 {
+	if f, _ := Features(request(t, "", board(4, modes1G, 0, 65535), d)); f != (openwrt.Features{Jumbo: true, EdgePorts: true}) || d.calls != 0 {
 		t.Errorf("no chip: %+v after %d calls", f, d.calls)
 	}
 
 	// tc not installed.
 	d = newDriver("tc")
 	f, res = Features(request(t, "realtek,rtl9301-switch", board(4, modes1G, 0, 12258), d))
-	if f.StormControl || f.Mirroring || f.EgressLimit || res[1].Why != "the tc command is not installed" || d.calls != 0 {
+	if f.StormControl || f.Mirroring || f.EgressLimit || res[1].Why != "the tc command is not installed" || !f.PortSecurity || d.calls != 2 { // the lock, on and off
 		t.Errorf("without tc: %+v %+v", f, res)
 	}
 }
@@ -398,7 +414,7 @@ func TestSettingsDecide(t *testing.T) {
 	d := newDriver()
 	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 1500), d)
 	q.Set = map[string]bool{Isolation: false, StormControl: false, EgressLimit: false, Mirroring: false, IGMPSnooping: false, Jumbo: true,
-		BlockedClients: false, DHCPSnooping: false, LoopProtection: false}
+		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false}
 	if f, _ := Features(q); f != (openwrt.Features{Jumbo: true}) || d.calls != 0 {
 		t.Errorf("%+v after %d calls", f, d.calls)
 	}
@@ -433,5 +449,17 @@ func TestIsolationOnAnOldKernelIsNotTested(t *testing.T) {
 	write(t, q.Reader.Root, "proc/sys/kernel/osrelease", "6.12.60\n")
 	if f, _ := Features(q); f.Isolation || !f.StormControl {
 		t.Errorf("%+v", f)
+	}
+}
+
+// An agent with DHCP snooping on has a rule on every port: a new version of it must still find port security.
+func TestPortSecurityIsFoundBesideRules(t *testing.T) {
+	d := newDriver()
+	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 1500), d)
+	for _, dev := range q.Layout.Netdevs() {
+		d.qdiscs[dev] = "qdisc clsact ffff: dev " + dev + " parent ffff:fff1 \n"
+	}
+	if f, r := Features(q); !f.PortSecurity || d.used["lan1"] || len(d.now) != 0 {
+		t.Errorf("%+v, touched %v, left %q", r, d.used, d.now)
 	}
 }

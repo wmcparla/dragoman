@@ -254,7 +254,7 @@ placeholder bit, which nothing reads; no SSH, no firmware update, no debug termi
 isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` becomes `isolate '1'` on the port's
 device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
-written, and netifd clears the flag. No link aggregation, port security, 802.1X, ACLs or layer 3.
+written, and netifd clears the flag. No link aggregation, 802.1X, ACLs or layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -305,6 +305,25 @@ switch off its controller. They use the packages named above.
 The chip refuses a filter that could match a broadcast on a port whose broadcasts it limits. On a port with storm control
 the drops above therefore match only frames to a single station, with a note: broadcast and multicast frames of a blocked
 client, and broadcast DHCP answers, still pass there.
+
+## Port security, BPDU guard and edge ports
+
+- Port security (PORT_SECURITY, 512; `switch.port.N.port-security=enabled` with `.port-security.mac.K`): the bridge port is
+  locked (`IFLA_BRPORT_LOCKED`), and each listed address is a static entry on it in every VLAN of the port, both set over
+  netlink (`switch/internal/bridge`), as netifd has no option for them. A locked port takes in only frames from those
+  addresses; the driver has the chip do it. Locking also drops what the port had learned. The lock is checked every cycle
+  and put back after a network reload, so a port that a reload rebuilds is open for up to about 5 seconds. If an address
+  cannot be set the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
+  The bridge holds an address on one port per VLAN: one listed for several ports counts on the first, with a note.
+  Refused frames are not counted or reported.
+- BPDU guard (`stp_caps` BPDU_GUARD, 1; `switch.port.N.stp.bpdu_guard=enabled`; `switch/internal/loopguard`): a spanning
+  tree frame on such a port shuts it, reported as `error_disabled` with reason 2. It stays shut until Re-enable, until the
+  guard is turned off, or until the agent stops. The uplink is never guarded. With spanning tree off the kernel forwards
+  those frames without showing them to the agent, so the guard needs spanning tree on.
+- Edge ports (`stp_caps` AUTO_EDGE, 2; `switch.port.N.stp.edge=auto|enabled|disabled`): `enabled` lets a port forward as
+  soon as it has a link, `disabled` never treats it as an edge, `auto` (ustpd's own way) finds out in about 3 s. OpenWrt's
+  ustpd has no setting for it: the claim is made only with the patch in `switch/openwrt/patches`, which adds the ubus
+  method `ustp port_config`. The agent sets it on a change, and every 10 minutes in case ustpd was restarted.
 
 ## Not translated yet: link aggregation and flow control
 
@@ -486,6 +505,12 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   pushed the DHCP snooping and loop protection settings with its next config, applied with no lost management. The drop
   that leaves out broadcasts was taken beside a storm limit, in either order; the plain one was refused. No DHCP server
   was put behind a snooped port.
+- Port security, set in the controller: two addresses that no device has, on an empty port, became static entries of that
+  port and the port was locked; with a PC's own address listed on its port none of 90 pings was lost. By hand, without the PC's
+  address on the list, everything from it was dropped, and it was back as soon as the lock was off. Turning the
+  setting off in the controller unlocked the ports.
+- Edge ports, with the patched ustpd: a PC's port passed traffic 2.9 s after its link came up on `auto`, and 0.02 s after it
+  with `enabled` set in the controller.
 - Restart from the controller (`allow_reboot '1'`): the switch was back after 63 s with its rules in place.
 - Temperature and SFP+: the controller showed 49 degrees C, and for a 3 m passive DAC in one cage its vendor, part,
   revision, serial and its compliance, the other cage empty.
@@ -510,8 +535,8 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 - Spanning tree: with `stp_proto 'rstp'` netifd hands the bridge to ustpd (OpenWrt's RSTP daemon, package `ustp`)
   when it runs, and turns on the kernel's STP when it does not. A network restart took the management address away
   for 48 s under the kernel's STP and 17 s under ustpd (the rest is the bridge coming back and the 2.5G links
-  renegotiating). ustpd detects edge ports by itself; it has no setting for the controller's per-port edge and BPDU
-  guard, so those are not translated (`stp_caps` 0).
+  renegotiating). ustpd detects edge ports by itself; its setting for them needs the patch (Port security, BPDU
+  guard and edge ports, above).
 - MAC tables: the bridge's own table (`brforward`, the first way tried) holds only addresses the CPU saw, so most
   ports looked empty. The netlink dump adds the chip's table and listed every address on the test switch, each with
   its VLAN, matching the driver's debugfs `fdb`. The request must carry a whole `struct ndmsg`: Go's
@@ -543,6 +568,8 @@ The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 ## Not proven
 
 - PoE on any switch.
+- BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
+  the port on a Linux bridge.
 - **Every switch but that one**: other Realtek families and boards, gigabit ports, 1G cages, other processors.
 - Loop protection against a real loop on the switch: its trap is in the chip and passes frames to the CPU, and shutting,
   reporting and opening a port were tested on a Linux host with a looped port, but no port of the switch was looped.
