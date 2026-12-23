@@ -361,8 +361,11 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   arrived as a new config the switch already had, reported applied without a reload.
 - A later change (one port's native VLAN, and back) was applied and confirmed 11 s after the push with no lost
   pings to the management address: netifd changes the bridge VLANs without rebuilding the bridge.
-- `stp_proto 'rstp'` with no STP daemon installed: netifd turns on the kernel's STP regardless; the option only
-  reaches a userspace daemon (ustpd) if one is listening.
+- Spanning tree: with `stp_proto 'rstp'` netifd hands the bridge to ustpd (OpenWrt's RSTP daemon, package `ustp`)
+  when it runs, and turns on the kernel's STP when it does not. A network restart took the management address away
+  for 48 s under the kernel's STP and 17 s under ustpd (the rest is the bridge coming back and the 2.5G links
+  renegotiating). ustpd detects edge ports by itself; it has no setting for the controller's per-port edge and BPDU
+  guard, so those are not translated (`stp_caps` 0).
 - MAC tables: the bridge's own table (`brforward`, the first way tried) holds only addresses the CPU saw, so most
   ports looked empty. The netlink dump adds the chip's table and listed every address on the test switch, each with
   its VLAN, matching the driver's debugfs `fdb`. The request must carry a whole `struct ndmsg`: Go's
