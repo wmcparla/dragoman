@@ -200,6 +200,19 @@ were on a rollback, and are checked with the drift check. The image needs `tc-ti
   RTL930x: `.mcast` and `.ucast` are noted, not translated. Percentages (`type=level`) are not claimed. The chip
   cannot police broadcast on a port whose received frames it mirrors: the mirror wins, with a note.
 
+## Not translated yet: link aggregation and flow control
+
+Link aggregation (`switch.port.N.opmode=aggregate`, `.lag=K`; the controller sends it only with `feature_caps` LACP)
+is not claimed. What is known from an RTL9302D, written by hand: a netifd `bonding` device (`policy '802.3ad'`) on
+two ports as a bridge port is offloaded (the driver puts both ports in a hardware LAG), but moving ports from the
+bridge into the bond takes `network restart`; a `reload` leaves the bond without members. The driver traps BPDUs,
+LLDP and EAPOL to the CPU but configures no trap for LACP's slow-protocol address, so whether LACPDUs reach the
+bonding driver is unknown. Before claiming it: an LACP partner on two links, a restart instead of a reload when bond
+membership changes, the management check and the MAC tables seeing through the bond.
+
+Flow control: the controller refused to turn it on for a device of this kind (`api.err.FlowControlChangeNotAllowed`
+on the device's `flowctrl_enabled`), and no capability bit for it is known; its `system_cfg` key is unknown.
+
 ## MTU
 
 UniFi's site setting Jumbo Frames arrives as `switch.jumboframes=enabled` or `disabled`, with `switch.mtu=9216`
