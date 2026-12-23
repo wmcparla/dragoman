@@ -19,7 +19,7 @@ has and has not been checked there.
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
 | Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, IGMP snooping and MTU, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring, egress rate limits, port names, Reset Stats |
 
 ## Installing
 
@@ -143,9 +143,9 @@ the MAC tables from netlink once a minute:
   `general_temperature`, and `overheating` from 10 degrees C below that zone's critical trip point (105 on the
   RTL9302D, where the kernel shuts the system down); the agent claims `sys_error_caps` OVERHEATING (2).
 - per SFP+ cage `sfp_found`, and for a module its vendor, part number, revision, serial and the first standard its ID
-  page claims (`sfp_compliance`, such as `10GBASE-SR`; a passive direct-attach cable is `10GBASE-CX1`), read once a
-  minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads. A module's diagnostics (temperature,
-  light levels) are not read.
+  page claims (`sfp_compliance`, such as `10GBASE-SR`; a direct-attach cable is `DAC`, as a USW Pro reports its
+  own), read once a minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads. A module's diagnostics
+  (temperature, light levels) are not read, nor `sfp_rxfault`/`sfp_txfault`: the cages have no fault or loss pins.
 - uptime, load, memory and CPU from `/proc`, the kernel release.
 
 Not reported, because the switch has none or the agent cannot read them: PoE, fans, SFP diagnostics, port names.
@@ -180,9 +180,10 @@ snooping, 802.1X, ACLs or layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
-second) and one mirror session (`max_mirror_sessions` 1): see Storm control and mirroring, below.
+second), egress rate limits (EGRESS_RATE_LIMIT, 32) and one mirror session (`max_mirror_sessions` 1): see Storm
+control, mirroring and egress rate limits, below.
 
-## Storm control and mirroring
+## Storm control, mirroring and egress rate limits
 
 Neither is netifd config: the agent puts tc filters on the ports (`openwrt.TCRules`), each `skip_sw`, so a rule
 exists only if the switch chip took it. It owns each port's `clsact` qdisc: on the ports whose rules change it deletes
@@ -194,6 +195,10 @@ were on a rollback, and are checked with the drift check. The image needs `tc-ti
 - Mirroring: `switch.port.D.opmode=mirror` with `.mirror_port=S` is a `matchall` filter with a `mirred egress mirror
   dev D` action on both of S's hooks, so what S receives and sends is copied to D; D carries no VLAN while it mirrors.
   One session is claimed (the RTL930x has four mirror groups).
+- Egress rate limit: `switch.port.N.egress_rate_limit_kbps=K` is a match-all `flower` filter with a `police rate
+  Kkbit` action on N's egress hook, the chip's per-port egress bandwidth control (16 kbit/s steps; the burst is not
+  used on egress). Claimed as EGRESS_RATE_LIMIT (32). The chip holds back the sender with pause frames as well as
+  dropping: a PC sending at line rate through a 50 Mbit/s limit slowed to 49 Mbit/s.
 - Storm control: `switch.port.N.stormctrl.status=enabled` with `.bcast=R` is a `flower dst_mac ff:ff:ff:ff:ff:ff`
   filter with a `police pkts_rate R pkts_burst B` action (B = R, at most 65535) on N's ingress, which the driver
   turns into the chip's per-port broadcast limiter. The driver offers no multicast or unknown-unicast limiter on the
@@ -212,6 +217,16 @@ membership changes, the management check and the MAC tables seeing through the b
 
 Flow control: the controller refused to turn it on for a device of this kind (`api.err.FlowControlChangeNotAllowed`
 on the device's `flowctrl_enabled`), and no capability bit for it is known; its `system_cfg` key is unknown.
+
+## Port names and Reset Stats
+
+A port's name (`switch.port.N.name`, "Port N" when unnamed) becomes its netdev's alias (`ifalias`, shown by
+`ip link`): UCI has no place for it. The agent sets the aliases with each applied config.
+
+The controller's Reset Stats arrive as `{"cmd": "clear-counters", "port": N}` and `{"cmd": "clear-all-counters"}`.
+Linux cannot clear the chip's counters, so the agent keeps the counters at the reset as a baseline per port
+(`state_dir/counters.json`, so a restart of the agent keeps it) and reports the counters less it. A counter below its
+baseline means the switch restarted: the baseline is dropped.
 
 ## MTU
 
@@ -330,11 +345,14 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   9216, `eth0` to 9220, the management interface stayed at 1500; removing the option put all back to 1500. Jumbo
   frames through the chip are not tested end to end (no two jumbo-capable hosts on the test switch).
 - Temperature and SFP+: the controller showed 49 degrees C, and for a 3 m passive DAC in one cage its vendor, part,
-  revision, serial and `10GBASE-CX1`, the other cage empty.
+  revision, serial and its compliance, the other cage empty.
 - Storm control and mirroring, set in the controller: broadcast limited to 10 a second on a PC's port let 42 of 1000
   broadcasts through to the uplink (1011 without the limit); that port as the mirror destination of the uplink left
   its VLAN and sent about as many frames as the uplink carried (127 against 121 in 10 s); both rules in hardware,
   and gone again when the port was set back.
+- Egress rate limit, port names and Reset Stats, through the controller: 50 Mbit/s on the uplink brought it from
+  905 to 46 Mbit/s, the ports' aliases followed their names, and Reset Stats of the uplink brought its reported bytes
+  from 274 MB to a few hundred kB.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the

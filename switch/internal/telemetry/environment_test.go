@@ -46,7 +46,7 @@ func TestParseSFP(t *testing.T) {
 		want SFPModule
 	}{
 		{idPage("OEM", "SFP-H10GB-CU3M", "R", "SN0001", 0, 0, 0x04),
-			SFPModule{Vendor: "OEM", Part: "SFP-H10GB-CU3M", Revision: "R", Serial: "SN0001", Compliance: "10GBASE-CX1"}},
+			SFPModule{Vendor: "OEM", Part: "SFP-H10GB-CU3M", Revision: "R", Serial: "SN0001", Compliance: "DAC"}},
 		{idPage("Vendor", "SR-10G", "A", "SN0002", 0x10, 0, 0), SFPModule{Vendor: "Vendor", Part: "SR-10G", Revision: "A", Serial: "SN0002", Compliance: "10GBASE-SR"}},
 		{idPage("Vendor", "T-1G", "1", "SN0003", 0, 0x08, 0), SFPModule{Vendor: "Vendor", Part: "T-1G", Revision: "1", Serial: "SN0003", Compliance: "1000BASE-T"}},
 		{idPage("Vendor", "Odd", "", "SN0004", 0, 0, 0), SFPModule{Vendor: "Vendor", Part: "Odd", Serial: "SN0004"}},

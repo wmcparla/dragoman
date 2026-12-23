@@ -11,11 +11,13 @@ import (
 
 // SFPModule is what a module's ID page says about it (SFF-8472, page A0h). Diagnostics (page A2h) are not read.
 type SFPModule struct {
-	Vendor     string
-	Part       string
-	Revision   string
-	Serial     string
-	Compliance string // the first standard the module claims, as UniFi names them ("10GBASE-SR"); "" if none known
+	Vendor   string
+	Part     string
+	Revision string
+	Serial   string
+	// Compliance is the first standard the module claims ("10GBASE-SR"), or "DAC" for a direct-attach cable as a
+	// UniFi switch reports one; "" if none known.
+	Compliance string
 }
 
 // ParseSFP reads an SFF-8472 ID page. It needs the first 96 bytes; a page that is not an SFP's (identifier 0x03)
@@ -47,10 +49,8 @@ func ParseSFP(b []byte) (SFPModule, error) {
 		m.Compliance = "10GBASE-LRM"
 	case b[3]&0x80 != 0:
 		m.Compliance = "10GBASE-ER"
-	case b[8]&0x04 != 0:
-		m.Compliance = "10GBASE-CX1" // SFP+ passive copper (direct attach)
-	case b[8]&0x08 != 0:
-		m.Compliance = "10GBASE-CX1 active"
+	case b[8]&0x0c != 0:
+		m.Compliance = "DAC" // SFP+ passive or active copper (direct attach), as a UniFi switch names it
 	case b[6]&0x01 != 0:
 		m.Compliance = "1000BASE-SX"
 	case b[6]&0x02 != 0:

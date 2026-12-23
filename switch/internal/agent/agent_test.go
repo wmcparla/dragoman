@@ -40,6 +40,17 @@ type fakeHost struct {
 	reloads, writes       int
 	failBatch, failReboot bool
 	tc                    []string // tc calls, arguments joined
+	aliases               map[string]string
+	aliasWrites           int
+}
+
+func (h *fakeHost) SetAlias(dev, alias string) error {
+	if h.aliases == nil {
+		h.aliases = map[string]string{}
+	}
+	h.aliases[dev] = alias
+	h.aliasWrites++
+	return nil
 }
 
 func (h *fakeHost) ShowNetwork() (string, error) { return h.committed, nil }
@@ -528,5 +539,56 @@ func TestRollbackPutsTheOldTCRulesBack(t *testing.T) {
 	r.cycle(t) // rolled back
 	if got := r.host.tc[calls:]; !slices.Equal(got, []string{"qdisc del dev lan12 clsact"}) {
 		t.Fatalf("after the rollback: %q", got)
+	}
+}
+
+func TestPortNamesBecomeAliases(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.1.name=Desk PC")))
+	r.cycle(t)
+	r.cycle(t)
+	if r.host.aliasWrites != 26 || r.host.aliases["lan1"] != "Desk PC" || r.host.aliases["lan2"] != "Port 2" {
+		t.Fatalf("writes %d aliases %v", r.host.aliasWrites, r.host.aliases)
+	}
+	r.now = r.now.Add(settle)
+	r.cycle(t)
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.1.name=Laptop")))
+	r.cycle(t)
+	r.cycle(t)
+	if r.host.aliasWrites != 27 || r.host.aliases["lan1"] != "Laptop" {
+		t.Fatalf("writes %d aliases %v", r.host.aliasWrites, r.host.aliases)
+	}
+}
+
+func TestResetStats(t *testing.T) {
+	r := newRig(t, false, true)
+	dev := func(rx int) string {
+		return fmt.Sprintf("Inter-|\n face |\n  lan1: %d 10 1 2 0 0 0 3 2000 20 4 5 0 0 0 0\n  lan2: 500 5 0 0 0 0 0 0 600 6 0 0 0 0 0 0\n", rx)
+	}
+	writeTree(t, r.a.tel.Root, map[string]string{"proc/net/dev": dev(1000)})
+	r.ctl.queue(map[string]any{"_type": "cmd", "cmd": "clear-counters", "port": 1, "server_time_in_utc": "9999999999999"})
+	r.cycle(t)
+	r.logged(t, "reset stats of port 1")
+	writeTree(t, r.a.tel.Root, map[string]string{"proc/net/dev": dev(1500)})
+	ports := payload(t, r)["port_table"].([]any)
+	p1, p2 := ports[0].(map[string]any), ports[1].(map[string]any)
+	if p1["rx_bytes"] != 500.0 || p1["tx_bytes"] != 0.0 || p2["rx_bytes"] != 500.0 {
+		t.Fatalf("port 1 rx %v tx %v, port 2 rx %v", p1["rx_bytes"], p1["tx_bytes"], p2["rx_bytes"])
+	}
+	// The baseline outlives a restart of the agent.
+	base, err := loadCounterBase(r.dir)
+	if err != nil || base["lan1"].RxBytes != 1000 {
+		t.Fatalf("saved %v %v", base, err)
+	}
+	// Counters below the baseline: the switch restarted, the baseline goes.
+	writeTree(t, r.a.tel.Root, map[string]string{"proc/net/dev": dev(200)})
+	if p1 := payload(t, r)["port_table"].([]any)[0].(map[string]any); p1["rx_bytes"] != 200.0 {
+		t.Fatalf("after a reboot rx %v", p1["rx_bytes"])
+	}
+	r.ctl.queue(map[string]any{"_type": "cmd", "cmd": "clear-all-counters", "server_time_in_utc": "9999999999998"})
+	r.cycle(t)
+	r.logged(t, "reset stats of every port")
+	if strings.Contains(r.logs.String(), "not supported") {
+		t.Error("a reset logged as not supported")
 	}
 }

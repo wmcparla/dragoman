@@ -19,7 +19,8 @@ type Host interface {
 	ReloadNetwork() error         // /etc/init.d/network reload, in a session of its own
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error
-	TC(args ...string) error // tc, for what netifd cannot express (openwrt.TCRules)
+	TC(args ...string) error             // tc, for what netifd cannot express (openwrt.TCRules)
+	SetAlias(netdev, alias string) error // /sys/class/net/<netdev>/ifalias
 	Reboot() error
 }
 
@@ -40,6 +41,10 @@ func run(stdin string, name string, args ...string) (string, error) {
 }
 
 func (OpenWrt) ShowNetwork() (string, error) { return run("", "uci", "-q", "show", "network") }
+
+func (OpenWrt) SetAlias(netdev, alias string) error {
+	return os.WriteFile("/sys/class/net/"+netdev+"/ifalias", []byte(alias+"\n"), 0o644)
+}
 
 func (OpenWrt) TC(args ...string) error {
 	_, err := run("", "tc", args...)

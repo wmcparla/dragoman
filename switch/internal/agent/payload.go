@@ -28,12 +28,13 @@ const (
 // Capability claims: only what the translators do, removal included (docs/switch.md, "What is claimed"). STP
 // (switch.stp.*), port isolation (switch.port.N.isolation), storm control (switch.port.N.stormctrl.*, in packets per
 // second: storm_control_caps has no IN_PERCENTAGE), IGMP snooping (switch.vlan.N.igmp_*, the basic claim, not
-// IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu), one mirror session (max_mirror_sessions,
+// IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu), egress rate limits
+// (switch.port.N.egress_rate_limit_kbps), one mirror session (max_mirror_sessions,
 // switch.port.N.opmode=mirror) and VLANs as access and tagged ports (vlan_caps 6, what a USW Flex 2.5G claims). Port
 // enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's placeholder bit, which nothing reads.
 var switchCaps = map[string]any{
 	"feature_caps": capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation | capbits.SwitchCapStormControl |
-		capbits.SwitchCapIGMPSnooping | capbits.SwitchCapJumbo,
+		capbits.SwitchCapEgressRateLimit | capbits.SwitchCapIGMPSnooping | capbits.SwitchCapJumbo,
 	"feature_caps2":       0,
 	"stp_caps":            0,
 	"storm_control_caps":  0,
@@ -172,6 +173,7 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		if p.Netdev == a.cfg.Uplink {
 			uplinkSpeed = p.Speed
 		}
+		cnt := a.sinceReset(p)
 		table := macs[p.Netdev]
 		if table == nil {
 			table = []map[string]any{}
@@ -180,9 +182,9 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			"port_idx": idx, "media": media, "speed_caps": caps, "is_uplink": p.Netdev == a.cfg.Uplink,
 			"enable": p.Enabled, "up": p.Up, "speed": p.Speed, "full_duplex": p.FullDuplex,
 			"autoneg":  a.show.DeviceOption(p.Netdev, "autoneg") != "0",
-			"rx_bytes": p.RxBytes, "tx_bytes": p.TxBytes, "rx_packets": p.RxPackets, "tx_packets": p.TxPackets,
-			"rx_errors": p.RxErrors, "tx_errors": p.TxErrors, "rx_dropped": p.RxDropped, "tx_dropped": p.TxDropped,
-			"rx_multicast": p.RxMulticast, "stp_state": stp,
+			"rx_bytes": cnt.RxBytes, "tx_bytes": cnt.TxBytes, "rx_packets": cnt.RxPackets, "tx_packets": cnt.TxPackets,
+			"rx_errors": cnt.RxErrors, "tx_errors": cnt.TxErrors, "rx_dropped": cnt.RxDropped, "tx_dropped": cnt.TxDropped,
+			"rx_multicast": cnt.RxMulticast, "stp_state": stp,
 			"mac_table": table, "mac_table_count": len(table),
 		}
 		if openwrt.Kind(idx) == openwrt.SFP {

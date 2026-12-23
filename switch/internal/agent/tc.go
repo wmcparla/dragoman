@@ -7,8 +7,8 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
-// tcRules is the mirror and storm control rules of a system_cfg; what cannot be done is logged with the config's
-// other notes.
+// tcRules is the mirror, storm control and egress rate rules of a system_cfg; what cannot be done is logged with the
+// config's other notes.
 func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	var notes []string
 	rules := openwrt.TCRules(openwrt.ParseCfg(systemCfg), &notes)
@@ -59,4 +59,20 @@ func (a *Agent) syncTC(rules []openwrt.TCRule) {
 		applied = append(applied, r)
 	}
 	a.tcApplied, a.tcKnown = applied, true
+}
+
+// syncAliases makes the ports' aliases (ifalias, what `ip link` shows) the controller's port names. The first call
+// writes every port; later ones only the ports whose name changed. A port without a name gets an empty alias.
+func (a *Agent) syncAliases(names map[string]string) {
+	for _, dev := range openwrt.Netdevs() {
+		if a.aliasesKnown && a.aliases[dev] == names[dev] {
+			continue
+		}
+		if err := a.host.SetAlias(dev, names[dev]); err != nil {
+			a.logOnce("alias "+dev, "%s: port name not set: %v", dev, err)
+			continue
+		}
+		a.logOnce("alias "+dev, "")
+	}
+	a.aliases, a.aliasesKnown = names, true
 }

@@ -54,19 +54,22 @@ type Agent struct {
 	lastAnswer int64
 	logged     map[string]string // the last message of each kind logged once, so repeats stay quiet
 
-	show        openwrt.Show // the switch's network config, read once per inform
-	held        string       // a cfgversion that was refused or rolled back: not tried again until another comes
-	probation   *probation
-	lastDrift   time.Time
-	restartedAt time.Time // a pretended upgrade: uptime counts from here
-	cpuBefore   telemetry.CPUTimes
-	learned     map[string]time.Time           // MAC table entry -> first seen
-	fdb         []telemetry.FDBEntry           // the last MAC table read
-	fdbAt       time.Time                      // when it was read
-	modules     map[string]telemetry.SFPModule // netdev -> the module in its cage
-	modulesAt   time.Time                      // when they were read
-	tcApplied   []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
-	tcKnown     bool                           // false until the first syncTC: the ports' rules are unknown
+	show         openwrt.Show // the switch's network config, read once per inform
+	held         string       // a cfgversion that was refused or rolled back: not tried again until another comes
+	probation    *probation
+	lastDrift    time.Time
+	restartedAt  time.Time // a pretended upgrade: uptime counts from here
+	cpuBefore    telemetry.CPUTimes
+	learned      map[string]time.Time           // MAC table entry -> first seen
+	fdb          []telemetry.FDBEntry           // the last MAC table read
+	fdbAt        time.Time                      // when it was read
+	modules      map[string]telemetry.SFPModule // netdev -> the module in its cage
+	modulesAt    time.Time                      // when they were read
+	tcApplied    []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
+	tcKnown      bool                           // false until the first syncTC: the ports' rules are unknown
+	aliases      map[string]string              // the port names as the agent last set them
+	aliasesKnown bool
+	counterBase  map[string]telemetry.Counters // per port, the counters at its last Reset Stats
 }
 
 // Neighbours is the LLDP neighbour table (lldp.Service).
@@ -105,6 +108,10 @@ func New(cfg config.Config, host Host, tel telemetry.Reader, nb Neighbours, stat
 	if u := a.session.InformURL(); u != cfg.InformURL {
 		a.log.Printf("informing %s, the URL the controller gave at adoption (%s has %s; delete %s/%s to start over)",
 			u, config.Path, cfg.InformURL, cfg.StateDir, stateFile)
+	}
+	var err error
+	if a.counterBase, err = loadCounterBase(cfg.StateDir); err != nil {
+		a.log.Printf("counter resets not read (%v): totals are reported from the chip's counters", err)
 	}
 	j, err := loadJournal(cfg.StateDir)
 	if err != nil {
@@ -229,6 +236,7 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 		a.log.Printf("inform: answer ignored: %s", reason)
 		return true, pendingWait
 	}
+	a.resetCounters(plain)
 	return true, a.handle(a.session.Apply(now, plain))
 }
 
@@ -304,7 +312,9 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			inform.EffectSpeedTest, inform.EffectWireGuardKeypair, inform.EffectBlockedSTA, inform.EffectOutletState:
 			a.log.Printf("controller request %d (%s) not supported; ignored", e.Kind, e.Text)
 		case inform.EffectUnknownCmd:
-			a.log.Printf("command %q not supported; ignored", e.Text)
+			if e.Text != "clear-counters" && e.Text != "clear-all-counters" { // resetCounters has them
+				a.log.Printf("command %q not supported; ignored", e.Text)
+			}
 		case inform.EffectUnknownType:
 			a.log.Printf("answer of type %q not understood; ignored", e.Text)
 		case inform.EffectDecodeError:

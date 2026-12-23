@@ -97,7 +97,7 @@ func TestAdoptedPayload(t *testing.T) {
 		t.Errorf("if_table %v uplink %v", ift, m["uplink"])
 	}
 	caps := m["switch_caps"].(map[string]any)
-	if caps["feature_caps"] != 524620.0 || caps["vlan_caps"] != 6.0 || caps["stp_caps"] != 0.0 || m["fw_caps"] != 2.0 {
+	if caps["feature_caps"] != 524652.0 || caps["vlan_caps"] != 6.0 || caps["stp_caps"] != 0.0 || m["fw_caps"] != 2.0 {
 		t.Errorf("caps %v fw_caps %v", caps, m["fw_caps"])
 	}
 	if m["serial"] != "020000000001" || m["uptime"] != 100.0 || m["locating"] != false {
@@ -171,7 +171,7 @@ func TestTemperatureAndSFP(t *testing.T) {
 	}
 	p26 := ports[25].(map[string]any)
 	if p26["sfp_found"] != true || p26["sfp_vendor"] != "OEM" || p26["sfp_part"] != "SFP-H10GB-CU3M" ||
-		p26["sfp_serial"] != "SN0001" || p26["sfp_rev"] != "R" || p26["sfp_compliance"] != "10GBASE-CX1" {
+		p26["sfp_serial"] != "SN0001" || p26["sfp_rev"] != "R" || p26["sfp_compliance"] != "DAC" {
 		t.Errorf("module %v", p26)
 	}
 	if _, ok := ports[0].(map[string]any)["sfp_found"]; ok {

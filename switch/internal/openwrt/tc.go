@@ -3,6 +3,8 @@ package openwrt
 import (
 	"fmt"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 )
 
 // TCRule is one tc filter the agent puts on a port: what netifd cannot express (docs/switch.md, "Mirroring" and
@@ -21,6 +23,9 @@ const (
 	prefMirrorIn  = 49001
 	prefMirrorOut = 49002
 	prefStorm     = 49003
+	prefEgress    = 49004
+	// egressStepKbps is the RTL930x egress bandwidth control's unit (16000 bit/s); a rate is rounded down to it.
+	egressStepKbps = 16
 )
 
 // TCRules is the mirror and storm control rules of a system_cfg.
@@ -32,6 +37,10 @@ const (
 // claimed) limits the broadcast frames N takes in to R a second, with a burst of one second's worth, in the chip's
 // broadcast limiter. The RTL930x has no multicast or unknown-unicast limiter the driver offers: .mcast and .ucast are
 // noted. The chip cannot police broadcast on a port whose received frames it also mirrors: the mirror wins.
+//
+// Egress rate limit: switch.port.N.egress_rate_limit_kbps=K caps what N sends at K kbit/s, in the chip's per-port
+// egress bandwidth control (a match-all flower filter with a police action on N's egress; the driver takes the rate in
+// 16 kbit/s steps and ignores the burst on egress).
 func TCRules(cfg Cfg, notes *[]string) []TCRule {
 	var out []TCRule
 	sources := map[int]bool{}
@@ -92,6 +101,42 @@ func TCRules(cfg Cfg, notes *[]string) []TCRule {
 		out = append(out, TCRule{Dev: Netdev(idx), Hook: "ingress", Args: []string{"pref", strconv.Itoa(prefStorm),
 			"flower", "skip_sw", "dst_mac", "ff:ff:ff:ff:ff:ff", "action", "police", "pkts_rate", strconv.Itoa(rate),
 			"pkts_burst", strconv.Itoa(burst), "conform-exceed", "drop"}})
+	}
+	for idx := 1; idx <= NumPorts; idx++ {
+		raw := cfg.port(idx).Keys["egress_rate_limit_kbps"]
+		if raw == "" {
+			continue
+		}
+		kbps, err := strconv.Atoi(raw)
+		if err != nil || kbps < egressStepKbps {
+			*notes = append(*notes, fmt.Sprintf("port %d: egress rate %q kbit/s not possible (at least %d)", idx, raw, egressStepKbps))
+			continue
+		}
+		kbps -= kbps % egressStepKbps
+		out = append(out, TCRule{Dev: Netdev(idx), Hook: "egress", Args: []string{"pref", strconv.Itoa(prefEgress),
+			"flower", "skip_sw", "action", "police", "rate", strconv.Itoa(kbps) + "kbit", "burst", "64k",
+			"conform-exceed", "drop"}})
+	}
+	return out
+}
+
+// PortNames is {netdev: name} of the ports the controller names (switch.port.N.name), for the netdevs' alias:
+// UCI has no place for a port name. Control characters are dropped and a name is cut to 255 bytes (IFALIASZ - 1).
+func PortNames(cfg Cfg) map[string]string {
+	out := map[string]string{}
+	for idx := 1; idx <= NumPorts; idx++ {
+		name := strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return -1
+			}
+			return r
+		}, cfg.port(idx).Keys["name"])
+		for len(name) > 255 || !utf8.ValidString(name) {
+			name = name[:min(len(name), 255)-1] // whole characters only
+		}
+		if name != "" {
+			out[Netdev(idx)] = name
+		}
 	}
 	return out
 }
