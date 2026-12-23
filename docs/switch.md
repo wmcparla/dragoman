@@ -17,9 +17,9 @@ has and has not been checked there.
 | Runs | in a container beside the controller | on the switch, started by procd |
 | Talks to the switch | over SSH and RESTCONF (Catalyst) | locally: `uci`, `/proc`, `/sys` |
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
-| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`) |
+| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation |
 
 ## Installing
 
@@ -165,8 +165,19 @@ forward them between ports.
 
 Only what the translators do, removal included (`switch/internal/agent/payload.go`): `switch_caps.feature_caps` STP
 and `vlan_caps` access and tagging (6). Port enable/disable and forced speed need no bit. `fw_caps` is unifi-emu's
-placeholder bit, which nothing reads; no SSH, no firmware update, no debug terminal. LLDP needs no claim. No PoE, LLDP-MED, link
-aggregation, mirroring, storm control, isolation, IGMP or DHCP snooping, 802.1X, ACLs or layer 3.
+placeholder bit, which nothing reads; no SSH, no firmware update, no debug terminal. LLDP needs no claim. Port
+isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` becomes `isolate '1'` on the port's
+device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
+by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
+written, and netifd clears the flag. No PoE, LLDP-MED, link aggregation, mirroring, storm control, IGMP or DHCP
+snooping, 802.1X, ACLs or layer 3.
+
+IGMP snooping is not claimed although netifd and the bridge can do it, because on the RTL9302D the learned groups
+never reach the chip: the bridge learned a host's groups on its port (IGMPv3 reports do reach the CPU), but its
+entries carried no offload flag and the chip's table had no multicast entry, so the chip goes on flooding multicast
+in hardware and snooping would change nothing on the wire. Also, netifd's `network reload` does not apply a change
+to a VLAN's `mcast_snooping` alone; it took effect only after `network restart`. Both need fixing before the claim
+(the translators are on the branch `feat/switch-igmp`).
 
 ## Commands
 
@@ -231,6 +242,11 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   listed the upstream switch in this switch's `lldp_table` on its uplink port, gave it the uplink record (upstream
   device and port), and listed this switch in the upstream switch's table under its configured MAC. The TTL-0
   frames went out on stop (seen on the wire), but the UniFi switch kept the entry until the TTL ran out.
+- Port isolation, ports 1 (a PC) and 24 (the uplink) isolated in the controller: the PC could not reach its gateway
+  while both were isolated, and could again once only port 1 was; the switch's management stayed reachable
+  throughout (the CPU port is not isolated). Turning isolation off removed the flag. A change to the uplink port's
+  section re-adds it to the bridge, so its spanning tree waits again: about 40 s without management; a change to
+  another port's section took about 9 s on that port alone.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the

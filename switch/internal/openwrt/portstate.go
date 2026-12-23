@@ -40,13 +40,19 @@ func b2i(b bool) int {
 }
 
 // portSections is one device section per mapped port, in UniFi port order: status=disabled is enabled '0' (netifd
-// takes the port down), every other port enabled '1'. The port's name has no place in UCI and is not translated.
+// takes the port down), every other port enabled '1'. isolation=enabled is isolate '1' (the bridge's isolated
+// port: it reaches only ports that are not isolated, as UniFi's port isolation), and isolate '0' when the controller
+// sends the key otherwise; without the key (a controller that does not see the claim) nothing is written. The port's
+// name has no place in UCI and is not translated.
 func portSections(cfg Cfg, notes *[]string) []Section {
 	var out []Section
 	for idx := 1; idx <= NumPorts; idx++ {
 		p := cfg.port(idx)
 		s := newSection(Netdev(idx), "device").set("name", Netdev(idx)).set("enabled", b2i(p.Keys["status"] != "disabled"))
 		speedOptions(s, p, idx, notes)
+		if v, ok := p.Keys["isolation"]; ok {
+			s.set("isolate", b2i(v == "enabled"))
+		}
 		out = append(out, *s)
 	}
 	return out
