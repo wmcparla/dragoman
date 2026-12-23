@@ -41,18 +41,18 @@ const (
 // Egress rate limit: switch.port.N.egress_rate_limit_kbps=K caps what N sends at K kbit/s, in the chip's per-port
 // egress bandwidth control (a match-all flower filter with a police action on N's egress; the driver takes the rate in
 // 16 kbit/s steps and ignores the burst on egress).
-func TCRules(cfg Cfg, notes *[]string) []TCRule {
+func TCRules(cfg Cfg, l Layout, notes *[]string) []TCRule {
 	var out []TCRule
 	sources := map[int]bool{}
 	sessions := 0
-	for idx := 1; idx <= NumPorts; idx++ {
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["opmode"] != "mirror" {
 			continue
 		}
 		src, err := strconv.Atoi(p.Keys["mirror_port"])
 		switch {
-		case err != nil || Netdev(src) == "" || src == idx:
+		case err != nil || l.Netdev(src) == "" || src == idx:
 			*notes = append(*notes, fmt.Sprintf("port %d: mirror of port %q not possible", idx, p.Keys["mirror_port"]))
 			continue
 		case sessions == MaxMirrorSessions:
@@ -65,11 +65,11 @@ func TCRules(cfg Cfg, notes *[]string) []TCRule {
 			hook string
 			pref int
 		}{{"ingress", prefMirrorIn}, {"egress", prefMirrorOut}} {
-			out = append(out, TCRule{Dev: Netdev(src), Hook: h.hook, Args: []string{"pref", strconv.Itoa(h.pref),
-				"matchall", "skip_sw", "action", "mirred", "egress", "mirror", "dev", Netdev(idx)}})
+			out = append(out, TCRule{Dev: l.Netdev(src), Hook: h.hook, Args: []string{"pref", strconv.Itoa(h.pref),
+				"matchall", "skip_sw", "action", "mirred", "egress", "mirror", "dev", l.Netdev(idx)}})
 		}
 	}
-	for idx := 1; idx <= NumPorts; idx++ {
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["stormctrl.status"] != "enabled" {
 			continue
@@ -98,11 +98,11 @@ func TCRules(cfg Cfg, notes *[]string) []TCRule {
 			continue
 		}
 		burst := min(rate, stormMaxBurst)
-		out = append(out, TCRule{Dev: Netdev(idx), Hook: "ingress", Args: []string{"pref", strconv.Itoa(prefStorm),
+		out = append(out, TCRule{Dev: l.Netdev(idx), Hook: "ingress", Args: []string{"pref", strconv.Itoa(prefStorm),
 			"flower", "skip_sw", "dst_mac", "ff:ff:ff:ff:ff:ff", "action", "police", "pkts_rate", strconv.Itoa(rate),
 			"pkts_burst", strconv.Itoa(burst), "conform-exceed", "drop"}})
 	}
-	for idx := 1; idx <= NumPorts; idx++ {
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		raw := cfg.port(idx).Keys["egress_rate_limit_kbps"]
 		if raw == "" {
 			continue
@@ -113,7 +113,7 @@ func TCRules(cfg Cfg, notes *[]string) []TCRule {
 			continue
 		}
 		kbps -= kbps % egressStepKbps
-		out = append(out, TCRule{Dev: Netdev(idx), Hook: "egress", Args: []string{"pref", strconv.Itoa(prefEgress),
+		out = append(out, TCRule{Dev: l.Netdev(idx), Hook: "egress", Args: []string{"pref", strconv.Itoa(prefEgress),
 			"flower", "skip_sw", "action", "police", "rate", strconv.Itoa(kbps) + "kbit", "burst", "64k",
 			"conform-exceed", "drop"}})
 	}
@@ -122,9 +122,9 @@ func TCRules(cfg Cfg, notes *[]string) []TCRule {
 
 // PortNames is {netdev: name} of the ports the controller names (switch.port.N.name), for the netdevs' alias:
 // UCI has no place for a port name. Control characters are dropped and a name is cut to 255 bytes (IFALIASZ - 1).
-func PortNames(cfg Cfg) map[string]string {
+func PortNames(cfg Cfg, l Layout) map[string]string {
 	out := map[string]string{}
-	for idx := 1; idx <= NumPorts; idx++ {
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		name := strings.Map(func(r rune) rune {
 			if r < 0x20 || r == 0x7f {
 				return -1
@@ -135,7 +135,7 @@ func PortNames(cfg Cfg) map[string]string {
 			name = name[:min(len(name), 255)-1] // whole characters only
 		}
 		if name != "" {
-			out[Netdev(idx)] = name
+			out[l.Netdev(idx)] = name
 		}
 	}
 	return out

@@ -22,6 +22,10 @@ type Reader struct {
 	// ModuleEEPROM returns the first bytes of the SFP module in a netdev's cage (syscall.ENODEV for an empty cage);
 	// nil asks the kernel. Tests set it.
 	ModuleEEPROM func(netdev string) ([]byte, error)
+	// LinkSettings returns a netdev's supported link modes (ETHTOOL_GLINKSETTINGS) and LinkDump the answer to an
+	// RTM_GETLINK dump; nil asks the kernel. Tests set them.
+	LinkSettings func(netdev string) ([]uint32, error)
+	LinkDump     func() ([]byte, error)
 }
 
 func (r Reader) path(p ...string) string { return filepath.Join(append([]string{r.Root}, p...)...) }

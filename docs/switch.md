@@ -5,10 +5,11 @@ UniFi switch: it informs, is adopted, reports its ports, and turns the controlle
 own `/etc/config/network`. It is a separate program from the Python agent (`agent/`), written in Go so that one
 static binary fits on the switch, and its source is `switch/`, its own Go module.
 
-Target: OpenWrt main on `realtek/rtl930x` with DSA, 24 copper ports `lan1`-`lan24` (2.5G) and two SFP+ cages
-`lan25`, `lan26`, built for the RTL9302D (MIPS 34Kc, big-endian, no FPU). It runs on an RTL9302D 24 x 2.5G switch
-adopted by a UDM Pro (UniFi Network 11.2) since 2026-12-23; "Proven on hardware" and "Not proven", below, say what
-has and has not been checked there.
+Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x, RTL839x, RTL930x and RTL931x. **One
+switch has run it**: an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
+(UniFi Network 11.2) since 2026-12-23. "Proven on hardware" and "Not proven", below, say what has and has not been
+checked there. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
+what it finds has been checked on fake switches in the tests and in an OpenWrt virtual machine only.
 
 ## How it differs from the Python agent
 
@@ -27,6 +28,76 @@ has and has not been checked there.
 image (or copy them onto a running switch), fill in `/etc/config/dragoman`, enable the service. It logs to the
 system log (`logread -e dragoman`).
 
+## Looking first: -probe
+
+`dragoman-switch -probe` prints what the agent finds: the board, OpenWrt version, switch chip, ports, bridge, features,
+temperature, memory and free flash. It changes nothing, needs no settings file, and prints no MAC, serial number, address
+or host name, so its output can go into a
+[hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) as it is. What only a test
+can show (below) reads `?`; `-probe -test-features` runs those tests too.
+
+## Which ports
+
+Read from the switch at each start and logged as `ports: 26: lan1-lan24 copper 2500, lan25-lan26 sfp 10000`:
+
+- The ports are the network devices of the switch chip's driver (DSA) named `lan...`, the ones OpenWrt's own first-boot
+  script puts in the bridge. `lan1`, `lan2`, ... `lan10` are UniFi ports in that order, any other name after them. A gap in the
+  numbers closes: UniFi's port numbers are positions.
+- A port with an SFP cage in the device tree is a cage, one with a PHY is copper. A PHY that does fibre only makes a cage, and
+  a port with neither, on a `1000base-x` or `10gbase-r` link, is a cage whose module cannot be read.
+- A copper port's speed is the fastest twisted-pair mode its driver lists. A cage's is the chip's, 10G on RTL93xx and 1G
+  on RTL83xx, because the modes a cage lists depend on the module in it (on the RTL9302D an empty SFP+ cage lists 1G only).
+- What is assumed and not read is logged: a combo port (one port, a copper and an SFP socket) is taken as copper, an unknown
+  speed as 1000.
+
+If something is wrong, say so in the settings (and in a hardware report): `option ports 'lan1 lan2 ...'` for which
+netdevs and in what order, and a `list port '<netdev> copper|sfp <Mbit/s>'` line, kind or speed or both, for each port to
+correct.
+
+UniFi draws the faceplate of the `model` in the settings, not the ports reported, so choose a UniFi model with the same
+ports. The controller is told each port's `media` and `speed_caps`: `GE`/1048623, `2P5GE`/1048687 and `SFP+`/1048928, as real
+UniFi switches report them (`docs/protocol.md`), and `SFP`/1048608, `FE`, `5GE` and `10GE` by the same bits, not checked against
+a real switch.
+
+## Which features
+
+VLANs, port enable and speed, spanning tree and LLDP with the voice VLAN are always there. The others depend on the chip and the driver, so the
+agent claims to the controller, and translates, only what it finds. The start log has a line for each, such as
+`feature storm_control: off (refused: ...)`.
+
+| Setting | How it is found out |
+|---|---|
+| `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
+| `isolation` | a bridge port's isolated flag is set and cleared again. On a kernel before 6.18 it counts as not available: there the bridge may keep the flag without telling the driver |
+| `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
+| `igmp_snooping` | by age, since the driver gives no sign of it: a Realtek switch on an OpenWrt snapshot from 2026-12-22 (8cf07bd664) or later, or a release from 2027 on |
+
+- **An accepted rule is not proof that the chip acts on it.** It says that the driver took it. Only a measurement shows the rest,
+  and only the RTL9302D has been measured ("Proven on hardware").
+- The tests use ports without a link that are not the uplink and have no tc rules or limits on them, for well under a
+  second each; ports in use are not touched. With no such port (one for most, two for mirroring) a feature counts as not
+  available. What a driver accepted is kept in `state_dir/features.json` for that kernel, so a restart with every port in
+  use finds the same. A refusal is asked again at the next start.
+- **In a dry run nothing is tested**, as a dry run changes nothing: all but `jumbo` and `igmp_snooping` then appear in the
+  controller once `apply` is `1`.
+- Each setting takes `auto` (the default, as above), `0` (off) or `1` (on, whatever the test says).
+- A setting the controller sends for a feature that is off is logged and left out.
+
+What OpenWrt's Realtek driver holds, read from its source (`target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto` at
+7f6df9c, 2026-12-23) and tried on the RTL9302D only:
+
+| | RTL838x | RTL839x | RTL930x | RTL931x |
+|---|---|---|---|---|
+| Port isolation | yes | yes | yes | yes |
+| Port mirroring | yes | yes | yes | yes |
+| Egress rate limit | no | no | yes | yes |
+| Broadcast storm control (since 2026-12-14) | no | no | yes | no |
+| Drop and trap filters (blocked clients, DHCP snooping, loop protection) | yes | yes | yes | no |
+| Multicast groups in the chip (IGMP snooping) | yes | yes | since 2026-12-22 | since 2026-12-22 |
+| Largest frame | 10000 | 12288 | 12288 | 12288 |
+
+OpenWrt releases up to 25.12 have an older driver that was not read.
+
 ## Settings
 
 `/etc/config/dragoman`, section `config dragoman`. The agent checks the file at start and exits with code 78, one line
@@ -41,7 +112,10 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `version` | `8.0.8.17876` | the firmware version reported |
 | `hostname` | the switch's host name | |
 | `ip` | the switch's own address toward the controller | the address reported (see "Adoption") |
-| `uplink` | `lan24` | the port toward the controller: reported as the uplink, and checked before every apply |
+| `uplink` | required | the port toward the controller: reported as the uplink, and checked before every apply. Only a switch with 26 ports may leave it out, for `lan24` |
+| `ports` | from the switch | the ports' netdevs in UniFi port order, separated by spaces ("Which ports") |
+| `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
+| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
 | `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
 | `allow_reboot` | `0` | `1` lets the controller's Restart reboot the switch |
@@ -105,15 +179,16 @@ rollback), at most once every 10 minutes. Only with `apply '1'`.
 
 ### Takeover
 
-On the first real apply the agent deletes the hand-made sections that would clash with its own, and only these:
+On the first real apply the agent deletes the sections that would clash with its own, and only these: what OpenWrt makes on
+its first boot, and names a hand-made config may have used.
 
 | Section | Replaced by |
 |---|---|
 | `network.switch` (the bridge) | `unifi_switch` |
 | `network.lan_vlan`, `network.trusted_vlan` (bridge VLANs on `switch`) | `unifi_vlan<id>` |
-| `network.port_lan1` ... `network.port_lan26` (port devices) | `unifi_lan1` ... `unifi_lan26` |
+| `network.port_lan1` and so on, one per port (port devices) | `unifi_lan1` and so on |
 
-A section clashes when it is a `device` with the name of one the agent writes (`switch`, `lan1`-`lan26`) or a
+A section clashes when it is a `device` with the name of one the agent writes (`switch` or a port) or a
 `bridge-vlan` on `switch`. One that clashes and is not in this list (`switch/internal/openwrt/plan.go`, `Takeover`)
 makes the apply refuse, naming it; nothing is deleted. Sections that do not clash are never touched.
 
@@ -130,7 +205,6 @@ the MAC tables from netlink once a minute:
   duplex, the counters from `/proc/net/dev` (the rtl930x driver fills them from the switch's hardware counters:
   on the test switch `lan1` counted 32 MB received while the CPU port saw 44 KB), and the bridge's STP state
   (`brport/state`). `autoneg` is what the network config says for the port (`autoneg '0'` is off), not read back.
-  Copper ports are `media 2P5GE`, `speed_caps 1048687`; SFP+ `SFP+`, `1048928`.
 - each port's MAC table, from one `RTM_GETNEIGH` dump of family `AF_BRIDGE` (what `bridge fdb show` prints; the
   image has no `bridge` tool, so `dragoman-switch -fdb` prints it). That dump holds the switch chip's own table,
   through the DSA driver, with every address the chip learned, and the bridge's table, with the addresses the CPU
@@ -146,7 +220,7 @@ the MAC tables from netlink once a minute:
   page claims (`sfp_compliance`, such as `10GBASE-SR`; a direct-attach cable is `DAC`, as a USW Pro reports its
   own), read once a minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads. A module's diagnostics
   (temperature, light levels) are not read, nor `sfp_rxfault`/`sfp_txfault`: the cages have no fault or loss pins.
-- uptime, load, memory and CPU from `/proc`, the kernel release.
+- uptime, load, memory and CPU from `/proc`, the kernel release, and the processor as `uname -m` names it.
 
 Not reported, because the switch has none or the agent cannot read them: PoE, fans, SFP diagnostics, port names.
 
@@ -172,14 +246,13 @@ forward them between ports.
 
 ## What is claimed
 
-Only what the translators do, removal included (`switch/internal/agent/payload.go`): `switch_caps.feature_caps` STP
+Only what the translators do, removal included (`switch/internal/agent/payload.go`), and this switch takes ("Which features"): `switch_caps.feature_caps` STP
 and `vlan_caps` access and tagging (6). Port enable/disable and forced speed need no bit. `fw_caps` is unifi-emu's
 placeholder bit, which nothing reads; no SSH, no firmware update, no debug terminal. LLDP needs no claim. Port
 isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` becomes `isolate '1'` on the port's
 device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
-written, and netifd clears the flag. No PoE, link aggregation, port security, 802.1X, ACLs or
-layer 3.
+written, and netifd clears the flag. No PoE, link aggregation, port security, 802.1X, ACLs or layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -258,8 +331,8 @@ baseline means the switch restarted: the baseline is dropped.
 
 UniFi's site setting Jumbo Frames arrives as `switch.jumboframes=enabled` or `disabled`, with `switch.mtu=9216`
 either way. Enabled, every port's device section gets `mtu` = `switch.mtu`; disabled, `mtu '1500'`, so turning it
-off puts the ports back; without the keys nothing is written. The realtek driver takes up to 12258 on a user port of
-an RTL930x (a 12288-byte frame less the headers and the switch tag); a larger value is cut to that, with a note. The
+off puts the ports back; without the keys nothing is written. The driver's largest is read at start (12258 on an RTL930x: a
+12288-byte frame less the headers and the switch tag); a larger value is cut to that, with a note. The
 kernel raises the CPU port's link (`eth0`) to the ports' MTU plus the 4-byte tag, and the bridge follows the ports;
 the switch's own address (`switch.<vid>`) keeps 1500, so its own traffic is unchanged.
 
@@ -340,8 +413,14 @@ From `switch/`, with Go 1.27:
     go vet ./... && go test ./...
     CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -trimpath -ldflags="-s -w" -o dragoman-switch ./cmd/dragoman-switch
 
-The stripped binary is about 5 MB. CI runs the same (`.github/workflows/ci.yml`, job `switch`). The tests need no
-switch: the agent's tests run it against a fake controller (unifi-emu's packet code on the other side) and a model of
+For another processor change `GOARCH`: `mips` and `mipsle` with `GOMIPS=softfloat`, `arm` with `GOARM=7`, `arm64`. OpenWrt builds
+all four Realtek families as big-endian MIPS (`mips`). The stripped binary is 4.5 to 5.4 MB; in an image's compressed
+root file system it takes about 1.5 MB, copied onto a running switch about the same of the overlay (JFFS2 compresses less
+well: 2 to 2.5 MB). Many boards have 16 MB of flash in all, 7 to 15.5 MB of it for OpenWrt and its settings: `-probe` prints what is free.
+
+CI runs the same (`.github/workflows/ci.yml`, job `switch`). The tests need no
+switch: ports and features are found on fake `/sys` trees and a model of the driver, the first switch's inform and
+config are compared with what 0.5.0 gave (`testdata/inform-rtl9302d-*.json`, `testdata/rtl9302d-full.txt`), the agent's tests run it against a fake controller (unifi-emu's packet code on the other side) and a model of
 `uci` (`switch/internal/ucisim`), the translators' tests are `tests/test_openwrt.py` ported case for case.
 
 ## Proven on hardware
@@ -413,8 +492,24 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 - A settings change needs `/etc/init.d/dragoman restart`: `reload_config` did not restart the agent.
 - At adoption the controller sent request 18, logged as not supported.
 
+## Checked in a virtual machine
+
+OpenWrt snapshot r39708 (x86/64, kernel 6.18.68) with eight network cards named `lan1`-`lan8` and OpenWrt's own first-boot network
+config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so this says nothing about hardware offload:
+
+- Ports: eight found, reported and shown by the controller as eight gigabit ports. `-probe` and `-probe -test-features` left
+  the network config and the tc setup as they were.
+- Features: none of the hardware ones claimed (`feature_caps` 80: STP and LLDP-MED). Asked by hand, its kernel refused the
+  storm control, egress limit and mirroring rules.
+- Adoption over inform, the takeover of OpenWrt's first-boot sections, and a port's native VLAN changed in the controller: the
+  host behind the port was then learned in the new VLAN.
+- Rollback: a native VLAN on the uplink that cut the controller off was undone after 94 s.
+
+The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
+
 ## Not proven
 
+- **Every switch but that one**: other Realtek families and boards, gigabit ports, 1G cages, other processors.
 - Loop protection against a real loop on the switch: its trap is in the chip and passes frames to the CPU, and shutting,
   reporting and opening a port were tested on a Linux host with a looped port, but no port of the switch was looped.
 - LLDP-MED with a phone.

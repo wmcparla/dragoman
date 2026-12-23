@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
@@ -81,13 +80,13 @@ func (a *Agent) resetCounters(plain []byte) {
 	if json.Unmarshal(plain, &r) != nil || r.Type != "cmd" || (r.Cmd != "clear-counters" && r.Cmd != "clear-all-counters") {
 		return
 	}
-	devs := openwrt.Netdevs()
+	devs := a.layout.Netdevs()
 	if r.Cmd == "clear-counters" {
 		idx := r.Port
 		if idx == 0 {
 			idx = r.PortIdx
 		}
-		dev := openwrt.Netdev(idx)
+		dev := a.layout.Netdev(idx)
 		if dev == "" {
 			a.log.Printf("reset stats of port %d: no such port", idx)
 			return
@@ -104,7 +103,7 @@ func (a *Agent) resetCounters(plain []byte) {
 	}
 	a.saveCounterBase()
 	if r.Cmd == "clear-counters" {
-		a.log.Printf("reset stats of port %d", openwrt.PortIndex(devs[0]))
+		a.log.Printf("reset stats of port %d", a.layout.PortIndex(devs[0]))
 	} else {
 		a.log.Printf("reset stats of every port")
 	}

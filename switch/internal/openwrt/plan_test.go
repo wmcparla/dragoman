@@ -59,11 +59,11 @@ func showText(sh Show) string {
 
 func planFor(t *testing.T, cfg Cfg, sh Show) Plan {
 	t.Helper()
-	sections, _, err := Render(cfg)
+	sections, _, err := Render(cfg, first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := MakePlan(sections, sh)
+	plan, err := MakePlan(sections, first, sh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +139,8 @@ func TestAClashingSectionOutsideTheTakeoverListIsRefused(t *testing.T) {
 		{"network.@device[0]=device", "network.@device[0].name='switch'"},
 		{"network.guest_vlan=bridge-vlan", "network.guest_vlan.device='switch'", "network.guest_vlan.vlan='40'"},
 	} {
-		sections, _, _ := Render(udm(t))
-		_, err := MakePlan(sections, handmade(t, extra...))
+		sections, _, _ := Render(udm(t), first)
+		_, err := MakePlan(sections, first, handmade(t, extra...))
 		if err == nil || !strings.Contains(err.Error(), "not in its takeover list") {
 			t.Fatalf("%v: %v", extra, err)
 		}
@@ -157,7 +157,7 @@ func TestASectionThatDoesNotClashIsLeftAlone(t *testing.T) {
 func TestManagementCheck(t *testing.T) {
 	sh := handmade(t)
 	check := func(cfg Cfg, sh Show) string {
-		sections, _, err := Render(cfg)
+		sections, _, err := Render(cfg, first)
 		if err != nil {
 			t.Fatal(err)
 		}

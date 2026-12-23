@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/wmcparla/dragoman/switch/internal/detect"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
@@ -27,12 +29,14 @@ type Config struct {
 	Version      string
 	Hostname     string // "": the kernel's host name
 	IP           string // "": the switch's own source address toward the controller
-	Uplink       string
+	Uplink       string // "" until ResolveUplink when the file does not say
 	Apply        bool
 	Rollback     int // seconds
 	StateDir     string
 	AllowReboot  bool
 	LLDPTransmit bool // send LLDP frames; neighbours are heard either way
+	Ports        detect.PortSettings
+	Features     map[string]bool // features the file turns on or off; the others are found out
 }
 
 // defaults are the ones the Python agent uses for the identity (agent/dragoman.py).
@@ -40,7 +44,6 @@ var defaults = map[string]string{
 	"model":         "US24PRO",
 	"model_display": "USW-Pro-24-PoE",
 	"version":       "8.0.8.17876",
-	"uplink":        "lan24",
 	"apply":         "0",
 	"rollback":      "90",
 	"state_dir":     "/etc/dragoman",
@@ -50,7 +53,9 @@ var defaults = map[string]string{
 
 var known = map[string]bool{"inform_url": true, "mac": true, "model": true, "model_display": true, "sysid": true,
 	"version": true, "hostname": true, "ip": true, "uplink": true, "apply": true, "rollback": true,
-	"state_dir": true, "allow_reboot": true, "lldp_transmit": true}
+	"state_dir": true, "allow_reboot": true, "lldp_transmit": true, "ports": true, detect.Isolation: true,
+	detect.StormControl: true, detect.EgressLimit: true, detect.Mirroring: true, detect.IGMPSnooping: true,
+	detect.Jumbo: true, detect.BlockedClients: true, detect.DHCPSnooping: true, detect.LoopProtection: true}
 
 // Load reads and checks the file. The error lists every problem, one per line.
 func Load(path string) (Config, error) {
@@ -58,22 +63,22 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	opts, err := parseUCI(string(b))
+	opts, ports, err := parseUCI(string(b))
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %v", path, err)
 	}
-	return check(opts)
+	return check(opts, ports)
 }
 
-// parseUCI reads the options of the first `config dragoman` section of a UCI file. Lists, unknown options and a
-// repeated option are errors.
-func parseUCI(text string) (map[string]string, error) {
-	opts := map[string]string{}
+// parseUCI reads the options of the first `config dragoman` section of a UCI file. The one
+// list is port, returned apart. Other lists, unknown options and a repeated option are errors.
+func parseUCI(text string) (opts map[string]string, ports []string, err error) {
+	opts = map[string]string{}
 	in, found := false, false
 	for n, raw := range strings.Split(text, "\n") {
 		words, err := fields(raw)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %v", n+1, err)
+			return nil, nil, fmt.Errorf("line %d: %v", n+1, err)
 		}
 		if len(words) == 0 {
 			continue
@@ -81,36 +86,40 @@ func parseUCI(text string) (map[string]string, error) {
 		switch words[0] {
 		case "config":
 			if len(words) < 2 || len(words) > 3 {
-				return nil, fmt.Errorf("line %d: config <type> ['name']", n+1)
+				return nil, nil, fmt.Errorf("line %d: config <type> ['name']", n+1)
 			}
 			in = words[1] == "dragoman" && !found
 			found = found || in
 		case "option":
 			if len(words) != 3 {
-				return nil, fmt.Errorf("line %d: option <name> '<value>'", n+1)
+				return nil, nil, fmt.Errorf("line %d: option <name> '<value>'", n+1)
 			}
 			if !in {
 				continue
 			}
 			if !known[words[1]] {
-				return nil, fmt.Errorf("line %d: unknown option %q", n+1, words[1])
+				return nil, nil, fmt.Errorf("line %d: unknown option %q", n+1, words[1])
 			}
 			if _, dup := opts[words[1]]; dup {
-				return nil, fmt.Errorf("line %d: option %q given twice", n+1, words[1])
+				return nil, nil, fmt.Errorf("line %d: option %q given twice", n+1, words[1])
 			}
 			opts[words[1]] = words[2]
 		case "list":
-			if in {
-				return nil, fmt.Errorf("line %d: no list options here", n+1)
+			if !in {
+				continue
 			}
+			if len(words) != 3 || words[1] != "port" {
+				return nil, nil, fmt.Errorf("line %d: the only list is: list port '<netdev> copper|sfp <Mbit/s>'", n+1)
+			}
+			ports = append(ports, words[2])
 		default:
-			return nil, fmt.Errorf("line %d: not a config, option or list line", n+1)
+			return nil, nil, fmt.Errorf("line %d: not a config, option or list line", n+1)
 		}
 	}
 	if !found {
-		return nil, fmt.Errorf("no 'config dragoman' section")
+		return nil, nil, fmt.Errorf("no 'config dragoman' section")
 	}
-	return opts, nil
+	return opts, ports, nil
 }
 
 // fields splits one UCI line into words: single or double quotes group, # outside quotes starts a comment.
@@ -152,7 +161,7 @@ func fields(line string) ([]string, error) {
 	return out, nil
 }
 
-func check(opts map[string]string) (Config, error) {
+func check(opts map[string]string, ports []string) (Config, error) {
 	get := func(k string) string {
 		if v, ok := opts[k]; ok {
 			return v
@@ -195,10 +204,37 @@ func check(opts map[string]string) (Config, error) {
 		}
 		c.IP = v
 	}
-	if openwrt.PortIndex(c.Uplink) == 0 {
-		bad("uplink %q: not a port (lan1 to lan%d)", c.Uplink, openwrt.NumPorts)
-	}
 	var err error
+	for _, name := range strings.Fields(get("ports")) {
+		if slices.Contains(c.Ports.Names, name) {
+			bad("ports: %q given twice", name)
+		}
+		c.Ports.Names = append(c.Ports.Names, name)
+	}
+	for _, text := range ports {
+		p, err := portSetting(text)
+		if err != nil {
+			bad("port %q: %v", text, err)
+		} else if slices.ContainsFunc(c.Ports.Ports, func(o openwrt.PortInfo) bool { return o.Netdev == p.Netdev }) {
+			bad("port %q: given twice", text)
+		}
+		c.Ports.Ports = append(c.Ports.Ports, p)
+	}
+	for _, name := range detect.Names {
+		v := get(name)
+		if v == "" || v == "auto" {
+			continue
+		}
+		on, err := flag(v)
+		if err != nil {
+			bad("%s %q: must be auto, 0 or 1", name, v)
+			continue
+		}
+		if c.Features == nil {
+			c.Features = map[string]bool{}
+		}
+		c.Features[name] = on
+	}
 	if c.Apply, err = flag(get("apply")); err != nil {
 		bad("apply: %v", err)
 	}
@@ -218,6 +254,44 @@ func check(opts map[string]string) (Config, error) {
 		return Config{}, fmt.Errorf("%s", strings.Join(problems, "\n"))
 	}
 	return c, nil
+}
+
+// portSetting reads a port line: the netdev, then its kind, its speed in Mbit/s, or both.
+func portSetting(text string) (openwrt.PortInfo, error) {
+	f := strings.Fields(text)
+	if len(f) < 2 || len(f) > 3 {
+		return openwrt.PortInfo{}, fmt.Errorf("not '<netdev> copper|sfp <Mbit/s>'")
+	}
+	p := openwrt.PortInfo{Netdev: f[0]}
+	for _, w := range f[1:] {
+		n, err := strconv.Atoi(w)
+		switch {
+		case (w == openwrt.Copper || w == openwrt.SFP) && p.Kind == "":
+			p.Kind = w
+		case err == nil && p.Speed == 0 && slices.Contains([]int{100, 1000, 2500, 5000, 10000}, n):
+			p.Speed = n
+		default:
+			return openwrt.PortInfo{}, fmt.Errorf("%q: not copper or sfp, nor 100, 1000, 2500, 5000 or 10000", w)
+		}
+	}
+	return p, nil
+}
+
+// ResolveUplink checks the uplink against the switch's ports. A file that does not name it gets lan24 on a switch of 26
+// ports, the default from when that was the only one; on any other it must be named, as the check before every apply
+// that the switch stays reachable rests on it.
+func (c *Config) ResolveUplink(l openwrt.Layout) error {
+	ports := strings.Join(l.Netdevs(), " ")
+	if c.Uplink == "" {
+		if l.NumPorts() != 26 || l.PortIndex("lan24") == 0 {
+			return fmt.Errorf("uplink: required on this switch (the port toward the controller, one of: %s)", ports)
+		}
+		c.Uplink = "lan24"
+	}
+	if l.PortIndex(c.Uplink) == 0 {
+		return fmt.Errorf("uplink %q: not a port of this switch (%s)", c.Uplink, ports)
+	}
+	return nil
 }
 
 func flag(v string) (bool, error) {

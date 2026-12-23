@@ -18,6 +18,7 @@ Python 3.13, from the repository root:
 The on-switch agent (`switch/`, `docs/switch.md`) needs Go 1.27, from `switch/`:
 
     gofmt -l . && go vet ./... && go test ./...
+    ./build.sh dist     # the release binaries: MIPS and ARM
 
 That is what CI runs (the pip-audit steps check the pinned Python packages against published advisories), and it
 needs no switch and no controller (`docs/testing.md`). To try the agent against a controller, use a throwaway one in Docker
@@ -67,8 +68,9 @@ at the top. These exist and need somebody with the hardware:
 - **Juniper EX and QFX** likewise (`docs/junos.md`): a report of what it reads from live ports comes first.
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`). Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
-- **OpenWrt on Realtek RTL930x switches**: the VLAN and port-state translators exist and are untested on
-  hardware (`docs/openwrt.md`); the on-switch agent runs a Go port of them on the switch (`docs/switch.md`).
+- **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,
+  and has run on one Realtek RTL9302D only. The output of `dragoman-switch -probe` from any other is the first thing it
+  needs; then what each feature really does there. The container's OpenWrt translators (`docs/openwrt.md`) are not in use.
 
 Open an issue before you start a large one, so two people don't build the same thing.
 

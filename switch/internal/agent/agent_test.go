@@ -198,7 +198,7 @@ func newRig(t *testing.T, apply, adopted bool) *rig {
 		ctl.key = siteKey
 		st = &inform.SessionState{Key: siteKey, Adopted: true, CfgVersion: "old", InformURL: cfg.InformURL}
 	}
-	a, err := New(cfg, r.host, telemetryTree(t), r.lldp, st, log.New(r.logs, "", 0))
+	a, err := New(cfg, firstBoard(), allFeatures, r.host, telemetryTree(t), r.lldp, st, log.New(r.logs, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestARestartOnProbationStillRollsBack(t *testing.T) {
 	r.cycle(t)
 	// The agent restarts (the old one is simply dropped) with the journal on disk.
 	st := r.a.session.State()
-	a, err := New(r.a.cfg, r.host, r.a.tel, r.lldp, &st, log.New(r.logs, "", 0))
+	a, err := New(r.a.cfg, r.a.layout, r.a.features, r.host, r.a.tel, r.lldp, &st, log.New(r.logs, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ configures it like any of its own switches.
 |---|---|---|---|
 | Cisco Catalyst 3850 | **Working** | real switches, production traffic | `docs/cisco.md` |
 | OpenWrt on a Realtek RTL9302D | **Working** | a real switch, in daily use | `docs/switch.md` |
+| OpenWrt on other Realtek switches (RTL838x, RTL839x, RTL930x, RTL931x) | Starting point | **a virtual machine without a switch chip only** | `docs/switch.md`, "Using it on another switch" below |
 | MikroTik, RouterOS 7 | Starting point | **a virtual switch only** | `docs/routeros.md` |
 | Juniper EX and QFX (ELS) | Starting point | **a virtual switch only, and only in part** | `docs/junos.md` |
 | TP-Link Omada, Netgear, others with SNMP | Starting point, read-only | **other vendors' virtual switches; no TP-Link or Netgear** | `docs/snmp.md` |
@@ -28,6 +29,8 @@ configures it like any of its own switches.
 **Pull requests are open for any other hardware, and for finishing the ones above.** You do not need to write much code
 to help:
 
+- **Have a switch that runs OpenWrt?** Run `dragoman-switch -probe` on it (it changes nothing) and open a
+  [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with the output.
 - **Have a MikroTik, Juniper, Omada or Netgear?** Run it in dry run (the default: it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
   did not. That turns "virtual only" into "works on this model".
@@ -44,7 +47,7 @@ to help:
 | | On the switch: `dragoman-switch` | Beside the controller: the container |
 |---|---|---|
 | For | switches running OpenWrt | switches whose own system stays on them |
-| Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Catalyst, and as starting points MikroTik, Juniper and SNMP |
+| Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+), and as a starting point other OpenWrt switches | Catalyst, and as starting points MikroTik, Juniper and SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
 | Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
@@ -66,9 +69,10 @@ nothing.
   clients, DHCP snooping, Restart, the jumbo frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
   switch off from the controller was undone by the agent after 98 seconds. Not done: PoE control, link aggregation, flow
   control, multicast and unknown-unicast storm control, per-port spanning tree settings, SFP+ diagnostics, 802.1X, ACLs,
-  routing (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end,
-  loop protection against a real loop and LLDP-MED with a phone are written but not proven there. A release carries the binary for the RTL9302D (big-endian MIPS); its port layout is fixed to that switch
-  ("Using it on another switch", below).
+  routing (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end, loop protection against a
+  real loop and LLDP-MED with a phone are written but not proven there. On any other OpenWrt switch it is a starting
+  point: the agent reads the ports from the switch and offers only the features the driver takes, tried in a virtual
+  machine and on fake switches only ("Using it on another switch", below).
 - **Beside the controller (Catalyst): working.** Run against a Network 10.6 lab controller and a UDM Pro on Network 11.2
   with two Catalyst 3850s (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including
   production traffic through the 24T.
@@ -135,16 +139,16 @@ before you let it send it.
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
 | `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `junos.md`, `snmp.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
 | `examples/` | a compose stack for two switches, with settings files |
-| `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and MIPS build on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binary to the release |
+| `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `NOTICE` | material taken from other projects, with their licences |
 | `CONTRIBUTING.md`, `SECURITY.md` | how to contribute; how to report a vulnerability |
 
 ## Running it on an OpenWrt switch
 
-As it stands this is for a switch with the port layout above; for any other, read the next section first. Take the
-binary from a release (`dragoman-switch-linux-mips-softfloat`, with its `SHA256SUMS`) or build it (Go 1.27), add it
+On any switch but the RTL9302D above, read the next section first. Take the binary for the switch's processor from a
+release (`dragoman-switch-linux-mips-softfloat` for every Realtek switch; `SHA256SUMS` beside it) or build it (Go 1.27), add it
 with its init script and settings file to the OpenWrt image or copy them onto the running switch, set the
-controller's address and the switch's MAC in `/etc/config/dragoman`, and enable the service:
+controller's address, the switch's MAC and the uplink port in `/etc/config/dragoman`, and enable the service:
 `switch/openwrt/README.md`, which also lists the OpenWrt packages some features need (`ustp` for RSTP, tc for storm
 control, mirroring and egress rate limits). Then, in this order:
 
@@ -155,44 +159,40 @@ control, mirroring and egress rate limits). Then, in this order:
 
 ## Using it on another switch
 
-What it takes depends on what the switch runs. Only the RTL9302D switch has been done; the rest of this section is
-read from the code and OpenWrt's source, not tried.
+What it takes depends on what the switch runs. Only the RTL9302D switch has been done.
 
 | The switch | What it takes |
 |---|---|
-| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x | Describe its ports to the agent, then test: the list below |
-| Runs OpenWrt on another chip, with a DSA driver | The same, plus a build for its processor and a network config in the form the agent expects |
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **No such switch but one has run it** |
+| Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
 | Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
 | Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
 | A closed system (Catalyst IOS XE, most managed switches) | Not possible on the switch. Write a backend for the container instead: `docs/backends.md` |
 
 For a switch that already runs OpenWrt:
 
-1. **Ports.** `switch/internal/openwrt/ports.go` fixes the layout: 26 ports, `lan1`-`lan24` copper at up to 2.5G,
-   `lan25` and `lan26` SFP+. Change the count, names, kinds and speeds to match. Reading the layout from the settings
-   file or from the switch, so that one binary fits every switch, is the change that would make this general; it is
-   not written.
-2. **What the controller is told.** `switch/internal/agent/payload.go` reports every copper port as 2.5G and every cage
-   as SFP+. The values for gigabit ports are in `docs/protocol.md`; any other type needs the `media` and `speed_caps`
-   a real UniFi switch reports for it. In the settings, `model`, `model_display` and `sysid` should name a UniFi model
-   with the same port layout, and `uplink` the port toward the controller.
-3. **Build.** OpenWrt builds all four Realtek families as big-endian MIPS, so the same build command should do. For
-   another processor change `GOARCH`, and the `architecture` in `payload.go`. The binary is about 5 MB before the
-   image compresses it: check that it fits the flash.
+1. **Look first.** Copy the binary to the switch's `/tmp` and run `/tmp/dragoman-switch -probe`. It changes nothing and prints
+   the board, chip, ports, features and free flash, without MACs, serial numbers or addresses. Check that the ports, their
+   kinds and speeds are right; the settings can correct them (`docs/switch.md`, "Which ports"). **Post the output as a
+   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) even if you go no
+   further.**
+2. **Settings.** `model`, `model_display` and `sysid` should name a UniFi model with the same ports, and `uplink` is the port
+   toward the controller: it must be right, as it is what the agent protects, and with DHCP snooping (on by default in
+   UniFi) the only port DHCP servers are heard on.
+3. **Room.** The binary takes about 1.5 MB of an image. Many of these boards have 16 MB of flash in all or less.
 4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
    interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
-   and have to be changed first. A section that clashes and is not in the agent's takeover list (`plan.go`) makes
-   it refuse the config and name the section.
-5. **What the driver does in hardware.** Isolation, IGMP snooping, storm control, mirroring, egress rate limits, MAC
-   tables, port counters and LLDP all depend on the switch's driver. Check each one on the switch, as "Proven on
-   hardware" in `docs/switch.md` does, and take the claim out of `payload.go` for what does not work. For IGMP snooping
-   on RTL93xx the kernel needs OpenWrt commit 8cf07bd664 (2026-12-22) or later.
-6. **PoE.** The agent has no PoE control on any switch. It would need a driver for the board's PoE controller, then
-   new code in the agent to report and switch it.
+   and have to be changed first. A section that clashes and is not in the agent's takeover list (`docs/switch.md`,
+   "Takeover") makes it refuse the config and name the section.
+5. **What the driver does in hardware.** The agent claims port isolation, storm control, mirroring, egress limits, DHCP and IGMP
+   snooping, loop protection and jumbo frames only where the driver takes them (`docs/switch.md`, "Which features", with what each Realtek
+   family has). **That a driver takes a setting does not prove that the chip acts on it**: measure what you rely on, as
+   "Proven on hardware" there does, and turn off in the settings what does not work.
+6. **PoE.** The agent has no PoE control on any switch yet.
 7. **First run.** Dry run, then apply with the rollback on, as above. Test the rollback on purpose before you rely on
    it.
 
-A pull request that adds a switch is welcome: say what you ran it on and what you saw (`CONTRIBUTING.md`).
+A pull request that makes a switch work better is welcome: say what you ran it on and what you saw (`CONTRIBUTING.md`).
 
 ## Running the container
 

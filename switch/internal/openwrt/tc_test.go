@@ -10,7 +10,7 @@ func rulesOf(t *testing.T, extra ...string) ([]string, []string) {
 	t.Helper()
 	var notes []string
 	var out []string
-	for _, r := range TCRules(udm(t, extra...), &notes) {
+	for _, r := range TCRules(udm(t, extra...), first, &notes) {
 		out = append(out, r.Dev+" "+r.Hook+" "+strings.Join(r.Args, " "))
 	}
 	return out, notes

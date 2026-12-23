@@ -51,6 +51,18 @@ func (OpenWrt) TC(args ...string) error {
 	return err
 }
 
+// TCShow is a tc command that only reads.
+func (OpenWrt) TCShow(args ...string) (string, error) { return run("", "tc", args...) }
+
+// SetIsolated sets a bridge port's isolated flag, for the moment a test of it takes (package detect).
+func (OpenWrt) SetIsolated(netdev string, on bool) error {
+	text := "0"
+	if on {
+		text = "1"
+	}
+	return os.WriteFile("/sys/class/net/"+netdev+"/brport/isolated", []byte(text), 0o644)
+}
+
 func (OpenWrt) Batch(batch string) error {
 	_, err := run(batch, "uci", "batch")
 	return err

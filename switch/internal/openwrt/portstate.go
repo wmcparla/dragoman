@@ -8,18 +8,17 @@ import (
 
 // speedOptions sets the speed, duplex and autoneg of one port (docs/openwrt.md, "Port state").
 //
-// Forced 10/100/1000 on copper and 1000/10000 on an SFP+ cage are autoneg '0'; 2500 on copper has no forced mode,
-// so it is autoneg '1' with that speed alone advertised. Any other speed is left on auto with a note, and
+// Forced 10/100/1000 on copper and any speed of a cage are autoneg '0'; 2500 and up on copper have no forced mode,
+// so they are autoneg '1' with that speed alone advertised. Any other speed is left on auto with a note, and
 // everything else is autoneg '1', so a port that was forced comes back to auto.
-func speedOptions(s *Section, p *Port, idx int, notes *[]string) {
-	kind := Kind(idx)
+func speedOptions(s *Section, p *Port, l Layout, idx int, notes *[]string) {
 	if p.Keys["autoneg"] != "disabled" || p.Keys["speed"] == "" {
 		s.set("autoneg", 1)
 		return
 	}
 	speed, err := strconv.Atoi(p.Keys["speed"])
-	if err != nil || !slices.Contains(Speeds[kind], speed) {
-		*notes = append(*notes, fmt.Sprintf("port %d: speed %s not possible on %s; left on auto", idx, p.Keys["speed"], Netdev(idx)))
+	if err != nil || !slices.Contains(l.Speeds(idx), speed) {
+		*notes = append(*notes, fmt.Sprintf("port %d: speed %s not possible on %s; left on auto", idx, p.Keys["speed"], l.Netdev(idx)))
 		s.set("autoneg", 1)
 		return
 	}
@@ -28,7 +27,7 @@ func speedOptions(s *Section, p *Port, idx int, notes *[]string) {
 		*notes = append(*notes, fmt.Sprintf("port %d: half duplex at %d is not possible; full duplex", idx, speed))
 		full = true
 	}
-	forced := !(kind == Copper && speed == 2500)
+	forced := !(l.Kind(idx) == Copper && speed > 1000)
 	s.set("autoneg", b2i(!forced)).set("speed", speed).set("duplex", b2i(full))
 }
 
@@ -44,13 +43,13 @@ func b2i(b bool) int {
 // port: it reaches only ports that are not isolated, as UniFi's port isolation), and isolate '0' when the controller
 // sends the key otherwise; without the key (a controller that does not see the claim) nothing is written. Every port
 // gets the same mtu (portMTU). The port's name has no place in UCI and is not translated.
-func portSections(cfg Cfg, notes *[]string) []Section {
+func portSections(cfg Cfg, l Layout, notes *[]string) []Section {
 	var out []Section
-	mtu := portMTU(cfg, notes)
-	for idx := 1; idx <= NumPorts; idx++ {
+	mtu := portMTU(cfg, l.MaxMTU, notes)
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
-		s := newSection(Netdev(idx), "device").set("name", Netdev(idx)).set("enabled", b2i(p.Keys["status"] != "disabled"))
-		speedOptions(s, p, idx, notes)
+		s := newSection(l.Netdev(idx), "device").set("name", l.Netdev(idx)).set("enabled", b2i(p.Keys["status"] != "disabled"))
+		speedOptions(s, p, l, idx, notes)
 		if v, ok := p.Keys["isolation"]; ok {
 			s.set("isolate", b2i(v == "enabled"))
 		}

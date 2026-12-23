@@ -7,17 +7,17 @@ import (
 	"strings"
 )
 
-// Takeover is the hand-made sections the agent deletes on its first real apply, each with the agent section that
-// replaces it: the bridge `switch`, its two VLANs and the per-port device sections of the target switch's own
-// config (docs/switch.md, "Takeover"). Their MAC is carried over (Carried). A section outside this list that clashes
+// Takeover is the sections the agent deletes on its first real apply, each with the agent section that replaces it: the
+// bridge `switch` and the VLAN `lan_vlan` OpenWrt makes on a switch, and the names a hand-made config may have used, a
+// second VLAN and a device section per port (docs/switch.md, "Takeover"). Their MAC is carried over (Carried). A section outside this list that clashes
 // with the agent's makes the apply refuse, and nothing is deleted.
-var Takeover = func() map[string]string {
+func Takeover(l Layout) map[string]string {
 	m := map[string]string{"switch": Prefix + BridgeDevice, "lan_vlan": "", "trusted_vlan": ""}
-	for _, dev := range Netdevs() {
+	for _, dev := range l.Netdevs() {
 		m["port_"+dev] = Prefix + dev
 	}
 	return m
-}()
+}
 
 // Carried is the options kept from the section an agent section replaces (its own earlier copy, or the hand-made
 // one it takes over) when the controller's config does not set them: the MAC address the bridge and its ports use.
@@ -42,7 +42,8 @@ func (p Plan) Empty() bool { return p.Batch == "" }
 // MakePlan compares the rendered sections with the switch's config. It refuses (error, nothing to apply) when a
 // section that is not the agent's would clash with one of the agent's (a device of the same name, a VLAN on the
 // same bridge) and is not in Takeover.
-func MakePlan(desired []Section, cur Show) (Plan, error) {
+func MakePlan(desired []Section, l Layout, cur Show) (Plan, error) {
+	takeover := Takeover(l)
 	names := map[string]bool{} // device names the agent writes
 	for _, s := range desired {
 		if s.Type == "device" {
@@ -63,7 +64,7 @@ func MakePlan(desired []Section, cur Show) (Plan, error) {
 		if !clash {
 			continue
 		}
-		if _, ok := Takeover[name]; ok {
+		if _, ok := takeover[name]; ok {
 			plan.TakenOver = append(plan.TakenOver, name)
 		} else {
 			refused = append(refused, fmt.Sprintf("network.%s (%s)", name, s.Type))
@@ -79,7 +80,7 @@ func MakePlan(desired []Section, cur Show) (Plan, error) {
 		sources[s.Name] = []string{s.Name}
 	}
 	for _, old := range plan.TakenOver {
-		if to := Takeover[old]; to != "" {
+		if to := takeover[old]; to != "" {
 			sources[to] = append(sources[to], old)
 		}
 	}

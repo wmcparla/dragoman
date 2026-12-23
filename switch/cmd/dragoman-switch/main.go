@@ -15,6 +15,7 @@ import (
 
 	"github.com/wmcparla/dragoman/switch/internal/agent"
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/detect"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/loopguard"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
@@ -25,6 +26,8 @@ func main() {
 	path := flag.String("c", config.Path, "the settings file (UCI)")
 	check := flag.Bool("check", false, "check the settings file and exit")
 	fdb := flag.Bool("fdb", false, "print the MAC table the inform reports and exit")
+	probe := flag.Bool("probe", false, "print the switch's board, chip, ports, features and free space, and exit; changes nothing")
+	test := flag.Bool("test-features", false, "with -probe: also ask the driver to take test rules, on ports without a link, for a moment")
 	flag.Parse()
 	logger := log.New(os.Stdout, "", 0) // procd hands stdout to syslog, which stamps the time
 	tel := telemetry.Reader{Root: "/", Bridge: openwrt.BridgeDevice}
@@ -32,10 +35,22 @@ func main() {
 		os.Exit(printFDB(tel))
 	}
 
+	if *probe {
+		os.Exit(printProbe(tel, *path, *test))
+	}
+
 	cfg, err := config.Load(*path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(78) // EX_CONFIG
+	}
+	layout, chip, notes, err := detect.Ports(tel, cfg.Ports)
+	if err == nil {
+		err = cfg.ResolveUplink(layout)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(78)
 	}
 	if *check {
 		fmt.Println("settings OK")
@@ -51,8 +66,13 @@ func main() {
 		os.Exit(1)
 	}
 	host := agent.OpenWrt{NetworkFile: "/etc/config/network"}
-	nb := lldpService(cfg, tel, logger)
-	a, err := agent.New(cfg, host, tel, nb, state, logger)
+	logger.Printf("ports: %s", summary(layout))
+	for _, n := range notes {
+		logger.Printf("ports: %s", n)
+	}
+	features := findFeatures(cfg, layout, chip, host, tel, logger)
+	nb := lldpService(cfg, layout, tel, logger)
+	a, err := agent.New(cfg, layout, features, host, tel, nb, state, logger)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -92,9 +112,32 @@ func main() {
 	}
 }
 
+// findFeatures finds what the switch does and logs it. A dry run changes nothing, so it tests nothing: what only a test
+// can show is left out until apply is on.
+func findFeatures(cfg config.Config, layout openwrt.Layout, chip detect.Switch, host agent.OpenWrt, tel telemetry.Reader,
+	logger *log.Logger) openwrt.Features {
+	q := detect.Request{Reader: tel, Layout: layout, Switch: chip, Uplink: cfg.Uplink, Set: cfg.Features, StateDir: cfg.StateDir}
+	if cfg.Apply {
+		q.Host = host
+	}
+	features, results := detect.Features(q)
+	for _, r := range results {
+		state := "off"
+		if r.On {
+			state = "on"
+		}
+		why := r.Why
+		if why == "not tested" {
+			why = "not tested in a dry run"
+		}
+		logger.Printf("feature %s: %s (%s)", r.Name, state, why)
+	}
+	return features
+}
+
 // lldpService is the LLDP sender and listener on every port: the switch's MAC, host name and, as a UniFi switch
 // says it, "<version>, <model>".
-func lldpService(cfg config.Config, tel telemetry.Reader, logger *log.Logger) *lldp.Service {
+func lldpService(cfg config.Config, layout openwrt.Layout, tel telemetry.Reader, logger *log.Logger) *lldp.Service {
 	name := cfg.Hostname
 	if name == "" {
 		if sys, err := tel.System(); err == nil {
@@ -104,8 +147,8 @@ func lldpService(cfg config.Config, tel telemetry.Reader, logger *log.Logger) *l
 	mac, _ := net.ParseMAC(cfg.MAC) // checked by config.Load
 	s := &lldp.Service{Local: lldp.Local{MAC: mac, SystemName: name, SystemDescr: cfg.Version + ", " + cfg.Model},
 		Transmit: cfg.LLDPTransmit, Log: logger}
-	for _, dev := range openwrt.Netdevs() {
-		s.Ports = append(s.Ports, lldp.Port{Netdev: dev, Name: fmt.Sprintf("Port %d", openwrt.PortIndex(dev))})
+	for i, dev := range layout.Netdevs() {
+		s.Ports = append(s.Ports, lldp.Port{Netdev: dev, Name: fmt.Sprintf("Port %d", i+1)})
 	}
 	return s
 }

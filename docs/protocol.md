@@ -37,6 +37,8 @@ inform is about 10 KB of JSON: identity (`mac`, `serial`, `model`, `model_displa
 What the controller uses from them, as far as tested:
 - The model decides the drawing (faceplate, port rows); port types and speeds come from the report itself.
   A 2.5G copper port is `media: "2P5GE"`, `speed_caps: 1048687`; gigabit `GE`/`1048623`; SFP+ `SFP+`/`1048928`.
+  `speed_caps` is a bitmap (unifi-emu's catalog): 1 and 2 are 10 half and full, 4 and 8 100, 16 and 32 1000, 64 2.5G, 128 5G, 256
+  10G, 1048576 autonegotiation.
 - The uplink speed shown in the device list is the speed of the port flagged `is_uplink`.
 - Clients are placed on the deepest switch whose port MAC table holds their MAC.
 - Topology links come from `lldp_table`: an entry whose `chassis_id` is a known device's MAC places this device

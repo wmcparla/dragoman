@@ -47,28 +47,45 @@ func (a *Agent) applyDue() {
 	a.applyPlan("", plan, rules)
 }
 
+// blocked is the clients the controller blocks, none if this switch cannot drop their frames.
+func (a *Agent) blocked() []string {
+	list := a.session.State().BlockedSTA
+	if len(list) > 0 && !a.features.BlockedClients {
+		a.logOnce("blocked", "%d blocked clients: not available on this switch, they are not blocked here", len(list))
+		return nil
+	}
+	a.logOnce("blocked", "")
+	return list
+}
+
+// parse reads a system_cfg without what this switch does not do (openwrt.Cfg.Limit).
+func (a *Agent) parse(systemCfg string, notes *[]string) openwrt.Cfg {
+	return openwrt.ParseCfg(systemCfg).Limit(a.features, notes)
+}
+
 // plan renders a system_cfg and compares it with the switch's network config.
 func (a *Agent) plan(systemCfg string) (openwrt.Plan, error) {
-	sections, _, err := openwrt.Render(openwrt.ParseCfg(systemCfg))
+	sections, _, err := openwrt.Render(a.parse(systemCfg, nil), a.layout)
 	if err != nil {
 		return openwrt.Plan{}, err
 	}
-	return openwrt.MakePlan(sections, a.show)
+	return openwrt.MakePlan(sections, a.layout, a.show)
 }
 
 // applyConfig handles one config push. In a dry run it logs the batch once and reports nothing, unless the switch
 // already has the config. With apply on, it refuses a config that would cut the management path, then applies the
 // batch and puts it on probation.
 func (a *Agent) applyConfig(version, systemCfg string) {
-	sections, notes, err := openwrt.Render(openwrt.ParseCfg(systemCfg))
+	var withheld []string
+	sections, notes, err := openwrt.Render(a.parse(systemCfg, &withheld), a.layout)
 	if err == nil {
-		for _, n := range notes {
+		for _, n := range append(withheld, notes...) {
 			a.log.Printf("config %s: not translated: %s", version, n)
 		}
 	}
 	var plan openwrt.Plan
 	if err == nil {
-		plan, err = openwrt.MakePlan(sections, a.show)
+		plan, err = openwrt.MakePlan(sections, a.layout, a.show)
 	}
 	if err != nil {
 		a.refuse(version, err.Error())

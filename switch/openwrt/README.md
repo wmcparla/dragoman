@@ -8,9 +8,25 @@ What goes on the switch (`docs/switch.md` has what the agent does):
 | `/etc/init.d/dragoman` (mode 0755) | `etc/init.d/dragoman` here: a procd service, restarted 15 s after a crash, its output in the system log |
 | `/etc/config/dragoman` | `etc/config/dragoman` here: dry run (`apply '0'`), with placeholders for the controller's address and the MAC |
 
-Build, from `switch/` (Go 1.27; the RTL9302D is MIPS 34Kc, big-endian, without an FPU):
+The binary comes with each release, by the switch's processor (`uname -m`, and `DISTRIB_ARCH` in `/etc/openwrt_release`):
+
+| Release file | For |
+|---|---|
+| `dragoman-switch-linux-mips-softfloat` | big-endian MIPS: every Realtek switch OpenWrt supports (`mips_24kc`, `mips_4kec`) |
+| `dragoman-switch-linux-mipsle-softfloat` | little-endian MIPS (`mipsel_...`) |
+| `dragoman-switch-linux-armv7` | 32-bit ARM with an FPU (`arm_cortex-a...`) |
+| `dragoman-switch-linux-arm64` | 64-bit ARM (`aarch64_...`) |
+
+Only the first has run on a switch. To build it, from `switch/` (Go 1.27; `docs/switch.md`, "Building and testing", for the
+others):
 
     CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -trimpath -ldflags="-s -w" -o dragoman-switch ./cmd/dragoman-switch
+
+To see what the agent makes of a switch before installing anything, copy the binary to `/tmp` (RAM: gone after a reboot)
+and run `/tmp/dragoman-switch -probe`, which changes nothing.
+
+**Room.** The binary takes about 1.5 MB of an image. On a board with 16 MB of flash or less check the image's size, or the
+free space `-probe` prints, first.
 
 With the OpenWrt build system or the Image Builder, put the files under the build's `files/` directory, which is
 copied onto the image's root as it is:
@@ -19,7 +35,7 @@ copied onto the image's root as it is:
     files/etc/init.d/dragoman
     files/etc/config/dragoman
 
-and replace `CONTROLLER_IP` and `SWITCH_MAC` in `files/etc/config/dragoman` first, or on the switch afterwards. A
+and replace `CONTROLLER_IP`, `SWITCH_MAC` and `UPLINK_PORT` in `files/etc/config/dragoman` first, or on the switch afterwards. A
 file under `files/etc/config/` replaces the image's default; `/etc/config/dragoman` is not one OpenWrt ships, so
 nothing is lost. For a sysupgrade to keep the agent's state (`/etc/dragoman/`: losing it forgets the adoption), list
 it in `files/etc/sysupgrade.conf`; check that `sysupgrade -l` on the switch lists `/etc/config/dragoman` as well, and

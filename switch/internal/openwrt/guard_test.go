@@ -9,7 +9,7 @@ import (
 func guards(t *testing.T, blocked []string, extra ...string) ([]string, []string) {
 	t.Helper()
 	var notes, out []string
-	for _, r := range GuardRules(udm(t, extra...), "lan24", blocked, &notes) {
+	for _, r := range GuardRules(udm(t, extra...), first, "lan24", blocked, &notes) {
 		out = append(out, r.Dev+" "+r.Hook+" "+strings.Join(r.Args, " "))
 	}
 	return out, notes
@@ -77,7 +77,7 @@ func TestMEDPorts(t *testing.T) {
 		"switch.port.8.lldpmed.opmode=disabled", "switch.vlan.2.port.8.voice=enabled",
 	}, "\n"))
 	var notes []string
-	got := MEDPorts(cfg, &notes)
+	got := MEDPorts(cfg, first, &notes)
 	if len(got) != 3 || got["lan5"].VLAN != 30 || got["lan6"].VLAN != 0 || got["lan7"].VLAN != 0 {
 		t.Fatalf("%v", got)
 	}

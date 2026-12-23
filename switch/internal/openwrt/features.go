@@ -1,0 +1,85 @@
+package openwrt
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
+
+// Features is what this switch does beyond VLANs, port state and spanning tree. Only these are claimed to the
+// controller and translated (docs/switch.md, "Which features").
+type Features struct {
+	Isolation    bool // port isolation
+	StormControl bool // broadcast storm control
+	EgressLimit  bool // egress rate limits
+	Mirroring    bool // port mirroring
+	IGMPSnooping bool
+	Jumbo        bool // jumbo frames
+	// The filters of GuardRules.
+	BlockedClients bool
+	DHCPSnooping   bool
+	LoopProtection bool
+}
+
+// Limit is cfg without the settings of features the switch does not do. The controller can send them all the same (it
+// sends the jumbo keys to a device that does not claim them). One that was turned on is noted; notes may be nil.
+func (c Cfg) Limit(f Features, notes *[]string) Cfg {
+	note := func(format string, a ...any) {
+		if notes != nil {
+			*notes = append(*notes, fmt.Sprintf(format, a...))
+		}
+	}
+	if !f.Jumbo {
+		if c.Jumbo == "enabled" {
+			note("jumbo frames: not available on this switch")
+		}
+		c.Jumbo, c.MTU = "", ""
+	}
+	if !f.IGMPSnooping {
+		c.VLANs = slices.Clone(c.VLANs)
+		for i, v := range c.VLANs {
+			if v.IGMP["igmp_snooping"] == "true" {
+				note("vlan %s: IGMP snooping not available on this switch", v.ID)
+			}
+			c.VLANs[i].IGMP = nil
+		}
+		c.Multicast = nil
+	}
+	if !f.DHCPSnooping {
+		if c.DHCPSnoop == "enabled" {
+			note("DHCP snooping not available on this switch")
+		}
+		c.DHCPSnoop = ""
+	}
+	ports := map[int]*Port{}
+	for _, idx := range c.portIndexes() {
+		p := *c.Ports[idx]
+		p.Keys = maps.Clone(p.Keys)
+		drop := func(on bool, what string, keys ...string) {
+			if on {
+				note("port %d: %s not available on this switch", idx, what)
+			}
+			for _, k := range keys {
+				delete(p.Keys, k)
+			}
+		}
+		if !f.Isolation {
+			drop(p.Keys["isolation"] == "enabled", "port isolation", "isolation")
+		}
+		if !f.StormControl {
+			drop(p.Keys["stormctrl.status"] == "enabled", "storm control", "stormctrl.status")
+		}
+		if !f.EgressLimit {
+			drop(p.Keys["egress_rate_limit_kbps"] != "", "an egress rate limit", "egress_rate_limit_kbps")
+		}
+		if !f.LoopProtection {
+			drop(p.Keys["keepalive"] == "enabled", "loop protection", "keepalive")
+		}
+		if !f.Mirroring && p.Keys["opmode"] == "mirror" {
+			drop(true, "mirroring", "opmode", "mirror_port")
+		}
+		ports[idx] = &p
+	}
+	c.Ports = ports
+	return c
+}

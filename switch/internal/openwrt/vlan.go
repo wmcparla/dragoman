@@ -64,7 +64,7 @@ func PortVLANs(cfg Cfg, idx int) (native int, hasNative bool, tagged []int, err 
 // membership is {vlan id: {netdev: "u*" or "t"}} for every VLAN the bridge carries. A VLAN no port is in stays,
 // with no ports. A VLAN id outside 1-4094 is left out with a note; a native VLAN the controller has no network for
 // (a pvid on a disabled network) is carried anyway, as the port needs it.
-func membership(cfg Cfg, notes *[]string) (map[int]map[string]string, error) {
+func membership(cfg Cfg, l Layout, notes *[]string) (map[int]map[string]string, error) {
 	out := map[int]map[string]string{}
 	for _, v := range cfg.VLANs {
 		vid, err := atoi(v.ID)
@@ -80,15 +80,15 @@ func membership(cfg Cfg, notes *[]string) (map[int]map[string]string, error) {
 		}
 	}
 	for _, idx := range cfg.portIndexes() {
-		if Netdev(idx) == "" {
+		if l.Netdev(idx) == "" {
 			p := cfg.Ports[idx]
 			if len(p.VLANModes) > 0 || p.Keys["pvid"] != "" {
 				*notes = append(*notes, fmt.Sprintf("port %d: not in the port map; VLANs not translated", idx))
 			}
 		}
 	}
-	for idx := 1; idx <= NumPorts; idx++ {
-		dev := Netdev(idx)
+	for idx := 1; idx <= l.NumPorts(); idx++ {
+		dev := l.Netdev(idx)
 		if cfg.port(idx).Keys["opmode"] == "mirror" {
 			continue // a mirror destination only sends the copies (TCRules)
 		}
@@ -116,8 +116,8 @@ func membership(cfg Cfg, notes *[]string) (map[int]map[string]string, error) {
 }
 
 // vlanSections is the bridge-vlan sections, one per VLAN, lowest id first, each with its ports in UniFi port order.
-func vlanSections(cfg Cfg, notes *[]string) ([]Section, error) {
-	flags, err := membership(cfg, notes)
+func vlanSections(cfg Cfg, l Layout, notes *[]string) ([]Section, error) {
+	flags, err := membership(cfg, l, notes)
 	if err != nil {
 		return nil, err
 	}
@@ -129,9 +129,9 @@ func vlanSections(cfg Cfg, notes *[]string) ([]Section, error) {
 	var out []Section
 	for _, vid := range vids {
 		var members []string
-		for idx := 1; idx <= NumPorts; idx++ {
-			if f, ok := flags[vid][Netdev(idx)]; ok {
-				members = append(members, Netdev(idx)+":"+f)
+		for idx := 1; idx <= l.NumPorts(); idx++ {
+			if f, ok := flags[vid][l.Netdev(idx)]; ok {
+				members = append(members, l.Netdev(idx)+":"+f)
 			}
 		}
 		s := newSection(fmt.Sprintf("vlan%d", vid), "bridge-vlan").set("device", BridgeDevice).set("vlan", vid)

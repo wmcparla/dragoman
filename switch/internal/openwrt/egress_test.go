@@ -23,7 +23,7 @@ func TestEgressRate(t *testing.T) {
 
 func TestPortNames(t *testing.T) {
 	long := strings.Repeat("é", 200) // 400 bytes
-	got := PortNames(udm(t, "switch.port.1.name=Desk\tPC", "switch.port.2.name="+long))
+	got := PortNames(udm(t, "switch.port.1.name=Desk\tPC", "switch.port.2.name="+long), first)
 	if got["lan1"] != "DeskPC" || got["lan3"] != "Port 3" || len(got["lan2"]) != 254 || !strings.HasPrefix(long, got["lan2"]) {
 		t.Fatalf("lan1 %q lan2 %d bytes", got["lan1"], len(got["lan2"]))
 	}

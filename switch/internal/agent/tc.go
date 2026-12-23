@@ -13,9 +13,9 @@ import (
 // config's other notes.
 func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	var notes []string
-	cfg := openwrt.ParseCfg(systemCfg)
-	rules := openwrt.TCRules(cfg, &notes)
-	rules = append(rules, openwrt.GuardRules(cfg, a.cfg.Uplink, a.session.State().BlockedSTA, &notes)...)
+	cfg := a.parse(systemCfg, nil)
+	rules := openwrt.TCRules(cfg, a.layout, &notes)
+	rules = append(rules, openwrt.GuardRules(cfg, a.layout, a.cfg.Uplink, a.blocked(), &notes)...)
 	for _, n := range notes {
 		a.logOnce("tc "+n, "config %s: not translated: %s", version, n)
 	}
@@ -29,7 +29,7 @@ func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 func (a *Agent) syncTC(rules []openwrt.TCRule) {
 	retry := len(a.tcRefused) > 0 && a.now().Sub(a.tcAt) >= driftEvery
 	var changed []string // port order, for a readable log
-	for _, dev := range openwrt.Netdevs() {
+	for _, dev := range a.layout.Netdevs() {
 		same := slices.EqualFunc(rulesOn(dev, rules), rulesOn(dev, a.tcApplied), func(x, y openwrt.TCRule) bool {
 			return x.Hook == y.Hook && slices.Equal(x.Args, y.Args)
 		})
@@ -80,15 +80,15 @@ func rulesOn(dev string, rules []openwrt.TCRule) []openwrt.TCRule {
 // syncPorts gives the parts that are not network config their share of a system_cfg: the ports' aliases, the ports
 // loop protection watches, and what LLDP-MED tells phones.
 func (a *Agent) syncPorts(systemCfg string) {
-	cfg := openwrt.ParseCfg(systemCfg)
-	a.syncAliases(openwrt.PortNames(cfg))
+	cfg := a.parse(systemCfg, nil)
+	a.syncAliases(openwrt.PortNames(cfg, a.layout))
 	if a.Loops != nil {
-		a.Loops.Watch(openwrt.LoopPorts(cfg, a.cfg.Uplink, new([]string))) // tcRules logs the note
+		a.Loops.Watch(openwrt.LoopPorts(cfg, a.layout, a.cfg.Uplink, new([]string))) // tcRules logs the note
 	}
 	if a.MED != nil {
 		var notes []string
 		med := map[string]lldp.MED{}
-		for dev, v := range openwrt.MEDPorts(cfg, &notes) {
+		for dev, v := range openwrt.MEDPorts(cfg, a.layout, &notes) {
 			med[dev] = lldp.MED{VoiceVLAN: v.VLAN}
 		}
 		for _, n := range notes {
@@ -101,7 +101,7 @@ func (a *Agent) syncPorts(systemCfg string) {
 // syncAliases makes the ports' aliases (ifalias, what `ip link` shows) the controller's port names. The first call
 // writes every port; later ones only the ports whose name changed. A port without a name gets an empty alias.
 func (a *Agent) syncAliases(names map[string]string) {
-	for _, dev := range openwrt.Netdevs() {
+	for _, dev := range a.layout.Netdevs() {
 		if a.aliasesKnown && a.aliases[dev] == names[dev] {
 			continue
 		}

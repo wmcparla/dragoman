@@ -1,5 +1,5 @@
 # dragoman-switch: this switch as a UniFi switch to a UniFi Network controller (docs/switch.md in the dragoman
-# repository). Replace the two placeholders, then: /etc/init.d/dragoman enable; /etc/init.d/dragoman start
+# repository). Replace the three placeholders, then: /etc/init.d/dragoman enable; /etc/init.d/dragoman start
 
 config dragoman 'main'
 	# The controller's inform address, with an IP address as host (the controller refuses a host name here).
@@ -11,8 +11,8 @@ config dragoman 'main'
 	# Seconds an applied config has to let the agent reach the controller again before it is rolled back.
 	option rollback '90'
 	# The port toward the controller: it must stay enabled and in the management VLAN.
-	option uplink 'lan24'
-	# What the controller is told the switch is.
+	option uplink 'UPLINK_PORT'
+	# What the controller is told the switch is: a UniFi model with the same ports, as the controller draws its front.
 	#option model 'US24PRO'
 	#option model_display 'USW-Pro-24-PoE'
 	# The model's system id (systemIdHexadecimal in the controller's device catalog), decimal or 0x hex.
@@ -26,3 +26,17 @@ config dragoman 'main'
 	# 0 stops sending LLDP frames; neighbours are still heard and reported.
 	#option lldp_transmit '1'
 	#option state_dir '/etc/dragoman'
+	# The ports are read from the switch (dragoman-switch -probe prints them). To correct them: which, in UniFi port
+	# order, and the kind and fastest speed of one.
+	#option ports 'lan1 lan2 lan3 lan4 lan5 lan6 lan7 lan8 lan9 lan10'
+	#list port 'lan9 sfp 1000'
+	# What the switch's driver does is found out. auto, or 0 or 1 to decide it.
+	#option isolation 'auto'
+	#option storm_control 'auto'
+	#option egress_limit 'auto'
+	#option mirroring 'auto'
+	#option blocked_clients 'auto'
+	#option dhcp_snooping 'auto'
+	#option loop_protection 'auto'
+	#option igmp_snooping 'auto'
+	#option jumbo 'auto'

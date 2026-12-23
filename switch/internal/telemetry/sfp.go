@@ -3,10 +3,8 @@ package telemetry
 import (
 	"encoding/binary"
 	"fmt"
-	"runtime"
 	"strings"
 	"syscall"
-	"unsafe"
 )
 
 // SFPModule is what a module's ID page says about it (SFF-8472, page A0h). Diagnostics (page A2h) are not read.
@@ -90,25 +88,9 @@ const (
 // moduleEEPROM is the module's first 256 bytes through the SIOCETHTOOL ioctl (ETHTOOL_GMODULEINFO, then
 // ETHTOOL_GMODULEEEPROM), what `ethtool -m` reads.
 func moduleEEPROM(netdev string) ([]byte, error) {
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer syscall.Close(fd)
-	call := func(cmd []byte) error {
-		var ifr [40]byte // struct ifreq: the name, then a pointer to the command
-		copy(ifr[:15], netdev)
-		*(*uintptr)(unsafe.Pointer(&ifr[16])) = uintptr(unsafe.Pointer(&cmd[0]))
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(&ifr[0])))
-		runtime.KeepAlive(cmd)
-		if errno != 0 {
-			return errno
-		}
-		return nil
-	}
 	info := make([]byte, 44) // struct ethtool_modinfo: cmd, type, eeprom_len, reserved[8]
 	binary.NativeEndian.PutUint32(info[0:], ethtoolGModuleInfo)
-	if err := call(info); err != nil {
+	if err := ethtoolCall(netdev, info); err != nil {
 		return nil, err
 	}
 	n := min(int(binary.NativeEndian.Uint32(info[8:])), idPageLen)
@@ -118,7 +100,7 @@ func moduleEEPROM(netdev string) ([]byte, error) {
 	ee := make([]byte, 16+n) // struct ethtool_eeprom: cmd, magic, offset, len, data
 	binary.NativeEndian.PutUint32(ee[0:], ethtoolGModuleEEPROM)
 	binary.NativeEndian.PutUint32(ee[12:], uint32(n))
-	if err := call(ee); err != nil {
+	if err := ethtoolCall(netdev, ee); err != nil {
 		return nil, err
 	}
 	return ee[16:], nil

@@ -27,7 +27,7 @@ const (
 //
 // The chip does not take a rule that could match a broadcast on a port whose broadcasts it limits (storm control). On
 // such a port the drops match only frames to a single station, with a note.
-func GuardRules(cfg Cfg, uplink string, blocked []string, notes *[]string) []TCRule {
+func GuardRules(cfg Cfg, l Layout, uplink string, blocked []string, notes *[]string) []TCRule {
 	var out []TCRule
 	if len(blocked) > maxBlocked {
 		*notes = append(*notes, fmt.Sprintf("%d blocked clients: only the first %d are blocked here", len(blocked), maxBlocked))
@@ -35,17 +35,17 @@ func GuardRules(cfg Cfg, uplink string, blocked []string, notes *[]string) []TCR
 	}
 	snoop := cfg.DHCPSnoop == "enabled"
 	loop := map[string]bool{}
-	for _, dev := range LoopPorts(cfg, uplink, notes) {
+	for _, dev := range LoopPorts(cfg, l, uplink, notes) {
 		loop[dev] = true
 	}
 	limited := map[string]bool{}
-	for _, r := range TCRules(cfg, new([]string)) {
+	for _, r := range TCRules(cfg, l, new([]string)) {
 		if r.Args[1] == strconv.Itoa(prefStorm) {
 			limited[r.Dev] = true
 		}
 	}
-	for idx := 1; idx <= NumPorts; idx++ {
-		dev := Netdev(idx)
+	for idx := 1; idx <= l.NumPorts(); idx++ {
+		dev := l.Netdev(idx)
 		if dev == uplink {
 			continue
 		}
@@ -76,18 +76,18 @@ func GuardRules(cfg Cfg, uplink string, blocked []string, notes *[]string) []TCR
 
 // LoopPorts is the ports with loop protection on (switch.port.N.keepalive=enabled) that are not disabled. The uplink
 // is never one: shutting it would cut the switch off its controller.
-func LoopPorts(cfg Cfg, uplink string, notes *[]string) []string {
+func LoopPorts(cfg Cfg, l Layout, uplink string, notes *[]string) []string {
 	var out []string
-	for idx := 1; idx <= NumPorts; idx++ {
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["keepalive"] != "enabled" || p.Keys["status"] == "disabled" {
 			continue
 		}
-		if Netdev(idx) == uplink {
+		if l.Netdev(idx) == uplink {
 			*notes = append(*notes, fmt.Sprintf("port %d: loop protection not possible on the uplink", idx))
 			continue
 		}
-		out = append(out, Netdev(idx))
+		out = append(out, l.Netdev(idx))
 	}
 	return out
 }
@@ -99,9 +99,9 @@ type VoicePort struct {
 
 // MEDPorts is {netdev: VoicePort} of the ports with LLDP-MED on (switch.port.N.lldpmed.opmode=enabled), each with its
 // voice VLAN (switch.vlan.V.port.N.voice=enabled) if the port carries that VLAN tagged.
-func MEDPorts(cfg Cfg, notes *[]string) map[string]VoicePort {
+func MEDPorts(cfg Cfg, l Layout, notes *[]string) map[string]VoicePort {
 	out := map[string]VoicePort{}
-	for idx := 1; idx <= NumPorts; idx++ {
+	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["lldpmed.opmode"] != "enabled" {
 			continue
@@ -123,7 +123,7 @@ func MEDPorts(cfg Cfg, notes *[]string) map[string]VoicePort {
 			}
 			v.VLAN = id
 		}
-		out[Netdev(idx)] = v
+		out[l.Netdev(idx)] = v
 	}
 	return out
 }

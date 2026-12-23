@@ -44,13 +44,15 @@ type Agent struct {
 	Loops LoopGuard // loop protection; nil: none
 	MED   MEDSender // LLDP-MED; nil: none
 
-	cfg     config.Config
-	host    Host
-	tel     telemetry.Reader
-	nb      Neighbours // LLDP; nil: none reported
-	session *inform.Session
-	log     *log.Logger
-	now     func() time.Time
+	cfg      config.Config
+	host     Host
+	tel      telemetry.Reader
+	nb       Neighbours // LLDP; nil: none reported
+	session  *inform.Session
+	log      *log.Logger
+	layout   openwrt.Layout   // the switch's ports
+	features openwrt.Features // what the switch does: the rest is neither claimed nor translated
+	now      func() time.Time
 
 	interval time.Duration // the controller's inform interval
 	failures int           // informs in a row with no answer, for the back-off
@@ -105,10 +107,10 @@ type probation struct {
 	deadline   time.Time
 }
 
-// New makes the agent. state is what LoadState returned (nil for a device never adopted).
-func New(cfg config.Config, host Host, tel telemetry.Reader, nb Neighbours, state *inform.SessionState,
-	logger *log.Logger) (*Agent, error) {
-	a := &Agent{cfg: cfg, host: host, tel: tel, nb: nb, log: logger, now: time.Now,
+// New makes the agent for a switch with the ports of layout that does features. state is what LoadState returned (nil for a device never adopted).
+func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, host Host, tel telemetry.Reader,
+	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
+	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now,
 		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{}}
 	hostname := cfg.Hostname
 	if hostname == "" {
@@ -117,7 +119,7 @@ func New(cfg config.Config, host Host, tel telemetry.Reader, nb Neighbours, stat
 		}
 	}
 	ip, _ := a.localAddress(cfg.InformURL)
-	desc := descriptor(cfg.MAC, cfg.Model, cfg.ModelDisplay, cfg.Version, hostname, ip, cfg.Uplink)
+	desc := descriptor(layout, cfg.MAC, cfg.Model, cfg.ModelDisplay, cfg.Version, hostname, ip, cfg.Uplink)
 	a.session = inform.NewSessionWith(desc, cfg.InformURL, a.now(), inform.SessionOptions{
 		Payload:         inform.PayloadFunc(a.fill),
 		Resume:          state,
@@ -332,7 +334,7 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			wait = time.Second // the rules are set at the start of the next cycle
 		case inform.EffectPortRecovery:
 			idx, _ := strconv.Atoi(e.Text)
-			if dev := openwrt.Netdev(idx); a.Loops == nil || dev == "" || !a.Loops.Recover(dev) {
+			if dev := a.layout.Netdev(idx); a.Loops == nil || dev == "" || !a.Loops.Recover(dev) {
 				a.log.Printf("re-enable of port %s: not shut by loop protection", e.Text)
 			}
 			wait = soonWait

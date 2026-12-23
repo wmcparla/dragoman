@@ -49,7 +49,7 @@ func agg(t *testing.T, extra ...string) Cfg {
 
 func render(t *testing.T, cfg Cfg) (string, []string) {
 	t.Helper()
-	batch, notes, err := RenderBatch(cfg)
+	batch, notes, err := RenderBatch(cfg, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,12 +98,12 @@ func eq(t *testing.T, got, want any) {
 }
 
 func TestPortMap(t *testing.T) {
-	eq(t, Netdev(1), "lan1")
-	eq(t, Netdev(24), "lan24")
-	eq(t, Netdev(26), "lan26")
-	eq(t, Netdev(27), "")
-	eq(t, []string{Kind(24), Kind(25)}, []string{Copper, SFP})
-	eq(t, len(Netdevs()), 26)
+	eq(t, first.Netdev(1), "lan1")
+	eq(t, first.Netdev(24), "lan24")
+	eq(t, first.Netdev(26), "lan26")
+	eq(t, first.Netdev(27), "")
+	eq(t, []string{first.Kind(24), first.Kind(25)}, []string{Copper, SFP})
+	eq(t, len(first.Netdevs()), 26)
 }
 
 func TestSectionReplacesWhole(t *testing.T) {
@@ -275,7 +275,7 @@ func TestSFPCagesFollowTheNetworksDefault(t *testing.T) {
 }
 
 func TestAVLANIDThatIsNotANumberRefusesTheConfig(t *testing.T) {
-	if _, _, err := RenderBatch(udm(t, "switch.vlan.2.id=x")); err == nil {
+	if _, _, err := RenderBatch(udm(t, "switch.vlan.2.id=x"), first); err == nil {
 		t.Fatal("a VLAN id x was rendered")
 	}
 }

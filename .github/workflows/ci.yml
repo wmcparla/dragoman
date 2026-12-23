@@ -2,7 +2,7 @@
 # (docs/deploy.md) and the on-switch agent (switch/, docs/switch.md) on every push and pull request, and weekly so an
 # advisory published later still fails a run; the image for linux/amd64 and linux/arm64. Only a tag
 # v<major>.<minor>.<patch> publishes it, to this repository's GitHub container registry, and attaches the on-switch
-# binary to that tag's release. Actions are pinned by commit, with their release in a comment.
+# binaries to that tag's release. Actions are pinned by commit, with their release in a comment.
 name: ci
 
 on:
@@ -39,7 +39,7 @@ jobs:
           pip-audit -r agent/requirements.txt --require-hashes --no-deps --disable-pip --progress-spinner off
           pip-audit -r requirements-dev.txt --progress-spinner off
 
-  # The on-switch agent: formatting, vet, tests, and the build for the switch (RTL9302D: MIPS 34Kc, big-endian, no FPU).
+  # The on-switch agent: formatting, vet, tests, and the builds (switch/build.sh).
   switch:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -57,13 +57,10 @@ jobs:
       - run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
       - run: go test ./...
-      - name: Build for the switch
-        run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat \
-            go build -trimpath -ldflags="-s -w" -o dragoman-switch ./cmd/dragoman-switch
-          ls -l dragoman-switch
+      - name: Build for every processor
+        run: ./build.sh dist
 
-  # A tag's release gets the switch binary and its checksum. A job of its own, so that write access to the repository
+  # A tag's release gets the switch binaries and their checksums. A job of its own, so that write access to the repository
   # is never held while the tests run.
   switch-release:
     needs: switch
@@ -89,13 +86,11 @@ jobs:
           cache: false   # a release is built from scratch, never from a cache
       - name: Build and attach
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat \
-            go build -trimpath -ldflags="-s -w" -o dragoman-switch-linux-mips-softfloat ./cmd/dragoman-switch
-          sha256sum dragoman-switch-linux-mips-softfloat > SHA256SUMS
-          cat SHA256SUMS
+          ./build.sh dist
+          cat dist/SHA256SUMS
           # The release may be published just after the tag is pushed.
           for i in $(seq 1 30); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 10; done
-          gh release upload "$TAG" dragoman-switch-linux-mips-softfloat SHA256SUMS --clobber
+          gh release upload "$TAG" dist/* --clobber
 
   image:
     needs: test

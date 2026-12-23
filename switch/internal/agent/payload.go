@@ -17,44 +17,78 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
-// Port media and speed capabilities as real UniFi switches report them (docs/protocol.md, "Informs").
-const (
-	mediaCopper = "2P5GE"
-	capsCopper  = 1048687
-	mediaSFP    = "SFP+"
-	capsSFP     = 1048928
-)
+// mediaOf is a port's media and speed_caps as real UniFi switches report them (docs/protocol.md, "Informs"): the names GE,
+// 2P5GE and SFP+ and their caps were read from one; the others follow the same bits and are not checked against one.
+func mediaOf(p openwrt.PortInfo) (string, int) {
+	if p.Kind == openwrt.SFP {
+		caps := capbits.SpeedCapAutoNeg | capbits.SpeedCapFull1000
+		if p.Speed >= 2500 {
+			caps |= capbits.SpeedCapFull2P5G
+		}
+		if p.Speed >= 10000 {
+			return "SFP+", caps | capbits.SpeedCapFull10G
+		}
+		return "SFP", caps
+	}
+	caps := capbits.SpeedCapAutoNeg | capbits.SpeedCapHalf10 | capbits.SpeedCapFull10 | capbits.SpeedCapHalf100 |
+		capbits.SpeedCapFull100
+	media := "FE"
+	for _, s := range []struct {
+		speed, bit int
+		media      string
+	}{{1000, capbits.SpeedCapFull1000, "GE"}, {2500, capbits.SpeedCapFull2P5G, "2P5GE"},
+		{5000, capbits.SpeedCapFull5G, "5GE"}, {10000, capbits.SpeedCapFull10G, "10GE"}} {
+		if p.Speed >= s.speed {
+			media, caps = s.media, caps|s.bit
+		}
+	}
+	return media, caps
+}
 
-// Capability claims: only what the translators do, removal included (docs/switch.md, "What is claimed"). STP
-// (switch.stp.*), port isolation (switch.port.N.isolation), storm control (switch.port.N.stormctrl.*, in packets per
-// second: storm_control_caps has no IN_PERCENTAGE), IGMP snooping (switch.vlan.N.igmp_*, the basic claim, not
-// IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu), egress rate limits
-// (switch.port.N.egress_rate_limit_kbps), LLDP-MED (switch.port.N.lldpmed.opmode, switch.vlan.N.port.N.voice), DHCP
-// snooping (switch.dhcp_snoop.status), loop protection (switch.port.N.keepalive, and the port-recovery command), one mirror session (max_mirror_sessions,
-// switch.port.N.opmode=mirror) and VLANs as access and tagged ports (vlan_caps 6, what a USW Flex 2.5G claims). Port
-// enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's placeholder bit, which nothing reads.
-var switchCaps = map[string]any{
-	"feature_caps": capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation | capbits.SwitchCapStormControl |
-		capbits.SwitchCapLLDPMED | capbits.SwitchCapDHCPSnooping | capbits.SwitchCapKeepaliveLoopProtection |
-		capbits.SwitchCapEgressRateLimit | capbits.SwitchCapIGMPSnooping | capbits.SwitchCapJumbo,
-	"feature_caps2":       0,
-	"stp_caps":            0,
-	"storm_control_caps":  0,
-	"vlan_caps":           capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging,
-	"igmp_snoop_caps":     0,
-	"max_mirror_sessions": openwrt.MaxMirrorSessions,
+// switchCaps is the capability claims: only what the translators do, removal included, and this switch takes
+// (docs/switch.md, "What is claimed"). STP (switch.stp.*) and VLANs as access and tagged ports (vlan_caps 6, what a USW
+// Flex 2.5G claims) are the bridge's own, and LLDP-MED (switch.port.N.lldpmed.opmode,
+// switch.vlan.N.port.N.voice) is the agent's. By feature: port isolation (switch.port.N.isolation), storm control
+// (switch.port.N.stormctrl.*, in packets per second: storm_control_caps has no IN_PERCENTAGE), IGMP snooping
+// (switch.vlan.N.igmp_*, the basic claim, not IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu),
+// egress rate limits (switch.port.N.egress_rate_limit_kbps), DHCP snooping (switch.dhcp_snoop.status), loop protection
+// (switch.port.N.keepalive, and the port-recovery command) and one mirror session (max_mirror_sessions,
+// switch.port.N.opmode=mirror). Blocked clients, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
+// placeholder bit, which nothing reads.
+func switchCaps(f openwrt.Features) map[string]any {
+	caps, mirrors := capbits.SwitchCapSTP|capbits.SwitchCapLLDPMED, 0
+	for _, c := range []struct {
+		on  bool
+		bit int
+	}{{f.Isolation, capbits.SwitchCapPortIsolation}, {f.StormControl, capbits.SwitchCapStormControl},
+		{f.EgressLimit, capbits.SwitchCapEgressRateLimit}, {f.IGMPSnooping, capbits.SwitchCapIGMPSnooping},
+		{f.Jumbo, capbits.SwitchCapJumbo}, {f.DHCPSnooping, capbits.SwitchCapDHCPSnooping},
+		{f.LoopProtection, capbits.SwitchCapKeepaliveLoopProtection}} {
+		if c.on {
+			caps |= c.bit
+		}
+	}
+	if f.Mirroring {
+		mirrors = openwrt.MaxMirrorSessions
+	}
+	return map[string]any{
+		"feature_caps":        caps,
+		"feature_caps2":       0,
+		"stp_caps":            0,
+		"storm_control_caps":  0,
+		"vlan_caps":           capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging,
+		"igmp_snoop_caps":     0,
+		"max_mirror_sessions": mirrors,
+	}
 }
 
 // descriptor is the identity the Session reports, and the port layout behind its ethernet_table.
-func descriptor(mac, model, display, version, hostname, ip, uplink string) inform.Descriptor {
+func descriptor(l openwrt.Layout, mac, model, display, version, hostname, ip, uplink string) inform.Descriptor {
 	d := inform.Descriptor{MAC: mac, Serial: serial(mac), Model: model, ModelDisplay: display, Version: version,
 		IP: ip, Hostname: hostname, Type: "usw", FWCaps: inform.PlaceholderFWCaps}
-	for idx := 1; idx <= openwrt.NumPorts; idx++ {
-		media := mediaCopper
-		if openwrt.Kind(idx) == openwrt.SFP {
-			media = mediaSFP
-		}
-		dev := openwrt.Netdev(idx)
+	for i, p := range l.Ports {
+		idx, dev := i+1, p.Netdev
+		media, _ := mediaOf(p)
 		d.Ports = append(d.Ports, inform.Port{IfName: dev, Name: fmt.Sprintf("Port %d", idx), PortIdx: idx, Media: media,
 			IsUplink: dev == uplink})
 	}
@@ -83,7 +117,7 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	}
 	m["hw_caps"], m["fw2_caps"], m["fw3_caps"] = 0, 0, 0
 	m["sys_error_caps"] = capbits.SysErrorCapOverheating // overheating comes from the switch's own sensor
-	m["switch_caps"] = switchCaps
+	m["switch_caps"] = switchCaps(a.features)
 
 	sys, err := a.tel.System()
 	if err != nil {
@@ -106,7 +140,7 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 			"mem": fmt.Sprintf("%.1f", 100*float64(sys.MemUsed)/float64(sys.MemTotal)), "uptime": fmt.Sprint(m["uptime"])}
 		m["kernel_version"] = sys.Kernel
 	}
-	m["architecture"] = "mips"
+	m["architecture"] = a.tel.Machine()
 	if t, err := a.tel.Temperature(); err != nil {
 		a.logOnce("temperature", "temperature not read: %v", err)
 	} else {
@@ -121,12 +155,12 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	}
 	m["port_table"] = rows
 	if a.nb != nil {
-		m["lldp_table"] = lldpTable(a.nb.Neighbours())
+		m["lldp_table"] = lldpTable(a.layout, a.nb.Neighbours())
 	}
 	// The management interface, as the Python agent reports it: the controller resolves "uplink" in if_table.
 	m["uplink"] = "eth0"
 	m["if_table"] = []map[string]any{{"name": "eth0", "mac": a.cfg.MAC, "ip": ip, "netmask": mask, "up": true,
-		"full_duplex": true, "num_port": openwrt.NumPorts, "speed": uplinkSpeed}}
+		"full_duplex": true, "num_port": a.layout.NumPorts(), "speed": uplinkSpeed}}
 }
 
 // uptime is the switch's, or the time since a pretended upgrade if that is shorter.
@@ -141,7 +175,7 @@ func (a *Agent) uptime(sys int64, now time.Time) int64 {
 
 // portTable is one row per UniFi port, and the uplink port's speed.
 func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
-	ports, err := a.tel.Ports(openwrt.Netdevs())
+	ports, err := a.tel.Ports(a.layout.Netdevs())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -168,10 +202,7 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	rows := make([]map[string]any, 0, len(ports))
 	for i, p := range ports {
 		idx := i + 1
-		media, caps := mediaCopper, capsCopper
-		if openwrt.Kind(idx) == openwrt.SFP {
-			media, caps = mediaSFP, capsSFP
-		}
+		media, caps := mediaOf(a.layout.Ports[i])
 		stp := p.STPState
 		if stp == "" {
 			stp = "disabled"
@@ -197,7 +228,7 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			// Down because the agent shut it, not by the controller's word. Reason 1 is a loop found by keepalive.
 			row["enable"], row["error_disabled"], row["error_disabled_reason"] = true, true, 1
 		}
-		if openwrt.Kind(idx) == openwrt.SFP {
+		if a.layout.Kind(idx) == openwrt.SFP {
 			mod, found := a.modules[p.Netdev]
 			row["sfp_found"] = found
 			if found {
@@ -216,11 +247,11 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 // tables). A cage whose module cannot be read is reported empty, and the error logged once.
 func (a *Agent) readModules() {
 	a.modules = map[string]telemetry.SFPModule{}
-	for idx := 1; idx <= openwrt.NumPorts; idx++ {
-		if openwrt.Kind(idx) != openwrt.SFP {
+	for idx := 1; idx <= a.layout.NumPorts(); idx++ {
+		if a.layout.Kind(idx) != openwrt.SFP {
 			continue
 		}
-		dev := openwrt.Netdev(idx)
+		dev := a.layout.Netdev(idx)
 		mod, found, err := a.tel.Module(dev)
 		if err != nil {
 			a.logOnce("sfp "+dev, "%s: SFP module not read: %v", dev, err)
@@ -265,10 +296,10 @@ func (a *Agent) macTables(fdb []telemetry.FDBEntry, pvids map[string]int, now ti
 // lldpTable is the neighbours as a UniFi switch reports them, the entries the Python agent sends (agent/cisco.py):
 // the controller places this switch under the device whose MAC is an entry's chassis_id, on its port_id. A
 // neighbour whose chassis ID is not a MAC is left out, as it cannot be a UniFi device.
-func lldpTable(heard []lldp.Heard) []map[string]any {
+func lldpTable(l openwrt.Layout, heard []lldp.Heard) []map[string]any {
 	out := []map[string]any{}
 	for _, h := range heard {
-		idx := openwrt.PortIndex(h.Port)
+		idx := l.PortIndex(h.Port)
 		if !h.ChassisMAC || idx == 0 {
 			continue
 		}
