@@ -1,0 +1,513 @@
+delete network.unifi_lan1
+set network.unifi_lan1=device
+set network.unifi_lan1.name='lan1'
+set network.unifi_lan1.enabled='1'
+set network.unifi_lan1.autoneg='1'
+set network.unifi_lan1.isolate='1'
+set network.unifi_lan1.mtu='12258'
+delete network.unifi_lan2
+set network.unifi_lan2=device
+set network.unifi_lan2.name='lan2'
+set network.unifi_lan2.enabled='1'
+set network.unifi_lan2.autoneg='1'
+set network.unifi_lan2.speed='2500'
+set network.unifi_lan2.duplex='1'
+set network.unifi_lan2.mtu='12258'
+delete network.unifi_lan3
+set network.unifi_lan3=device
+set network.unifi_lan3.name='lan3'
+set network.unifi_lan3.enabled='1'
+set network.unifi_lan3.autoneg='1'
+set network.unifi_lan3.mtu='12258'
+delete network.unifi_lan4
+set network.unifi_lan4=device
+set network.unifi_lan4.name='lan4'
+set network.unifi_lan4.enabled='1'
+set network.unifi_lan4.autoneg='1'
+set network.unifi_lan4.mtu='12258'
+delete network.unifi_lan5
+set network.unifi_lan5=device
+set network.unifi_lan5.name='lan5'
+set network.unifi_lan5.enabled='1'
+set network.unifi_lan5.autoneg='1'
+set network.unifi_lan5.mtu='12258'
+delete network.unifi_lan6
+set network.unifi_lan6=device
+set network.unifi_lan6.name='lan6'
+set network.unifi_lan6.enabled='1'
+set network.unifi_lan6.autoneg='1'
+set network.unifi_lan6.mtu='12258'
+delete network.unifi_lan7
+set network.unifi_lan7=device
+set network.unifi_lan7.name='lan7'
+set network.unifi_lan7.enabled='1'
+set network.unifi_lan7.autoneg='1'
+set network.unifi_lan7.mtu='12258'
+delete network.unifi_lan8
+set network.unifi_lan8=device
+set network.unifi_lan8.name='lan8'
+set network.unifi_lan8.enabled='1'
+set network.unifi_lan8.autoneg='1'
+set network.unifi_lan8.mtu='12258'
+delete network.unifi_lan9
+set network.unifi_lan9=device
+set network.unifi_lan9.name='lan9'
+set network.unifi_lan9.enabled='1'
+set network.unifi_lan9.autoneg='1'
+set network.unifi_lan9.mtu='12258'
+delete network.unifi_lan10
+set network.unifi_lan10=device
+set network.unifi_lan10.name='lan10'
+set network.unifi_lan10.enabled='1'
+set network.unifi_lan10.autoneg='1'
+set network.unifi_lan10.mtu='12258'
+delete network.unifi_lan11
+set network.unifi_lan11=device
+set network.unifi_lan11.name='lan11'
+set network.unifi_lan11.enabled='1'
+set network.unifi_lan11.autoneg='1'
+set network.unifi_lan11.mtu='12258'
+delete network.unifi_lan12
+set network.unifi_lan12=device
+set network.unifi_lan12.name='lan12'
+set network.unifi_lan12.enabled='1'
+set network.unifi_lan12.autoneg='1'
+set network.unifi_lan12.mtu='12258'
+delete network.unifi_lan13
+set network.unifi_lan13=device
+set network.unifi_lan13.name='lan13'
+set network.unifi_lan13.enabled='1'
+set network.unifi_lan13.autoneg='1'
+set network.unifi_lan13.mtu='12258'
+delete network.unifi_lan14
+set network.unifi_lan14=device
+set network.unifi_lan14.name='lan14'
+set network.unifi_lan14.enabled='1'
+set network.unifi_lan14.autoneg='1'
+set network.unifi_lan14.mtu='12258'
+delete network.unifi_lan15
+set network.unifi_lan15=device
+set network.unifi_lan15.name='lan15'
+set network.unifi_lan15.enabled='1'
+set network.unifi_lan15.autoneg='1'
+set network.unifi_lan15.mtu='12258'
+delete network.unifi_lan16
+set network.unifi_lan16=device
+set network.unifi_lan16.name='lan16'
+set network.unifi_lan16.enabled='1'
+set network.unifi_lan16.autoneg='1'
+set network.unifi_lan16.mtu='12258'
+delete network.unifi_lan17
+set network.unifi_lan17=device
+set network.unifi_lan17.name='lan17'
+set network.unifi_lan17.enabled='1'
+set network.unifi_lan17.autoneg='1'
+set network.unifi_lan17.mtu='12258'
+delete network.unifi_lan18
+set network.unifi_lan18=device
+set network.unifi_lan18.name='lan18'
+set network.unifi_lan18.enabled='1'
+set network.unifi_lan18.autoneg='1'
+set network.unifi_lan18.mtu='12258'
+delete network.unifi_lan19
+set network.unifi_lan19=device
+set network.unifi_lan19.name='lan19'
+set network.unifi_lan19.enabled='1'
+set network.unifi_lan19.autoneg='1'
+set network.unifi_lan19.mtu='12258'
+delete network.unifi_lan20
+set network.unifi_lan20=device
+set network.unifi_lan20.name='lan20'
+set network.unifi_lan20.enabled='1'
+set network.unifi_lan20.autoneg='1'
+set network.unifi_lan20.mtu='12258'
+delete network.unifi_lan21
+set network.unifi_lan21=device
+set network.unifi_lan21.name='lan21'
+set network.unifi_lan21.enabled='1'
+set network.unifi_lan21.autoneg='1'
+set network.unifi_lan21.mtu='12258'
+delete network.unifi_lan22
+set network.unifi_lan22=device
+set network.unifi_lan22.name='lan22'
+set network.unifi_lan22.enabled='1'
+set network.unifi_lan22.autoneg='1'
+set network.unifi_lan22.mtu='12258'
+delete network.unifi_lan23
+set network.unifi_lan23=device
+set network.unifi_lan23.name='lan23'
+set network.unifi_lan23.enabled='1'
+set network.unifi_lan23.autoneg='1'
+set network.unifi_lan23.mtu='12258'
+delete network.unifi_lan24
+set network.unifi_lan24=device
+set network.unifi_lan24.name='lan24'
+set network.unifi_lan24.enabled='1'
+set network.unifi_lan24.autoneg='1'
+set network.unifi_lan24.mtu='12258'
+delete network.unifi_lan25
+set network.unifi_lan25=device
+set network.unifi_lan25.name='lan25'
+set network.unifi_lan25.enabled='1'
+set network.unifi_lan25.autoneg='0'
+set network.unifi_lan25.speed='10000'
+set network.unifi_lan25.duplex='1'
+set network.unifi_lan25.mtu='12258'
+delete network.unifi_lan26
+set network.unifi_lan26=device
+set network.unifi_lan26.name='lan26'
+set network.unifi_lan26.enabled='1'
+set network.unifi_lan26.autoneg='1'
+set network.unifi_lan26.mtu='12258'
+delete network.unifi_switch
+set network.unifi_switch=device
+set network.unifi_switch.name='switch'
+set network.unifi_switch.type='bridge'
+set network.unifi_switch.vlan_filtering='1'
+add_list network.unifi_switch.ports='lan1'
+add_list network.unifi_switch.ports='lan2'
+add_list network.unifi_switch.ports='lan3'
+add_list network.unifi_switch.ports='lan4'
+add_list network.unifi_switch.ports='lan5'
+add_list network.unifi_switch.ports='lan6'
+add_list network.unifi_switch.ports='lan7'
+add_list network.unifi_switch.ports='lan8'
+add_list network.unifi_switch.ports='lan9'
+add_list network.unifi_switch.ports='lan10'
+add_list network.unifi_switch.ports='lan11'
+add_list network.unifi_switch.ports='lan12'
+add_list network.unifi_switch.ports='lan13'
+add_list network.unifi_switch.ports='lan14'
+add_list network.unifi_switch.ports='lan15'
+add_list network.unifi_switch.ports='lan16'
+add_list network.unifi_switch.ports='lan17'
+add_list network.unifi_switch.ports='lan18'
+add_list network.unifi_switch.ports='lan19'
+add_list network.unifi_switch.ports='lan20'
+add_list network.unifi_switch.ports='lan21'
+add_list network.unifi_switch.ports='lan22'
+add_list network.unifi_switch.ports='lan23'
+add_list network.unifi_switch.ports='lan24'
+add_list network.unifi_switch.ports='lan25'
+add_list network.unifi_switch.ports='lan26'
+set network.unifi_switch.stp='1'
+set network.unifi_switch.stp_proto='rstp'
+set network.unifi_switch.priority='32768'
+set network.unifi_switch.igmp_snooping='1'
+set network.unifi_switch.multicast_vlan_snooping='1'
+set network.unifi_switch.multicast_querier='0'
+set network.unifi_switch.query_interval='12500'
+set network.unifi_switch.query_response_interval='1000'
+delete network.unifi_vlan1
+set network.unifi_vlan1=bridge-vlan
+set network.unifi_vlan1.device='switch'
+set network.unifi_vlan1.vlan='1'
+add_list network.unifi_vlan1.ports='lan1:u*'
+add_list network.unifi_vlan1.ports='lan2:u*'
+add_list network.unifi_vlan1.ports='lan3:u*'
+add_list network.unifi_vlan1.ports='lan4:u*'
+add_list network.unifi_vlan1.ports='lan6:u*'
+add_list network.unifi_vlan1.ports='lan7:u*'
+add_list network.unifi_vlan1.ports='lan8:u*'
+add_list network.unifi_vlan1.ports='lan9:u*'
+add_list network.unifi_vlan1.ports='lan10:u*'
+add_list network.unifi_vlan1.ports='lan11:t'
+add_list network.unifi_vlan1.ports='lan12:u*'
+add_list network.unifi_vlan1.ports='lan13:u*'
+add_list network.unifi_vlan1.ports='lan14:u*'
+add_list network.unifi_vlan1.ports='lan15:u*'
+add_list network.unifi_vlan1.ports='lan16:u*'
+add_list network.unifi_vlan1.ports='lan17:u*'
+add_list network.unifi_vlan1.ports='lan18:u*'
+add_list network.unifi_vlan1.ports='lan19:u*'
+add_list network.unifi_vlan1.ports='lan20:u*'
+add_list network.unifi_vlan1.ports='lan21:u*'
+add_list network.unifi_vlan1.ports='lan22:u*'
+add_list network.unifi_vlan1.ports='lan23:u*'
+add_list network.unifi_vlan1.ports='lan24:u*'
+add_list network.unifi_vlan1.ports='lan25:u*'
+add_list network.unifi_vlan1.ports='lan26:u*'
+set network.unifi_vlan1.mcast_snooping='1'
+set network.unifi_vlan1.mcast_querier='0'
+delete network.unifi_vlan20
+set network.unifi_vlan20=bridge-vlan
+set network.unifi_vlan20.device='switch'
+set network.unifi_vlan20.vlan='20'
+add_list network.unifi_vlan20.ports='lan1:t'
+add_list network.unifi_vlan20.ports='lan2:t'
+add_list network.unifi_vlan20.ports='lan3:t'
+add_list network.unifi_vlan20.ports='lan4:t'
+add_list network.unifi_vlan20.ports='lan6:t'
+add_list network.unifi_vlan20.ports='lan7:t'
+add_list network.unifi_vlan20.ports='lan8:t'
+add_list network.unifi_vlan20.ports='lan9:t'
+add_list network.unifi_vlan20.ports='lan10:t'
+add_list network.unifi_vlan20.ports='lan11:u*'
+add_list network.unifi_vlan20.ports='lan12:t'
+add_list network.unifi_vlan20.ports='lan13:t'
+add_list network.unifi_vlan20.ports='lan14:t'
+add_list network.unifi_vlan20.ports='lan15:t'
+add_list network.unifi_vlan20.ports='lan16:t'
+add_list network.unifi_vlan20.ports='lan17:t'
+add_list network.unifi_vlan20.ports='lan18:t'
+add_list network.unifi_vlan20.ports='lan19:t'
+add_list network.unifi_vlan20.ports='lan20:t'
+add_list network.unifi_vlan20.ports='lan21:t'
+add_list network.unifi_vlan20.ports='lan22:t'
+add_list network.unifi_vlan20.ports='lan23:t'
+add_list network.unifi_vlan20.ports='lan24:t'
+add_list network.unifi_vlan20.ports='lan25:t'
+add_list network.unifi_vlan20.ports='lan26:t'
+set network.unifi_vlan20.mcast_snooping='0'
+set network.unifi_vlan20.mcast_querier='0'
+delete network.unifi_vlan25
+set network.unifi_vlan25=bridge-vlan
+set network.unifi_vlan25.device='switch'
+set network.unifi_vlan25.vlan='25'
+add_list network.unifi_vlan25.ports='lan1:t'
+add_list network.unifi_vlan25.ports='lan2:t'
+add_list network.unifi_vlan25.ports='lan3:t'
+add_list network.unifi_vlan25.ports='lan4:t'
+add_list network.unifi_vlan25.ports='lan6:t'
+add_list network.unifi_vlan25.ports='lan7:t'
+add_list network.unifi_vlan25.ports='lan8:t'
+add_list network.unifi_vlan25.ports='lan9:t'
+add_list network.unifi_vlan25.ports='lan10:t'
+add_list network.unifi_vlan25.ports='lan11:t'
+add_list network.unifi_vlan25.ports='lan12:t'
+add_list network.unifi_vlan25.ports='lan13:t'
+add_list network.unifi_vlan25.ports='lan14:t'
+add_list network.unifi_vlan25.ports='lan15:t'
+add_list network.unifi_vlan25.ports='lan16:t'
+add_list network.unifi_vlan25.ports='lan17:t'
+add_list network.unifi_vlan25.ports='lan18:t'
+add_list network.unifi_vlan25.ports='lan19:t'
+add_list network.unifi_vlan25.ports='lan20:t'
+add_list network.unifi_vlan25.ports='lan21:t'
+add_list network.unifi_vlan25.ports='lan22:t'
+add_list network.unifi_vlan25.ports='lan23:t'
+add_list network.unifi_vlan25.ports='lan24:t'
+add_list network.unifi_vlan25.ports='lan25:t'
+add_list network.unifi_vlan25.ports='lan26:t'
+set network.unifi_vlan25.mcast_snooping='0'
+set network.unifi_vlan25.mcast_querier='0'
+delete network.unifi_vlan30
+set network.unifi_vlan30=bridge-vlan
+set network.unifi_vlan30.device='switch'
+set network.unifi_vlan30.vlan='30'
+add_list network.unifi_vlan30.ports='lan1:t'
+add_list network.unifi_vlan30.ports='lan2:t'
+add_list network.unifi_vlan30.ports='lan3:t'
+add_list network.unifi_vlan30.ports='lan4:t'
+add_list network.unifi_vlan30.ports='lan6:t'
+add_list network.unifi_vlan30.ports='lan7:t'
+add_list network.unifi_vlan30.ports='lan8:t'
+add_list network.unifi_vlan30.ports='lan9:t'
+add_list network.unifi_vlan30.ports='lan10:t'
+add_list network.unifi_vlan30.ports='lan11:t'
+add_list network.unifi_vlan30.ports='lan12:t'
+add_list network.unifi_vlan30.ports='lan13:t'
+add_list network.unifi_vlan30.ports='lan14:t'
+add_list network.unifi_vlan30.ports='lan15:t'
+add_list network.unifi_vlan30.ports='lan16:t'
+add_list network.unifi_vlan30.ports='lan17:t'
+add_list network.unifi_vlan30.ports='lan18:t'
+add_list network.unifi_vlan30.ports='lan19:t'
+add_list network.unifi_vlan30.ports='lan20:t'
+add_list network.unifi_vlan30.ports='lan21:t'
+add_list network.unifi_vlan30.ports='lan22:t'
+add_list network.unifi_vlan30.ports='lan23:t'
+add_list network.unifi_vlan30.ports='lan24:t'
+add_list network.unifi_vlan30.ports='lan25:t'
+add_list network.unifi_vlan30.ports='lan26:t'
+set network.unifi_vlan30.mcast_snooping='0'
+set network.unifi_vlan30.mcast_querier='0'
+delete network.unifi_vlan40
+set network.unifi_vlan40=bridge-vlan
+set network.unifi_vlan40.device='switch'
+set network.unifi_vlan40.vlan='40'
+add_list network.unifi_vlan40.ports='lan1:t'
+add_list network.unifi_vlan40.ports='lan2:t'
+add_list network.unifi_vlan40.ports='lan3:t'
+add_list network.unifi_vlan40.ports='lan4:t'
+add_list network.unifi_vlan40.ports='lan6:t'
+add_list network.unifi_vlan40.ports='lan7:t'
+add_list network.unifi_vlan40.ports='lan8:t'
+add_list network.unifi_vlan40.ports='lan9:t'
+add_list network.unifi_vlan40.ports='lan10:t'
+add_list network.unifi_vlan40.ports='lan11:t'
+add_list network.unifi_vlan40.ports='lan12:t'
+add_list network.unifi_vlan40.ports='lan13:t'
+add_list network.unifi_vlan40.ports='lan14:t'
+add_list network.unifi_vlan40.ports='lan15:t'
+add_list network.unifi_vlan40.ports='lan16:t'
+add_list network.unifi_vlan40.ports='lan17:t'
+add_list network.unifi_vlan40.ports='lan18:t'
+add_list network.unifi_vlan40.ports='lan19:t'
+add_list network.unifi_vlan40.ports='lan20:t'
+add_list network.unifi_vlan40.ports='lan21:t'
+add_list network.unifi_vlan40.ports='lan22:t'
+add_list network.unifi_vlan40.ports='lan23:t'
+add_list network.unifi_vlan40.ports='lan24:t'
+add_list network.unifi_vlan40.ports='lan25:t'
+add_list network.unifi_vlan40.ports='lan26:t'
+set network.unifi_vlan40.mcast_snooping='0'
+set network.unifi_vlan40.mcast_querier='0'
+delete network.unifi_vlan50
+set network.unifi_vlan50=bridge-vlan
+set network.unifi_vlan50.device='switch'
+set network.unifi_vlan50.vlan='50'
+add_list network.unifi_vlan50.ports='lan1:t'
+add_list network.unifi_vlan50.ports='lan2:t'
+add_list network.unifi_vlan50.ports='lan3:t'
+add_list network.unifi_vlan50.ports='lan4:t'
+add_list network.unifi_vlan50.ports='lan6:t'
+add_list network.unifi_vlan50.ports='lan7:t'
+add_list network.unifi_vlan50.ports='lan8:t'
+add_list network.unifi_vlan50.ports='lan9:t'
+add_list network.unifi_vlan50.ports='lan10:t'
+add_list network.unifi_vlan50.ports='lan11:t'
+add_list network.unifi_vlan50.ports='lan12:t'
+add_list network.unifi_vlan50.ports='lan13:t'
+add_list network.unifi_vlan50.ports='lan14:t'
+add_list network.unifi_vlan50.ports='lan15:t'
+add_list network.unifi_vlan50.ports='lan16:t'
+add_list network.unifi_vlan50.ports='lan17:t'
+add_list network.unifi_vlan50.ports='lan18:t'
+add_list network.unifi_vlan50.ports='lan19:t'
+add_list network.unifi_vlan50.ports='lan20:t'
+add_list network.unifi_vlan50.ports='lan21:t'
+add_list network.unifi_vlan50.ports='lan22:t'
+add_list network.unifi_vlan50.ports='lan23:t'
+add_list network.unifi_vlan50.ports='lan24:t'
+add_list network.unifi_vlan50.ports='lan25:t'
+add_list network.unifi_vlan50.ports='lan26:t'
+set network.unifi_vlan50.mcast_snooping='0'
+set network.unifi_vlan50.mcast_querier='0'
+delete network.unifi_vlan70
+set network.unifi_vlan70=bridge-vlan
+set network.unifi_vlan70.device='switch'
+set network.unifi_vlan70.vlan='70'
+add_list network.unifi_vlan70.ports='lan1:t'
+add_list network.unifi_vlan70.ports='lan2:t'
+add_list network.unifi_vlan70.ports='lan3:t'
+add_list network.unifi_vlan70.ports='lan4:t'
+add_list network.unifi_vlan70.ports='lan6:t'
+add_list network.unifi_vlan70.ports='lan7:t'
+add_list network.unifi_vlan70.ports='lan8:t'
+add_list network.unifi_vlan70.ports='lan9:t'
+add_list network.unifi_vlan70.ports='lan10:t'
+add_list network.unifi_vlan70.ports='lan11:t'
+add_list network.unifi_vlan70.ports='lan12:t'
+add_list network.unifi_vlan70.ports='lan13:t'
+add_list network.unifi_vlan70.ports='lan14:t'
+add_list network.unifi_vlan70.ports='lan15:t'
+add_list network.unifi_vlan70.ports='lan16:t'
+add_list network.unifi_vlan70.ports='lan17:t'
+add_list network.unifi_vlan70.ports='lan18:t'
+add_list network.unifi_vlan70.ports='lan19:t'
+add_list network.unifi_vlan70.ports='lan20:t'
+add_list network.unifi_vlan70.ports='lan21:t'
+add_list network.unifi_vlan70.ports='lan22:t'
+add_list network.unifi_vlan70.ports='lan23:t'
+add_list network.unifi_vlan70.ports='lan24:t'
+add_list network.unifi_vlan70.ports='lan25:t'
+add_list network.unifi_vlan70.ports='lan26:t'
+set network.unifi_vlan70.mcast_snooping='0'
+set network.unifi_vlan70.mcast_querier='0'
+delete network.unifi_vlan80
+set network.unifi_vlan80=bridge-vlan
+set network.unifi_vlan80.device='switch'
+set network.unifi_vlan80.vlan='80'
+add_list network.unifi_vlan80.ports='lan1:t'
+add_list network.unifi_vlan80.ports='lan2:t'
+add_list network.unifi_vlan80.ports='lan3:t'
+add_list network.unifi_vlan80.ports='lan4:t'
+add_list network.unifi_vlan80.ports='lan6:t'
+add_list network.unifi_vlan80.ports='lan7:t'
+add_list network.unifi_vlan80.ports='lan8:t'
+add_list network.unifi_vlan80.ports='lan9:t'
+add_list network.unifi_vlan80.ports='lan10:t'
+add_list network.unifi_vlan80.ports='lan11:t'
+add_list network.unifi_vlan80.ports='lan12:t'
+add_list network.unifi_vlan80.ports='lan13:t'
+add_list network.unifi_vlan80.ports='lan14:t'
+add_list network.unifi_vlan80.ports='lan15:t'
+add_list network.unifi_vlan80.ports='lan16:t'
+add_list network.unifi_vlan80.ports='lan17:t'
+add_list network.unifi_vlan80.ports='lan18:t'
+add_list network.unifi_vlan80.ports='lan19:t'
+add_list network.unifi_vlan80.ports='lan20:t'
+add_list network.unifi_vlan80.ports='lan21:t'
+add_list network.unifi_vlan80.ports='lan22:t'
+add_list network.unifi_vlan80.ports='lan23:t'
+add_list network.unifi_vlan80.ports='lan24:t'
+add_list network.unifi_vlan80.ports='lan25:t'
+add_list network.unifi_vlan80.ports='lan26:t'
+set network.unifi_vlan80.mcast_snooping='0'
+set network.unifi_vlan80.mcast_querier='0'
+tc lan24 ingress pref 49001 matchall skip_sw action mirred egress mirror dev lan5
+tc lan24 egress pref 49002 matchall skip_sw action mirred egress mirror dev lan5
+tc lan6 ingress pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff action police pkts_rate 100 pkts_burst 100 conform-exceed drop
+tc lan7 egress pref 49004 flower skip_sw action police rate 50000kbit burst 64k conform-exceed drop
+tc lan1 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan1 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan2 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan2 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan3 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan3 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan4 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan4 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan5 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan5 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan6 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 action drop
+tc lan6 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 action drop
+tc lan7 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan7 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan8 ingress protocol 0x9000 pref 48001 flower skip_sw dst_mac cf:00:00:00:00:00 action trap
+tc lan8 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan8 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan9 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan9 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan10 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan10 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan11 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan11 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan12 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan12 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan13 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan13 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan14 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan14 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan15 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan15 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan16 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan16 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan17 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan17 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan18 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan18 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan19 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan19 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan20 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan20 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan21 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan21 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan22 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan22 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan23 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan23 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan25 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan25 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+tc lan26 ingress pref 48002 flower skip_sw src_mac 02:00:00:00:00:99 action drop
+tc lan26 ingress protocol ip pref 48003 flower skip_sw ip_proto udp src_port 67 action drop
+note mtu 20000 above the switch's 12258; 12258 used
+note port 2: half duplex at 2500 is not possible; full duplex
+note port 3: speed 5000 not possible on lan3; left on auto
+note port 25: half duplex at 10000 is not possible; full duplex
+note port 26: speed 2500 not possible on lan26; left on auto
+note unknown multicast to router ports only not translated: the bridge floods it in snooping VLANs
+note port 27: not in the port map; VLANs not translated
+note port 6: storm control of multicast (100) not translated: the chip limits broadcast only
+note port 24: loop protection not possible on the uplink
+note port 6: with storm control on, broadcast and multicast frames of blocked clients and DHCP servers still pass
