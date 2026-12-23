@@ -89,6 +89,9 @@ func membership(cfg Cfg, notes *[]string) (map[int]map[string]string, error) {
 	}
 	for idx := 1; idx <= NumPorts; idx++ {
 		dev := Netdev(idx)
+		if cfg.port(idx).Keys["opmode"] == "mirror" {
+			continue // a mirror destination only sends the copies (TCRules)
+		}
 		native, hasNative, tagged, err := PortVLANs(cfg, idx)
 		if err != nil {
 			return nil, err

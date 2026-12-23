@@ -65,6 +65,8 @@ type Agent struct {
 	fdbAt       time.Time                      // when it was read
 	modules     map[string]telemetry.SFPModule // netdev -> the module in its cage
 	modulesAt   time.Time                      // when they were read
+	tcApplied   []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
+	tcKnown     bool                           // false until the first syncTC: the ports' rules are unknown
 }
 
 // Neighbours is the LLDP neighbour table (lldp.Service).
@@ -74,8 +76,9 @@ type Neighbours interface {
 
 // probation is an applied config waiting for proof that the controller can still be reached.
 type probation struct {
-	cfgversion string // "" for a re-apply after drift
-	network    []byte // /etc/config/network from before it
+	cfgversion string           // "" for a re-apply after drift
+	network    []byte           // /etc/config/network from before it
+	tc         []openwrt.TCRule // the tc rules from before it
 	settleAt   time.Time
 	deadline   time.Time
 }

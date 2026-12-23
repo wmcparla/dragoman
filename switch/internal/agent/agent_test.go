@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,6 +39,7 @@ type fakeHost struct {
 	commits, reverts      int
 	reloads, writes       int
 	failBatch, failReboot bool
+	tc                    []string // tc calls, arguments joined
 }
 
 func (h *fakeHost) ShowNetwork() (string, error) { return h.committed, nil }
@@ -456,4 +458,75 @@ func TestAReplayedAnswerIsIgnored(t *testing.T) {
 		t.Fatal("a played-back setdefault was taken")
 	}
 	r.logged(t, `answer ignored: "setdefault" answer not newer than the last one`)
+}
+
+func (h *fakeHost) TC(args ...string) error {
+	h.tc = append(h.tc, strings.Join(args, " "))
+	if strings.HasPrefix(strings.Join(args, " "), "qdisc del") {
+		return fmt.Errorf("tc: Cannot delete qdisc with handle of zero")
+	}
+	return nil
+}
+
+func countPrefix(calls []string, prefix string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTCRulesFollowTheConfig(t *testing.T) {
+	r := newRig(t, true, true)
+	storm := fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.13.stormctrl.status=enabled", "switch.port.13.stormctrl.bcast=100")
+	r.ctl.queue(push("c1", storm))
+	r.cycle(t)
+	r.cycle(t) // applied, on probation
+	// The first sync clears every port, then puts the rule on.
+	if n := countPrefix(r.host.tc, "qdisc del dev "); n != 26 {
+		t.Fatalf("%d qdisc deletes: %q", n, r.host.tc)
+	}
+	want := "filter add dev lan13 ingress pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff action police pkts_rate 100 pkts_burst 100 conform-exceed drop"
+	if !slices.Contains(r.host.tc, "qdisc add dev lan13 clsact") || !slices.Contains(r.host.tc, want) {
+		t.Fatalf("%q", r.host.tc)
+	}
+	r.now = r.now.Add(settle)
+	r.cycle(t) // confirmed
+	calls := len(r.host.tc)
+	r.now = r.now.Add(time.Hour)
+	r.cycle(t)
+	if len(r.host.tc) != calls {
+		t.Fatalf("tc ran again with nothing changed: %q", r.host.tc[calls:])
+	}
+	// The next config drops the rule: only that port is touched.
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.cycle(t)
+	if got := r.host.tc[calls:]; !slices.Equal(got, []string{"qdisc del dev lan13 clsact"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestRollbackPutsTheOldTCRulesBack(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.cycle(t)
+	r.now = r.now.Add(settle)
+	r.cycle(t) // c1 confirmed, no rules
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.11.opmode=mirror", "switch.port.11.mirror_port=12")))
+	r.cycle(t)
+	r.ctl.setStatus(503)
+	r.cycle(t) // applied with the mirror
+	if countPrefix(r.host.tc, "filter add dev lan12") != 2 {
+		t.Fatalf("mirror not added: %q", r.host.tc)
+	}
+	calls := len(r.host.tc)
+	r.now = r.now.Add(91 * time.Second)
+	r.cycle(t) // rolled back
+	if got := r.host.tc[calls:]; !slices.Equal(got, []string{"qdisc del dev lan12 clsact"}) {
+		t.Fatalf("after the rollback: %q", got)
+	}
 }

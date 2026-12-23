@@ -26,17 +26,20 @@ const (
 )
 
 // Capability claims: only what the translators do, removal included (docs/switch.md, "What is claimed"). STP
-// (switch.stp.*), port isolation (switch.port.N.isolation), IGMP snooping (switch.vlan.N.igmp_*, the basic claim,
-// not IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu) and VLANs as access and tagged ports (vlan_caps 6, what a USW Flex 2.5G claims). Port
+// (switch.stp.*), port isolation (switch.port.N.isolation), storm control (switch.port.N.stormctrl.*, in packets per
+// second: storm_control_caps has no IN_PERCENTAGE), IGMP snooping (switch.vlan.N.igmp_*, the basic claim, not
+// IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu), one mirror session (max_mirror_sessions,
+// switch.port.N.opmode=mirror) and VLANs as access and tagged ports (vlan_caps 6, what a USW Flex 2.5G claims). Port
 // enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's placeholder bit, which nothing reads.
 var switchCaps = map[string]any{
-	"feature_caps": capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation | capbits.SwitchCapIGMPSnooping |
-		capbits.SwitchCapJumbo,
-	"feature_caps2":      0,
-	"stp_caps":           0,
-	"storm_control_caps": 0,
-	"vlan_caps":          capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging,
-	"igmp_snoop_caps":    0,
+	"feature_caps": capbits.SwitchCapSTP | capbits.SwitchCapPortIsolation | capbits.SwitchCapStormControl |
+		capbits.SwitchCapIGMPSnooping | capbits.SwitchCapJumbo,
+	"feature_caps2":       0,
+	"stp_caps":            0,
+	"storm_control_caps":  0,
+	"vlan_caps":           capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging,
+	"igmp_snoop_caps":     0,
+	"max_mirror_sessions": openwrt.MaxMirrorSessions,
 }
 
 // descriptor is the identity the Session reports, and the port layout behind its ethernet_table.

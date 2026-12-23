@@ -1,0 +1,97 @@
+package openwrt
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// TCRule is one tc filter the agent puts on a port: what netifd cannot express (docs/switch.md, "Mirroring" and
+// "Storm control"). Every rule carries skip_sw, so it exists only if the switch chip took it.
+type TCRule struct {
+	Dev  string   // the port it sits on
+	Hook string   // "ingress" or "egress" of the port's clsact qdisc
+	Args []string // after "tc filter add dev <Dev> <Hook>"
+}
+
+const (
+	// MaxMirrorSessions is the mirror sessions claimed: one destination port, as a USW claims.
+	MaxMirrorSessions = 1
+	// stormMaxBurst is the largest burst the RTL930x broadcast limiter takes, in packets.
+	stormMaxBurst = 65535
+	prefMirrorIn  = 49001
+	prefMirrorOut = 49002
+	prefStorm     = 49003
+)
+
+// TCRules is the mirror and storm control rules of a system_cfg.
+//
+// Mirroring: switch.port.D.opmode=mirror with .mirror_port=S copies what S receives and sends to D, in the chip
+// (a matchall filter with a mirred action on both of S's hooks). D carries no VLAN while it mirrors (membership).
+//
+// Storm control: switch.port.N.stormctrl.status=enabled with .bcast=R (packets per second; percentages are not
+// claimed) limits the broadcast frames N takes in to R a second, with a burst of one second's worth, in the chip's
+// broadcast limiter. The RTL930x has no multicast or unknown-unicast limiter the driver offers: .mcast and .ucast are
+// noted. The chip cannot police broadcast on a port whose received frames it also mirrors: the mirror wins.
+func TCRules(cfg Cfg, notes *[]string) []TCRule {
+	var out []TCRule
+	sources := map[int]bool{}
+	sessions := 0
+	for idx := 1; idx <= NumPorts; idx++ {
+		p := cfg.port(idx)
+		if p.Keys["opmode"] != "mirror" {
+			continue
+		}
+		src, err := strconv.Atoi(p.Keys["mirror_port"])
+		switch {
+		case err != nil || Netdev(src) == "" || src == idx:
+			*notes = append(*notes, fmt.Sprintf("port %d: mirror of port %q not possible", idx, p.Keys["mirror_port"]))
+			continue
+		case sessions == MaxMirrorSessions:
+			*notes = append(*notes, fmt.Sprintf("port %d: only %d mirror session; not mirrored", idx, MaxMirrorSessions))
+			continue
+		}
+		sessions++
+		sources[src] = true
+		for _, h := range []struct {
+			hook string
+			pref int
+		}{{"ingress", prefMirrorIn}, {"egress", prefMirrorOut}} {
+			out = append(out, TCRule{Dev: Netdev(src), Hook: h.hook, Args: []string{"pref", strconv.Itoa(h.pref),
+				"matchall", "skip_sw", "action", "mirred", "egress", "mirror", "dev", Netdev(idx)}})
+		}
+	}
+	for idx := 1; idx <= NumPorts; idx++ {
+		p := cfg.port(idx)
+		if p.Keys["stormctrl.status"] != "enabled" {
+			continue
+		}
+		for _, kind := range []struct{ key, name string }{{"mcast", "multicast"}, {"ucast", "unknown unicast"}} {
+			if v := p.Keys["stormctrl."+kind.key]; v != "" {
+				*notes = append(*notes, fmt.Sprintf("port %d: storm control of %s (%s) not translated: the chip limits broadcast only",
+					idx, kind.name, v))
+			}
+		}
+		raw := p.Keys["stormctrl.bcast"]
+		if raw == "" {
+			continue
+		}
+		if t := p.Keys["stormctrl.type"]; t != "" && t != "rate" {
+			*notes = append(*notes, fmt.Sprintf("port %d: storm control type %s not translated (packets per second only)", idx, t))
+			continue
+		}
+		rate, err := strconv.Atoi(raw)
+		if err != nil || rate < 1 {
+			*notes = append(*notes, fmt.Sprintf("port %d: broadcast storm rate %q not possible", idx, raw))
+			continue
+		}
+		if sources[idx] {
+			*notes = append(*notes, fmt.Sprintf("port %d: broadcast storm control and mirroring on one port not possible; not limited", idx))
+			continue
+		}
+		burst := min(rate, stormMaxBurst)
+		out = append(out, TCRule{Dev: Netdev(idx), Hook: "ingress", Args: []string{"pref", strconv.Itoa(prefStorm),
+			"flower", "skip_sw", "dst_mac", "ff:ff:ff:ff:ff:ff", "action", "police", "pkts_rate", strconv.Itoa(rate),
+			"pkts_burst", strconv.Itoa(burst), "conform-exceed", "drop"}})
+	}
+	return out
+}

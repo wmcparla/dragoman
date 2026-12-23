@@ -19,6 +19,7 @@ type Host interface {
 	ReloadNetwork() error         // /etc/init.d/network reload, in a session of its own
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error
+	TC(args ...string) error // tc, for what netifd cannot express (openwrt.TCRules)
 	Reboot() error
 }
 
@@ -39,6 +40,11 @@ func run(stdin string, name string, args ...string) (string, error) {
 }
 
 func (OpenWrt) ShowNetwork() (string, error) { return run("", "uci", "-q", "show", "network") }
+
+func (OpenWrt) TC(args ...string) error {
+	_, err := run("", "tc", args...)
+	return err
+}
 
 func (OpenWrt) Batch(batch string) error {
 	_, err := run(batch, "uci", "batch")

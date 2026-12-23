@@ -26,8 +26,10 @@ func (a *Agent) applyDue() {
 		a.logOnce("drift", "drift check: %v", err)
 		return
 	}
+	rules := a.tcRules(st.CfgVersion, st.SystemCfg)
 	if plan.Empty() {
 		a.logOnce("drift", "")
+		a.syncTC(rules) // nothing when the ports already have them
 		return
 	}
 	a.logOnce("drift", "drift: the switch's network config differs from the applied config %s (%s)", st.CfgVersion,
@@ -41,7 +43,7 @@ func (a *Agent) applyDue() {
 		return
 	}
 	a.log.Printf("drift: re-applying config %s", st.CfgVersion)
-	a.applyPlan("", plan)
+	a.applyPlan("", plan, rules)
 }
 
 // plan renders a system_cfg and compares it with the switch's network config.
@@ -90,12 +92,14 @@ func (a *Agent) applyConfig(version, systemCfg string) {
 		a.refuse(version, problem)
 		return
 	}
+	rules := a.tcRules(version, systemCfg)
 	if plan.Empty() {
 		a.log.Printf("config %s: the switch already has it", version)
+		a.syncTC(rules)
 		a.markApplied(version)
 		return
 	}
-	a.applyPlan(version, plan)
+	a.applyPlan(version, plan, rules)
 }
 
 // refuse logs a config that is not applied. The controller keeps sending it; it is not tried again until another
@@ -115,7 +119,7 @@ func (a *Agent) markApplied(version string) {
 // applyPlan writes the batch, commits it, reloads the network and puts the config on probation. The network
 // config from before is kept in the state directory until the probation ends, so a restart or a power cut in
 // between still rolls back.
-func (a *Agent) applyPlan(version string, plan openwrt.Plan) {
+func (a *Agent) applyPlan(version string, plan openwrt.Plan, rules []openwrt.TCRule) {
 	before, err := a.host.ReadNetwork()
 	if err == nil {
 		err = saveJournal(a.cfg.StateDir, journal{CfgVersion: version, Network: string(before)})
@@ -141,8 +145,10 @@ func (a *Agent) applyPlan(version string, plan openwrt.Plan) {
 	if err := a.host.ReloadNetwork(); err != nil {
 		a.log.Printf("config %s: %v", version, err)
 	}
+	tcBefore := a.tcApplied
+	a.syncTC(rules)
 	now := a.now()
-	a.probation = &probation{cfgversion: version, network: before, settleAt: now.Add(settle),
+	a.probation = &probation{cfgversion: version, network: before, tc: tcBefore, settleAt: now.Add(settle),
 		deadline: now.Add(time.Duration(a.cfg.Rollback) * time.Second)}
 	a.log.Printf("config %s: network reloaded; rolled back unless the controller answers within %d s", version, a.cfg.Rollback)
 }
@@ -193,6 +199,7 @@ func (a *Agent) rollback(reason string) {
 	if err := removeJournal(a.cfg.StateDir); err != nil {
 		a.log.Printf("%v", err)
 	}
+	a.syncTC(p.tc)
 	if p.cfgversion != "" {
 		a.held = p.cfgversion
 	}

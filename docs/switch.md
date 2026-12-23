@@ -19,7 +19,7 @@ has and has not been checked there.
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
 | Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, IGMP snooping and MTU, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring |
 
 ## Installing
 
@@ -179,7 +179,26 @@ written, and netifd clears the flag. No PoE, LLDP-MED, link aggregation, mirrori
 snooping, 802.1X, ACLs or layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
-(`feature_caps` JUMBO, 524288): see MTU, below.
+(`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
+second) and one mirror session (`max_mirror_sessions` 1): see Storm control and mirroring, below.
+
+## Storm control and mirroring
+
+Neither is netifd config: the agent puts tc filters on the ports (`openwrt.TCRules`), each `skip_sw`, so a rule
+exists only if the switch chip took it. It owns each port's `clsact` qdisc: on the ports whose rules change it deletes
+the qdisc (and its filters) and adds the rules again; on its first pass after starting it clears every port. The
+rules follow a config when it is applied (also when the network config itself is unchanged), are put back as they
+were on a rollback, and are checked with the drift check. The image needs `tc-tiny`, `kmod-sched-core`,
+`kmod-sched-flower` and `kmod-sched-act-police`.
+
+- Mirroring: `switch.port.D.opmode=mirror` with `.mirror_port=S` is a `matchall` filter with a `mirred egress mirror
+  dev D` action on both of S's hooks, so what S receives and sends is copied to D; D carries no VLAN while it mirrors.
+  One session is claimed (the RTL930x has four mirror groups).
+- Storm control: `switch.port.N.stormctrl.status=enabled` with `.bcast=R` is a `flower dst_mac ff:ff:ff:ff:ff:ff`
+  filter with a `police pkts_rate R pkts_burst B` action (B = R, at most 65535) on N's ingress, which the driver
+  turns into the chip's per-port broadcast limiter. The driver offers no multicast or unknown-unicast limiter on the
+  RTL930x: `.mcast` and `.ucast` are noted, not translated. Percentages (`type=level`) are not claimed. The chip
+  cannot police broadcast on a port whose received frames it mirrors: the mirror wins, with a note.
 
 ## MTU
 
@@ -299,6 +318,10 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   frames through the chip are not tested end to end (no two jumbo-capable hosts on the test switch).
 - Temperature and SFP+: the controller showed 49 degrees C, and for a 3 m passive DAC in one cage its vendor, part,
   revision, serial and `10GBASE-CX1`, the other cage empty.
+- Storm control and mirroring, set in the controller: broadcast limited to 10 a second on a PC's port let 42 of 1000
+  broadcasts through to the uplink (1011 without the limit); that port as the mirror destination of the uplink left
+  its VLAN and sent about as many frames as the uplink carried (127 against 121 in 10 s); both rules in hardware,
+  and gone again when the port was set back.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the

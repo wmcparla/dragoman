@@ -25,6 +25,10 @@ nothing is lost. For a sysupgrade to keep the agent's state (`/etc/dragoman/`: l
 it in `files/etc/sysupgrade.conf`; check that `sysupgrade -l` on the switch lists `/etc/config/dragoman` as well, and
 add it there too if not.
 
+Storm control and port mirroring need tc and its modules in the image: add `tc-tiny kmod-sched-core kmod-sched-flower
+kmod-sched-act-police` to the image's packages (`DEVICE_PACKAGES`, or the Image Builder's `PACKAGES`). Without them
+the agent logs each rule it could not add and the rest works.
+
 The init system starts a service only once it is enabled, which is two links: `etc/rc.d/S99dragoman` and
 `etc/rc.d/K10dragoman`, both to `../init.d/dragoman` (`START` and `STOP` in the script). Add them under `files/` to
 have the image start the agent on first boot, or enable it on the switch:
