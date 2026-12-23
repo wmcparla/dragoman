@@ -1,9 +1,9 @@
 package openwrt
 
 // Ported from tests/test_openwrt.py, case for case, so the Go and Python translators give the same batch for the
-// same system_cfg. The fixtures are the Python tests' own. IGMP snooping and port isolation are the Go translators'
-// alone (the Python OpenWrt backend has neither), so these tests read the fixtures without those keys
-// (goOnly) and multicast_test.go covers them.
+// same system_cfg. The fixtures are the Python tests' own. IGMP snooping, port isolation and MTU are the Go
+// translators' alone (the Python OpenWrt backend has none of them), so these tests read the fixtures without those
+// keys (goOnly); multicast_test.go, isolation_test.go and mtu_test.go cover them.
 
 import (
 	"os"
@@ -19,7 +19,8 @@ import (
 const fixtures = "../../../tests/fixtures"
 
 // goOnly is the key prefixes only the Go translators read.
-var goOnly = []string{"switch.multicast.", "switch.vlan.1.igmp_", "switch.vlan.1.forward_unknown_multicast"}
+var goOnly = []string{"switch.multicast.", "switch.vlan.1.igmp_", "switch.vlan.1.forward_unknown_multicast",
+	"switch.jumboframes", "switch.mtu"}
 
 // cfgWith is a fixture system_cfg with lines added, and the lines starting with any drop prefix removed; the later
 // line of a key wins.

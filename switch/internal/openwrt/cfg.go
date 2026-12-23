@@ -31,6 +31,8 @@ type Cfg struct {
 	STP map[string]string
 	// Multicast holds switch.multicast.* (keys without the prefix).
 	Multicast map[string]string
+	// Jumbo is switch.jumboframes ("enabled", "disabled", "" when absent) and MTU switch.mtu, as sent.
+	Jumbo, MTU string
 }
 
 var (
@@ -105,6 +107,7 @@ func ParseCfg(text string) Cfg {
 		}
 		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"], IGMP: igmp[i]})
 	}
+	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]
 	for _, name := range []string{"status", "version", "priority"} {
 		if v, ok := kv["switch.stp."+name]; ok {
 			cfg.STP[name] = v

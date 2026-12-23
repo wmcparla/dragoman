@@ -17,9 +17,9 @@ has and has not been checked there.
 | Runs | in a container beside the controller | on the switch, started by procd |
 | Talks to the switch | over SSH and RESTCONF (Catalyst) | locally: `uci`, `/proc`, `/sys` |
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
-| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation and IGMP snooping, which the Python ones lack |
+| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, IGMP snooping and MTU, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames |
 
 ## Installing
 
@@ -172,7 +172,17 @@ by the realtek driver in the chip. The controller sends the key only for an isol
 written, and netifd clears the flag. No PoE, LLDP-MED, link aggregation, mirroring, storm control, IGMP or DHCP
 snooping, 802.1X, ACLs or layer 3.
 
-IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below.
+IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
+(`feature_caps` JUMBO, 524288): see MTU, below.
+
+## MTU
+
+UniFi's site setting Jumbo Frames arrives as `switch.jumboframes=enabled` or `disabled`, with `switch.mtu=9216`
+either way. Enabled, every port's device section gets `mtu` = `switch.mtu`; disabled, `mtu '1500'`, so turning it
+off puts the ports back; without the keys nothing is written. The realtek driver takes up to 12258 on a user port of
+an RTL930x (a 12288-byte frame less the headers and the switch tag); a larger value is cut to that, with a note. The
+kernel raises the CPU port's link (`eth0`) to the ports' MTU plus the 4-byte tag, and the bridge follows the ports;
+the switch's own address (`switch.<vid>`) keeps 1500, so its own traffic is unchanged.
 
 ## IGMP snooping
 
@@ -278,6 +288,9 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   The same group pinned to the uplink carried all 2000. A group a host joined was written to the chip on its port
   (the bridge's entry flagged offloaded), and deleting an entry took it out of the chip. A change to one VLAN's
   `mcast_snooping` took effect on `network reload`.
+- MTU 9216 written on every port by hand (as the agent writes it) and reloaded: the ports and the bridge went to
+  9216, `eth0` to 9220, the management interface stayed at 1500; removing the option put all back to 1500. Jumbo
+  frames through the chip are not tested end to end (no two jumbo-capable hosts on the test switch).
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the
