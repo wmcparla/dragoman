@@ -6,9 +6,9 @@ own `/etc/config/network`. It is a separate program from the Python agent (`agen
 static binary fits on the switch, and its source is `switch/`, its own Go module.
 
 Target: OpenWrt main on `realtek/rtl930x` with DSA, 24 copper ports `lan1`-`lan24` (2.5G) and two SFP+ cages
-`lan25`, `lan26`, built for the RTL9302D (MIPS 34Kc, big-endian, no FPU). **Nothing here has run on a switch yet**:
-the tests use the switch's real `uci show`, `/proc` and `/sys` formats, not the switch. "Not proven", below, lists
-what to check first.
+`lan25`, `lan26`, built for the RTL9302D (MIPS 34Kc, big-endian, no FPU). It runs on an RTL9302D 24 x 2.5G switch
+adopted by a UDM Pro (UniFi Network 11.2) since 2026-12-23; "Proven on hardware" and "Not proven", below, say what
+has and has not been checked there.
 
 ## How it differs from the Python agent
 
@@ -193,18 +193,30 @@ The stripped binary is about 5 MB. CI runs the same (`.github/workflows/ci.yml`,
 switch: the agent's tests run it against a fake controller (unifi-emu's packet code on the other side) and a model of
 `uci` (`switch/internal/ucisim`), the translators' tests are `tests/test_openwrt.py` ported case for case.
 
+## Proven on hardware
+
+On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Network 11.2, 2026-12-23:
+
+- Adoption over inform: with `ip` set to an unused address on the management subnet the controller listed the switch
+  as discovered via inform and adopted it without SSH. Deleting `ip` afterwards (the real address reported) changed
+  nothing. Adopting with the real address was not tried (the controller is expected to try SSH, which fails).
+- Dry run with the controller's default config, then the switch's ports set in the controller to match it: the
+  batch was the takeover plus the same VLANs under the agent's names. With `apply '1'` the takeover (29 sections)
+  went through `uci batch` as written, `network.lan` kept working, and the controller answered 36 s after the
+  reload (the kernel STP's listening and learning took most of it), inside the 90 s rollback.
+- A later change (one port's native VLAN, and back) was applied and confirmed 11 s after the push with no lost
+  pings to the management address: netifd changes the bridge VLANs without rebuilding the bridge.
+- `stp_proto 'rstp'` with no STP daemon installed: netifd turns on the kernel's STP regardless; the option only
+  reaches a userspace daemon (ustpd) if one is listening.
+- `brforward` reads correctly on the big-endian MIPS, but holds only addresses the CPU itself saw (frames from the
+  uplink to the switch). Traffic the switch chip forwards between ports never reaches the bridge, so most port MAC
+  tables are empty; reading the chip's own table (the realtek driver's debugfs `fdb`) is the next step.
+- A settings change needs `/etc/init.d/dragoman restart`: `reload_config` did not restart the agent.
+- At adoption the controller sent request 18, logged as not supported.
+
 ## Not proven
 
-None of this has run on the switch. To check, in this order, with `apply '0'` first:
-
-- that the controller adopts the switch over inform, and what it does when the reported `ip` is the switch's own;
-- the dry-run batch against the switch's real config, then `apply '1'` with the controller reachable: that
-  `uci batch` takes the delete-then-set lines, the takeover leaves `network.lan` working, a second apply changes
-  nothing, and the rollback restores the switch when the uplink is moved out of the management VLAN by hand;
-- how long the reload takes on the switch, and whether STP's listening and learning (30 s with the kernel's STP)
-  fit in the 90 s rollback;
-- that `stp_proto 'rstp'` needs the `mstpd` package, and what netifd does without it (`docs/openwrt.md`);
-- forced speed through netifd on these ports, SFP+ cages in particular, and what `autoneg '1'` does on a cage;
-- that the bridge's forwarding database holds the addresses the switch chip learns (it does only if the driver
-  reports them to the bridge), and that `brforward` reads as expected on the big-endian MIPS;
-- what the controller does with the pretended upgrade.
+- The rollback itself has never fired: move the uplink out of the management VLAN by hand once, with someone at
+  the switch.
+- Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
+- Drift repair, and what the controller does with the pretended upgrade.
