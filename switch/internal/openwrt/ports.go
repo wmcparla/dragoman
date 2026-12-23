@@ -17,6 +17,7 @@ type PortInfo struct {
 	Netdev string // lan1
 	Kind   string // Copper or SFP
 	Speed  int    // the fastest it can do, Mbit/s
+	PSE    bool   // its PoE is netifd's to switch, by the `pse` option of its device section
 }
 
 // Layout is the switch's ports in UniFi port order: port 1 first. It is read from the switch (package detect).

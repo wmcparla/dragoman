@@ -30,6 +30,9 @@ config dragoman 'main'
 	# order, and the kind and fastest speed of one.
 	#option ports 'lan1 lan2 lan3 lan4 lan5 lan6 lan7 lan8 lan9 lan10'
 	#list port 'lan9 sfp 1000'
+	# PoE is looked for. 0 leaves it alone; the budget in watts is for a switch that does not tell it.
+	#option poe '1'
+	#option poe_budget '0'
 	# What the switch's driver does is found out. auto, or 0 or 1 to decide it.
 	#option isolation 'auto'
 	#option storm_control 'auto'

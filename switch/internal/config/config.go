@@ -34,6 +34,8 @@ type Config struct {
 	Rollback     int // seconds
 	StateDir     string
 	AllowReboot  bool
+	PoE          bool // look for PoE
+	PoEBudget    int  // watts; 0: as the PoE daemon says
 	LLDPTransmit bool // send LLDP frames; neighbours are heard either way
 	Ports        detect.PortSettings
 	Features     map[string]bool // features the file turns on or off; the others are found out
@@ -49,11 +51,14 @@ var defaults = map[string]string{
 	"state_dir":     "/etc/dragoman",
 	"allow_reboot":  "0",
 	"lldp_transmit": "1",
+	"poe":           "1",
+	"poe_budget":    "0",
 }
 
 var known = map[string]bool{"inform_url": true, "mac": true, "model": true, "model_display": true, "sysid": true,
 	"version": true, "hostname": true, "ip": true, "uplink": true, "apply": true, "rollback": true,
-	"state_dir": true, "allow_reboot": true, "lldp_transmit": true, "ports": true, detect.Isolation: true,
+	"state_dir": true, "allow_reboot": true, "lldp_transmit": true, "poe": true,
+	"poe_budget": true, "ports": true, detect.Isolation: true,
 	detect.StormControl: true, detect.EgressLimit: true, detect.Mirroring: true, detect.IGMPSnooping: true,
 	detect.Jumbo: true, detect.BlockedClients: true, detect.DHCPSnooping: true, detect.LoopProtection: true}
 
@@ -243,6 +248,12 @@ func check(opts map[string]string, ports []string) (Config, error) {
 	}
 	if c.LLDPTransmit, err = flag(get("lldp_transmit")); err != nil {
 		bad("lldp_transmit: %v", err)
+	}
+	if c.PoE, err = flag(get("poe")); err != nil {
+		bad("poe: %v", err)
+	}
+	if c.PoEBudget, err = strconv.Atoi(get("poe_budget")); err != nil || c.PoEBudget < 0 || c.PoEBudget > 10000 {
+		bad("poe_budget %q: watts from 0 to 10000", get("poe_budget"))
 	}
 	if c.Rollback, err = strconv.Atoi(get("rollback")); err != nil || c.Rollback < 30 || c.Rollback > 3600 {
 		bad("rollback %q: seconds from 30 to 3600", get("rollback"))

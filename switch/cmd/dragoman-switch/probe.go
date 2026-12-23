@@ -12,6 +12,7 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/config"
 	"github.com/wmcparla/dragoman/switch/internal/detect"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+	"github.com/wmcparla/dragoman/switch/internal/poe"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
@@ -31,6 +32,28 @@ func summary(l openwrt.Layout) string {
 		i = j + 1
 	}
 	return fmt.Sprintf("%d: %s", len(l.Ports), strings.Join(runs, ", "))
+}
+
+// poeSummary is what a PoE source reads: "realtek-poe, 8 of the ports, budget 65 W, 2 delivering power".
+func poeSummary(s poe.Source, l openwrt.Layout) string {
+	st, err := s.Read()
+	if err != nil {
+		return fmt.Sprintf("%s: %v", s.Name(), err)
+	}
+	ports, delivering := 0, 0
+	for _, dev := range l.Netdevs() {
+		if p, ok := st.Ports[dev]; ok {
+			ports++
+			if p.Delivering {
+				delivering++
+			}
+		}
+	}
+	budget := "budget not known"
+	if st.Budget > 0 {
+		budget = fmt.Sprintf("budget %.0f W", st.Budget)
+	}
+	return fmt.Sprintf("%s, %d of the ports, %s, %d delivering power", s.Name(), ports, budget, delivering)
 }
 
 var reDistrib = regexp.MustCompile(`DISTRIB_(RELEASE|REVISION|TARGET)='([^']*)'`)
@@ -111,6 +134,11 @@ func printProbe(tel telemetry.Reader, path string, test bool) int {
 		}
 		line(r.Name, "%s (%s)", state, why)
 	}
+	power := "none found"
+	if s := poe.Find(agent.OpenWrt{}.Ubus); s != nil {
+		power = poeSummary(s, layout)
+	}
+	line("PoE", "%s", power)
 	sensor := "none"
 	if t, err := tel.Temperature(); err == nil {
 		sensor = fmt.Sprintf("%d C", t.Celsius)

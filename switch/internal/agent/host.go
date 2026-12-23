@@ -42,6 +42,15 @@ func run(stdin string, name string, args ...string) (string, error) {
 
 func (OpenWrt) ShowNetwork() (string, error) { return run("", "uci", "-q", "show", "network") }
 
+// Ubus calls a ubus method that needs no session and returns its answer (poe.Ubus).
+func (OpenWrt) Ubus(object, method, message string) (string, error) {
+	args := []string{"-t", "5", "call", object, method}
+	if message != "" {
+		args = append(args, message)
+	}
+	return run("", "ubus", args...)
+}
+
 func (OpenWrt) SetAlias(netdev, alias string) error {
 	return os.WriteFile("/sys/class/net/"+netdev+"/ifalias", []byte(alias+"\n"), 0o644)
 }

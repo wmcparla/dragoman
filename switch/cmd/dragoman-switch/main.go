@@ -19,6 +19,7 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/loopguard"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+	"github.com/wmcparla/dragoman/switch/internal/poe"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
@@ -70,6 +71,17 @@ func main() {
 	for _, n := range notes {
 		logger.Printf("ports: %s", n)
 	}
+	var power poe.Source
+	if cfg.PoE {
+		if power = poe.Find(host.Ubus); power != nil {
+			logger.Printf("PoE: %s", poeSummary(power, layout))
+			if st, err := power.Read(); err == nil && power.InNetwork() {
+				for i, p := range layout.Ports {
+					_, layout.Ports[i].PSE = st.Ports[p.Netdev]
+				}
+			}
+		}
+	}
 	features := findFeatures(cfg, layout, chip, host, tel, logger)
 	nb := lldpService(cfg, layout, tel, logger)
 	a, err := agent.New(cfg, layout, features, host, tel, nb, state, logger)
@@ -80,6 +92,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	a.MED = nb
+	a.PoE = power
 	loopsDone := make(chan struct{})
 	if cfg.Apply { // it shuts ports: not in a dry run
 		mac, _ := net.ParseMAC(cfg.MAC) // checked by config.Load

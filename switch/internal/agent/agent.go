@@ -21,6 +21,7 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/config"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+	"github.com/wmcparla/dragoman/switch/internal/poe"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
@@ -41,8 +42,9 @@ const (
 
 // Agent is one switch presenting itself to one controller.
 type Agent struct {
-	Loops LoopGuard // loop protection; nil: none
-	MED   MEDSender // LLDP-MED; nil: none
+	Loops LoopGuard  // loop protection; nil: none
+	MED   MEDSender  // LLDP-MED; nil: none
+	PoE   poe.Source // nil: the switch has no PoE
 
 	cfg      config.Config
 	host     Host
@@ -75,6 +77,9 @@ type Agent struct {
 	tcApplied    []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
 	tcKnown      bool                           // false until the first syncTC: the ports' rules are unknown
 	tcRefused    map[string]bool                // ports with a rule the chip did not take
+	poe          poe.Status                     // this round's PoE readings
+	poeCycle     map[string]time.Time           // ports without power for a power cycle, and until when
+	poeTries     map[string]int                 // how often in a row a port was asked to switch
 	tcAt         time.Time                      // when syncTC last changed something
 	aliases      map[string]string              // the port names as the agent last set them
 	aliasesKnown bool
@@ -111,7 +116,8 @@ type probation struct {
 func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, host Host, tel telemetry.Reader,
 	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
 	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now,
-		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{}}
+		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
+		poeCycle: map[string]time.Time{}, poeTries: map[string]int{}}
 	hostname := cfg.Hostname
 	if hostname == "" {
 		if sys, err := tel.System(); err == nil {
@@ -161,6 +167,7 @@ func (a *Agent) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			t.Stop()
+			a.endPowerCycles(true)
 			return
 		case <-t.C:
 		}
@@ -171,6 +178,8 @@ func (a *Agent) Run(ctx context.Context) {
 // next.
 func (a *Agent) cycle(ctx context.Context) time.Duration {
 	a.readShow()
+	a.endPowerCycles(false)
+	a.readPoE()
 	if p := a.probation; p != nil && p.deadline.IsZero() {
 		p.settleAt, p.deadline = a.now(), a.now().Add(time.Duration(a.cfg.Rollback)*time.Second)
 	}
@@ -338,7 +347,10 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 				a.log.Printf("re-enable of port %s: not shut by loop protection", e.Text)
 			}
 			wait = soonWait
-		case inform.EffectPowerCycle, inform.EffectRPSPortRecovery, inform.EffectRelayCtl,
+		case inform.EffectPowerCycle:
+			idx, _ := strconv.Atoi(e.Text)
+			wait = min(wait, a.powerCycle(idx))
+		case inform.EffectRPSPortRecovery, inform.EffectRelayCtl,
 			inform.EffectSpeedTest, inform.EffectWireGuardKeypair, inform.EffectOutletState:
 			a.log.Printf("controller request %d (%s) not supported; ignored", e.Kind, e.Text)
 		case inform.EffectUnknownCmd:

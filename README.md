@@ -50,7 +50,7 @@ to help:
 | Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+), and as a starting point other OpenWrt switches | Catalyst, and as starting points MikroTik, Juniper and SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
-| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
+| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats, PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
 | Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/junos.md`, `docs/snmp.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
@@ -67,7 +67,7 @@ nothing.
   controller: adoption, VLAN changes, the switch chip's MAC tables, LLDP both ways, port isolation, IGMP snooping,
   broadcast storm control, mirroring and egress rate limits (each done in the switch chip, and measured), blocked
   clients, DHCP snooping, Restart, the jumbo frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
-  switch off from the controller was undone by the agent after 98 seconds. Not done: PoE control, link aggregation, flow
+  switch off from the controller was undone by the agent after 98 seconds. Not done: link aggregation, flow
   control, multicast and unknown-unicast storm control, per-port spanning tree settings, SFP+ diagnostics, 802.1X, ACLs,
   routing (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end, loop protection against a
   real loop and LLDP-MED with a phone are written but not proven there. On any other OpenWrt switch it is a starting
@@ -188,7 +188,8 @@ For a switch that already runs OpenWrt:
    snooping, loop protection and jumbo frames only where the driver takes them (`docs/switch.md`, "Which features", with what each Realtek
    family has). **That a driver takes a setting does not prove that the chip acts on it**: measure what you rely on, as
    "Proven on hardware" there does, and turn off in the settings what does not work.
-6. **PoE.** The agent has no PoE control on any switch yet.
+6. **PoE.** The agent uses OpenWrt's `realtek-poe` daemon or the kernel's PoE drivers, whichever the switch has
+   (`docs/switch.md`, "PoE"). No switch with PoE has run it.
 7. **First run.** Dry run, then apply with the rollback on, as above. Test the rollback on purpose before you rely on
    it.
 

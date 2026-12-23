@@ -115,6 +115,8 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `uplink` | required | the port toward the controller: reported as the uplink, and checked before every apply. Only a switch with 26 ports may leave it out, for `lan24` |
 | `ports` | from the switch | the ports' netdevs in UniFi port order, separated by spaces ("Which ports") |
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
+| `poe` | `1` | `0` does not look for PoE ("PoE") |
+| `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
 | `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
 | `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
@@ -222,7 +224,7 @@ the MAC tables from netlink once a minute:
   (temperature, light levels) are not read, nor `sfp_rxfault`/`sfp_txfault`: the cages have no fault or loss pins.
 - uptime, load, memory and CPU from `/proc`, the kernel release, and the processor as `uname -m` names it.
 
-Not reported, because the switch has none or the agent cannot read them: PoE, fans, SFP diagnostics, port names.
+PoE, if the switch has it ("PoE"). Not reported, because the switch has none or the agent cannot read them: fans, SFP diagnostics, port names.
 
 ## LLDP
 
@@ -252,7 +254,7 @@ placeholder bit, which nothing reads; no SSH, no firmware update, no debug termi
 isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` becomes `isolate '1'` on the port's
 device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
-written, and netifd clears the flag. No PoE, link aggregation, port security, 802.1X, ACLs or layer 3.
+written, and netifd clears the flag. No link aggregation, port security, 802.1X, ACLs or layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -317,6 +319,32 @@ membership changes, the management check and the MAC tables seeing through the b
 Flow control: the controller refused to turn it on for a device of this kind (`api.err.FlowControlChangeNotAllowed`
 on the device's `flowctrl_enabled`), and no capability bit for it is known; its `system_cfg` key is unknown.
 
+## PoE
+
+**No switch with PoE has run this.** It was written from the sources of the two things OpenWrt has for PoE and tried in a
+virtual machine with a stand-in for the first; try it with a device you can afford to have switched off.
+
+| | realtek-poe | A kernel PSE driver |
+|---|---|---|
+| What | OpenWrt's daemon for the PoE microcontroller of Realtek switches (package `realtek-poe`, 1.3.2 read) | `kmod-pse-realtek-mcu-uart`, `kmod-pse-realtek-mcu-i2c`, `kmod-pse-hasivo-hs104` and others, through netifd |
+| Boards, by OpenWrt's image recipes (7f6df9c) | HPE 1920 PoE, D-Link DGS-1210 28P and 28MP and 10MP, Zyxel GS1900-24HP and 48HP, Netgear GS110TUP | Zyxel GS1900-8HP, 10HP and 24EP, GS1920-24HP, Netgear GS110TP, GS110TPP and GS310TP, D-Link DGS-1210-10P, Hasivo, UniFi USW Pro Max |
+| Found by | `ubus call poe info` | a `pse` table in `ubus call network.device status` |
+| Off and on | `ubus call poe manage` | the option `pse` in the port's device section, so with the config's rollback and kept over a restart of the switch |
+| Not told | voltage, current, class | voltage, current, budget (`poe_budget` in the settings) |
+
+At the start the agent looks for the daemon, then for the kernel driver, and logs what it found (`PoE: realtek-poe, 8 of the
+ports, budget 65 W, 1 delivering power`); `-probe` prints the same. With neither it reports no PoE at all.
+
+- Reported per port: `port_poe`, `poe_caps` (802.3af, at and bt, by the most the port may give), `poe_mode`, `poe_enable` and
+  `poe_good` (a device is drawing power), `poe_class`, `poe_power`; in all `total_max_power` and `poe_power_used`.
+- `switch.port.N.poe=auto` is on and `shutdown` off. Passive 24 V and passthrough are noted, not translated, and not claimed.
+- The ports are compared with the applied config on every round and put right, at the daemon's within a round of the config
+  being confirmed. The daemon's settings (`/etc/config/poe`) are not written: after a restart of the switch a port that is
+  off in UniFi has power until the agent runs. A port with `enable '0'` there cannot be switched on: the daemon answers
+  success and does nothing, which the agent logs.
+- Power cycle: off for 5 seconds, then on, also when the agent is stopped in between.
+- In a dry run PoE is reported and never switched. `option poe '0'` leaves PoE alone altogether.
+
 ## Port names and Reset Stats
 
 A port's name (`switch.port.N.name`, "Port N" when unnamed) becomes its netdev's alias (`ifalias`, shown by
@@ -377,7 +405,8 @@ for groups already in the chip.
 | Locate | logged as not supported; `locating` stays false |
 | Block, Unblock (`block-sta`, `unblock-sta`) | the client's drop rules are added or removed (Blocked clients) |
 | Re-enable (`port-recovery`) | a port shut by loop protection is opened |
-| Power cycle, others | logged as not supported |
+| Power cycle | the port's PoE is off for 5 seconds (PoE) |
+| Others | logged as not supported |
 
 ## State
 
@@ -505,10 +534,15 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
   host behind the port was then learned in the new VLAN.
 - Rollback: a native VLAN on the uplink that cut the controller off was undone after 94 s.
 
+- PoE, with a stand-in for the realtek-poe daemon on the ubus (the same object, methods and answers, from its source): its ports
+  and budget shown by the controller, a port switched off and on, a power cycle, and the daemon's refusal of a port logged.
+  The request that switches a kernel driver's port was read by a real kernel, on a device without PoE.
+
 The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 
 ## Not proven
 
+- PoE on any switch.
 - **Every switch but that one**: other Realtek families and boards, gigabit ports, 1G cages, other processors.
 - Loop protection against a real loop on the switch: its trap is in the chip and passes frames to the CPU, and shutting,
   reporting and opening a port were tested on a Linux host with a looped port, but no port of the switch was looped.

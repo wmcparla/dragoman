@@ -45,6 +45,7 @@ func b2i(b bool) int {
 // gets the same mtu (portMTU). The port's name has no place in UCI and is not translated.
 func portSections(cfg Cfg, l Layout, notes *[]string) []Section {
 	var out []Section
+	power := PoEWanted(cfg, l, notes)
 	mtu := portMTU(cfg, l.MaxMTU, notes)
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
@@ -52,6 +53,9 @@ func portSections(cfg Cfg, l Layout, notes *[]string) []Section {
 		speedOptions(s, p, l, idx, notes)
 		if v, ok := p.Keys["isolation"]; ok {
 			s.set("isolate", b2i(v == "enabled"))
+		}
+		if on, ok := power[l.Netdev(idx)]; ok && l.Ports[idx-1].PSE {
+			s.set("pse", b2i(on))
 		}
 		if mtu > 0 {
 			s.set("mtu", mtu)

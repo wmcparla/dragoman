@@ -154,6 +154,9 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 		return
 	}
 	m["port_table"] = rows
+	if a.PoE != nil {
+		a.poeTotals(m)
+	}
 	if a.nb != nil {
 		m["lldp_table"] = lldpTable(a.layout, a.nb.Neighbours())
 	}
@@ -223,6 +226,9 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			"rx_errors": cnt.RxErrors, "tx_errors": cnt.TxErrors, "rx_dropped": cnt.RxDropped, "tx_dropped": cnt.TxDropped,
 			"rx_multicast": cnt.RxMulticast, "stp_state": stp,
 			"mac_table": table, "mac_table_count": len(table),
+		}
+		if a.PoE != nil {
+			poeRow(row, a.poe, p.Netdev)
 		}
 		if looped[p.Netdev] {
 			// Down because the agent shut it, not by the controller's word. Reason 1 is a loop found by keepalive.

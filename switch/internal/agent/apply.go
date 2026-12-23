@@ -31,6 +31,7 @@ func (a *Agent) applyDue() {
 	if plan.Empty() {
 		a.logOnce("drift", "")
 		a.syncTC(rules) // nothing when the ports already have them
+		a.syncPoE(st.SystemCfg)
 		return
 	}
 	a.logOnce("drift", "drift: the switch's network config differs from the applied config %s (%s)", st.CfgVersion,
@@ -115,6 +116,7 @@ func (a *Agent) applyConfig(version, systemCfg string) {
 	if plan.Empty() {
 		a.log.Printf("config %s: the switch already has it", version)
 		a.syncTC(rules)
+		a.syncPoE(systemCfg)
 		a.markApplied(version)
 		return
 	}
