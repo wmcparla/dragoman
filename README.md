@@ -3,43 +3,63 @@
 Manage the switches you already own from a UniFi Network controller, alongside your UniFi gear.
 
 An agent speaks UniFi's device protocol to the controller (inform, adoption, configuration) and drives the real
-switch behind it: it reports the switch's ports, counters, MAC table and LLDP neighbours, and turns the
-controller's configuration into the switch's own commands. The controller adopts it, shows it in its device list
-and topology, and configures it like any of its own switches: VLANs, port names, disable and speed, spanning tree
-(RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping
-with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection,
-802.1X with RADIUS, routing between VLANs with static routes and DHCP, and switch ACL rules. A backend claims only
-what it really does on its hardware (`agent/capabilities.py`), so the controller offers nothing that would silently
-do nothing; an operator can withhold more (`DEVICE_FEATURES_OFF`).
+switch: it reports the switch's ports, counters, MAC table and LLDP neighbours, and turns the controller's
+configuration into the switch's own. The controller adopts it, shows it in its device list and topology, and
+configures it like any of its own switches.
+
+There are two agents:
+
+| | On the switch: `dragoman-switch` | Beside the controller: the container |
+|---|---|---|
+| For | switches running OpenWrt | switches whose own system stays on them |
+| Runs on so far | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Cisco Catalyst 3850 |
+| Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
+| Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF |
+| Features | VLANs, port disable and speed, spanning tree on or off, port isolation, IGMP snooping | VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules |
+| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md` |
+
+Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
+nothing.
 
 > Unofficial community project; not affiliated with or endorsed by Ubiquiti Inc. It contains no Ubiquiti firmware,
 > binaries or code: it speaks the device protocol a UniFi switch uses, worked out from observed traffic and other
 > open projects (`NOTICE`). Tested with UniFi Network 10.6.109 (self-hosted) and 11.2.51 (UDM Pro).
 
-Status: working against a UniFi Network 10.6 lab controller and a UDM Pro on Network 11.2, with two Cisco
-Catalyst 3850s behind it (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including
-production traffic through the 24T. For OpenWrt switches (Realtek RTL930x) there is an agent that runs on the switch
-itself, `dragoman-switch` (`docs/switch.md`), not yet run on hardware.
+## Status
+
+- **On the switch (OpenWrt): working.** Since 2026-12-23 `dragoman-switch` runs on an RTL9302D switch, adopted by a
+  UDM Pro on Network 11.2 and in everyday use, with no container or other host involved. Checked there: adoption,
+  VLAN changes, the switch chip's MAC tables, LLDP both ways, port isolation, IGMP snooping (it needs a recent
+  OpenWrt driver) and the rollback: a config that cut the switch off from the controller was undone by the agent
+  after 98 seconds. Not done: PoE control, link aggregation, mirroring, storm control, 802.1X, ACLs, routing. Forced
+  port speed is written but not proven. `docs/switch.md` has the details. It is built from source; there is no
+  release of it yet, and its port layout is fixed to that switch ("Using it on another switch", below).
+- **Beside the controller (Catalyst): working.** Run against a Network 10.6 lab controller and a UDM Pro on Network 11.2
+  with two Catalyst 3850s (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including
+  production traffic through the 24T.
 
 ## Before you run it
 
 Ubiquiti does not support this, and any controller update can stop it working without notice. Turn off automatic
 updates of the Network application and check that the agent still works after each update you install by hand. If
 the controller stops accepting it or forgets it, the agent leaves the switch's configuration as it is and the switch
-keeps forwarding (with `CISCO_SAVE=0`, until its next reload): you lose management, not the network.
+keeps forwarding (a Catalyst with `CISCO_SAVE=0`, until its next reload): you lose management, not the network.
 
-The agent holds the keys to your network: a full-privilege login on the switch and, with `CONTROLLER_URL` set, an
-API key that can change anything on the controller. Run it on a host only you can reach. Start with
-`CISCO_APPLY=0`: the agent then logs the commands it would send instead of sending them.
+The container holds the keys to your network: a full-privilege login on the switch and, with `CONTROLLER_URL` set, an
+API key that can change anything on the controller. Run it on a host only you can reach. The on-switch agent runs as
+root on the switch and keeps only its own inform key.
+
+Start either one in dry run, `CISCO_APPLY=0` for the container and `apply '0'` on the switch: it then logs what it would
+change instead of changing it.
 
 ## How it was written
 
 The code, tests and docs were written by Claude, Anthropic's model, working in Claude Code. The maintainer chose
 what to build, reviewed the work and ran it on real equipment. Commits are authored by the maintainer with Claude as
-co-author. What the docs call proven was run against a Catalyst 3850 and a real controller, with the IOS version and
-controller version given. What could not be tested (802.1X with a real supplicant, LACP with a partner, optics with
-DOM) is marked as not proven. Treat it as you would any code from a stranger: read what it will send before you let
-it send it.
+co-author. What the docs call proven was run on a real switch (a Catalyst 3850 or the RTL9302D switch) against a real
+controller, with the versions given. What could not be tested (802.1X with a real supplicant, LACP with a partner,
+optics with DOM) is marked as not proven. Treat it as you would any code from a stranger: read what it will send
+before you let it send it.
 
 ## How it works
 
@@ -47,21 +67,23 @@ it send it.
    the same packet format and with the same fields a real switch sends (`docs/protocol.md`).
 2. **Adoption.** An unadopted device reports with the well-known default key. When an admin presses Adopt, the
    controller logs in to the device over SSH with the factory login and runs `syswrapper.sh set-adopt <url>
-   <key>`; the agent runs a small SSH server that accepts exactly that. A controller that sees the device behind
-   another address skips SSH and sends the key in its answer to the next inform; the agent takes that too
-   (`docs/protocol.md`, "Adoption"). Once adopted it takes the site's device credentials instead, and gives that
-   login the switch's own CLI as its console.
+   <key>`; the container runs a small SSH server that accepts exactly that. A controller that sees the device behind
+   another address skips SSH and sends the key in its answer to the next inform; both agents take that, and it is
+   the only way the on-switch agent is adopted (`docs/switch.md`, "Adoption"). Once adopted, the container takes the
+   site's device credentials instead, and gives that login the switch's own CLI as its console.
 3. **Configuration.** The controller answers informs with `setparam` messages carrying `system_cfg`, about 400
-   lines of `key=value` settings. A backend translates what it understands and applies the difference to the
-   switch (`docs/cisco.md` for the Catalyst backend).
-4. **State.** The backend reads the switch on every inform: link, speed, counters, MAC table, LLDP neighbours,
-   uptime, CPU, memory, temperature, fans and SFP modules. The controller shows them as the device's own.
+   lines of `key=value` settings. The agent translates what it understands and applies the difference to the
+   switch (`docs/cisco.md` for the Catalyst, `docs/openwrt.md` for OpenWrt). On the switch, a change that
+   loses the controller is rolled back.
+4. **State.** The agent reads the switch and reports link, speed, counters, MAC table, LLDP neighbours, uptime, CPU
+   and memory, and for a Catalyst also temperature, fans and SFP modules. The controller shows them as the device's
+   own.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `agent/` | The agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `redact.py` |
+| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `redact.py` |
 | `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators (a port of `agent/openwrt_*.py`), the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file |
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
@@ -72,7 +94,60 @@ it send it.
 | `NOTICE` | material taken from other projects, with their licences |
 | `CONTRIBUTING.md`, `SECURITY.md` | how to contribute; how to report a vulnerability |
 
-## Running the agent
+## Running it on an OpenWrt switch
+
+As it stands this is for a switch with the port layout above; for any other, read the next section first. Build the
+binary (Go 1.27), add it with its init script and settings file to the OpenWrt image or copy them onto the running
+switch, set the controller's address and the switch's MAC in `/etc/config/dragoman`, and enable the service:
+`switch/openwrt/README.md`. Then, in this order:
+
+1. Leave `apply '0'` and adopt the switch (`docs/switch.md`, "Adoption", for the `ip` setting that needs).
+2. Set the switch's ports in the controller to match how it is configured now, and read the changes the agent logs
+   (`logread -e dragoman`) until they are only what you expect.
+3. Set `apply '1'` and restart the service. Keep another way in, such as the serial console, for the first apply.
+
+## Using it on another switch
+
+What it takes depends on what the switch runs. Only the RTL9302D switch has been done; the rest of this section is
+read from the code and OpenWrt's source, not tried.
+
+| The switch | What it takes |
+|---|---|
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x | Describe its ports to the agent, then test: the list below |
+| Runs OpenWrt on another chip, with a DSA driver | The same, plus a build for its processor and a network config in the form the agent expects |
+| Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
+| Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
+| A closed system (Catalyst IOS XE, most managed switches) | Not possible on the switch. Write a backend for the container instead: `docs/backends.md` |
+
+For a switch that already runs OpenWrt:
+
+1. **Ports.** `switch/internal/openwrt/ports.go` fixes the layout: 26 ports, `lan1`-`lan24` copper at up to 2.5G,
+   `lan25` and `lan26` SFP+. Change the count, names, kinds and speeds to match. Reading the layout from the settings
+   file or from the switch, so that one binary fits every switch, is the change that would make this general; it is
+   not written.
+2. **What the controller is told.** `switch/internal/agent/payload.go` reports every copper port as 2.5G and every cage
+   as SFP+. The values for gigabit ports are in `docs/protocol.md`; any other type needs the `media` and `speed_caps`
+   a real UniFi switch reports for it. In the settings, `model`, `model_display` and `sysid` should name a UniFi model
+   with the same port layout, and `uplink` the port toward the controller.
+3. **Build.** OpenWrt builds all four Realtek families as big-endian MIPS, so the same build command should do. For
+   another processor change `GOARCH`, and the `architecture` in `payload.go`. The binary is about 5 MB before the
+   image compresses it: check that it fits the flash.
+4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
+   interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
+   and have to be changed first. A section that clashes and is not in the agent's takeover list (`plan.go`) makes
+   it refuse the config and name the section.
+5. **What the driver does in hardware.** Isolation, IGMP snooping, MAC tables, port counters and LLDP all depend on the
+   switch's driver. Check each one on the switch, as "Proven on hardware" in `docs/switch.md` does, and take the
+   claim out of `payload.go` for what does not work. For IGMP snooping on RTL93xx the kernel needs OpenWrt
+   commit 8cf07bd664 (2026-12-22) or later.
+6. **PoE.** The agent has no PoE control on any switch. It would need a driver for the board's PoE controller, then
+   new code in the agent to report and switch it.
+7. **First run.** Dry run, then apply with the rollback on, as above. Test the rollback on purpose before you rely on
+   it.
+
+A pull request that adds a switch is welcome: say what you ran it on and what you saw (`CONTRIBUTING.md`).
+
+## Running the container
 
 One container per switch, next to (or with a route to) the controller, from the image in `agent/`
 (`ghcr.io/wmcparla/dragoman:<version>` for a release, or `docker build -t dragoman agent/`). All settings are
