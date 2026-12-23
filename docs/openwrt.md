@@ -1,7 +1,10 @@
 # OpenWrt backend
 
 Step 1 of the OpenWrt backend (`docs/backends.md`, checklist item 1): the translators from a parsed `system_cfg` to
-UCI. There is no backend class, setting or `DEVICE_BACKEND` choice yet, and nothing here has run on a switch.
+UCI. There is no backend class, setting or `DEVICE_BACKEND` choice yet, and nothing here has run on a switch. The
+on-switch agent (`docs/switch.md`) runs a Go port of these translators on the switch itself, with the same output
+for the same input (`switch/internal/openwrt/testdata/`, checked by both test suites); it adds the management check,
+the takeover of hand-made sections, reading the switch back and drift detection.
 
 Target: OpenWrt main, `realtek/rtl930x`, DSA. Ports are `lan1` to `lan24` (2.5G copper) and `lan25`, `lan26`
 (SFP+). Everything is written to `/etc/config/network` as text for `uci batch`.

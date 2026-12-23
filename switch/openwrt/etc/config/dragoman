@@ -1,0 +1,26 @@
+# dragoman-switch: this switch as a UniFi switch to a UniFi Network controller (docs/switch.md in the dragoman
+# repository). Replace the two placeholders, then: /etc/init.d/dragoman enable; /etc/init.d/dragoman start
+
+config dragoman 'main'
+	# The controller's inform address, with an IP address as host (the controller refuses a host name here).
+	option inform_url 'http://CONTROLLER_IP:8080/inform'
+	# The MAC the switch presents to the controller (its identity there).
+	option mac 'SWITCH_MAC'
+	# 0: log the uci batch each new config would run and change nothing. 1: apply it, with rollback.
+	option apply '0'
+	# Seconds an applied config has to let the agent reach the controller again before it is rolled back.
+	option rollback '90'
+	# The port toward the controller: it must stay enabled and in the management VLAN.
+	option uplink 'lan24'
+	# What the controller is told the switch is.
+	#option model 'US24PRO'
+	#option model_display 'USW-Pro-24-PoE'
+	# The model's system id (systemIdHexadecimal in the controller's device catalog), decimal or 0x hex.
+	#option sysid ''
+	#option version '8.0.8.17876'
+	#option hostname 'switch'
+	# The address reported in the inform; by default the switch's own address toward the controller.
+	#option ip '192.0.2.10'
+	# 1 lets the controller's Restart reboot the switch.
+	#option allow_reboot '0'
+	#option state_dir '/etc/dragoman'

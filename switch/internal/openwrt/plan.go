@@ -1,0 +1,185 @@
+package openwrt
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Takeover is the hand-made sections the agent deletes on its first real apply, each with the agent section that
+// replaces it: the bridge `switch`, its two VLANs and the per-port device sections of the target switch's own
+// config (docs/switch.md, "Takeover"). Their MAC is carried over (Carried). A section outside this list that clashes
+// with the agent's makes the apply refuse, and nothing is deleted.
+var Takeover = func() map[string]string {
+	m := map[string]string{"switch": Prefix + BridgeDevice, "lan_vlan": "", "trusted_vlan": ""}
+	for _, dev := range Netdevs() {
+		m["port_"+dev] = Prefix + dev
+	}
+	return m
+}()
+
+// Carried is the options kept from the section an agent section replaces (its own earlier copy, or the hand-made
+// one it takes over) when the controller's config does not set them: the MAC address the bridge and its ports use.
+var Carried = []string{"macaddr"}
+
+// ManagementInterface is the interface the agent never writes: the switch's own address, on the bridge VLAN device
+// switch.<vid>.
+const ManagementInterface = "lan"
+
+// Plan is how to get from the switch's network config to the controller's.
+type Plan struct {
+	Sections  []Section // the agent's sections as they will be, carried options included
+	TakenOver []string  // hand-made sections deleted
+	Stale     []string  // agent sections deleted that the config no longer has
+	Changed   []string  // agent sections written whose content differs from the switch's
+	Batch     string    // `uci batch` text; empty when nothing changes
+}
+
+// Empty says the switch already has the controller's config.
+func (p Plan) Empty() bool { return p.Batch == "" }
+
+// MakePlan compares the rendered sections with the switch's config. It refuses (error, nothing to apply) when a
+// section that is not the agent's would clash with one of the agent's (a device of the same name, a VLAN on the
+// same bridge) and is not in Takeover.
+func MakePlan(desired []Section, cur Show) (Plan, error) {
+	names := map[string]bool{} // device names the agent writes
+	for _, s := range desired {
+		if s.Type == "device" {
+			if n := s.Get("name"); len(n) == 1 {
+				names[n[0]] = true
+			}
+		}
+	}
+	var plan Plan
+	var refused []string
+	for _, name := range cur.Order {
+		s := cur.Sections[name]
+		if strings.HasPrefix(name, Prefix) {
+			continue
+		}
+		clash := (s.Type == "device" && names[s.Get("name")]) ||
+			(s.Type == "bridge-vlan" && s.Get("device") == BridgeDevice)
+		if !clash {
+			continue
+		}
+		if _, ok := Takeover[name]; ok {
+			plan.TakenOver = append(plan.TakenOver, name)
+		} else {
+			refused = append(refused, fmt.Sprintf("network.%s (%s)", name, s.Type))
+		}
+	}
+	if len(refused) > 0 {
+		return Plan{}, fmt.Errorf("not the agent's and not in its takeover list, so not deleted: %s; remove or rename "+
+			"by hand, then the config is applied", strings.Join(refused, ", "))
+	}
+
+	sources := map[string][]string{} // agent section -> sections it may carry options from, first wins
+	for _, s := range desired {
+		sources[s.Name] = []string{s.Name}
+	}
+	for _, old := range plan.TakenOver {
+		if to := Takeover[old]; to != "" {
+			sources[to] = append(sources[to], old)
+		}
+	}
+	var lines []string
+	for _, old := range plan.TakenOver {
+		lines = append(lines, "delete "+Config+"."+old)
+	}
+	for _, name := range cur.Order {
+		if strings.HasPrefix(name, Prefix) && !slices.ContainsFunc(desired, func(s Section) bool { return s.Name == name }) {
+			plan.Stale = append(plan.Stale, name)
+			lines = append(lines, "delete "+Config+"."+name)
+		}
+	}
+	for _, s := range desired {
+		s = carry(s, sources[s.Name], cur)
+		plan.Sections = append(plan.Sections, s)
+		have := cur.Sections[s.Name]
+		if have != nil && same(s, have) {
+			continue
+		}
+		plan.Changed = append(plan.Changed, s.Name)
+		l, err := s.Lines()
+		if err != nil {
+			return Plan{}, err
+		}
+		if have == nil {
+			l = l[1:] // nothing to delete: uci batch would stop at the error
+		}
+		lines = append(lines, l...)
+	}
+	if len(lines) > 0 {
+		plan.Batch = strings.Join(lines, "\n") + "\n"
+	}
+	return plan, nil
+}
+
+// carry adds the Carried options a section does not set, from the first source on the switch that has them.
+func carry(s Section, sources []string, cur Show) Section {
+	s.Options = slices.Clone(s.Options)
+	for _, key := range Carried {
+		if s.Get(key) != nil {
+			continue
+		}
+		for _, src := range sources {
+			if have := cur.Sections[src]; have != nil && have.Get(key) != "" {
+				s.Options = append(s.Options, Option{Key: key, Values: []string{have.Get(key)}})
+				break
+			}
+		}
+	}
+	return s
+}
+
+// same says the switch's section has exactly the options the agent would write. An empty list (a VLAN with no
+// ports) is no option at all on the switch.
+func same(s Section, have *ShowSection) bool {
+	if have.Type != s.Type {
+		return false
+	}
+	n := 0
+	for _, o := range s.Options {
+		if len(o.Values) == 0 {
+			continue
+		}
+		n++
+		if !slices.Equal(have.Options[o.Key], o.Values) {
+			return false
+		}
+	}
+	return n == len(have.Options)
+}
+
+// ManagementProblem says why applying the sections would cut the switch's own management path, or "" when it
+// would not: the management interface must sit on switch.<vid>, the config must carry that VLAN, the uplink port
+// must be in it and must stay enabled.
+func ManagementProblem(sections []Section, cur Show, uplink string) string {
+	lan := cur.Sections[ManagementInterface]
+	if lan == nil {
+		return fmt.Sprintf("network.%s does not exist; the agent needs it to know the management VLAN", ManagementInterface)
+	}
+	dev := lan.Get("device")
+	rest, ok := strings.CutPrefix(dev, BridgeDevice+".")
+	vid, err := strconv.Atoi(rest)
+	if !ok || err != nil || !vidInRange(vid) {
+		return fmt.Sprintf("network.%s.device is %q, not %s.<vlan id>; the management VLAN is unknown", ManagementInterface, dev, BridgeDevice)
+	}
+	var vlan *Section
+	for i, s := range sections {
+		if s.Type == "bridge-vlan" && slices.Equal(s.Get("vlan"), []string{strconv.Itoa(vid)}) {
+			vlan = &sections[i]
+		}
+		if s.Type == "device" && slices.Equal(s.Get("name"), []string{uplink}) && slices.Equal(s.Get("enabled"), []string{"0"}) {
+			return fmt.Sprintf("the config disables the uplink port %s", uplink)
+		}
+	}
+	if vlan == nil {
+		return fmt.Sprintf("the config has no VLAN %d, the management VLAN (network.%s on %s)", vid, ManagementInterface, dev)
+	}
+	if !slices.ContainsFunc(vlan.Get("ports"), func(p string) bool { return strings.HasPrefix(p, uplink+":") }) {
+		return fmt.Sprintf("the config leaves the uplink port %s out of VLAN %d, the management VLAN", uplink, vid)
+	}
+	return ""
+}

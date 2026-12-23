@@ -1,0 +1,29 @@
+#!/bin/sh /etc/rc.common
+# dragoman-switch: this switch as a UniFi switch to a UniFi Network controller (docs/switch.md in the dragoman
+# repository). Settings: /etc/config/dragoman.
+
+START=99
+STOP=10
+USE_PROCD=1
+PROG=/usr/bin/dragoman-switch
+
+start_service() {
+	# A settings file with a problem is reported once, to the log, instead of being restarted over and over.
+	local problems
+	if ! problems="$("$PROG" -check 2>&1)"; then
+		echo "$problems" | logger -t dragoman -p daemon.err
+		return 1
+	fi
+	procd_open_instance
+	procd_set_param command "$PROG"
+	# A run shorter than 3600 s counts as a crash; restarted 15 s after one, and never given up on (0).
+	procd_set_param respawn 3600 15 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file /etc/config/dragoman
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger dragoman
+}

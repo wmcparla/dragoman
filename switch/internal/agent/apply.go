@@ -1,0 +1,200 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+)
+
+// applyDue applies the config push waiting in the Session, or puts the agent's sections back if they were changed
+// behind its back (drift).
+func (a *Agent) applyDue() {
+	if version, cfg, ok := a.session.Pending(); ok {
+		if version != a.held {
+			a.applyConfig(version, cfg)
+		}
+		return
+	}
+	st := a.session.State()
+	if !a.cfg.Apply || !st.Adopted || st.SystemCfg == "" {
+		return
+	}
+	plan, err := a.plan(st.SystemCfg)
+	if err != nil {
+		a.logOnce("drift", "drift check: %v", err)
+		return
+	}
+	if plan.Empty() {
+		a.logOnce("drift", "")
+		return
+	}
+	a.logOnce("drift", "drift: the switch's network config differs from the applied config %s (%s)", st.CfgVersion,
+		strings.Join(append(append(plan.TakenOver, plan.Stale...), plan.Changed...), ", "))
+	if !a.lastDrift.IsZero() && a.now().Sub(a.lastDrift) < driftEvery {
+		return
+	}
+	a.lastDrift = a.now()
+	if p := openwrt.ManagementProblem(plan.Sections, a.show, a.cfg.Uplink); p != "" {
+		a.log.Printf("drift: not re-applied: %s", p)
+		return
+	}
+	a.log.Printf("drift: re-applying config %s", st.CfgVersion)
+	a.applyPlan("", plan)
+}
+
+// plan renders a system_cfg and compares it with the switch's network config.
+func (a *Agent) plan(systemCfg string) (openwrt.Plan, error) {
+	sections, _, err := openwrt.Render(openwrt.ParseCfg(systemCfg))
+	if err != nil {
+		return openwrt.Plan{}, err
+	}
+	return openwrt.MakePlan(sections, a.show)
+}
+
+// applyConfig handles one config push. In a dry run it logs the batch once and reports nothing, unless the switch
+// already has the config. With apply on, it refuses a config that would cut the management path, then applies the
+// batch and puts it on probation.
+func (a *Agent) applyConfig(version, systemCfg string) {
+	sections, notes, err := openwrt.Render(openwrt.ParseCfg(systemCfg))
+	if err == nil {
+		for _, n := range notes {
+			a.log.Printf("config %s: not translated: %s", version, n)
+		}
+	}
+	var plan openwrt.Plan
+	if err == nil {
+		plan, err = openwrt.MakePlan(sections, a.show)
+	}
+	if err != nil {
+		a.refuse(version, err.Error())
+		return
+	}
+	problem := openwrt.ManagementProblem(plan.Sections, a.show, a.cfg.Uplink)
+	if !a.cfg.Apply {
+		a.held = version // logged once; tried again after a restart (with apply on, say)
+		if problem != "" {
+			a.log.Printf("dry run: config %s would be refused with apply on: %s", version, problem)
+		}
+		if plan.Empty() {
+			a.log.Printf("dry run: the switch already has config %s; reporting it applied", version)
+			a.markApplied(version)
+			return
+		}
+		a.log.Printf("dry run: config %s would run this uci batch; nothing changed, the controller keeps showing "+
+			"the device as provisioning:\n%s", version, indent(plan.Batch))
+		return
+	}
+	if problem != "" {
+		a.refuse(version, problem)
+		return
+	}
+	if plan.Empty() {
+		a.log.Printf("config %s: the switch already has it", version)
+		a.markApplied(version)
+		return
+	}
+	a.applyPlan(version, plan)
+}
+
+// refuse logs a config that is not applied. The controller keeps sending it; it is not tried again until another
+// config arrives or the agent restarts.
+func (a *Agent) refuse(version, reason string) {
+	a.held = version
+	a.log.Printf("CONFIG %s REFUSED: %s; the switch keeps its config and the controller shows the device as "+
+		"provisioning until it sends another", version, reason)
+}
+
+func (a *Agent) markApplied(version string) {
+	if err := a.session.MarkApplied(version); err != nil {
+		a.log.Printf("STATE NOT SAVED (%v): a restart now would apply config %s again", err, version)
+	}
+}
+
+// applyPlan writes the batch, commits it, reloads the network and puts the config on probation. The network
+// config from before is kept in the state directory until the probation ends, so a restart or a power cut in
+// between still rolls back.
+func (a *Agent) applyPlan(version string, plan openwrt.Plan) {
+	before, err := a.host.ReadNetwork()
+	if err == nil {
+		err = saveJournal(a.cfg.StateDir, journal{CfgVersion: version, Network: string(before)})
+	}
+	if err != nil {
+		a.refuse(version, fmt.Sprintf("no copy of the network config to roll back to: %v", err))
+		return
+	}
+	a.log.Printf("config %s: applying (%d sections written, %d taken over: %s, %d removed)", version,
+		len(plan.Changed), len(plan.TakenOver), strings.Join(plan.TakenOver, " "), len(plan.Stale))
+	if err := a.host.Batch(plan.Batch); err != nil {
+		a.undoStaged(version, fmt.Sprintf("uci batch failed: %v", err))
+		return
+	}
+	if err := a.host.Commit(); err != nil {
+		// A commit that failed part way may have written the file: put the copy back.
+		if werr := a.host.WriteNetwork(before); werr != nil {
+			a.log.Printf("restoring the network config failed too: %v", werr)
+		}
+		a.undoStaged(version, fmt.Sprintf("uci commit failed: %v", err))
+		return
+	}
+	if err := a.host.ReloadNetwork(); err != nil {
+		a.log.Printf("config %s: %v", version, err)
+	}
+	now := a.now()
+	a.probation = &probation{cfgversion: version, network: before, settleAt: now.Add(settle),
+		deadline: now.Add(time.Duration(a.cfg.Rollback) * time.Second)}
+	a.log.Printf("config %s: network reloaded; rolled back unless the controller answers within %d s", version, a.cfg.Rollback)
+}
+
+// undoStaged drops staged changes after a failed write and refuses the config.
+func (a *Agent) undoStaged(version, reason string) {
+	if err := a.host.Revert(); err != nil {
+		a.log.Printf("uci revert failed: %v", err)
+	}
+	if err := removeJournal(a.cfg.StateDir); err != nil {
+		a.log.Printf("%v", err)
+	}
+	a.refuse(version, reason)
+}
+
+// confirm ends a probation: the controller answered after the reload, so the config is reported applied.
+func (a *Agent) confirm() {
+	p := a.probation
+	a.probation = nil
+	if err := removeJournal(a.cfg.StateDir); err != nil {
+		a.log.Printf("%v", err)
+	}
+	if p.cfgversion == "" {
+		a.log.Printf("drift: config re-applied; the controller answered after the reload")
+		return
+	}
+	a.log.Printf("config %s applied: the controller answered after the reload", p.cfgversion)
+	a.markApplied(p.cfgversion)
+}
+
+// rollback ends a probation that failed: the network config from before is written back and reloaded, and the
+// config is not tried again until another arrives.
+func (a *Agent) rollback(reason string) {
+	p := a.probation
+	a.probation = nil
+	a.log.Printf("ROLLBACK of config %q: %s; restoring the network config from before it", p.cfgversion, reason)
+	if err := a.host.WriteNetwork(p.network); err != nil {
+		a.log.Printf("ROLLBACK FAILED: the network config was not written back: %v; %s/%s keeps the copy",
+			err, a.cfg.StateDir, journalFile)
+		return
+	}
+	if err := a.host.Revert(); err != nil {
+		a.log.Printf("uci revert failed: %v", err)
+	}
+	if err := a.host.ReloadNetwork(); err != nil {
+		a.log.Printf("rollback: %v", err)
+	}
+	if err := removeJournal(a.cfg.StateDir); err != nil {
+		a.log.Printf("%v", err)
+	}
+	if p.cfgversion != "" {
+		a.held = p.cfgversion
+	}
+	a.readShow()
+}

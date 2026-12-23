@@ -13,8 +13,12 @@ Python 3.13, from the repository root:
     pip-audit -r agent/requirements.txt --require-hashes --no-deps --disable-pip
     pip-audit -r requirements-dev.txt
 
-That is what CI runs (the last two check the pinned packages against published advisories), and it needs no switch
-and no controller (`docs/testing.md`). To try the agent against a controller, use a throwaway one in Docker
+The on-switch agent (`switch/`, `docs/switch.md`) needs Go 1.27, from `switch/`:
+
+    gofmt -l . && go vet ./... && go test ./...
+
+That is what CI runs (the pip-audit steps check the pinned Python packages against published advisories), and it
+needs no switch and no controller (`docs/testing.md`). To try the agent against a controller, use a throwaway one in Docker
 (`docs/testing.md`, "Lab controller"), never the one that runs your network.
 
 ## What a change needs
@@ -32,7 +36,7 @@ and no controller (`docs/testing.md`). To try the agent against a controller, us
   control appears in the UI, when it does nothing on the switch, will not be merged.
 
 Commit subjects follow Conventional Commits, `type(scope): summary`, as the history does: types `feat`, `fix`,
-`docs`, `test`; scopes such as `agent`, `cisco`, `openwrt`, `image`, `tests`.
+`docs`, `test`; scopes such as `agent`, `cisco`, `openwrt`, `switch`, `image`, `tests`.
 
 ## Fixtures and captures
 
@@ -56,7 +60,7 @@ same, so a backend is mostly translators plus a way to read the switch's state. 
 
 - **MikroTik RouterOS 7**, through its REST API.
 - **OpenWrt on Realtek RTL930x switches**: the VLAN and port-state translators exist and are untested on
-  hardware (`docs/openwrt.md`).
+  hardware (`docs/openwrt.md`); the on-switch agent runs a Go port of them on the switch (`docs/switch.md`).
 
 Open an issue before you start a large one, so two people don't build the same thing.
 

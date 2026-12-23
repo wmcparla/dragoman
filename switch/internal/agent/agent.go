@@ -1,0 +1,317 @@
+// Package agent is the on-switch agent: it informs the controller as a UniFi switch, reports the switch's ports and
+// applies the controller's config to /etc/config/network with a rollback (docs/switch.md).
+//
+// The inform protocol's state (adoption, keys, cfgversion, commands) is unifi-emu's inform.Session; this package
+// does the I/O around it: the HTTP round trip, the switch's readings, and the config apply.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"strings"
+	"time"
+
+	"oddparts.dev/unifi-emu/inform"
+
+	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+	"github.com/wmcparla/dragoman/switch/internal/telemetry"
+)
+
+// Waits between informs.
+const (
+	defaultInterval = 28 * time.Second // what real switches use until the controller says otherwise
+	pendingWait     = 10 * time.Second // HTTP 404: not adopted yet
+	soonWait        = 2 * time.Second  // after a config push or an adoption, as a real device informs again at once
+	probationWait   = 5 * time.Second  // while an applied config waits for the controller's answer
+	maxInterval     = 300 * time.Second
+	maxBackoff      = 60 * time.Second
+	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
+	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
+	clockLead       = 5 * time.Minute  // how far ahead of the agent's clock a controller's answer time is kept
+)
+
+// Agent is one switch presenting itself to one controller.
+type Agent struct {
+	cfg     config.Config
+	host    Host
+	tel     telemetry.Reader
+	session *inform.Session
+	log     *log.Logger
+	now     func() time.Time
+
+	interval time.Duration // the controller's inform interval
+	failures int           // informs in a row with no answer, for the back-off
+	// lastAnswer is the newest server_time_in_utc taken on an adopted key (milliseconds); an answer not newer is a
+	// replay. Kept in memory only: a restart forgets it.
+	lastAnswer int64
+	logged     map[string]string // the last message of each kind logged once, so repeats stay quiet
+
+	show        openwrt.Show // the switch's network config, read once per inform
+	held        string       // a cfgversion that was refused or rolled back: not tried again until another comes
+	probation   *probation
+	lastDrift   time.Time
+	restartedAt time.Time // a pretended upgrade: uptime counts from here
+	cpuBefore   telemetry.CPUTimes
+	learned     map[string]time.Time // MAC table entry -> first seen
+}
+
+// probation is an applied config waiting for proof that the controller can still be reached.
+type probation struct {
+	cfgversion string // "" for a re-apply after drift
+	network    []byte // /etc/config/network from before it
+	settleAt   time.Time
+	deadline   time.Time
+}
+
+// New makes the agent. state is what LoadState returned (nil for a device never adopted).
+func New(cfg config.Config, host Host, tel telemetry.Reader, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
+	a := &Agent{cfg: cfg, host: host, tel: tel, log: logger, now: time.Now,
+		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{}}
+	hostname := cfg.Hostname
+	if hostname == "" {
+		if sys, err := tel.System(); err == nil {
+			hostname = sys.Hostname
+		}
+	}
+	ip, _ := a.localAddress(cfg.InformURL)
+	desc := descriptor(cfg.MAC, cfg.Model, cfg.ModelDisplay, cfg.Version, hostname, ip, cfg.Uplink)
+	a.session = inform.NewSessionWith(desc, cfg.InformURL, a.now(), inform.SessionOptions{
+		Payload:         inform.PayloadFunc(a.fill),
+		Resume:          state,
+		OnChange:        SaveState(cfg.StateDir),
+		DeferCfgVersion: true,
+	})
+	if u := a.session.InformURL(); u != cfg.InformURL {
+		a.log.Printf("informing %s, the URL the controller gave at adoption (%s has %s; delete %s/%s to start over)",
+			u, config.Path, cfg.InformURL, cfg.StateDir, stateFile)
+	}
+	j, err := loadJournal(cfg.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	if j != nil {
+		// Stopped while a config was on probation: it is confirmed by the next answer or rolled back as usual.
+		a.log.Printf("config %q was on probation when the agent stopped: confirmed by the controller's next answer "+
+			"or rolled back in %d s", j.CfgVersion, cfg.Rollback)
+		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network)} // times set by the first cycle
+	}
+	mode := "dry run: configs are logged, nothing is changed"
+	if cfg.Apply {
+		mode = fmt.Sprintf("configs are applied, rolled back after %d s without the controller", cfg.Rollback)
+	}
+	a.log.Printf("device %s (%s) informing %s, adopted=%v; %s", cfg.MAC, cfg.Model, a.session.InformURL(),
+		a.session.Adopted(), mode)
+	return a, nil
+}
+
+// Run informs until ctx ends.
+func (a *Agent) Run(ctx context.Context) {
+	for {
+		wait := a.cycle(ctx)
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// cycle is one round: check the config on probation, apply what is due, inform. It returns the wait before the
+// next.
+func (a *Agent) cycle(ctx context.Context) time.Duration {
+	a.readShow()
+	if p := a.probation; p != nil && p.deadline.IsZero() {
+		p.settleAt, p.deadline = a.now(), a.now().Add(time.Duration(a.cfg.Rollback)*time.Second)
+	}
+	if p := a.probation; p != nil && a.now().After(p.deadline) {
+		a.rollback(fmt.Sprintf("no answer from the controller within %d s of the reload", a.cfg.Rollback))
+	}
+	if a.probation == nil {
+		a.applyDue()
+	}
+	started := a.now()
+	answered, wait := a.inform(ctx)
+	if p := a.probation; p != nil {
+		if answered && !started.Before(p.settleAt) {
+			a.confirm()
+			return soonWait
+		}
+		return min(wait, probationWait)
+	}
+	return wait
+}
+
+// readShow reads the network config; on failure the last one read stays.
+func (a *Agent) readShow() {
+	text, err := a.host.ShowNetwork()
+	if err == nil {
+		var sh openwrt.Show
+		if sh, err = openwrt.ParseShow(text); err == nil {
+			a.show = sh
+			a.logOnce("show", "")
+			return
+		}
+	}
+	a.logOnce("show", "network config not read: %v", err)
+}
+
+// inform does one round trip. answered says the controller answered (HTTP 200 with a readable answer, or 404 for a
+// device it has not adopted); wait is the time to the next inform.
+func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
+	now := a.now()
+	url := a.session.InformURL()
+	if p := config.URLProblem(url); p != "" {
+		a.logOnce("url", "the controller's inform URL is not used (%s); informing %s", p, a.cfg.InformURL)
+		url = a.cfg.InformURL
+	}
+	key := a.session.AuthKey()
+	hw, _ := net.ParseMAC(a.cfg.MAC)
+	pkt := &inform.Packet{Payload: a.session.BuildPayload(now)}
+	copy(pkt.MAC[:], hw)
+	enc, err := pkt.EncodeGCM(key)
+	if err != nil {
+		a.log.Printf("inform not encoded: %v", err)
+		return false, a.backoff()
+	}
+	status, body, err := post(ctx, url, enc)
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			a.logOnce("inform", "inform to %s failed: %v", url, err)
+		}
+		return false, a.backoff()
+	case status == 404:
+		a.failures = 0
+		if a.session.Adopted() {
+			a.logOnce("inform", "inform: HTTP 404 (the controller does not know this device)")
+		} else {
+			a.logOnce("inform", "inform: HTTP 404 (pending: adopt it in the controller)")
+		}
+		return true, pendingWait
+	case status != 200:
+		a.logOnce("inform", "inform: HTTP %d with %d bytes", status, len(body))
+		return false, a.backoff()
+	}
+	a.failures = 0
+	a.logOnce("inform", "inform: HTTP 200")
+	if len(body) == 0 {
+		return true, a.interval
+	}
+	plain, err := decodeAnswer(body, key)
+	if err != nil {
+		a.log.Printf("inform: answer refused: %v", err)
+		return false, a.backoff()
+	}
+	if reason := a.replayed(plain, key); reason != "" {
+		a.log.Printf("inform: answer ignored: %s", reason)
+		return true, pendingWait
+	}
+	return true, a.handle(a.session.Apply(now, plain))
+}
+
+// backoff is the wait after a failed inform: 10 s, doubling to a minute.
+func (a *Agent) backoff() time.Duration {
+	a.failures++
+	d := pendingWait << min(a.failures-1, 3)
+	return min(d, maxBackoff)
+}
+
+// replayed says why an answer on an adopted key is one the agent has had before, or "" (agent/lifecycle.py's
+// rule): every answer but a noop carries the controller's clock, and only a newer one is taken.
+func (a *Agent) replayed(plain []byte, key string) string {
+	if key == inform.DefaultKey {
+		return ""
+	}
+	var r struct {
+		Type string      `json:"_type"`
+		Time json.Number `json:"server_time_in_utc"`
+	}
+	if json.Unmarshal(plain, &r) != nil || r.Type == "noop" {
+		return ""
+	}
+	sent, err := r.Time.Int64()
+	if err != nil {
+		if a.lastAnswer != 0 {
+			return fmt.Sprintf("%q answer without the controller's time", r.Type)
+		}
+		return ""
+	}
+	if sent <= a.lastAnswer {
+		return fmt.Sprintf("%q answer not newer than the last one (played back?)", r.Type)
+	}
+	a.lastAnswer = min(sent, a.now().Add(clockLead).UnixMilli())
+	return ""
+}
+
+// handle acts on what the Session did with an answer and returns the wait before the next inform.
+func (a *Agent) handle(effects []inform.Effect) time.Duration {
+	wait := a.interval
+	for _, e := range effects {
+		switch e.Kind {
+		case inform.EffectInterval:
+			a.interval = min(max(e.Interval, time.Second), maxInterval)
+			wait = a.interval
+		case inform.EffectAdoptingViaSetAdopt, inform.EffectAdoptingViaMgmtCfg:
+			a.log.Printf("adopted: the controller gave its key")
+			a.lastAnswer = 0
+			wait = soonWait
+		case inform.EffectCfgPending:
+			a.log.Printf("config %s received", e.Text)
+			wait = time.Second // applied at the start of the next cycle
+		case inform.EffectFactoryReset:
+			a.log.Printf("the controller forgot this device: back on the default key; the switch's network config is left as it is")
+			a.lastAnswer, a.held = 0, ""
+			wait = soonWait
+		case inform.EffectRebooted:
+			if a.cfg.AllowReboot {
+				a.log.Printf("restart requested: rebooting")
+				if err := a.host.Reboot(); err != nil {
+					a.log.Printf("reboot failed: %v", err)
+				}
+			} else {
+				a.log.Printf("restart requested: not done (allow_reboot is 0)")
+			}
+		case inform.EffectUpgraded:
+			// unifi-emu's pretended upgrade: the version reported becomes the target and uptime starts again.
+			a.log.Printf("firmware upgrade to %q requested: nothing is installed; the version reported is now %q", e.Text, e.Text)
+			a.restartedAt = a.now()
+		case inform.EffectLocate:
+			a.log.Printf("locate %s requested: not supported (no LED is driven)", e.Text)
+		case inform.EffectPowerCycle, inform.EffectPortRecovery, inform.EffectRPSPortRecovery, inform.EffectRelayCtl,
+			inform.EffectSpeedTest, inform.EffectWireGuardKeypair, inform.EffectBlockedSTA, inform.EffectOutletState:
+			a.log.Printf("controller request %d (%s) not supported; ignored", e.Kind, e.Text)
+		case inform.EffectUnknownCmd:
+			a.log.Printf("command %q not supported; ignored", e.Text)
+		case inform.EffectUnknownType:
+			a.log.Printf("answer of type %q not understood; ignored", e.Text)
+		case inform.EffectDecodeError:
+			a.log.Printf("answer not readable: %s", e.Text)
+		case inform.EffectStateSaveFailed:
+			a.log.Printf("STATE NOT SAVED (%s): a restart now would lose it", e.Text)
+		}
+	}
+	return wait
+}
+
+// logOnce logs a message of a kind only when it differs from the last one of that kind; "" clears it.
+func (a *Agent) logOnce(kind, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if a.logged[kind] == msg {
+		return
+	}
+	a.logged[kind] = msg
+	if msg != "" {
+		a.log.Print(msg)
+	}
+}
+
+// indent is lines of text, each indented, for the log.
+func indent(text string) string {
+	return "  " + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n  ")
+}

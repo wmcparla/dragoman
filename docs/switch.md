@@ -1,0 +1,210 @@
+# On-switch agent (OpenWrt)
+
+`dragoman-switch` runs on the switch itself, an OpenWrt switch, and presents it to a UniFi Network controller as a
+UniFi switch: it informs, is adopted, reports its ports, and turns the controller's `system_cfg` into the switch's
+own `/etc/config/network`. It is a separate program from the Python agent (`agent/`), written in Go so that one
+static binary fits on the switch, and its source is `switch/`, its own Go module.
+
+Target: OpenWrt main on `realtek/rtl930x` with DSA, 24 copper ports `lan1`-`lan24` (2.5G) and two SFP+ cages
+`lan25`, `lan26`, built for the RTL9302D (MIPS 34Kc, big-endian, no FPU). **Nothing here has run on a switch yet**:
+the tests use the switch's real `uci show`, `/proc` and `/sys` formats, not the switch. "Not proven", below, lists
+what to check first.
+
+## How it differs from the Python agent
+
+| | Python agent (`agent/`) | On-switch agent (`switch/`) |
+|---|---|---|
+| Runs | in a container beside the controller | on the switch, started by procd |
+| Talks to the switch | over SSH and RESTCONF (Catalyst) | locally: `uci`, `/proc`, `/sys` |
+| Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
+| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`) |
+| Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
+| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP |
+
+## Installing
+
+`switch/openwrt/README.md`: build the binary, add it and the two files in `switch/openwrt/etc/` to an OpenWrt
+image (or copy them onto a running switch), fill in `/etc/config/dragoman`, enable the service. It logs to the
+system log (`logread -e dragoman`).
+
+## Settings
+
+`/etc/config/dragoman`, section `config dragoman`. The agent checks the file at start and exits with code 78, one line
+per problem; `dragoman-switch -check` checks it without starting.
+
+| Option | Default | What |
+|---|---|---|
+| `inform_url` | required | `http://<controller IP>:8080/inform`. An IP address, not a name: the controller refuses a host name in the inform URL a device reports. Plain `http` only (informs are plain HTTP with an encrypted payload; the binary carries no TLS) |
+| `mac` | required | the MAC the switch presents: its identity in the controller. A new MAC is a new device |
+| `model`, `model_display` | `US24PRO`, `USW-Pro-24-PoE` | the UniFi model reported; it decides the faceplate the controller draws |
+| `sysid` | not sent | the model's system id, decimal or `0x` hex |
+| `version` | `8.0.8.17876` | the firmware version reported |
+| `hostname` | the switch's host name | |
+| `ip` | the switch's own address toward the controller | the address reported (see "Adoption") |
+| `uplink` | `lan24` | the port toward the controller: reported as the uplink, and checked before every apply |
+| `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
+| `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
+| `allow_reboot` | `0` | `1` lets the controller's Restart reboot the switch |
+| `state_dir` | `/etc/dragoman` | where the state is kept (on flash: see "State") |
+
+## Adoption
+
+Inform only. The switch informs with the default key and the controller answers HTTP 404 and lists it as pending.
+On Adopt, the controller's next answer is a `setparam` with the new key in `mgmt_cfg`; the agent takes it (only while
+it still holds the default key: unifi-emu's rule, as `docs/protocol.md`, "Lifecycle") and informs with it from then
+on. Forget in the controller sends `setdefault`: the agent goes back to the default key and pending, and leaves the
+switch's network config as it is.
+
+The controller adopts over SSH instead when the address a device reports is the one its informs come from
+(`docs/protocol.md`, "Adoption"), and this agent has no SSH server to answer it: the switch's own SSH login refuses
+the controller's factory login, and the controller marks the device as failed to adopt. Not tried with this agent.
+If it happens, set `ip` to an address that is not the switch's (the lab controller adopted devices reporting an
+unused address on its own subnet over inform), delete the device in the controller and adopt again. The controller
+then shows that address for the switch.
+
+## Config apply
+
+Each `system_cfg` push is rendered by the translators (`docs/openwrt.md` has what is translated to what) into the
+full desired state of the agent's sections, all named `unifi_*`, and compared with `uci show network`. The batch
+holds only what differs: the sections to take over, the agent's sections the config no longer has, and each changed
+section deleted and written whole. A section that is not there yet is not deleted first (`uci batch` would stop at
+the error). If nothing differs the config is reported applied at once.
+
+The controller's cfgversion is reported only once a config is applied (unifi-emu's `DeferCfgVersion` and
+`MarkApplied`). Until then the controller shows the device as provisioning and sends the config again with every
+answer; the agent acts on it once.
+
+**Dry run** (`apply '0'`): each new config's batch is logged once, nothing is changed, and the cfgversion is not
+reported, so the controller keeps showing the device as provisioning. If the switch already has the config, it is
+reported applied. A config that would be refused with `apply '1'` is logged as such. After a restart the pending
+config is logged again (or applied, if `apply` is now `1`).
+
+**Apply** (`apply '1'`), in order:
+
+1. Refuse the config if the management path would not survive it: `network.lan` must sit on `switch.<vid>`, the
+   config must have VLAN `<vid>`, the uplink port must be in it (untagged or tagged) and must stay enabled. The agent
+   never writes `network.lan` or any section outside its own and the takeover list.
+2. Copy `/etc/config/network` into `state_dir/rollback.json`.
+3. `uci batch` with the batch on stdin, then `uci commit network`. If either fails: `uci revert network` (and the
+   copy written back after a failed commit), and the config is refused.
+4. `/etc/init.d/network reload`, run in a session of its own (`setsid`) so it cannot take the agent with it; the agent
+   waits for the script up to 60 s.
+5. Probation: informs every 5 s. The first inform sent at least 10 s after the reload that the controller answers
+   (HTTP 200, empty or with an answer sealed with the device's key, or 404) confirms the config: the copy is deleted
+   and the cfgversion reported. If no such answer comes within `rollback` seconds, the copy is written back to
+   `/etc/config/network`, `uci revert network` and the reload are run, and the config is logged as rolled back.
+
+A refused or rolled-back config is not tried again until the controller sends another one or the agent restarts.
+If the agent stops while a config is on probation (crash, power cut, a reload that killed it), it finds
+`rollback.json` at the next start and gives the config a new `rollback` period from there.
+
+**Drift.** Before each inform the agent compares the switch's network config with the config it last applied. If
+its sections were changed behind its back, it logs which, and re-applies the config (the same steps, with
+rollback), at most once every 10 minutes. Only with `apply '1'`.
+
+### Takeover
+
+On the first real apply the agent deletes the hand-made sections that would clash with its own, and only these:
+
+| Section | Replaced by |
+|---|---|
+| `network.switch` (the bridge) | `unifi_switch` |
+| `network.lan_vlan`, `network.trusted_vlan` (bridge VLANs on `switch`) | `unifi_vlan<id>` |
+| `network.port_lan1` ... `network.port_lan26` (port devices) | `unifi_lan1` ... `unifi_lan26` |
+
+A section clashes when it is a `device` with the name of one the agent writes (`switch`, `lan1`-`lan26`) or a
+`bridge-vlan` on `switch`. One that clashes and is not in this list (`switch/internal/openwrt/plan.go`, `Takeover`)
+makes the apply refuse, naming it; nothing is deleted. Sections that do not clash are never touched.
+
+The `macaddr` of a replaced section is carried into the agent's section, and kept from there on later applies, so the
+bridge and ports keep their MAC. `stp` is not carried: the controller's `switch.stp.status` decides it (STP off when
+the controller has it off).
+
+## What is reported
+
+Read on every inform from `/proc` and `/sys`, without starting a process (one `uci -q show network` per inform):
+
+- per port: link (`carrier`), administratively up (`flags`: netifd takes a port down for `enabled '0'`), speed and
+  duplex, the counters from `/proc/net/dev` (the rtl930x driver fills them from the switch's hardware counters:
+  on the test switch `lan1` counted 32 MB received while the CPU port saw 44 KB), and the bridge's STP state
+  (`brport/state`). `autoneg` is what the network config says for the port (`autoneg '0'` is off), not read back.
+  Copper ports are `media 2P5GE`, `speed_caps 1048687`; SFP+ `SFP+`, `1048928`.
+- each port's MAC table, from the bridge's forwarding database (`/sys/class/net/switch/brforward`, the bridge's own
+  addresses left out): `age` from the bridge, `uptime` since the agent first saw the address on that port (since
+  its own start at most). The VLAN is not in that file; each entry carries the port's native VLAN from the network
+  config.
+- uptime, load, memory and CPU from `/proc`, the kernel release.
+
+Not reported, because the switch has none or the agent cannot read them: PoE, LLDP neighbours, temperature, fans,
+SFP module details, port names.
+
+## What is claimed
+
+Only what the translators do, removal included (`switch/internal/agent/payload.go`): `switch_caps.feature_caps` STP
+and `vlan_caps` access and tagging (6). Port enable/disable and forced speed need no bit. `fw_caps` is unifi-emu's
+placeholder bit, which nothing reads; no SSH, no firmware update, no debug terminal. No PoE, LLDP, link
+aggregation, mirroring, storm control, isolation, IGMP or DHCP snooping, 802.1X, ACLs or layer 3.
+
+## Commands
+
+| From the controller | What happens |
+|---|---|
+| Restart (`reboot`) | `reboot` if `allow_reboot '1'`; otherwise logged and nothing done |
+| Firmware upgrade | unifi-emu's pretended upgrade: nothing is downloaded or installed; the reported version becomes the one asked for (kept in `state.json`) and the reported uptime starts again. Not watched against a controller yet: whether this clears a pending or nightly upgrade |
+| Forget (`setdefault`) | back to the default key, pending; the network config is left alone |
+| Locate | logged as not supported; `locating` stays false |
+| Power cycle, port re-enable, blocked clients, others | logged as not supported |
+
+## State
+
+`state_dir/state.json` (mode 0600) is unifi-emu's `SessionState`: the inform key, the inform URL, the reported
+cfgversion, the applied and the pending config, the pretended firmware version. It is written through a temporary
+file and a rename, and only when it changes (a key, a new config, an apply), not on every inform. A file that cannot
+be read stops the agent rather than starting it unadopted; deleting it forgets the adoption. If `inform_url` in the
+settings differs from the URL in the state, the state's wins (the controller may have moved the device) and the start
+log says so.
+
+`state_dir/rollback.json` exists only while a config is on probation.
+
+## Inform
+
+`POST` to the inform URL with `Content-Type: application/x-binary`, as AES-GCM with zlib (unifi-emu's
+`EncodeGCM`), every interval the controller asks for (28 s until it says otherwise, 10 s while pending). A new
+connection each time, 10 s to connect and 30 s for the whole exchange, no redirects followed. The payload is the
+Session's: identity and lifecycle keys from unifi-emu (its `state` is 4 once adopted where real switches send 2; the
+lab controller accepted 4, `docs/protocol.md`, "Adoption"), with the switch's readings over its fixed tables.
+
+Answers are read with the key the inform was sent with and must be AES-GCM (`docs/protocol.md`, "Lifecycle"); an
+answer over 2 MB or one that would decompress past 8 MB is refused. On an adopted key, an answer whose
+`server_time_in_utc` is not newer than the last one taken is ignored as a replay; that mark is kept in memory only,
+so a restart forgets it. After an inform that fails, the next waits 10 s, doubling to a minute.
+
+The HTTP exchange is written out in `switch/internal/agent/transport.go` rather than taken from Go's `net/http`,
+whose TLS and HTTP/2 code would add about 3 MB to the binary.
+
+## Building and testing
+
+From `switch/`, with Go 1.27:
+
+    go vet ./... && go test ./...
+    CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -trimpath -ldflags="-s -w" -o dragoman-switch ./cmd/dragoman-switch
+
+The stripped binary is about 5 MB. CI runs the same (`.github/workflows/ci.yml`, job `switch`). The tests need no
+switch: the agent's tests run it against a fake controller (unifi-emu's packet code on the other side) and a model of
+`uci` (`switch/internal/ucisim`), the translators' tests are `tests/test_openwrt.py` ported case for case.
+
+## Not proven
+
+None of this has run on the switch. To check, in this order, with `apply '0'` first:
+
+- that the controller adopts the switch over inform, and what it does when the reported `ip` is the switch's own;
+- the dry-run batch against the switch's real config, then `apply '1'` with the controller reachable: that
+  `uci batch` takes the delete-then-set lines, the takeover leaves `network.lan` working, a second apply changes
+  nothing, and the rollback restores the switch when the uplink is moved out of the management VLAN by hand;
+- how long the reload takes on the switch, and whether STP's listening and learning (30 s with the kernel's STP)
+  fit in the 90 s rollback;
+- that `stp_proto 'rstp'` needs the `mstpd` package, and what netifd does without it (`docs/openwrt.md`);
+- forced speed through netifd on these ports, SFP+ cages in particular, and what `autoneg '1'` does on a cage;
+- that the bridge's forwarding database holds the addresses the switch chip learns (it does only if the driver
+  reports them to the bridge), and that `brforward` reads as expected on the big-endian MIPS;
+- what the controller does with the pretended upgrade.

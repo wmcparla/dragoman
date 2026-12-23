@@ -18,7 +18,8 @@ do nothing; an operator can withhold more (`DEVICE_FEATURES_OFF`).
 
 Status: working against a UniFi Network 10.6 lab controller and a UDM Pro on Network 11.2, with two Cisco
 Catalyst 3850s behind it (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including
-production traffic through the 24T. An OpenWrt backend for Realtek RTL930x switches is the next target.
+production traffic through the 24T. For OpenWrt switches (Realtek RTL930x) there is an agent that runs on the switch
+itself, `dragoman-switch` (`docs/switch.md`), not yet run on hardware.
 
 ## Before you run it
 
@@ -61,12 +62,13 @@ it send it.
 | Path | What |
 |---|---|
 | `agent/` | The agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `redact.py` |
+| `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators (a port of `agent/openwrt_*.py`), the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file |
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
-| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `openwrt.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
+| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
 | `examples/` | a compose stack for two switches, with settings files |
-| `.github/workflows/ci.yml` | unit tests and the image (amd64, arm64) on every push; a `v*.*.*` tag publishes the image |
+| `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and MIPS build on every push; a `v*.*.*` tag publishes the image |
 | `NOTICE` | material taken from other projects, with their licences |
 | `CONTRIBUTING.md`, `SECURITY.md` | how to contribute; how to report a vulnerability |
 

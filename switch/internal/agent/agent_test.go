@@ -1,0 +1,449 @@
+package agent
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"oddparts.dev/unifi-emu/inform"
+
+	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+	"github.com/wmcparla/dragoman/switch/internal/telemetry"
+	"github.com/wmcparla/dragoman/switch/internal/ucisim"
+)
+
+const (
+	testMAC = "02:00:00:00:00:01"
+	siteKey = "0123456789abcdef0123456789abcdef"
+)
+
+// fakeHost is uci and the init scripts, modelled: a committed config, what a batch has staged, and a count of
+// reloads. ReadNetwork and WriteNetwork take the file as `uci show` text.
+type fakeHost struct {
+	committed, staged     string
+	batches               []string
+	commits, reverts      int
+	reloads, writes       int
+	failBatch, failReboot bool
+}
+
+func (h *fakeHost) ShowNetwork() (string, error) { return h.committed, nil }
+
+func (h *fakeHost) Batch(batch string) error {
+	h.batches = append(h.batches, batch)
+	if h.failBatch {
+		return fmt.Errorf("uci: Parse error")
+	}
+	n, err := ucisim.Parse(h.committed)
+	if err != nil {
+		return err
+	}
+	if err := n.Batch(batch); err != nil {
+		return err
+	}
+	h.staged = n.Show()
+	return nil
+}
+
+func (h *fakeHost) Commit() error {
+	h.commits++
+	h.committed, h.staged = h.staged, ""
+	return nil
+}
+
+func (h *fakeHost) Revert() error                { h.reverts++; h.staged = ""; return nil }
+func (h *fakeHost) ReloadNetwork() error         { h.reloads++; return nil }
+func (h *fakeHost) ReadNetwork() ([]byte, error) { return []byte(h.committed), nil }
+func (h *fakeHost) WriteNetwork(b []byte) error  { h.writes++; h.committed = string(b); return nil }
+func (h *fakeHost) Reboot() error                { return nil }
+
+// controller is a UniFi controller as far as the agent can tell: it reads each inform with the key it expects and
+// answers from a queue (a noop when it is empty).
+type controller struct {
+	t       *testing.T
+	mu      sync.Mutex
+	key     string
+	status  int // when not 0, every inform gets this status and no body
+	answers []map[string]any
+	informs []map[string]any
+	clock   int64
+}
+
+func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	body, _ := io.ReadAll(r.Body)
+	pkt, err := inform.Decode(body, c.key)
+	if err != nil {
+		c.t.Errorf("controller: inform not readable with %s: %v", c.key, err)
+		w.WriteHeader(400)
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(pkt.Payload, &payload); err != nil {
+		c.t.Errorf("controller: payload: %v", err)
+	}
+	c.informs = append(c.informs, payload)
+	if c.status != 0 {
+		w.WriteHeader(c.status)
+		return
+	}
+	answer := map[string]any{"_type": "noop", "interval": 28}
+	if len(c.answers) > 0 {
+		answer, c.answers = c.answers[0], c.answers[1:]
+	}
+	if answer["_type"] != "noop" {
+		c.clock += 1000
+		answer["server_time_in_utc"] = 1797866073000 + c.clock
+	}
+	b, _ := json.Marshal(answer)
+	enc, err := (&inform.Packet{MAC: pkt.MAC, Payload: b}).EncodeGCM(c.key)
+	if err != nil {
+		c.t.Error(err)
+	}
+	if answer["_key"] != nil { // the key the reply is sealed with changes after this answer
+		c.key = answer["_key"].(string)
+	}
+	_, _ = w.Write(enc)
+}
+
+func (c *controller) last() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.informs[len(c.informs)-1]
+}
+
+func (c *controller) queue(answers ...map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.answers = append(c.answers, answers...)
+}
+
+func (c *controller) setStatus(s int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status = s
+}
+
+type rig struct {
+	a    *Agent
+	host *fakeHost
+	ctl  *controller
+	logs *bytes.Buffer
+	now  time.Time
+	dir  string
+}
+
+func handmadeShow(t *testing.T) string {
+	b, err := os.ReadFile("../openwrt/testdata/uci-show-handmade.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func fixture(t *testing.T, name string, extra ...string) string {
+	b, err := os.ReadFile(filepath.Join("../../../tests/fixtures", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b) + strings.Join(extra, "\n") + "\n"
+}
+
+// newRig starts an agent against a fake controller. adopted starts it on siteKey with cfgversion "old".
+func newRig(t *testing.T, apply, adopted bool) *rig {
+	t.Helper()
+	ctl := &controller{t: t, key: inform.DefaultKey}
+	srv := httptest.NewServer(ctl)
+	t.Cleanup(srv.Close)
+	r := &rig{host: &fakeHost{committed: handmadeShow(t)}, ctl: ctl, logs: &bytes.Buffer{},
+		now: time.Unix(1797866073, 0), dir: t.TempDir()}
+	cfg := config.Config{InformURL: srv.URL + "/inform", MAC: testMAC, Model: "US24PRO", ModelDisplay: "USW-Pro-24-PoE",
+		Version: "8.0.8.17876", Hostname: "sw", Uplink: "lan24", Apply: apply, Rollback: 90, StateDir: r.dir}
+	var st *inform.SessionState
+	if adopted {
+		ctl.key = siteKey
+		st = &inform.SessionState{Key: siteKey, Adopted: true, CfgVersion: "old", InformURL: cfg.InformURL}
+	}
+	a, err := New(cfg, r.host, telemetryTree(t), st, log.New(r.logs, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now = func() time.Time { return r.now }
+	r.a = a
+	return r
+}
+
+// telemetryTree is a switch with every port down and nothing learned.
+func telemetryTree(t *testing.T) telemetry.Reader {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"proc/net/dev":                   "Inter-|   Receive\n face |bytes\n",
+		"proc/uptime":                    "100.00 100.00\n",
+		"proc/loadavg":                   "0.00 0.00 0.00 1/80 1\n",
+		"proc/meminfo":                   "MemTotal: 506064 kB\nMemAvailable: 433512 kB\n",
+		"proc/stat":                      "cpu  1 0 1 100 0 0 0 0 0 0\n",
+		"sys/class/net/switch/brforward": "",
+		"sys/class/net/switch/brif/lan24/port_no": "0x18\n",
+	}
+	for name, text := range files {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return telemetry.Reader{Root: root, Bridge: "switch"}
+}
+
+func (r *rig) cycle(t *testing.T) time.Duration {
+	t.Helper()
+	return r.a.cycle(t.Context())
+}
+
+func (r *rig) logged(t *testing.T, text string) {
+	t.Helper()
+	if !strings.Contains(r.logs.String(), text) {
+		t.Fatalf("log has no %q:\n%s", text, r.logs.String())
+	}
+}
+
+func push(version, cfg string) map[string]any {
+	return map[string]any{"_type": "setparam", "cfgversion": version, "mgmt_cfg": "cfgversion=" + version + "\n",
+		"system_cfg": cfg}
+}
+
+func TestPendingThenAdoptedOverInform(t *testing.T) {
+	r := newRig(t, false, false)
+	r.ctl.setStatus(404)
+	if wait := r.cycle(t); wait != pendingWait {
+		t.Fatal(wait)
+	}
+	if r.ctl.last()["default"] != true {
+		t.Fatal("a pending device does not report default")
+	}
+	r.ctl.setStatus(0)
+	r.ctl.queue(map[string]any{"_type": "setparam", "mgmt_cfg": "authkey=" + siteKey + "\ncfgversion=c1\nuse_aes_gcm=true\n",
+		"_key": siteKey})
+	r.cycle(t)
+	if !r.a.session.Adopted() || r.a.session.AuthKey() != siteKey {
+		t.Fatal("not adopted")
+	}
+	fi, err := os.Stat(filepath.Join(r.dir, stateFile))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("state file: %v %v", fi, err)
+	}
+	r.cycle(t)
+	p := r.ctl.last()
+	if p["x_authkey"] != siteKey || p["cfgversion"] != "c1" || p["port_table"] == nil {
+		t.Fatalf("adopted inform: key %v cfgversion %v", p["x_authkey"], p["cfgversion"])
+	}
+	// A noop changes nothing in the state, and nothing is written.
+	before, _ := os.ReadFile(filepath.Join(r.dir, stateFile))
+	os.Chtimes(filepath.Join(r.dir, stateFile), time.Unix(0, 0), time.Unix(0, 0))
+	r.cycle(t)
+	fi, _ = os.Stat(filepath.Join(r.dir, stateFile))
+	after, _ := os.ReadFile(filepath.Join(r.dir, stateFile))
+	if !fi.ModTime().Equal(time.Unix(0, 0)) || !bytes.Equal(before, after) {
+		t.Fatal("the state file was written without a change")
+	}
+}
+
+func TestDryRunLogsTheBatchAndReportsNothing(t *testing.T) {
+	r := newRig(t, false, true)
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t) // the push arrives
+	r.ctl.queue(push("c2", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t) // dry run, and the controller sends it again
+	r.cycle(t)
+	r.logged(t, "dry run: config c2 would run this uci batch")
+	r.logged(t, "  delete network.switch\n")
+	r.logged(t, "  set network.unifi_switch.macaddr='02:00:00:00:00:01'\n")
+	if strings.Count(r.logs.String(), "would run this uci batch") != 1 {
+		t.Fatal("the batch was logged more than once")
+	}
+	if len(r.host.batches) != 0 || r.host.reloads != 0 {
+		t.Fatal("a dry run changed the switch")
+	}
+	if r.ctl.last()["cfgversion"] != "old" {
+		t.Fatalf("dry run reported %v", r.ctl.last()["cfgversion"])
+	}
+}
+
+func TestApplyThenConfirm(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(push("c3", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t) // received
+	r.cycle(t) // applied, on probation; this inform comes too soon after the reload to count
+	if len(r.host.batches) != 1 || r.host.commits != 1 || r.host.reloads != 1 || r.a.probation == nil {
+		t.Fatalf("batches %d commits %d reloads %d", len(r.host.batches), r.host.commits, r.host.reloads)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, journalFile)); err != nil {
+		t.Fatal("no rollback copy while on probation")
+	}
+	if r.ctl.last()["cfgversion"] != "old" {
+		t.Fatal("reported before the probation ended")
+	}
+	r.now = r.now.Add(settle)
+	r.cycle(t) // answered after the settle time: confirmed
+	r.cycle(t)
+	if r.a.probation != nil || r.ctl.last()["cfgversion"] != "c3" {
+		t.Fatalf("not confirmed: %v", r.ctl.last()["cfgversion"])
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, journalFile)); err == nil {
+		t.Fatal("the rollback copy stayed")
+	}
+	sh, _ := openwrt.ParseShow(r.host.committed)
+	if sh.Sections["switch"] != nil || sh.Sections["unifi_switch"].Get("macaddr") != testMAC ||
+		sh.Sections["lan"].Get("device") != "switch.1" {
+		t.Fatal(r.host.committed)
+	}
+	r.now = r.now.Add(time.Hour)
+	r.cycle(t)
+	if len(r.host.batches) != 1 {
+		t.Fatal("applied again with nothing changed")
+	}
+	r.logged(t, "config c3 applied: the controller answered after the reload")
+}
+
+func TestRollbackWhenTheControllerIsGone(t *testing.T) {
+	r := newRig(t, true, true)
+	before := r.host.committed
+	r.ctl.queue(push("c4", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.ctl.setStatus(503)
+	r.cycle(t) // applied
+	r.now = r.now.Add(89 * time.Second)
+	r.cycle(t)
+	if r.host.writes != 0 {
+		t.Fatal("rolled back early")
+	}
+	r.now = r.now.Add(2 * time.Second)
+	r.cycle(t)
+	if r.host.committed != before || r.host.reloads != 2 || r.a.probation != nil {
+		t.Fatalf("not rolled back: reloads %d", r.host.reloads)
+	}
+	r.logged(t, `ROLLBACK of config "c4": no answer from the controller within 90 s of the reload`)
+	r.ctl.setStatus(0)
+	r.ctl.queue(push("c4", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.cycle(t)
+	if len(r.host.batches) != 1 || r.ctl.last()["cfgversion"] != "old" {
+		t.Fatal("the rolled-back config was tried again or reported")
+	}
+}
+
+func TestARestartOnProbationStillRollsBack(t *testing.T) {
+	r := newRig(t, true, true)
+	before := r.host.committed
+	r.ctl.queue(push("c5", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.ctl.setStatus(503)
+	r.cycle(t)
+	// The agent restarts (the old one is simply dropped) with the journal on disk.
+	st := r.a.session.State()
+	a, err := New(r.a.cfg, r.host, r.a.tel, &st, log.New(r.logs, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now = func() time.Time { return r.now }
+	r.a = a
+	r.logged(t, `config "c5" was on probation when the agent stopped`)
+	r.cycle(t) // the rollback time counts from here
+	r.now = r.now.Add(91 * time.Second)
+	r.cycle(t)
+	if r.host.committed != before {
+		t.Fatal("not rolled back after the restart")
+	}
+}
+
+func TestAConfigThatCutsTheManagementPathIsRefused(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(push("c6", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.vlan.1.port.24.mode=exclude")))
+	r.cycle(t)
+	r.cycle(t)
+	r.cycle(t)
+	if len(r.host.batches) != 0 {
+		t.Fatal("applied")
+	}
+	r.logged(t, "CONFIG c6 REFUSED: the config leaves the uplink port lan24 out of VLAN 1, the management VLAN")
+	if strings.Count(r.logs.String(), "REFUSED") != 1 {
+		t.Fatal("refused more than once")
+	}
+}
+
+func TestAFailedBatchIsRevertedAndRefused(t *testing.T) {
+	r := newRig(t, true, true)
+	r.host.failBatch = true
+	before := r.host.committed
+	r.ctl.queue(push("c7", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.cycle(t)
+	if r.host.reverts != 1 || r.host.commits != 0 || r.host.reloads != 0 || r.host.committed != before {
+		t.Fatalf("reverts %d commits %d reloads %d", r.host.reverts, r.host.commits, r.host.reloads)
+	}
+	r.logged(t, "CONFIG c7 REFUSED: uci batch failed")
+}
+
+func TestDriftIsReappliedAtMostEveryTenMinutes(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(push("c8", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.cycle(t)
+	r.now = r.now.Add(settle)
+	r.cycle(t)
+	touch := func() {
+		r.host.committed = strings.Replace(r.host.committed, "network.unifi_lan3.enabled='1'", "network.unifi_lan3.enabled='0'", 1)
+	}
+	touch()
+	r.cycle(t) // drift: re-applied
+	if len(r.host.batches) != 2 || !strings.Contains(r.host.batches[1], "set network.unifi_lan3.enabled='1'") {
+		t.Fatalf("drift not re-applied: %d batches", len(r.host.batches))
+	}
+	r.now = r.now.Add(settle)
+	r.cycle(t) // confirmed
+	if !strings.Contains(r.host.committed, "network.unifi_lan3.enabled='1'") || r.a.probation != nil {
+		t.Fatal("the re-apply did not restore the config")
+	}
+	touch()
+	r.now = r.now.Add(time.Minute)
+	r.cycle(t)
+	if len(r.host.batches) != 2 {
+		t.Fatal("re-applied twice within ten minutes")
+	}
+	r.logged(t, "drift: the switch's network config differs from the applied config c8 (unifi_lan3)")
+	r.now = r.now.Add(driftEvery)
+	r.cycle(t)
+	if len(r.host.batches) != 3 {
+		t.Fatal("not re-applied after ten minutes")
+	}
+}
+
+func TestAReplayedAnswerIsIgnored(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(push("c9", fixture(t, "system_cfg_us24pro2_udm.txt")))
+	r.cycle(t)
+	r.ctl.mu.Lock()
+	r.ctl.clock -= 5000 // the next answer carries an older time
+	r.ctl.mu.Unlock()
+	r.ctl.queue(map[string]any{"_type": "setdefault"})
+	r.cycle(t)
+	if !r.a.session.Adopted() {
+		t.Fatal("a played-back setdefault was taken")
+	}
+	r.logged(t, `answer ignored: "setdefault" answer not newer than the last one`)
+}

@@ -72,6 +72,12 @@ code) the names of the commands a switch is never sent (set-etherlight-mode, sen
 send-recovery, show-lcm-tracker, hide-lcm-tracker, rps-port-recovery). PoE modes and per-port locate were checked
 against a Network 10.6 controller before use.
 
+Used as a library by the on-switch agent (switch/, docs/switch.md), and compiled into its binary dragoman-switch:
+the Go module oddparts.dev/unifi-emu v0.7.0. Its inform package runs the protocol (inform.Session: adoption, keys,
+the cfgversion held until MarkApplied, commands, the pretended upgrade; packet encoding), and catalog/capbits gives
+the capability bit values. The agent decodes the controller's answers with its own code (AES-GCM only, with size
+limits) rather than inform.Decode.
+
 The MIT License text, for both:
 
     MIT License
@@ -93,3 +99,36 @@ The MIT License text, for both:
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+golang/snappy (https://github.com/golang/snappy)
+------------------------------------------------
+Copyright (c) 2011 The Snappy-Go Authors. All rights reserved. BSD 3-Clause License (text below).
+
+Compiled into the on-switch agent's binary (switch/) as a dependency of unifi-emu's inform package; the agent also
+uses it to read a snappy-compressed answer from the controller.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+       * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+       * Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following disclaimer
+    in the documentation and/or other materials provided with the
+    distribution.
+       * Neither the name of Google Inc. nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+    A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

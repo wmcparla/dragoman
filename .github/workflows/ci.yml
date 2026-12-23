@@ -1,5 +1,5 @@
-# Unit tests, a check of the Python packages against known vulnerabilities (pip-audit) and the agent image
-# (docs/deploy.md) on every push and pull request, and weekly so an advisory published later still fails a run; the
+# Unit tests, a check of the Python packages against known vulnerabilities (pip-audit), the agent image
+# (docs/deploy.md) and the on-switch agent (switch/, docs/switch.md) on every push and pull request, and weekly so an advisory published later still fails a run; the
 # image for linux/amd64 and linux/arm64. Only a tag v<major>.<minor>.<patch> publishes it, to this repository's GitHub
 # container registry. Actions are pinned by commit, with their release in a comment.
 name: ci
@@ -37,6 +37,30 @@ jobs:
         run: |
           pip-audit -r agent/requirements.txt --require-hashes --no-deps --disable-pip --progress-spinner off
           pip-audit -r requirements-dev.txt --progress-spinner off
+
+  # The on-switch agent: formatting, vet, tests, and the build for the switch (RTL9302D: MIPS 34Kc, big-endian, no FPU).
+  switch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: switch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: switch/go.mod
+          cache-dependency-path: switch/go.sum
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build for the switch
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat \
+            go build -trimpath -ldflags="-s -w" -o dragoman-switch ./cmd/dragoman-switch
+          ls -l dragoman-switch
 
   image:
     needs: test
