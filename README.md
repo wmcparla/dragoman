@@ -15,7 +15,7 @@ There are two agents:
 | Runs on so far | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Cisco Catalyst 3850 |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF |
-| Features | VLANs, port disable and speed, spanning tree on or off, port isolation, IGMP snooping | VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules |
+| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules |
 | Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
@@ -27,13 +27,16 @@ nothing.
 
 ## Status
 
-- **On the switch (OpenWrt): working.** Since 2026-12-23 `dragoman-switch` runs on an RTL9302D switch, adopted by a
-  UDM Pro on Network 11.2 and in everyday use, with no container or other host involved. Checked there: adoption,
-  VLAN changes, the switch chip's MAC tables, LLDP both ways, port isolation, IGMP snooping (it needs a recent
-  OpenWrt driver) and the rollback: a config that cut the switch off from the controller was undone by the agent
-  after 98 seconds. Not done: PoE control, link aggregation, mirroring, storm control, 802.1X, ACLs, routing. Forced
-  port speed is written but not proven. `docs/switch.md` has the details. It is built from source; there is no
-  release of it yet, and its port layout is fixed to that switch ("Using it on another switch", below).
+- **On the switch (OpenWrt): working.** Since 2026-12-23 `dragoman-switch` runs on an RTL9302D switch, adopted by a UDM
+  Pro on Network 11.2 and in everyday use, with no container or other host involved. Checked there, through the
+  controller: adoption, VLAN changes, the switch chip's MAC tables, LLDP both ways, port isolation, IGMP snooping,
+  broadcast storm control, mirroring and egress rate limits (each done in the switch chip, and measured), the jumbo
+  frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
+  switch off from the controller was undone by the agent after 98 seconds. Not done: PoE control, link aggregation, flow
+  control, multicast and unknown-unicast storm control, per-port spanning tree settings, SFP+ diagnostics, 802.1X, ACLs,
+  routing (`docs/switch.md` says why for each). Forced port speed and jumbo frames end to end are written but not
+  proven. A release carries the binary for the RTL9302D (big-endian MIPS); its port layout is fixed to that switch
+  ("Using it on another switch", below).
 - **Beside the controller (Catalyst): working.** Run against a Network 10.6 lab controller and a UDM Pro on Network 11.2
   with two Catalyst 3850s (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including
   production traffic through the 24T.
@@ -75,8 +78,8 @@ before you let it send it.
    lines of `key=value` settings. The agent translates what it understands and applies the difference to the
    switch (`docs/cisco.md` for the Catalyst, `docs/openwrt.md` for OpenWrt). On the switch, a change that
    loses the controller is rolled back.
-4. **State.** The agent reads the switch and reports link, speed, counters, MAC table, LLDP neighbours, uptime, CPU
-   and memory, and for a Catalyst also temperature, fans and SFP modules. The controller shows them as the device's
+4. **State.** The agent reads the switch and reports link, speed, counters, MAC table, LLDP neighbours, uptime, CPU,
+   memory, temperature and SFP modules, and for a Catalyst also fans. The controller shows them as the device's
    own.
 
 ## Layout
@@ -90,16 +93,18 @@ before you let it send it.
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
 | `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
 | `examples/` | a compose stack for two switches, with settings files |
-| `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and MIPS build on every push; a `v*.*.*` tag publishes the image |
+| `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and MIPS build on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binary to the release |
 | `NOTICE` | material taken from other projects, with their licences |
 | `CONTRIBUTING.md`, `SECURITY.md` | how to contribute; how to report a vulnerability |
 
 ## Running it on an OpenWrt switch
 
-As it stands this is for a switch with the port layout above; for any other, read the next section first. Build the
-binary (Go 1.27), add it with its init script and settings file to the OpenWrt image or copy them onto the running
-switch, set the controller's address and the switch's MAC in `/etc/config/dragoman`, and enable the service:
-`switch/openwrt/README.md`. Then, in this order:
+As it stands this is for a switch with the port layout above; for any other, read the next section first. Take the
+binary from a release (`dragoman-switch-linux-mips-softfloat`, with its `SHA256SUMS`) or build it (Go 1.27), add it
+with its init script and settings file to the OpenWrt image or copy them onto the running switch, set the
+controller's address and the switch's MAC in `/etc/config/dragoman`, and enable the service:
+`switch/openwrt/README.md`, which also lists the OpenWrt packages some features need (`ustp` for RSTP, tc for storm
+control, mirroring and egress rate limits). Then, in this order:
 
 1. Leave `apply '0'` and adopt the switch (`docs/switch.md`, "Adoption", for the `ip` setting that needs).
 2. Set the switch's ports in the controller to match how it is configured now, and read the changes the agent logs
@@ -136,10 +141,10 @@ For a switch that already runs OpenWrt:
    interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
    and have to be changed first. A section that clashes and is not in the agent's takeover list (`plan.go`) makes
    it refuse the config and name the section.
-5. **What the driver does in hardware.** Isolation, IGMP snooping, MAC tables, port counters and LLDP all depend on the
-   switch's driver. Check each one on the switch, as "Proven on hardware" in `docs/switch.md` does, and take the
-   claim out of `payload.go` for what does not work. For IGMP snooping on RTL93xx the kernel needs OpenWrt
-   commit 8cf07bd664 (2026-12-22) or later.
+5. **What the driver does in hardware.** Isolation, IGMP snooping, storm control, mirroring, egress rate limits, MAC
+   tables, port counters and LLDP all depend on the switch's driver. Check each one on the switch, as "Proven on
+   hardware" in `docs/switch.md` does, and take the claim out of `payload.go` for what does not work. For IGMP snooping
+   on RTL93xx the kernel needs OpenWrt commit 8cf07bd664 (2026-12-22) or later.
 6. **PoE.** The agent has no PoE control on any switch. It would need a driver for the board's PoE controller, then
    new code in the agent to report and switch it.
 7. **First run.** Dry run, then apply with the rollback on, as above. Test the rollback on purpose before you rely on

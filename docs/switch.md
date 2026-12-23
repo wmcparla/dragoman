@@ -353,6 +353,9 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 - Egress rate limit, port names and Reset Stats, through the controller: 50 Mbit/s on the uplink brought it from
   905 to 46 Mbit/s, the ports' aliases followed their names, and Reset Stats of the uplink brought its reported bytes
   from 274 MB to a few hundred kB.
+- Drift repair: after an image install left the network config different from the applied config (the agent's MTU
+  lines missing, and once IGMP options it no longer writes), the agent re-applied its own and the controller
+  confirmed it.
 - The rollback: the uplink port set in the controller to the management VLAN tagged and another one native, which
   the management check allows (the uplink is still in the management VLAN) while the upstream switch sends that
   VLAN untagged. The agent applied it, its informs failed, and 98 s after the reload (the 90 s rollback plus the
@@ -378,4 +381,5 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 ## Not proven
 
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
-- Drift repair, and what the controller does with the pretended upgrade.
+- Jumbo frames through the chip end to end (only the ports' MTU was checked).
+- What the controller does with the pretended upgrade.
