@@ -23,6 +23,8 @@ class Port(NamedTuple):
     edge: str = "auto"                    # "enabled", "disabled" or "auto"
     guard: bool = False                   # BPDU guard
     stp: bool = True                      # False: the port takes no part in spanning tree
+    lag: Optional[int] = None             # the aggregation it is in, UniFi's number
+    loop: bool = False                    # loop protection
     odd: str = ""                         # what the switch does on this port that UniFi cannot express
 
 
@@ -31,6 +33,7 @@ class Config(NamedTuple):
     vlans: Optional[frozenset] = None     # VLAN ids that exist; None: the switch has no list of them
     stp: bool = True
     priority: Optional[int] = None        # bridge priority; None: leave it
+    igmp: Optional[bool] = None           # IGMP snooping on; None: not known, or not the agent's
     other: tuple = ()                     # device-wide states on the switch that a push would change, in words
 
 
@@ -78,19 +81,45 @@ def parse(text, count):
         ports[idx] = Port(
             enabled=p.get("status") != "disabled", name=clean_name(p.get("name")), native=native,
             tagged=frozenset(tagged - {native}), edge=edge if edge in ("enabled", "disabled") else "auto",
-            guard=p.get("stp.bpdu_guard") == "enabled", stp=p.get("stp.port_mode", "enabled") != "disabled")
+            guard=p.get("stp.bpdu_guard") == "enabled", stp=p.get("stp.port_mode", "enabled") != "disabled",
+            lag=ascii_int(p.get("lag"), 1, 1000) if p.get("opmode") == "aggregate" else None,
+            loop=p.get("keepalive") == "enabled")
         if p.get("autoneg") == "disabled" and p.get("speed"):
             notes.append(f"port {idx}: forced speed {p['speed']} is not translated; the port keeps the switch's setting")
-        if p.get("opmode") in ("aggregate", "mirror"):
-            notes.append(f"port {idx}: {p['opmode']} is not translated")
+        if p.get("opmode") == "mirror":
+            notes.append(f"port {idx}: mirror is not translated")
     prio = kv.get("switch.stp.priority")
     priority = ascii_int(prio, 0, 61440)
     if prio and (priority is None or priority % 4096):
         notes.append(f"stp priority {prio!r}: not a multiple of 4096 up to 61440; left as is")
         priority = None
+    groups = {}
+    for idx, p in ports.items():
+        if p.lag:
+            groups.setdefault(p.lag, []).append(idx)
+    for lag, members in groups.items():   # UniFi keeps an aggregation's settings on its lowest port
+        first = ports[members[0]]
+        for idx in members:
+            ports[idx] = ports[idx]._replace(native=first.native, tagged=first.tagged, edge=first.edge,
+                                             guard=first.guard, stp=first.stp, lag=lag if len(members) > 1 else None)
+        if len(members) == 1:
+            notes.append(f"port {members[0]}: an aggregation of one port is an ordinary port")
+    snooping = [kv.get(f"switch.vlan.{i}.igmp_snooping") == "true" for i in vlans]
     natives = {p.native for p in ports.values() if p.native}
     return Config(ports, frozenset(v for v, _ in vlans.values()) | natives,
-                  kv.get("switch.stp.status") == "enabled", priority), notes
+                  kv.get("switch.stp.status") == "enabled", priority, any(snooping)), notes
+
+
+def limit(want, features, notes):
+    """`want` without the settings a backend with these `features` does not have, noted where the controller asks for
+    one: they then compare as equal and are never sent."""
+    for feature, field, off, words in (("lacp", "lag", None, "link aggregation"),
+                                       ("loop-protection", "loop", False, "loop protection")):
+        asked = [i for i, p in want.ports.items() if getattr(p, field)]
+        if asked and feature not in features:
+            notes.append(f"ports {asked}: {words} is not translated")
+            want = want._replace(ports={i: p._replace(**{field: off}) for i, p in want.ports.items()})
+    return want if "igmp-snooping" in features else want._replace(igmp=None)
 
 
 def _vlans(value):
@@ -108,6 +137,8 @@ def diff(want, live):
         out.append(("switch", "spanning tree is off", False))
     if want.stp and want.priority is not None and live.priority is not None and want.priority != live.priority:
         out.append(("switch", f"bridge priority {live.priority}, wanted {want.priority}", False))
+    if None not in (want.igmp, live.igmp) and want.igmp != live.igmp:
+        out.append(("switch", f"IGMP snooping {'on' if live.igmp else 'off'}, wanted {'on' if want.igmp else 'off'}", False))
     for idx, w in want.ports.items():
         have = live.ports.get(idx)
         if have is None:
@@ -130,10 +161,11 @@ def diff(want, live):
     return out
 
 
-def seed_state(port):
-    """A Port as seed.port_state, for writing the switch's settings into the controller."""
+def seed_state(port, features=()):
+    """A Port as seed.port_state, for writing the switch's settings into the controller. Aggregation is not seeded."""
     return seed.port_state(enabled=port.enabled, name=port.name, native=port.native, tagged=port.tagged,
-                           edge=port.edge, bpdu_guard=port.guard, stp=port.stp)
+                           edge=port.edge, bpdu_guard=port.guard, stp=port.stp,
+                           keepalive=port.loop if "loop-protection" in features else None)
 
 
 def expand_ports(spec):

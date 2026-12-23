@@ -141,7 +141,7 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_HOSTNAME` | `lab-sw01` | all | Initial device name, until the controller names it. |
 | `DEVICE_IP` | unset | all | The address to report when the controller cannot reach the container's own (bridge networking); publish the adoption SSH port there (`docs/deploy.md`, "Networking"). |
 | `DEVICE_SSH_PORT` | `22` | all | The port of the agent's SSH server, which a controller's SSH adoption reaches on port 22 of `DEVICE_IP`. Below 1024 the container needs `net.ipv4.ip_unprivileged_port_start=0`. |
-| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the other backends can withhold nothing. |
+| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik `igmp-snooping`, the others nothing. |
 | `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
@@ -195,6 +195,8 @@ the two differ or when the code reads a variable that is not in it.
 | `ROUTEROS_APPLY` | `0` | routeros | `1` applies the translated config; `0` only logs what differs. |
 | `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
 | `ROUTEROS_ROLLBACK` | `60` | routeros | Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "Applying"). |
+| `ROUTEROS_ALLOW_REBOOT` | `0` | routeros | `1` lets the controller's Restart restart the switch (its login needs the `reboot` policy). |
+| `ROUTEROS_POE` | `0` | routeros | The switch's PoE budget in watts, which turns PoE on in the controller; `0` leaves PoE alone. Written from MikroTik's manual and never run on a switch (`docs/routeros.md`, "PoE"). |
 | `ROUTEROS_REPIN` | `0` | routeros | `1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it afterwards. |
 | `JUNOS_HOST` | required | junos | The switch's management address. |
 | `JUNOS_PORT` | `22` | junos | The SSH port that answers NETCONF (22, or 830). |

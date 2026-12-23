@@ -55,7 +55,12 @@ agent writes the switch's port settings into the controller so that it does (`do
 | port name | the interface's `comment` |
 | port disabled | the interface's `disabled` |
 | edge port | `edge` `yes`, `no` or `auto` |
-| BPDU guard | `bpdu-guard`; Re-enable in the controller disables and enables the bridge port |
+| BPDU guard | `bpdu-guard`; a port it closed shows as blocked, and Re-enable disables and enables the bridge port |
+| loop protection | `loop-protect` on the Ethernet interface; reported and re-enabled the same way |
+| link aggregation | an LACP bond `dragoman-lag<N>`, below |
+| IGMP snooping | the bridge's `igmp-snooping`: on when any network has it, since RouterOS snoops a whole bridge |
+| Reset Stats | `/interface/reset-counters` |
+| Restart | `/system/reboot`, only with `ROUTEROS_ALLOW_REBOOT=1` and `reboot` in the login's policy |
 | bridge priority | the bridge's `priority` |
 | VLANs at all | the bridge's `vlan-filtering=yes`, set last |
 
@@ -67,16 +72,42 @@ management in a VLAN goes on working.
 VLAN filtering that is off holds the first push, because turning it on can cut off VLANs nobody told the bridge about.
 Turn it on yourself with the VLAN table filled in, or set `FIRST_PUSH=apply` and let the agent do it.
 
-Not translated, and logged where the controller asks for it: forced speed, link aggregation, mirroring, spanning tree off on
+Not translated, and logged where the controller asks for it: forced speed, mirroring, spanning tree off on
 one port (RouterOS has no such setting), spanning tree off altogether (left as it is). Not claimed, so the controller
-does not offer them: PoE, isolation, storm control, IGMP and DHCP snooping, egress limits, 802.1X, routing, ACLs.
+does not offer them: isolation, storm control, DHCP snooping, egress limits, 802.1X, routing, ACLs, and PoE unless you
+turn it on (below).
+
+`DEVICE_FEATURES_OFF=igmp-snooping` leaves the bridge's own IGMP snooping setting alone. Changing it restarts the bridge's
+spanning tree, so ports stop for a few seconds.
+
+## Link aggregation
+
+UniFi's aggregation becomes a bond in LACP mode. Its ports leave the bridge and the bond joins it, with the VLANs and
+spanning-tree settings UniFi keeps on the lowest port. Set up the other end too: until it speaks LACP, only one link
+of the bond carries traffic. The controller shows which links are bundled. Dissolving it puts the ports back.
+
+A bond made by hand is never changed. To manage one, put its name in `ROUTEROS_PORTS` in place of its ports.
+
+## PoE
+
+> **Written from MikroTik's manual and never run on a switch**, not even a virtual one: a CHR has no PoE. Off by default.
+
+`ROUTEROS_POE=<watts>`, the switch's PoE budget, turns it on: the controller then shows each port's power, and can turn
+PoE on (`auto-on`) or off and power-cycle a port, though never the one in `ROUTEROS_UPLINK`. Without it the agent neither
+reads nor changes PoE. Before turning it on:
+
+- **A port whose PoE you turned off by hand is turned on** once the first config is through, unless you set it to Off in
+  the controller first: PoE is not part of the hold or of seeding.
+- PoE changes are outside the rollback. If the agent or its controller is powered by a port, leave that one alone.
+- A port set to `forced-on` (passive PoE) is left out altogether: UniFi has no setting for it.
 
 ## Applying
 
 RouterOS has no transaction and saves every change at once. So before the first change the agent puts an entry named
 `dragoman-rollback` in `/system/scheduler`, holding a script that restores the settings from before. The agent then makes
 the changes, reads the configuration back over a new connection and, if it is right, removes the entry. If the agent
-is cut off, the switch runs the script after `ROUTEROS_ROLLBACK` seconds (60). A change RouterOS refuses is undone at once.
+is cut off, the switch runs the script after `ROUTEROS_ROLLBACK` seconds (60). A change RouterOS refuses is undone at once. Where
+an aggregation is involved, undoing it builds the bonds and their bridge ports again as they were.
 
 The rollback proves that the agent still reaches the switch, not that everything behind it still works.
 
@@ -98,6 +129,11 @@ port, and all of it back to default; a hand-made change put back; a change refus
 change that disabled the management port itself, undone by the switch without help. Port counters, MAC table, spanning
 tree, uptime, CPU and memory were read from it.
 
+With a second CHR on two direct links: an aggregation made in the controller, both links bundled and the partner shown;
+dissolving it; and the undo of a refused or cutting change while making and while dissolving one. IGMP snooping and loop
+protection switched on and off; Reset Stats; LLDP neighbours; and a port that BPDU guard closed, shown as blocked in the
+controller and enabled again.
+
 Not proven, because a CHR has none of it: anything on a physical switch, link speeds, SFP ports, hardware offload (check
-the `H` flag in `/interface/bridge/port/print` after the first apply), temperature, LLDP neighbours, and how fast a
-small switch's CPU answers.
+the `H` flag in `/interface/bridge/port/print` after the first apply), temperature, PoE, and how fast a small switch's
+CPU answers. IGMP snooping and loop protection were set, but no multicast traffic or loop was put through them.

@@ -25,7 +25,11 @@ class FakeSwitch:
                                         "frame-types": "admit-all", "ingress-filtering": "true", "edge": "auto",
                                         "bpdu-guard": "false", "dynamic": "false"} for i in (1, 2, 3)],
             "/interface/bridge/vlan": [], "/interface/vlan": [], "/system/scheduler": [], "/interface/bridge/host": [],
-            "/ip/neighbor": [], "/system/health": {"state": "disabled"},
+            "/interface/bonding": [], "/ip/neighbor": [],
+            "/interface/ethernet": [{".id": f"*{i}", "name": f"ether{i}", "loop-protect": "default",
+                                     "loop-protect-status": "off"} for i in (1, 2, 3)],
+            "/interface/ethernet/poe": [{".id": f"*{i}", "name": f"ether{i}", "poe-out": "auto-on"} for i in (1, 2)],
+            "/system/health": {"state": "disabled"},
             "/system/resource": {"uptime": "1d2h3m4s", "cpu-load": "7", "total-memory": "1000", "free-memory": "400"},
         }
         self.calls, self.refuse, self.n, self.scripts = [], None, 0, []
@@ -38,10 +42,18 @@ class FakeSwitch:
             self.scripts.append(body["script"])
             self.menus["/system/scheduler"] = []
             return {"ret": ""}
+        if path == "/interface/bonding/monitor":
+            return [{"active-ports": "ether2,ether3", "lacp-partner-system-id": "02:00:00:00:00:EE"}]
+        if path == "/interface/ethernet/poe/monitor":
+            return [{"name": "ether1", "poe-out": "auto-on", "poe-out-status": "powered-on", "poe-out-voltage": "53.1V",
+                     "poe-out-current": "120mA", "poe-out-power": "6.3W"},
+                    {"name": "ether2", "poe-out": "off", "poe-out-status": "disabled"}]
         if path.endswith("/monitor"):
             return [{"name": "ether1", "rate": "2.5Gbps", "full-duplex": "true"}] if "ethernet" in path else \
                 [{"interface": "ether1", "role": "root-port", "forwarding": "true", "actual-path-cost": "8000",
                   "edge-port": "false"}]
+        if method == "POST":
+            return []
         if method == "GET":
             return self.menus[path]
         if method == "PUT":
@@ -186,7 +198,124 @@ class RouterOSTest(unittest.TestCase):
 
     def test_port_recovery(self):
         self.b.port_recovery(2)
-        self.assertEqual([c[2] for c in self.writes()], [{"disabled": "yes"}, {"disabled": "no"}])
+        self.assertEqual([c[1:] for c in self.writes()], [("/interface/bridge/port/*A2", {"disabled": v})
+                                                          for v in ("yes", "no")])
+        self.sw.calls.clear()
+        self.sw.menus["/interface/ethernet"][1]["loop-protect-status"] = "disabled"
+        self.b.port_recovery(2)
+        self.assertEqual([c[1] for c in self.writes()][2:], ["/interface/*2"] * 2)
+
+    LAG = {2: {"opmode": "aggregate", "lag": "1", "pvid": 20, "@1": "exclude", "@2": "untagged"},
+           3: {"opmode": "aggregate", "lag": "1", "name": "second"}}
+
+    def test_an_aggregation_is_made_used_and_dissolved(self):
+        self.assertIs(self.b.apply(cfg(self.LAG)), True)
+        bond = self.sw.menus["/interface/bonding"][0]
+        self.assertEqual((bond["name"], bond["slaves"], bond["mode"]), ("dragoman-lag1", "ether2,ether3", "802.3ad"))
+        ports = {p["interface"]: p for p in self.sw.menus["/interface/bridge/port"]}
+        self.assertEqual(sorted(ports), ["dragoman-lag1", "ether1"])   # the members left the bridge for the bond
+        self.assertEqual(ports["dragoman-lag1"]["pvid"], "20")         # the lowest member's VLANs
+        self.assertEqual(self.vlans(), {"20": ("ether1", ""), "30": ("dragoman-lag1,ether1", "")})
+        n = len(self.writes())
+        self.assertIs(self.b.apply(cfg(self.LAG)), True)
+        self.assertEqual(len(self.writes()), n)
+        self.b.tick()
+        rows = self.b.table()
+        self.assertEqual([(r.get("lag_idx"), r.get("aggregate_num_ports"), r.get("aggregated_by")) for r in rows],
+                         [(None, None, None), (1, 2, None), (1, None, 2)])
+        self.assertEqual(rows[1]["partner_system_id"], "02:00:00:00:00:EE")
+        self.assertIs(self.b.apply(cfg()), True)
+        self.assertEqual(self.sw.menus["/interface/bonding"], [])
+        self.assertEqual(sorted(p["interface"] for p in self.sw.menus["/interface/bridge/port"]), ["ether1", "ether2", "ether3"])
+        self.assertEqual(self.vlans()["30"], ("ether1,ether2,ether3", ""))
+
+    def test_the_order_ports_change_bonds(self):
+        raw = mock.Mock(ports={n: {".id": n} for n in ("a", "b", "c", "d", "L1", "L2")},
+                        bonds={"L1": {".id": "L1"}, "L2": {".id": "L2"}})
+        ops, added = routeros.regroup({"L1": ["a", "b"], "L2": ["c", "d", "e"]}, {"L1": ["a", "b", "e"], "L2": ["c", "d"]}, raw)
+        self.assertEqual([o[2]["slaves"] for o in ops], ["a,b", "c,d,e"])   # L1 gives e up before L2 takes it
+        self.assertEqual(added, [])
+        ops, added = routeros.regroup({}, {"L1": ["a", "b"]}, raw)
+        self.assertEqual([o[0] for o in ops], ["DELETE", "DELETE"])
+        self.assertEqual(added, ["a", "b"])
+
+    def test_the_rollback_of_an_aggregation_builds_the_old_ports_again(self):
+        self.sw.refuse = "bridge/vlan"
+        self.assertIs(self.b.apply(cfg(self.LAG)), False)
+        script = self.sw.scripts[0]
+        gone, back = script.index('/interface/bonding/remove [find where name="dragoman-lag1"]'), \
+            script.index('/interface/bridge/port/add bridge="bridge" interface="ether2"')
+        self.assertLess(gone, back)
+        self.sw = self.b.rest = FakeSwitch()
+        self.b.apply(cfg(self.LAG))
+        self.sw.refuse = "bridge/vlan"
+        self.assertIs(self.b.apply(cfg()), False)   # dissolving it: its ports are in the bridge again by then
+        script = self.sw.scripts[0]
+        self.assertLess(script.index('/interface/bridge/port/remove [find where interface="ether3"]'),
+                        script.index('/interface/bonding/add name="dragoman-lag1"'))
+        self.sw = self.b.rest = FakeSwitch()
+        self.sw.refuse = "bridge/port"
+        self.b.apply(cfg({2: {"pvid": 20}}))
+        self.assertNotIn("bonding", self.sw.scripts[0])   # no aggregation: nothing of the kind is touched
+
+    def test_a_bond_made_by_hand_is_not_touched(self):
+        self.sw.menus["/interface/bonding"].append({".id": "*B", "name": "bond1", "slaves": "ether2,ether3"})
+        del self.sw.menus["/interface/bridge/port"][1:]
+        self.assertIsNone(self.b.apply(cfg()))
+        self.assertEqual(self.writes(), [])
+
+    def test_igmp_snooping_and_loop_protection(self):
+        text = cfg({2: {"keepalive": "enabled"}}) + "\nswitch.vlan.1.igmp_snooping=true"
+        self.assertIs(self.b.apply(text), True)
+        self.assertEqual(self.sw.menus["/interface/bridge"][0]["igmp-snooping"], "yes")
+        self.assertEqual(self.sw.menus["/interface/ethernet"][1]["loop-protect"], "on")
+        self.assertIs(self.b.apply(cfg()), True)
+        self.assertEqual(self.sw.menus["/interface/bridge"][0]["igmp-snooping"], "no")
+        self.assertEqual(self.sw.menus["/interface/ethernet"][1]["loop-protect"], "default")
+        self.b.withhold(["igmp-snooping"])
+        n = len(self.writes())
+        self.assertIs(self.b.apply(cfg() + "\nswitch.vlan.1.igmp_snooping=true"), True)
+        self.assertEqual(len(self.writes()), n)
+
+    def test_a_port_the_switch_closed_is_reported(self):
+        self.sw.menus["/interface/bridge/port"][0][".about"] = "received BPDU frame, manual bridge port re-enable is required"
+        self.sw.menus["/interface/ethernet"][1]["loop-protect-status"] = "disabled"
+        self.b.tick()
+        self.assertEqual([r.get("error_disabled_reason") for r in self.b.table()], [2, 1, None])
+
+    def test_reset_stats_and_restart(self):
+        self.b.clear_counters(2)
+        self.b.clear_counters(None)
+        self.assertEqual([c[2] for c in self.sw.calls if c[0] == "POST"], [{".id": "*2"}, {".id": "*1,*2,*3"}])
+        self.assertIs(self.b.reboot({}), False)
+        self.b.allow_reboot = True
+        self.assertIs(self.b.reboot({}), True)
+        self.assertEqual(self.sw.calls[-1][1], "/system/reboot")
+
+    def test_poe_is_left_alone_unless_asked_for(self):
+        self.b.tick()
+        self.assertEqual((self.b.poe_ports(), self.b.poe_budget()), ({}, 0))
+        self.assertIs(self.b.apply(cfg({1: {"poe": "shutdown"}})), True)
+        self.assertFalse([c for c in self.sw.calls if "poe" in c[1]])
+
+    def test_poe(self):
+        self.b.poe = 150
+        self.sw.menus["/interface/ethernet/poe"].append({".id": "*3", "name": "ether3", "poe-out": "forced-on"})
+        self.b.tick()
+        self.assertEqual((sorted(self.b.poe_ports()), self.b.poe_budget()), ([1, 2], 150))   # not the forced one
+        s = self.b.poe_status()
+        self.assertEqual((s[1]["poe_mode"], s[1]["poe_good"], s[1]["poe_power"], s[1]["poe_voltage"], s[1]["poe_current"]),
+                         ("auto", True, "6.3", "53.1", "120"))
+        self.assertEqual((s[2]["poe_mode"], s[2]["poe_power"]), ("off", "0.00"))
+        self.sw.calls.clear()
+        self.assertIs(self.b.apply(cfg({1: {"poe": "shutdown"}, 2: {"poe": "shutdown"}})), True)
+        self.assertEqual([c[1:] for c in self.writes() if "poe" in c[1]], [("/interface/ethernet/poe/*1", {"poe-out": "off"})])
+        self.b.power_cycle(2)
+        self.assertEqual(self.sw.calls[-1][1:], ("/interface/ethernet/poe/power-cycle", {".id": "*2", "duration": "5s"}))
+        self.b.uplink = 2
+        n = len(self.sw.calls)
+        self.b.power_cycle(2)
+        self.assertEqual(len(self.sw.calls), n)
 
 
 if __name__ == "__main__":

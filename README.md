@@ -34,8 +34,8 @@ to help:
 - **Have a MikroTik, Juniper, Omada or Netgear?** Run it in dry run (the default: it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
   did not. That turns "virtual only" into "works on this model".
-- **Can code, or work with an AI tool?** Pick something that switch's doc lists as not translated or not claimed (PoE and
-  link aggregation are the most wanted) and open a pull request.
+- **Can code, or work with an AI tool?** Pick something that switch's doc lists as not translated or not claimed (MikroTik's
+  PoE is written and needs somebody to try it; Juniper has neither PoE nor link aggregation) and open a pull request.
 - **Have a different switch?** Aruba, Arista, Ubiquiti EdgeSwitch, Zyxel, Ruckus, Dell, anything with an API, a command
   line or SNMP: `docs/backends.md` is the checklist, and `agent/routeros.py` is an example to copy. Most of the work
   is translating VLANs and ports; the UniFi side is done.
@@ -50,7 +50,7 @@ to help:
 | Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+), and as a starting point other OpenWrt switches | Catalyst, and as starting points MikroTik, Juniper and SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
-| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats, PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also BPDU guard. SNMP: shows the switch, changes nothing |
+| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN (LLDP-MED), port names, Reset Stats, PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also link aggregation, BPDU guard, loop protection, IGMP snooping and Reset Stats, and PoE that nobody has run yet. SNMP: shows the switch, changes nothing |
 | Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/junos.md`, `docs/snmp.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
@@ -78,7 +78,7 @@ nothing.
   production traffic through the 24T.
 - **Beside the controller (MikroTik RouterOS 7): a starting point, tested on a virtual MikroTik only.** Run against a
   RouterOS 7.25.3 CHR and a Network 10.6 lab controller; **no physical MikroTik has run it**. Link speeds, SFP ports, the
-  switch chip's hardware offload and temperature are written but unproven, and PoE, link aggregation, port isolation and
+  switch chip's hardware offload, temperature and PoE (off by default) are written but unproven, and port isolation and
   storm control are not done. Try it on a switch you can afford to lose, in dry run first (`docs/routeros.md`).
 - **Beside the controller (Juniper EX and QFX): a starting point, tested on a virtual Juniper only.** Its configuration
   side ran against a vQFX on Junos 19.4 and a Network 10.6 lab controller; that vQFX had no working ports, so **reading

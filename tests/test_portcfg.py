@@ -48,6 +48,16 @@ class ParseTest(unittest.TestCase):
         self.assertEqual((c.ports[1].native, c.vlans, c.priority), (1, frozenset({1}), None))
         self.assertEqual(len(notes), 3)
 
+    def test_aggregation(self):
+        lag = {"opmode": "aggregate", "lag": "2"}
+        c, notes = portcfg.parse(cfg({1: {**lag, "pvid": 20}, 2: lag, 3: {"opmode": "aggregate", "lag": "3"}}), 3)
+        self.assertEqual([(p.lag, p.native) for p in c.ports.values()], [(2, 20), (2, 20), (None, 1)])
+        self.assertEqual(len(notes), 1)
+        notes.clear()
+        c = portcfg.limit(c, {"stp"}, notes)
+        self.assertEqual([p.lag for p in c.ports.values()], [None] * 3)
+        self.assertEqual((notes, c.igmp), (["ports [1, 2]: link aggregation is not translated"], None))
+
     def test_names(self):
         for raw, want in (("Port 3", None), ("SFP+ 1", None), ("", None), ("AP hall", "AP hall"),
                           ('a"; delete system\n{x}\\', "a delete systemx"), ("caf\u00e9", "caf")):

@@ -149,7 +149,7 @@ class PolledBackend(Backend, abc.ABC):
     def _reconcile(self, drift=False):
         self._check_t = time.time()
         want, notes = portcfg.parse(self._cfg, len(self.ports))
-        want = self.fit(want, notes)
+        want = self.fit(portcfg.limit(want, self.features, notes), notes)
         try:
             live = self.read_config()
         except ERRORS as exc:
@@ -208,7 +208,7 @@ class PolledBackend(Backend, abc.ABC):
                 log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
                          "the agent do it, or FIRST_PUSH=apply to let the controller's config through")
         if self.seeder:
-            ports = {i: portcfg.seed_state(live.ports[i]) for i, _, harmless in found
+            ports = {i: portcfg.seed_state(live.ports[i], self.features) for i, _, harmless in found
                      if not harmless and i in live.ports}
             differs = any(w == "switch" and "priority" in t for w, t, _ in found)
             try:

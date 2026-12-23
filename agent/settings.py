@@ -163,7 +163,7 @@ SPEC = [
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
             "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
-            "other backends can withhold nothing.",
+            "MikroTik `igmp-snooping`, the others nothing.",
             empty_ok=True),
     Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
@@ -281,6 +281,11 @@ SPEC = [
     Setting("ROUTEROS_ROLLBACK", "60", "routeros", integer(30, 600),
             "Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "
             "\"Applying\")."),
+    Setting("ROUTEROS_ALLOW_REBOOT", "0", "routeros", flag,
+            "`1` lets the controller's Restart restart the switch (its login needs the `reboot` policy)."),
+    Setting("ROUTEROS_POE", "0", "routeros", integer(0, 10000),
+            "The switch's PoE budget in watts, which turns PoE on in the controller; `0` leaves PoE alone. Written from "
+            "MikroTik's manual and never run on a switch (`docs/routeros.md`, \"PoE\")."),
     Setting("ROUTEROS_REPIN", "0", "routeros", flag,
             "`1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it "
             "afterwards."),
@@ -396,9 +401,11 @@ def validate(env):
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
     if backend in ("routeros", "junos", "snmp"):
-        off = sorted(f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f)
+        off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
+                     - ({"igmp-snooping"} if backend == "routeros" else set()))
         if off:
-            errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold nothing")
+            errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
+                          + ("igmp-snooping" if backend == "routeros" else "nothing"))
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

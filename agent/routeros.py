@@ -1,6 +1,8 @@
 """MikroTik backend: a RouterOS 7 switch behind the UniFi controller, over its REST API (docs/routeros.md).
 
   read     /interface, /interface/ethernet/monitor, the bridge's ports and MAC table, /ip/neighbor, /system/resource
+  LAG      a UniFi aggregation is an LACP bond dragoman-lag<N>, which takes its ports' place in the bridge
+  PoE      only with ROUTEROS_POE set: written from MikroTik's manual, never run on a switch
   write    each port's pvid, frame types, edge and BPDU guard on the bridge, its comment (the UniFi name) and whether
            it is disabled, the bridge VLAN table, and the bridge's VLAN filtering and priority
   safety   RouterOS has no transaction, and every change is saved at once. So a scheduler entry is armed on the switch
@@ -20,6 +22,8 @@ import time
 import urllib.error
 import urllib.request
 
+from backend import POE_8023AF, POE_8023AT
+from cisco_lagmirror import annotate
 import polled
 import portcfg
 from polled import PolledBackend
@@ -29,6 +33,7 @@ log = logging.getLogger("dragoman.routeros")
 TIMEOUT = 20
 ROLLBACK = "dragoman-rollback"   # the scheduler entry's name
 OURS = "dragoman"                # the comment of a VLAN table entry the agent made
+LAG = "dragoman-lag"             # the start of the name of a bond the agent made
 ONLY_TAGGED = "admit-only-vlan-tagged"
 ROLES = {"root-port": "root", "designated-port": "designated", "alternate-port": "alternate",
          "backup-port": "backup", "disabled-port": "disabled"}
@@ -105,10 +110,16 @@ def quote(value):
 class Raw:
     """What read_config() read, kept for the push and its rollback."""
 
-    def __init__(self, bridge, ports, interfaces, vlans, routed):
+    def __init__(self, bridge, ports, interfaces, vlans, routed, bonds=(), loops=None):
+        self.bonds = {b["name"]: b for b in bonds if b["name"].startswith(LAG)}   # the agent's own
+        self.loops = loops or {}   # {port: its /interface/ethernet entry}
         self.bridge, self.ports, self.interfaces = bridge, ports, interfaces
         self.vlans = [v for v in vlans if not yes(v.get("dynamic")) and v.get("bridge") == bridge["name"]]
         self.routed = routed       # VLAN ids with a VLAN interface on the bridge: the bridge itself must carry them
+
+    def bond_of(self, name):
+        """The agent's bond a port is in, or None."""
+        return next((b for b, e in self.bonds.items() if name in names(e.get("slaves"))), None)
 
     def members(self, kind, skip_disabled=True):
         """{VLAN id: interfaces} of the static VLAN table, `kind` "tagged" or "untagged"."""
@@ -126,32 +137,79 @@ def config(raw, ports):
     filtering = yes(raw.bridge.get("vlan-filtering"))
     out = {}
     for idx, name in enumerate(ports, start=1):
-        b, i = raw.ports.get(name), raw.interfaces.get(name)
+        bond = raw.bond_of(name)
+        carrier = bond or name       # what stands in the bridge for this port
+        b, i = raw.ports.get(carrier), raw.interfaces.get(name)
         if b is None or i is None:
             continue
         pvid = int(b.get("pvid") or 1)
         native = None if b.get("frame-types") == ONLY_TAGGED else pvid
-        also = sorted(v for v, m in untagged.items() if name in m and v != pvid)
+        also = sorted(v for v, m in untagged.items() if carrier in m and v != pvid)
         edge = b.get("edge", "auto")
         out[idx] = portcfg.Port(
             enabled=not yes(i.get("disabled")), name=i.get("comment") or None, native=native,
-            tagged=frozenset(v for v, m in tagged.items() if name in m and v != native),
+            tagged=frozenset(v for v, m in tagged.items() if carrier in m and v != native),
             edge={"yes": "enabled", "no": "disabled"}.get(edge, "auto" if edge == "auto" else f"set to {edge}"),
-            guard=yes(b.get("bpdu-guard")), odd=f"also untagged in VLAN {also}" if also else "")
+            guard=yes(b.get("bpdu-guard")), lag=int(bond[len(LAG):]) if bond else None,
+            loop=raw.loops.get(name, {}).get("loop-protect") == "on",
+            odd=f"also untagged in VLAN {also}" if also else "")
     other = () if filtering else (f"VLAN filtering is off on {raw.bridge['name']}, so every port carries every VLAN",)
     return portcfg.Config(out, None, raw.bridge.get("protocol-mode") != "none",
-                          int(raw.bridge.get("priority", "0x8000"), 0), other)
+                          int(raw.bridge.get("priority", "0x8000"), 0), yes(raw.bridge.get("igmp-snooping")), other)
+
+
+def groups(config_, ports):
+    """{bond name: its member interfaces} of a Config."""
+    out = {}
+    for idx, p in config_.ports.items():
+        if p.lag:
+            out.setdefault(f"{LAG}{p.lag}", []).append(ports[idx - 1])
+    return out
+
+
+def bridge_port(p):
+    """The bridge port settings of a portcfg.Port."""
+    return {"pvid": str(p.native or 1), "frame-types": "admit-all" if p.native else ONLY_TAGGED,
+            "ingress-filtering": "yes", "bpdu-guard": "yes" if p.guard else "no",
+            "edge": {"enabled": "yes", "disabled": "no"}.get(p.edge, "auto")}
+
+
+def regroup(new, old, raw):
+    """([operations], [interfaces that need a bridge port added]) that turn the bonds `old` into `new`. A port must
+    leave the bridge before a bond takes it, and a bond before another does."""
+    ops, free = [], []
+    joining = {m for g in new.values() for m in g} - {m for g in old.values() for m in g}
+    for name in sorted(joining):
+        ops.append(("DELETE", f"/interface/bridge/port/{raw.ports[name]['.id']}", None))
+    for bond in sorted(set(old) - set(new)):
+        ops += [("DELETE", f"/interface/bridge/port/{raw.ports[bond]['.id']}", None),
+                ("DELETE", f"/interface/bonding/{raw.bonds[bond]['.id']}", None)]
+    changed = [b for b in sorted(set(old) & set(new)) if set(old[b]) != set(new[b])]
+    for bond in sorted(changed, key=lambda b: len(new[b]) - len(old[b])):   # the ones that give ports up first
+        ops.append(("PATCH", f"/interface/bonding/{raw.bonds[bond]['.id']}", {"slaves": ",".join(new[bond])}))
+    for bond in sorted(set(new) - set(old)):
+        ops.append(("PUT", "/interface/bonding", {"name": bond, "mode": "802.3ad", "slaves": ",".join(new[bond]),
+                                                  "comment": OURS}))
+        free.append(bond)
+    return ops, free + sorted({m for g in old.values() for m in g} - {m for g in new.values() for m in g})
 
 
 def operations(want, live, raw, ports):
     """[(method, path, body)] that make the switch run `want`. VLAN table first, then the ports, then the bridge:
     a port is moved into a VLAN that is already there."""
-    ops, bridge, mapped = [], raw.bridge["name"], set(ports)
+    bridge, new, old = raw.bridge["name"], groups(want, ports), groups(live, ports)
+    mapped = set(ports) | set(new) | set(old)
+    inside = {m: b for b, g in new.items() for m in g}
+    carrier = {i: inside.get(ports[i - 1], ports[i - 1]) for i in want.ports}   # what stands in the bridge for port i
+    ops, added = regroup(new, old, raw)
+    for name in added:
+        p = next(want.ports[i] for i, c in carrier.items() if c == name)
+        ops.append(("PUT", "/interface/bridge/port", {"bridge": bridge, "interface": name, **bridge_port(p)}))
     now = {k: raw.members(k, skip_disabled=False) for k in ("tagged", "untagged")}
     target = {}
     for vid in set(now["tagged"]) | set(now["untagged"]) | {v for p in want.ports.values() for v in p.tagged} \
             | raw.routed:
-        tag = now["tagged"].get(vid, set()) - mapped | {ports[i - 1] for i, p in want.ports.items() if vid in p.tagged}
+        tag = now["tagged"].get(vid, set()) - mapped | {carrier[i] for i, p in want.ports.items() if vid in p.tagged}
         plain = now["untagged"].get(vid, set()) - mapped
         if vid in raw.routed and bridge not in plain:
             tag.add(bridge)
@@ -173,13 +231,15 @@ def operations(want, live, raw, ports):
             ops.append(("PUT", "/interface/bridge/vlan",
                         {"bridge": bridge, "vlan-ids": str(vid), "tagged": ",".join(sorted(tag)),
                          "untagged": ",".join(sorted(plain)), "comment": OURS}))
+    done = set(added)
     for idx, w in want.ports.items():
         have, name = live.ports[idx], ports[idx - 1]
-        if (w.native, w.edge, w.guard) != (have.native, have.edge, have.guard):
-            ops.append(("PATCH", f"/interface/bridge/port/{raw.ports[name]['.id']}",
-                        {"pvid": str(w.native or 1), "frame-types": "admit-all" if w.native else ONLY_TAGGED,
-                         "ingress-filtering": "yes", "bpdu-guard": "yes" if w.guard else "no",
-                         "edge": {"enabled": "yes", "disabled": "no"}.get(w.edge, "auto")}))
+        if (w.native, w.edge, w.guard) != (have.native, have.edge, have.guard) and carrier[idx] not in done:
+            done.add(carrier[idx])
+            ops.append(("PATCH", f"/interface/bridge/port/{raw.ports[carrier[idx]]['.id']}", bridge_port(w)))
+        if w.loop != have.loop:
+            ops.append(("PATCH", f"/interface/ethernet/{raw.loops[name]['.id']}",
+                        {"loop-protect": "on" if w.loop else "default"}))
         if (w.name, w.enabled) != (have.name, have.enabled):
             ops.append(("PATCH", f"/interface/{raw.interfaces[name]['.id']}",
                         {"comment": w.name or "", "disabled": "no" if w.enabled else "yes"}))
@@ -190,28 +250,47 @@ def operations(want, live, raw, ports):
         body["protocol-mode"] = "rstp"
     if want.stp and want.priority is not None and want.priority != live.priority:
         body["priority"] = f"0x{want.priority:04X}"
+    if None not in (want.igmp, live.igmp) and want.igmp != live.igmp:
+        body["igmp-snooping"] = "yes" if want.igmp else "no"
     if body:
         ops.append(("PATCH", f"/interface/bridge/{raw.bridge['.id']}", body))
     return ops
 
 
-def restore(raw, ports):
+def restore(raw, ports, new=()):
     """The RouterOS script that puts back everything operations() can change, whatever part of it was done. Each line
-    stands alone, so one that fails does not stop the rest; the entry removes itself last."""
+    stands alone, so one that fails does not stop the rest; the entry removes itself last. `new` names the bonds the
+    change makes: with those, or with any there already, the bonds and bridge ports are built again."""
     bridge = quote(raw.bridge["name"])
     lines = [f"/interface/bridge/set [find where name={bridge}] "
              f"vlan-filtering={quote('yes' if yes(raw.bridge.get('vlan-filtering')) else 'no')} "
              f"protocol-mode={quote(raw.bridge.get('protocol-mode', 'rstp'))} "
-             f"priority={quote(raw.bridge.get('priority', '0x8000'))}"]
+             f"priority={quote(raw.bridge.get('priority', '0x8000'))} "
+             f"igmp-snooping={'yes' if yes(raw.bridge.get('igmp-snooping')) else 'no'}"]
+    lines.append(f"/interface/bridge/vlan/remove [find where bridge={bridge} and !dynamic]")
+    bonds = sorted(set(new) | set(raw.bonds))
+    for bond in bonds:
+        lines += [f"/interface/bridge/port/remove [find where interface={quote(bond)}]",
+                  f"/interface/bonding/remove [find where name={quote(bond)}]"]
+    for bond, b in raw.bonds.items():
+        # A bond takes no port that is in a bridge, and a dissolved one's ports went back there.
+        lines += [f"/interface/bridge/port/remove [find where interface={quote(m)}]" for m in sorted(names(b.get("slaves")))]
+        lines.append(f"/interface/bonding/add name={quote(bond)} mode={quote(b.get('mode', '802.3ad'))} "
+                     f"slaves={quote(b.get('slaves', ''))} comment={quote(b.get('comment', ''))}")
     for name in ports:
         i = raw.interfaces[name]
         lines.append(f"/interface/set [find where name={quote(name)}] comment={quote(i.get('comment', ''))} "
                      f"disabled={'yes' if yes(i.get('disabled')) else 'no'}")
+        if name in raw.loops:
+            lines.append(f"/interface/ethernet/set [find where name={quote(name)}] "
+                         f"loop-protect={quote(raw.loops[name].get('loop-protect', 'default'))}")
+    for name in [p for p in ports if p in raw.ports] + list(raw.bonds):
         b = raw.ports[name]
+        if bonds:
+            lines.append(f"/interface/bridge/port/add bridge={bridge} interface={quote(name)}")   # fails when it is there
         lines.append(f"/interface/bridge/port/set [find where interface={quote(name)}] "
                      + " ".join(f"{k}={quote({'true': 'yes', 'false': 'no'}.get(b[k], b[k]))}" for k in
                                 ("pvid", "frame-types", "ingress-filtering", "edge", "bpdu-guard") if k in b))
-    lines.append(f"/interface/bridge/vlan/remove [find where bridge={bridge} and !dynamic]")
     for v in raw.vlans:
         lines.append(f"/interface/bridge/vlan/add bridge={bridge} vlan-ids={quote(v['vlan-ids'])} "
                      f"tagged={quote(v.get('tagged', ''))} untagged={quote(v.get('untagged', ''))} "
@@ -223,17 +302,23 @@ def restore(raw, ports):
 
 # --- the port table ------------------------------------------------------------------------------------------------
 
-def table(ports, interfaces, links, stp, hosts):
+def table(ports, interfaces, links, stp, hosts, bonds=(), members=()):
+    """`bonds` is /interface/bonding/monitor of the agent's bonds with their `name` and `slaves`, `members` the bridge
+    ports (a port BPDU guard closed says so there)."""
+    bond_of = {m: b["name"] for b in bonds for m in names(b.get("slaves"))}
+    first = {b["name"]: min((n for n in ports if n in names(b.get("slaves"))), key=ports.index, default=None) for b in bonds}
+    closed = {p.get("interface") for p in members if "bpdu" in p.get(".about", "").lower()}
     ifs, links = {i["name"]: i for i in interfaces}, {m.get("name"): m for m in links}
     trees, macs = {p.get("interface"): p for p in stp}, {}
     for h in hosts:
         if yes(h.get("local")) or yes(h.get("invalid")) or not yes(h.get("dynamic")):
             continue
-        macs.setdefault(h.get("on-interface") or h.get("interface"), []).append(
+        where = h.get("on-interface") or h.get("interface")
+        macs.setdefault(first.get(where, where), []).append(
             {"mac": h["mac-address"].lower(), "vlan": int(h.get("vid") or 1), "static": False, "age": 0})
     rows = []
     for idx, name in enumerate(ports, start=1):
-        i, m, t = ifs.get(name, {}), links.get(name, {}), trees.get(name, {})
+        i, m, t = ifs.get(name, {}), links.get(name, {}), trees.get(bond_of.get(name, name), {})
         sfp = "sfp" in i.get("default-name", name)
         up = yes(i.get("running")) and not yes(i.get("disabled"))
         # A virtual RouterOS reports no link rate.
@@ -248,7 +333,15 @@ def table(ports, interfaces, links, stp, hosts):
             macs.get(name, []), counters,
             **polled.stp_fields(ROLES.get(t.get("role")), state, int(t.get("actual-path-cost") or 0),
                                 yes(t.get("edge-port")), up)))
-    return rows
+        # UniFi's own reasons: 1 loop protection, 2 BPDU guard (docs/protocol.md); its Re-enable is port_recovery().
+        reason = 1 if i.get("loop-protect-status") == "disabled" else 2 if bond_of.get(name, name) in closed else None
+        if reason:
+            rows[-1].update(error_disabled=True, error_disabled_reason=reason)
+    number = {n: i for i, n in enumerate(ports, start=1)}
+    lags = {int(b["name"][len(LAG):]): b for b in bonds}
+    return annotate(rows, {k: [number[m] for m in names(b.get("slaves")) if m in number] for k, b in lags.items()},
+                    {k: {"bundled": {number[m] for m in names(b.get("active-ports")) if m in number},
+                         "partner": b.get("lacp-partner-system-id")} for k, b in lags.items()})
 
 
 def neighbours(entries, ports):
@@ -267,7 +360,9 @@ def neighbours(entries, ports):
 class RouterOSBackend(PolledBackend):
     label, docs = "routeros", "docs/routeros.md"
     # Each undone when it is set back to default in the controller (docs/routeros.md).
-    features = frozenset({"device-ssh", "stp", "stp-bpdu-guard", "stp-auto-edge", "vlan-access", "vlan-tagging"})
+    features = frozenset({"device-ssh", "stp", "stp-bpdu-guard", "stp-auto-edge", "vlan-access", "vlan-tagging",
+                          "lacp", "igmp-snooping", "loop-protection"})
+    optional = frozenset({"igmp-snooping"})
 
     def __init__(self, state_dir, mac=None):
         super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"]),
@@ -277,7 +372,10 @@ class RouterOSBackend(PolledBackend):
         self.rollback = int(os.environ.get("ROUTEROS_ROLLBACK", "60"))
         self.rest = Rest(self.host, int(os.environ.get("ROUTEROS_PORT", "443")), os.environ["ROUTEROS_USER"],
                          os.environ["ROUTEROS_PW"], self.pins)
-        self._raw = None
+        self.limits["max_aggregate_sessions"] = len(self.ports) // 2
+        self.allow_reboot = os.environ.get("ROUTEROS_ALLOW_REBOOT", "0") == "1"
+        self.poe = int(os.environ.get("ROUTEROS_POE", "0") or 0)   # the budget in watts; 0: PoE left alone
+        self._raw, self._poe = None, {}
 
     # --- read ---------------------------------------------------------------------------------------------------
     def read_state(self):
@@ -286,10 +384,20 @@ class RouterOSBackend(PolledBackend):
         ether = ",".join(ids[n] for n in self.ports if n in ids and
                          next(i for i in interfaces if i["name"] == n).get("type") == "ether")
         links = self.rest("POST", "/interface/ethernet/monitor", {".id": ether, "once": ""}) if ether else []
-        members = [p[".id"] for p in self.rest("GET", "/interface/bridge/port") if p.get("interface") in self.ports]
+        loops = {e["name"]: e.get("loop-protect-status") for e in self.rest("GET", "/interface/ethernet")}
+        for i in interfaces:
+            i["loop-protect-status"] = loops.get(i["name"])
+        bonds = [b for b in self.rest("GET", "/interface/bonding") if b["name"].startswith(LAG)]
+        for b in bonds:
+            b.update((self.rest("POST", "/interface/bonding/monitor", {".id": b[".id"], "once": ""}) or [{}])[0])
+        in_bridge = self.rest("GET", "/interface/bridge/port")
+        carriers = set(self.ports) | {b["name"] for b in bonds}
+        members = [p[".id"] for p in in_bridge if p.get("interface") in carriers]
+        self._poe = self._read_poe(ids) if self.poe else {}
         stp = self.rest("POST", "/interface/bridge/port/monitor", {".id": ",".join(members), "once": ""}) \
             if members else []
-        rows = table(self.ports, interfaces, links, stp, self.rest("GET", "/interface/bridge/host"))
+        rows = table(self.ports, interfaces, links, stp, self.rest("GET", "/interface/bridge/host"), bonds,
+                     in_bridge)
         r = self.rest("GET", "/system/resource")
         system = {"uptime": seconds(r.get("uptime")), "cpu": r.get("cpu-load"), "mem_total": int(r["total-memory"]),
                   "mem_used": int(r["total-memory"]) - int(r["free-memory"])}
@@ -316,12 +424,15 @@ class RouterOSBackend(PolledBackend):
         members = {p["interface"]: p for p in self.rest("GET", "/interface/bridge/port")
                    if p.get("bridge") == self.bridge and not yes(p.get("dynamic"))}
         routed = {int(v["vlan-id"]) for v in self.rest("GET", "/interface/vlan") if v.get("interface") == self.bridge}
-        missing = [n for n in self.ports if n not in members]
+        bonds = self.rest("GET", "/interface/bonding")
+        ours = {m for b in bonds if b["name"].startswith(LAG) for m in names(b.get("slaves"))}
+        missing = [n for n in self.ports if n not in members and n not in ours]
         if missing:
             # Never added by the agent: a port outside the bridge may be a router's way to the internet.
             raise ValueError(f"{', '.join(missing)} not a port of bridge {self.bridge!r}: add it on the switch, or "
                              "leave it out of ROUTEROS_PORTS")
-        self._raw = Raw(bridge, members, interfaces, self.rest("GET", "/interface/bridge/vlan"), routed)
+        self._raw = Raw(bridge, members, interfaces, self.rest("GET", "/interface/bridge/vlan"), routed, bonds,
+                        {e["name"]: e for e in self.rest("GET", "/interface/ethernet") if e["name"] in self.ports})
         return config(self._raw, self.ports)
 
     def fit(self, want, notes):
@@ -330,6 +441,10 @@ class RouterOSBackend(PolledBackend):
             notes.append(f"ports {off}: RouterOS has no spanning tree switch per port; it stays on")
         if not want.stp:
             notes.append("spanning tree is off in UniFi; left as it is on the switch")
+        for i, p in want.ports.items():
+            if p.loop and self._raw is not None and self.ports[i - 1] not in self._raw.loops:
+                notes.append(f"port {i}: no loop protection on this kind of interface")
+                want.ports[i] = p._replace(loop=False)
         return want._replace(ports={i: p._replace(stp=True) for i, p in want.ports.items()})
 
     # --- write --------------------------------------------------------------------------------------------------
@@ -339,7 +454,7 @@ class RouterOSBackend(PolledBackend):
     def push(self, want, live):
         raw = self._raw
         ops = operations(want, live, raw, self.ports)
-        script = restore(raw, self.ports)
+        script = restore(raw, self.ports, groups(want, self.ports))
         try:
             if self._armed():
                 log.info("translator: an earlier change on %s is still waiting to be undone; later", self.host)
@@ -399,12 +514,100 @@ class RouterOSBackend(PolledBackend):
         return False
 
     # --- commands -----------------------------------------------------------------------------------------------
+    def _port_id(self, command, port):
+        """The interface name of a command's port, or None with a line in the log."""
+        if self.apply_enabled and 1 <= port <= len(self.ports):
+            return self.ports[port - 1]
+        log.info("%s port %d: not done (dry run, or no such port)", command, port)
+        return None
+
     def port_recovery(self, port):
-        """RouterOS keeps a port that BPDU guard closed down until it is disabled and enabled on the bridge."""
-        if not self.apply_enabled or not 1 <= port <= len(self.ports):
-            log.info("port-recovery port %d: not done (dry run, or no such port)", port)
+        """The controller's Re-enable: a port BPDU guard closed stays down until it is disabled and enabled on the
+        bridge, one loop protection closed until the interface is."""
+        name = self._port_id("port-recovery", port)
+        if name is None:
             return
-        entry = next(p for p in self.rest("GET", "/interface/bridge/port") if p.get("interface") == self.ports[port - 1])
-        for value in ("yes", "no"):
-            self.rest("PATCH", f"/interface/bridge/port/{entry['.id']}", {"disabled": value})
+        bond = next((b["name"] for b in self.rest("GET", "/interface/bonding")
+                     if b["name"].startswith(LAG) and name in names(b.get("slaves"))), None)
+        paths = [f"/interface/bridge/port/{p['.id']}" for p in self.rest("GET", "/interface/bridge/port")
+                 if p.get("interface") == (bond or name)]
+        paths += [f"/interface/{e['.id']}" for e in self.rest("GET", "/interface/ethernet")
+                  if e["name"] == name and e.get("loop-protect-status") == "disabled"]
+        for path in paths:
+            for value in ("yes", "no"):
+                self.rest("PATCH", path, {"disabled": value})
         log.info("port-recovery port %d: enabled again", port)
+
+    def clear_counters(self, port):
+        if port is None:
+            targets = self.ports
+        else:
+            name = self._port_id("clear-counters", port)
+            targets = [name] if name else []
+        if targets and self.apply_enabled:
+            ids = [i[".id"] for i in self.rest("GET", "/interface") if i["name"] in targets]
+            self.rest("POST", "/interface/reset-counters", {".id": ",".join(ids)})
+            log.info("clear-counters: %s", ", ".join(targets))
+
+    def reboot(self, reply):
+        if not self.allow_reboot:
+            log.info("restart requested: not done (ROUTEROS_ALLOW_REBOOT=0)")
+            return False
+        self.rest("POST", "/system/reboot", {})
+        log.info("restart requested: %s is restarting", self.host)
+        return True
+
+    # --- PoE (ROUTEROS_POE) --------------------------------------------------------------------------------------
+    def _read_poe(self, ids):
+        """{UniFi port: its /interface/ethernet/poe/monitor answer} of the ports that supply power. A port forced on
+        (passive PoE for one device) has no equivalent in UniFi and is left alone."""
+        wanted = [ids[e["name"]] for e in self.rest("GET", "/interface/ethernet/poe") if e.get("name") in self.ports
+                  and e.get("poe-out") in ("auto-on", "off")]
+        if not wanted:
+            return {}
+        answer = self.rest("POST", "/interface/ethernet/poe/monitor", {".id": ",".join(wanted), "once": ""})
+        return {self.ports.index(m["name"]) + 1: m for m in answer}
+
+    def poe_ports(self):
+        return dict.fromkeys(self._poe, POE_8023AF | POE_8023AT)
+
+    def poe_budget(self):
+        return self.poe if self._poe else 0
+
+    def poe_status(self):
+        out = {}
+        for idx, m in self._poe.items():
+            on = m.get("poe-out-status") == "powered-on"
+            unit = lambda key: re.sub(r"[^0-9.].*", "", m.get(key, "")) if on else ""   # "24.2V", "3.1W", "120mA"
+            out[idx] = {"poe_mode": "off" if m.get("poe-out") == "off" else "auto", "poe_enable": on, "poe_good": on,
+                        "poe_class": "Unknown", "poe_power": unit("poe-out-power") or "0.00",
+                        "poe_voltage": unit("poe-out-voltage") or "0.00", "poe_current": unit("poe-out-current") or "0.00"}
+        return out
+
+    def _poe_entry(self, port):
+        return next(e[".id"] for e in self.rest("GET", "/interface/ethernet/poe") if e["name"] == self.ports[port - 1])
+
+    def set_poe_mode(self, port, mode):
+        self.rest("PATCH", f"/interface/ethernet/poe/{self._poe_entry(port)}",
+                  {"poe-out": "off" if mode == "off" else "auto-on"})
+        self._poe[port]["poe-out"] = "off" if mode == "off" else "auto-on"
+        log.info("PoE port %d: %s", port, mode)
+        return True
+
+    def power_cycle(self, port):
+        if port not in self._poe or port == self.uplink or not self.apply_enabled:
+            log.info("power-cycle port %d: not done (dry run, no PoE there, or the uplink)", port)
+            return
+        self.rest("POST", "/interface/ethernet/poe/power-cycle", {".id": self._poe_entry(port), "duration": "5s"})
+        log.info("power-cycle port %d: power off for 5 s", port)
+
+    def apply(self, system_cfg):
+        result = super().apply(system_cfg)
+        if result is True and self.poe and self.apply_enabled and not self.first.held:
+            kv = dict(line.split("=", 1) for line in system_cfg.splitlines() if "=" in line)
+            try:
+                return self.apply_poe(kv)
+            except polled.ERRORS as exc:
+                log.info("PoE: %s did not take the change (%s)", self.host, exc)
+                return False
+        return result
