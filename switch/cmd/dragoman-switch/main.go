@@ -131,7 +131,7 @@ func findFeatures(cfg config.Config, layout openwrt.Layout, chip detect.Switch, 
 	logger *log.Logger) openwrt.Features {
 	q := detect.Request{Reader: tel, Layout: layout, Switch: chip, Uplink: cfg.Uplink, Set: cfg.Features, StateDir: cfg.StateDir}
 	if cfg.Apply {
-		q.Host = host
+		q.Host, q.OwnRules = host, true
 	}
 	features, results := detect.Features(q)
 	for _, r := range results {

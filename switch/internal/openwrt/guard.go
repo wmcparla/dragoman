@@ -15,6 +15,11 @@ const (
 	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the chip's 2048
 )
 
+// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules).
+func OwnPref(pref int) bool {
+	return pref >= prefLoop && pref <= prefSnoop || pref >= prefMirrorIn && pref <= prefEgress
+}
+
 // GuardRules is the tc rules of blocked clients, DHCP snooping and loop protection (docs/switch.md). The uplink gets
 // none: a rule there could cut the switch off its controller, and it is the port DHCP answers come from.
 //

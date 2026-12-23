@@ -9,7 +9,8 @@ Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x,
 switch has run it**: an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
 (UniFi Network 11.2) since 2026-12-23. "Proven on hardware" and "Not proven", below, say what has and has not been
 checked there. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
-what it finds has been checked on fake switches in the tests and in an OpenWrt virtual machine only.
+what it finds is right on that switch, and has otherwise been checked only on fake switches in the tests and in an OpenWrt
+virtual machine.
 
 ## How it differs from the Python agent
 
@@ -76,7 +77,8 @@ agent claims to the controller, and translates, only what it finds. The start lo
   and only the RTL9302D has been measured ("Proven on hardware").
 - The tests use ports without a link that are not the uplink and have no tc rules or limits on them, for well under a
   second each; ports in use are not touched. With no such port (one for most, two for mirroring) a feature counts as not
-  available. What a driver accepted is kept in `state_dir/features.json` for that kernel, so a restart with every port in
+  available. The agent itself, at its start, also takes a port whose only tc rules are its own, and sets them again with the
+  config; `-test-features` never does, as it may run beside the agent. What a driver accepted is kept in `state_dir/features.json` for that kernel, so a restart with every port in
   use finds the same. A refusal is asked again at the next start.
 - **In a dry run nothing is tested**, as a dry run changes nothing: all but `jumbo` and `igmp_snooping` then appear in the
   controller once `apply` is `1`.
@@ -475,6 +477,8 @@ config are compared with what 0.5.0 gave (`testdata/inform-rtl9302d-*.json`, `te
 
 On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Network 11.2, 2026-12-23:
 
+- Detection, at the start: 26 ports, 24 copper at 2500 and two SFP+ cages, one empty and one with a DAC; an
+  MTU up to 12258; every feature taken by the driver; no PoE. All as it is.
 - Adoption over inform: with `ip` set to an unused address on the management subnet the controller listed the switch
   as discovered via inform and adopted it without SSH. Deleting `ip` afterwards (the real address reported) changed
   nothing. Adopting with the real address was not tried (the controller is expected to try SSH, which fails).

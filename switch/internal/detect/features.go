@@ -60,6 +60,9 @@ type Request struct {
 	Set map[string]bool
 	// Host runs the tests that add a rule to an unused port and take it away again; nil: nothing is tested.
 	Host Host
+	// OwnRules lets the tests take ports whose only tc rules are the agent's, which are lost: for the agent itself at its
+	// start, before it sets its rules on every port. Never for a second process beside a running agent.
+	OwnRules bool
 	// StateDir keeps what a test found, so a restart with every port in use finds the same; "": not kept.
 	StateDir string
 }
@@ -202,7 +205,7 @@ const prefTest = "49099"
 // features that need no test.
 func (q Request) test(known []string) map[string]Result {
 	out := map[string]Result{}
-	free, why := q.freePorts()
+	free, owned, why := q.freePorts()
 	need := func(name string, ports int) bool {
 		if slices.Contains(known, name) {
 			return false
@@ -214,6 +217,9 @@ func (q Request) test(known []string) map[string]Result {
 		return true
 	}
 	rule := func(name, dev string, hooks []string, args ...string) {
+		if owned[dev] {
+			_ = q.Host.TC("qdisc", "del", "dev", dev, "clsact")
+		}
 		if err := q.Host.TC("qdisc", "add", "dev", dev, "clsact"); err != nil {
 			out[name] = Result{Name: name, Why: reason(err)}
 			return
@@ -318,26 +324,65 @@ func (q Request) testIsolation(free []string, why string) Result {
 // plainQdisc is the queueing a port has when nobody set any up.
 var plainQdisc = regexp.MustCompile(`^qdisc (noqueue|mq|fq_codel|pfifo_fast) `)
 
-// freePorts is the ports to test on: no link, not the uplink, and nothing set up in tc. why says why there is none.
-func (q Request) freePorts() (free []string, why string) {
+// freePorts is at most two ports to test on: no link, not the uplink, and nothing set up in tc, or if there are too few
+// of those and OwnRules is set, nothing but the agent's own rules (owned): with DHCP snooping on, UniFi's default, every
+// port but the uplink has one. why says why there is none.
+func (q Request) freePorts() (free []string, owned map[string]bool, why string) {
+	var ours []string
+	owned = map[string]bool{}
 	for _, dev := range q.Layout.Netdevs() {
 		if dev == q.Uplink || q.Reader.File("sys/class/net", dev, "carrier") == "1" {
 			continue
 		}
 		text, err := q.Host.TCShow("qdisc", "show", "dev", dev)
 		if err != nil {
-			return nil, reason(err)
+			return nil, nil, reason(err)
 		}
 		if !slices.ContainsFunc(strings.Split(strings.TrimSpace(text), "\n"), func(l string) bool {
 			return l != "" && !plainQdisc.MatchString(l)
 		}) {
 			free = append(free, dev)
+		} else if q.OwnRules && q.onlyOwnRules(dev, text) {
+			ours = append(ours, dev)
 		}
 		if len(free) == 2 {
 			break
 		}
 	}
-	return free, "not tested: too few ports without a link and without tc rules"
+	for _, dev := range ours {
+		if len(free) < 2 {
+			free, owned[dev] = append(free, dev), true
+		}
+	}
+	return free, owned, "not tested: too few ports without a link and without tc rules"
+}
+
+var reFilterPref = regexp.MustCompile(`(?m)^filter .*?\bpref (\d+) `)
+
+// onlyOwnRules says whether a port has nothing in tc but a clsact qdisc with the agent's filters, or a test's that was cut
+// short. qdiscs is what tc shows of its qdiscs.
+func (q Request) onlyOwnRules(dev, qdiscs string) bool {
+	for _, l := range strings.Split(strings.TrimSpace(qdiscs), "\n") {
+		if !plainQdisc.MatchString(l) && !strings.HasPrefix(l, "qdisc clsact ") {
+			return false
+		}
+	}
+	for _, hook := range []string{"ingress", "egress"} {
+		text, err := q.Host.TCShow("filter", "show", "dev", dev, hook)
+		if err != nil {
+			return false
+		}
+		prefs := reFilterPref.FindAllStringSubmatch(text, -1)
+		if len(prefs) == 0 && strings.TrimSpace(text) != "" {
+			return false // not read as filters: not ours to take
+		}
+		for _, m := range prefs {
+			if n, err := strconv.Atoi(m[1]); err != nil || !(openwrt.OwnPref(n) || m[1] == prefTest) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // reason is an error on one line.

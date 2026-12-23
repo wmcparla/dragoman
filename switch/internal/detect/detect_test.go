@@ -219,16 +219,20 @@ func TestPortSettingsOverride(t *testing.T) {
 
 // driver is tc and the bridge flags of a switch: what it refuses, and what is on it now.
 type driver struct {
-	refuse map[string]bool // "police-in", "police-out", "mirror", "drop", "isolated", "tc"
-	qdiscs map[string]string
-	now    []string // rules and flags in place
-	calls  int
-	used   map[string]bool // devices touched
+	refuse  map[string]bool // "police-in", "police-out", "mirror", "drop", "isolated", "tc"
+	qdiscs  map[string]string
+	filters map[string]string // "lan2 ingress": what tc shows
+	now     []string          // rules and flags in place
+	calls   int
+	used    map[string]bool // devices touched
 }
 
 func (d *driver) TCShow(args ...string) (string, error) {
 	if d.refuse["tc"] {
 		return "", errors.New(`tc qdisc show: exec: "tc": executable file not found in $PATH: `)
+	}
+	if args[0] == "filter" {
+		return d.filters[args[3]+" "+args[4]], nil
 	}
 	dev := args[len(args)-1]
 	return "qdisc noqueue 0: dev " + dev + " root refcnt 2 \n" + d.qdiscs[dev], nil
@@ -245,6 +249,9 @@ func (d *driver) TC(args ...string) error {
 		}
 		d.now = append(d.now, dev)
 	case "qdisc del":
+		if strings.HasPrefix(d.qdiscs[dev], "qdisc clsact") {
+			delete(d.qdiscs, dev)
+		}
 		d.now = slices.DeleteFunc(d.now, func(s string) bool { return s == dev })
 	default:
 		text := strings.Join(args, " ")
@@ -461,5 +468,42 @@ func TestPortSecurityIsFoundBesideRules(t *testing.T) {
 	}
 	if f, r := Features(q); !f.PortSecurity || d.used["lan1"] || len(d.now) != 0 {
 		t.Errorf("%+v, touched %v, left %q", r, d.used, d.now)
+	}
+}
+
+// An agent that starts beside the rules of an older one, with DHCP snooping on every port but the uplink and no record of
+// earlier tests. It happened on the first switch: every tc feature read as missing.
+func TestTheAgentsOwnRulesAreNotInItsWay(t *testing.T) {
+	const snoop = "filter protocol ip pref 48003 flower chain 0 \nfilter protocol ip pref 48003 flower chain 0 handle 0x1 \n" +
+		"  ip_proto udp\n  src_port 67\n  skip_sw\n  in_hw in_hw_count 1\n\taction order 1: gact action drop\n"
+	setup := func() (Request, *driver) {
+		d := newDriver()
+		d.filters = map[string]string{}
+		ports := board(6, modes1G, 0, 9970)
+		ports[1].up = true
+		q := request(t, "realtek,rtl9301-switch", ports, d)
+		for _, dev := range q.Layout.Netdevs()[1:] {
+			d.qdiscs[dev] = "qdisc clsact ffff: parent ffff:fff1 \n"
+			d.filters[dev+" ingress"] = snoop
+		}
+		return q, d
+	}
+	q, d := setup()
+	q.OwnRules = true
+	// Somebody else's filter beside ours on lan3, and a qdisc on lan4: both stay.
+	d.filters["lan3 egress"] = "filter protocol all pref 10 matchall chain 0 \n"
+	d.qdiscs["lan4"] += "qdisc tbf 1: root rate 1Mbit \n"
+	if f, r := Features(q); !f.StormControl || !f.EgressLimit || !f.Mirroring || !f.DHCPSnooping {
+		t.Errorf("%+v", r)
+	}
+	for _, dev := range []string{"lan1", "lan2", "lan3", "lan4"} {
+		if d.qdiscs[dev] == "" && dev != "lan1" {
+			t.Errorf("%s lost its rules", dev)
+		}
+	}
+	// -probe -test-features beside a running agent takes nothing from it.
+	q, d = setup()
+	if f, _ := Features(q); f.StormControl || len(d.qdiscs) != 5 {
+		t.Errorf("%+v, qdiscs %v", f, d.qdiscs)
 	}
 }

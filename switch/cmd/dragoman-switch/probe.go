@@ -62,7 +62,7 @@ var reDistrib = regexp.MustCompile(`DISTRIB_(RELEASE|REVISION|TARGET)='([^']*)'`
 // address or host name. It reads the settings file only for the ports and features set in it, and works without one.
 // Only test (-test-features) touches the switch.
 func printProbe(tel telemetry.Reader, path string, test bool) int {
-	line := func(name, format string, a ...any) { fmt.Printf("%-14s %s\n", name, fmt.Sprintf(format, a...)) }
+	line := func(name, format string, a ...any) { fmt.Printf("%-16s %s\n", name, fmt.Sprintf(format, a...)) }
 	orNone := func(s string) string {
 		if s == "" {
 			return "not known"
