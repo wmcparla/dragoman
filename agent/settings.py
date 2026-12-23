@@ -17,16 +17,17 @@ import urllib.parse
 from typing import Callable, NamedTuple, Optional
 
 import capabilities
+import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
     name: str
     default: Optional[str]      # None: no default (unset means off, or required for its backend)
-    scope: str                  # "all", "sim", "cisco", or "image" (read by the image's health check)
+    scope: str                  # "all", "real" (all but sim), a backend's name, or "image" (its health check)
     check: Optional[Callable]   # value -> None, or raises ValueError with the reason; None: any non-empty text
     doc: str
     secret: bool = False
@@ -107,6 +108,10 @@ def features(v):
         raise ValueError(f"unknown features {', '.join(unknown)} (known: {', '.join(sorted(capabilities.FEATURES))})")
 
 
+def port_list(v):
+    portcfg.expand_ports(v)
+
+
 def readable_file(v):
     if not os.path.isfile(v) or not os.access(v, os.R_OK):
         raise ValueError("is not a readable file in the container (mount it)")
@@ -121,8 +126,9 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco"),
-            "`sim` (a simulated switch with made-up traffic) or `cisco` (a Catalyst, `docs/cisco.md`)."),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros"),
+            "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`) or `routeros` (a "
+            "MikroTik, `docs/routeros.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
@@ -146,9 +152,10 @@ SPEC = [
             "Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the "
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
-            "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\").",
+            "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
+            "MikroTik backend can withhold nothing.",
             empty_ok=True),
-    Setting("FIRST_PUSH", "hold", "cisco", choice("hold", "apply"),
+    Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
             "`apply`: as it comes (`docs/seed.md`)."),
     Setting("DEVICE_FORGET_ON_REJECT", "0", "all", flag,
@@ -171,23 +178,23 @@ SPEC = [
     Setting("HEARTBEAT_MAX_AGE", "300", "image", integer(30),
             "The health check fails when the agent's loop has not written its heartbeat for this many seconds."),
     # Controller REST access (seeding)
-    Setting("CONTROLLER_URL", None, "cisco", None,
+    Setting("CONTROLLER_URL", None, "real", None,
             "Optional REST access to the controller, to write the switch's own port settings into its device record "
             "after an adoption (`docs/seed.md`): `https://<console>` or a self-hosted controller's "
             "`https://<host>:8443`.", empty_ok=True),
-    Setting("CONTROLLER_API_KEY", None, "cisco", None,
+    Setting("CONTROLLER_API_KEY", None, "real", None,
             "A UniFi OS console's API key; or `CONTROLLER_USER` + `CONTROLLER_PASS`. Keep it in an env file.",
             secret=True, empty_ok=True),
-    Setting("CONTROLLER_USER", None, "cisco", None, "A self-hosted controller's local admin.", empty_ok=True),
-    Setting("CONTROLLER_PASS", None, "cisco", None, "That admin's password. Keep it in an env file.",
+    Setting("CONTROLLER_USER", None, "real", None, "A self-hosted controller's local admin.", empty_ok=True),
+    Setting("CONTROLLER_PASS", None, "real", None, "That admin's password. Keep it in an env file.",
             secret=True, empty_ok=True),
-    Setting("CONTROLLER_SITE", "default", "cisco", None, "The site's short name.", empty_ok=True),
-    Setting("CONTROLLER_CA", None, "cisco", readable_file,
+    Setting("CONTROLLER_SITE", "default", "real", None, "The site's short name.", empty_ok=True),
+    Setting("CONTROLLER_CA", None, "real", readable_file,
             "A PEM file in the container to verify the controller's certificate with.", empty_ok=True),
-    Setting("CONTROLLER_PIN", None, "cisco", None,
+    Setting("CONTROLLER_PIN", None, "real", None,
             "Instead of a CA: the SHA-256 fingerprint of the controller's certificate (a UniFi OS console's own "
             "self-signed one).", empty_ok=True),
-    Setting("CONTROLLER_INSECURE", "0", "cisco", flag, "`1` skips the certificate check (a self-signed lab controller)."),
+    Setting("CONTROLLER_INSECURE", "0", "real", flag, "`1` skips the certificate check (a self-signed lab controller)."),
     # Simulated backend
     Setting("DEVICE_COPPER_PORTS", "24", "sim", integer(0, 64), "Copper ports, numbered first."),
     Setting("DEVICE_SFP_PORTS", "2", "sim", integer(0, 16), "SFP+ cages after them; the last port is the uplink."),
@@ -249,10 +256,29 @@ SPEC = [
     Setting("CISCO_POWERCYCLE_BOUNCE", "0", "cisco", flag,
             "`1` turns a PoE power-cycle into a link bounce on a switch without PoE."),
     Setting("CISCO_POWERCYCLE_PAUSE", "5", "cisco", number(0), "Seconds the bounced port stays down."),
+    # MikroTik backend
+    Setting("ROUTEROS_HOST", None, "routeros", host, "The switch's management address.", required=True),
+    Setting("ROUTEROS_PORT", "443", "routeros", integer(1, 65535), "The port of its HTTPS service (`www-ssl`)."),
+    Setting("ROUTEROS_USER", None, "routeros", None, "Its login (`docs/routeros.md` has the group it needs).",
+            required=True),
+    Setting("ROUTEROS_PW", None, "routeros", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("ROUTEROS_PORTS", None, "routeros", port_list,
+            "Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`.", required=True),
+    Setting("ROUTEROS_BRIDGE", "bridge", "routeros", None, "The bridge those ports are in."),
+    Setting("ROUTEROS_APPLY", "0", "routeros", flag, "`1` applies the translated config; `0` only logs what differs."),
+    Setting("ROUTEROS_UPLINK", None, "routeros", integer(0),
+            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("ROUTEROS_ROLLBACK", "60", "routeros", integer(30, 600),
+            "Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "
+            "\"Applying\")."),
+    Setting("ROUTEROS_REPIN", "0", "routeros", flag,
+            "`1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it "
+            "afterwards."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
-SCOPES = {"all": "all", "sim": "sim", "cisco": "cisco", "image": "health check"}
+SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
+          "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -273,7 +299,7 @@ def validate(env):
 
     for s in SPEC:
         value = env.get(s.name)
-        runs = s.scope in ("all", "image") or s.scope == backend
+        runs = s.scope in ("all", "image", backend) or (s.scope == "real" and backend != "sim")
         if value is None:
             if s.required and runs:
                 errors.append(f"{s.name}: required with DEVICE_BACKEND={backend}")
@@ -328,6 +354,15 @@ def validate(env):
             cisco_dot1x.settings(env.get("CISCO_RADIUS_VRF", ""), env.get("CISCO_RADIUS_SOURCE", ""))
         except ValueError as exc:
             errors.append(str(exc))
+    if backend == "routeros":
+        count = len(portcfg.expand_ports(env["ROUTEROS_PORTS"]))
+        if int(env.get("ROUTEROS_UPLINK") or 0) > count:
+            errors.append(f"ROUTEROS_UPLINK={env['ROUTEROS_UPLINK']}: not a port in ROUTEROS_PORTS (1-{count})")
+        off = sorted(f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f)
+        if off:
+            errors.append(f"DEVICE_FEATURES_OFF: the MikroTik backend cannot withhold {', '.join(off)}; it can withhold "
+                          "nothing")
+    if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):
             try:

@@ -5,7 +5,8 @@ The agent sends the switch's admin password over both. The first connection to e
 switch presented in STATE_DIR/pins.json; every later connection must present the same, or it is refused before a
 password is sent and the agent logs an error. CISCO_REPIN=1 replaces the stored identity with whatever the switch
 presents on the first connection of each kind after the agent starts (after a switch was replaced, reset or given
-a new certificate); unset it again afterwards.
+a new certificate); unset it again afterwards. The MikroTik backend pins the same way, with
+ROUTEROS_REPIN.
 
 SSH: with a pin, asyncssh checks the host key during the key exchange (known_hosts given as a list of trusted
 keys), so the password is never offered to another key. TLS: the certificate is checked right after the handshake,
@@ -36,9 +37,10 @@ class PinMismatch(ConnectionError):
 
 
 class Pins:
-    def __init__(self, state_dir, repin=None):
+    def __init__(self, state_dir, repin=None, repin_var="CISCO_REPIN"):
         self.path = os.path.join(state_dir, "pins.json")
         self.repin = os.environ.get("CISCO_REPIN", "0") == "1" if repin is None else repin
+        self.repin_var = repin_var   # the setting the log tells the operator to use
         self.repinned = set()   # identities re-pinned in this run (CISCO_REPIN acts once per identity)
         self.lock = threading.Lock()
         self._said = {}
@@ -76,8 +78,8 @@ class Pins:
                     was = self.pins.get(ident, {}).get("fingerprint")
                     self.pins[ident] = {"value": value, "fingerprint": shown, "pinned": _now()}
                     self._save()
-                    log.warning("pin: %s RE-PINNED to %s (CISCO_REPIN=1)%s; unset CISCO_REPIN now", ident, shown,
-                                f", replacing {was}" if was else "")
+                    log.warning("pin: %s RE-PINNED to %s (%s=1)%s; unset %s now", ident, shown, self.repin_var,
+                                f", replacing {was}" if was else "", self.repin_var)
                 return
             if old is None:
                 self.pins[ident] = {"value": value, "fingerprint": shown, "pinned": _now()}
@@ -90,7 +92,7 @@ class Pins:
             self._loud(ident, f"pin: REFUSED {ident}: it presented {shown}, pinned is {self.pins[ident]['fingerprint']}"
                               f" (since {self.pins[ident].get('pinned')}). Someone may be intercepting the switch's "
                               "management traffic. Nothing was sent. If the switch was replaced, reset or given a new "
-                              "key or certificate, restart the agent once with CISCO_REPIN=1")
+                              f"key or certificate, restart the agent once with {self.repin_var}=1")
         raise PinMismatch(f"{ident} presented {shown}, not the pinned identity")
 
     def _loud(self, ident, msg):
@@ -144,13 +146,14 @@ class _PinnedSSH:
             self.pins.mismatch(ident, f"pin: REFUSED {ident}: its host key is not the pinned "
                                       f"{self.pins.pins.get(ident, {}).get('fingerprint')} ({exc}). Someone may be "
                                       "intercepting the switch's management traffic; no password was sent. If the "
-                                      "switch was replaced or reset, restart the agent once with CISCO_REPIN=1")
+                                      "switch was replaced or reset, restart the agent once with "
+                                      f"{self.pins.repin_var}=1")
             raise PinMismatch(f"{ident}: host key is not the pinned one") from None
         except asyncssh.KeyExchangeFailed as exc:
             if want:   # the switch offers no host key of the pinned key's type: a new key, as far as we can tell
                 self.pins.mismatch(ident, f"pin: REFUSED {ident}: it offers no host key of the pinned type ({exc}); "
                                           "if the switch was replaced or reset, restart the agent once with "
-                                          "CISCO_REPIN=1")
+                                          f"{self.pins.repin_var}=1")
                 raise PinMismatch(f"{ident}: no host key of the pinned type") from None
             raise
         if want:

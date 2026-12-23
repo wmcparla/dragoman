@@ -2,9 +2,10 @@
 
 A backend is the part of the agent that knows one kind of switch: it reads the switch for the inform and turns the
 controller's `system_cfg` into the switch's own configuration. The agent around it (inform, adoption, lifecycle,
-capability claims, the heartbeat) is the same for every switch. Two exist: the simulated switch (`Ports` in
-`agent/dragoman.py`, `DEVICE_BACKEND=sim`) and the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`,
-`docs/cisco.md`). This page is the checklist for a third.
+capability claims, the heartbeat) is the same for every switch. Three exist: the simulated switch (`Ports` in
+`agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`)
+and MikroTik (`agent/routeros.py`, `DEVICE_BACKEND=routeros`, `docs/routeros.md`). This page is the checklist for
+another.
 
 ## The interface
 
@@ -28,6 +29,21 @@ when its keys do not arrive), `system()`, `lldp()`,
 
 Raise from `__init__` for a configuration the backend cannot run with; anything `apply()` raises is caught, logged
 and reported to the controller as a failed config.
+
+## The shared base
+
+A new backend is shorter on `polled.PolledBackend` (`agent/polled.py`), as the MikroTik one is. `portcfg.parse()` turns
+the `system_cfg` into plain port settings (name, on or off, native and tagged VLANs, edge, BPDU guard), and the
+backend reads its switch into the same shape. The base then compares the two, holds the first push, seeds the
+controller, repairs drift and handles a switch that stops answering. The backend implements three methods:
+
+| Method | Returns |
+|---|---|
+| `read_state()` | the port table, `system()`, `lldp()` and `environment()`, read now |
+| `read_config()` | the switch's configuration as a `portcfg.Config` |
+| `push(want, live)` | `True` once the switch runs `want`, read back over a new connection; it must undo a change that cuts the agent off |
+
+and `fit(want, notes)` where the switch cannot do everything `portcfg.Port` can say.
 
 ## Checklist
 

@@ -25,6 +25,10 @@ CISCO = dict(SIM, DEVICE_BACKEND="cisco", CISCO_HOST="192.0.2.10", CISCO_USER="a
              CISCO_PORTS="Gi1/0/1-24,Te1/1/3-4", CISCO_UPLINK="25")
 
 
+ROUTEROS = dict(SIM, DEVICE_BACKEND="routeros", ROUTEROS_HOST="192.0.2.10", ROUTEROS_USER="u", ROUTEROS_PW="s3cret-value",
+                ROUTEROS_PORTS="ether1-24,sfp-sfpplus1-2")
+
+
 def read_names():
     names = {}
     for fn in sorted(os.listdir(AGENT)):
@@ -33,6 +37,22 @@ def read_names():
                 for name in READ.findall(fh.read()):
                     names.setdefault(name, fn)
     return names
+
+
+class RouterOSSettings(unittest.TestCase):
+    def test_good(self):
+        for env in (ROUTEROS, dict(ROUTEROS, FIRST_PUSH="hold")):
+            self.assertEqual(settings.validate(env), ([], []))
+
+    def test_bad(self):
+        for env, word in ((dict(ROUTEROS, ROUTEROS_PORTS="ether"), "ROUTEROS_PORTS"),
+                          (dict(ROUTEROS, ROUTEROS_UPLINK="27"), "ROUTEROS_UPLINK"),
+                          (dict(ROUTEROS, DEVICE_FEATURES_OFF="stp"), "withhold"),
+                          (dict(ROUTEROS, ROUTEROS_PASWORD="x"), "ROUTEROS_PASWORD")):
+            errors = settings.validate(env)[0]
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn(word, errors[0])
+            self.assertNotIn("s3cret", errors[0])
 
 
 class DocsMatchCode(unittest.TestCase):
@@ -57,7 +77,7 @@ class DocsMatchCode(unittest.TestCase):
         self.assertEqual(block, settings.markdown_table(), "run python3 tools/env-table.py")
 
     def test_docs_name_only_real_settings(self):
-        pattern = re.compile(r"`((?:FAKE|CISCO|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
+        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
         paths = [os.path.join(DOCS, fn) for fn in os.listdir(DOCS) if fn.endswith(".md")]
         paths.append(os.path.join(tests.util.ROOT, "README.md"))
         for path in paths:
@@ -115,7 +135,7 @@ class Validate(unittest.TestCase):
                "HEARTBEAT_MAX_AGE": "5"}
         errs = "\n".join(self.errors(env))
         for name in ("DEVICE_SSH_PORT='70000': must be 1-65535",
-                     "DEVICE_BACKEND='simulated': must be one of sim, cisco",
+                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros",
                      "DEVICE_MAC='01:00:5e:00:00:01': is a multicast", "DEVICE_IP='controller': must be an IPv4",
                      "INFORM_URL='controller:8080'", "DEVICE_SYSID='0xeb36': must be a whole number",
                      "HEARTBEAT_MAX_AGE='5': must be at least 30"):

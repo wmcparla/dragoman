@@ -4,7 +4,7 @@
 It speaks the inform protocol (inform.py) like a real switch: it reports in with the default key until the
 controller adopts it, takes the authkey and config the controller sends (setparam), then keeps reporting what its
 backend reads: made-up but plausible port counters from the simulated switch here, a real switch's from
-cisco.py (DEVICE_BACKEND=cisco). This module itself touches no hardware.
+cisco.py or routeros.py (DEVICE_BACKEND). This module itself touches no hardware.
 
 The payload copies the fields a real USW-Pro-24-PoE sends (captured from a live switch and decoded with
 tools/decode-pcap.py); every identifying value is invented. State (key, cfgversion, the controller's
@@ -652,9 +652,13 @@ def main():
     os.umask(0o077)   # the state directory holds keys, the switch's config and the site's password hashes
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     state = load_state()
-    if os.environ.get("DEVICE_BACKEND", "sim") == "cisco":
+    kind = os.environ.get("DEVICE_BACKEND", "sim")
+    if kind == "cisco":
         from cisco import CiscoBackend
         ports = CiscoBackend(STATE_DIR, mac=MAC)
+    elif kind == "routeros":
+        from routeros import RouterOSBackend
+        ports = RouterOSBackend(STATE_DIR, mac=MAC)
     else:
         ports = Ports()
     off = [f for f in os.environ.get("DEVICE_FEATURES_OFF", "").split(",") if f]

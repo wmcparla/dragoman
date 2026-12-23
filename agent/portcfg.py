@@ -1,0 +1,153 @@
+"""UniFi's system_cfg as plain port settings, for backends that share polled.PolledBackend (docs/backends.md).
+
+parse() turns the controller's text into a Config: per UniFi port a Port with the VLANs, name, state and spanning-tree
+settings the backend should make the switch run. A backend reads its switch back into the same shape, so comparing,
+holding the first push, repairing drift and seeding the controller need no code of their own per vendor. Pure
+functions, no switch.
+"""
+
+import re
+from typing import NamedTuple, Optional
+
+from cisco_num import ascii_int
+import seed
+
+ALL = seed.ALL   # a trunk that carries every VLAN
+
+
+class Port(NamedTuple):
+    enabled: bool = True
+    name: Optional[str] = None            # None: UniFi's default name, or no label on the switch
+    native: Optional[int] = 1             # the untagged VLAN; None: untagged frames are dropped
+    tagged: object = frozenset()          # VLAN ids, or ALL
+    edge: str = "auto"                    # "enabled", "disabled" or "auto"
+    guard: bool = False                   # BPDU guard
+    stp: bool = True                      # False: the port takes no part in spanning tree
+    odd: str = ""                         # what the switch does on this port that UniFi cannot express
+
+
+class Config(NamedTuple):
+    ports: dict                           # {UniFi port idx: Port}
+    vlans: Optional[frozenset] = None     # VLAN ids that exist; None: the switch has no list of them
+    stp: bool = True
+    priority: Optional[int] = None        # bridge priority; None: leave it
+    other: tuple = ()                     # device-wide states on the switch that a push would change, in words
+
+
+def clean_name(name):
+    """A port name as a label: printable ASCII without the characters that quote or end a string on a switch's
+    command line, at most 200 characters. None for UniFi's default names ("Port 3", "SFP+ 1") or nothing left."""
+    s = re.sub(r"[^\x20-\x7e]|[\"\\?$;{}]", "", name or "")
+    s = re.sub(r" +", " ", s).strip()[:200].rstrip()
+    return None if not s or re.fullmatch(r"(Port|SFP\+?|SFP28) \d+", s) else s
+
+
+def parse(text, count):
+    """(Config, notes) of a system_cfg for a switch with ports 1..count. Notes say what the controller asked for and
+    is not translated."""
+    kv = {}
+    for line in text.splitlines():
+        k, sep, v = line.partition("=")
+        if sep:
+            kv[k.strip()] = v.strip()
+    notes, vlans, raw = [], {}, {i: {} for i in range(1, count + 1)}
+    for k in kv:
+        m = re.fullmatch(r"switch\.vlan\.([0-9]+)\.id", k)
+        if not m or kv.get(f"switch.vlan.{m[1]}.status", "enabled") != "enabled":
+            continue
+        vid = ascii_int(kv[k], 1, 4094)
+        if vid is None:
+            notes.append(f"VLAN {kv[k]!r}: not a VLAN id (1-4094); left out")
+        else:
+            vlans[m[1]] = (vid, kv.get(f"switch.vlan.{m[1]}.mode"))
+    for k, v in kv.items():
+        m = re.fullmatch(r"switch\.port\.([0-9]+)\.([\w.\-]+)", k)
+        if m and int(m[1]) in raw:
+            raw[int(m[1])][m[2]] = v
+    ports = {}
+    for idx, p in raw.items():
+        native, tagged = None, set()
+        for i, (vid, default) in vlans.items():
+            mode = kv.get(f"switch.vlan.{i}.port.{idx}.mode", default)
+            if mode == "untagged":
+                native = vid
+            elif mode == "tagged":
+                tagged.add(vid)
+        native = ascii_int(p.get("pvid"), 1, 4094) or native
+        edge = p.get("stp.edge", "auto")
+        ports[idx] = Port(
+            enabled=p.get("status") != "disabled", name=clean_name(p.get("name")), native=native,
+            tagged=frozenset(tagged - {native}), edge=edge if edge in ("enabled", "disabled") else "auto",
+            guard=p.get("stp.bpdu_guard") == "enabled", stp=p.get("stp.port_mode", "enabled") != "disabled")
+        if p.get("autoneg") == "disabled" and p.get("speed"):
+            notes.append(f"port {idx}: forced speed {p['speed']} is not translated; the port keeps the switch's setting")
+        if p.get("opmode") in ("aggregate", "mirror"):
+            notes.append(f"port {idx}: {p['opmode']} is not translated")
+    prio = kv.get("switch.stp.priority")
+    priority = ascii_int(prio, 0, 61440)
+    if prio and (priority is None or priority % 4096):
+        notes.append(f"stp priority {prio!r}: not a multiple of 4096 up to 61440; left as is")
+        priority = None
+    natives = {p.native for p in ports.values() if p.native}
+    return Config(ports, frozenset(v for v, _ in vlans.values()) | natives,
+                  kv.get("switch.stp.status") == "enabled", priority), notes
+
+
+def _vlans(value):
+    return value if value == ALL else ",".join(map(str, sorted(value))) or "none"
+
+
+def diff(want, live):
+    """[(where, words, harmless)] for every way `live` differs from `want`; where is a port idx or "switch". A
+    difference is harmless when a push may make it on a switch in service without cutting anything off: a VLAN added,
+    a trunk's list narrowed by VLANs that do not exist on the switch, or anything on a port that is off on both sides."""
+    out = [("switch", w, False) for w in live.other]
+    if live.vlans is not None and want.vlans - live.vlans:
+        out.append(("switch", f"VLANs missing: {_vlans(want.vlans - live.vlans)}", True))
+    if want.stp and not live.stp:
+        out.append(("switch", "spanning tree is off", False))
+    if want.stp and want.priority is not None and live.priority is not None and want.priority != live.priority:
+        out.append(("switch", f"bridge priority {live.priority}, wanted {want.priority}", False))
+    for idx, w in want.ports.items():
+        have = live.ports.get(idx)
+        if have is None:
+            out.append((idx, "not found on the switch", False))
+            continue
+        off = not have.enabled and not w.enabled
+        for field in Port._fields:
+            a, b = getattr(have, field), getattr(w, field)
+            if a == b:
+                continue
+            if field == "tagged":
+                carried = live.vlans - {w.native} if a == ALL and live.vlans is not None else a
+                safe = carried != ALL and not (carried - b if live.vlans is None else (carried - b) & live.vlans) \
+                    and not (b - carried if a != ALL else ())
+                out.append((idx, f"tagged VLANs {_vlans(a)}, wanted {_vlans(b)}", safe or off))
+            elif field == "odd":
+                out.append((idx, a, off))
+            else:
+                out.append((idx, f"{field} {a}, wanted {b}", off))
+    return out
+
+
+def seed_state(port):
+    """A Port as seed.port_state, for writing the switch's settings into the controller."""
+    return seed.port_state(enabled=port.enabled, name=port.name, native=port.native, tagged=port.tagged,
+                           edge=port.edge, bpdu_guard=port.guard, stp=port.stp)
+
+
+def expand_ports(spec):
+    """Interface names from "ether1-24,sfp-sfpplus1-2", UniFi port 1 first. Raises
+    ValueError for anything else, a repeated name included."""
+    out = []
+    for part in spec.split(","):
+        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9_./:\-]*?)([0-9]{1,4})(?:-([0-9]{1,4}))?", part.strip())
+        if not m:
+            raise ValueError(f"{part.strip()!r} is not an interface or a range of them")
+        first, last = int(m[2]), int(m[3] or m[2])
+        if not first <= last < first + 128:
+            raise ValueError(f"{part.strip()!r} is not a rising range of at most 128 ports")
+        out += [f"{m[1]}{n}" for n in range(first, last + 1)]
+    if len(set(out)) != len(out):
+        raise ValueError("an interface is named twice")
+    return out

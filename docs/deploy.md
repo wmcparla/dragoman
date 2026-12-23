@@ -132,7 +132,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic) or `cisco` (a Catalyst, `docs/cisco.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`) or `routeros` (a MikroTik, `docs/routeros.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -141,22 +141,22 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_HOSTNAME` | `lab-sw01` | all | Initial device name, until the controller names it. |
 | `DEVICE_IP` | unset | all | The address to report when the controller cannot reach the container's own (bridge networking); publish the adoption SSH port there (`docs/deploy.md`, "Networking"). |
 | `DEVICE_SSH_PORT` | `22` | all | The port of the agent's SSH server, which a controller's SSH adoption reaches on port 22 of `DEVICE_IP`. Below 1024 the container needs `net.ipv4.ip_unprivileged_port_start=0`. |
-| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"). |
-| `FIRST_PUSH` | `hold` | cisco | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
+| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik backend can withhold nothing. |
+| `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
 | `DEVICE_ACCEPT_UPGRADE` | `0` | all | `1` makes a firmware upgrade look done: silent for `DEVICE_UPGRADE_SILENCE` seconds, then the new version (`docs/protocol.md`). Nothing is installed. |
 | `DEVICE_UPGRADE_SILENCE` | `90` | all | Seconds of silence for an accepted upgrade (the heartbeat goes on meanwhile). |
 | `DEVICE_CFG_HISTORY` | `0` | all | How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for comparing versions; `0` keeps none (older copies are deleted at start). The current config is always kept, whole, in `system_cfg.txt`. |
 | `HEARTBEAT_MAX_AGE` | `300` | health check | The health check fails when the agent's loop has not written its heartbeat for this many seconds. |
-| `CONTROLLER_URL` | unset | cisco | Optional REST access to the controller, to write the switch's own port settings into its device record after an adoption (`docs/seed.md`): `https://<console>` or a self-hosted controller's `https://<host>:8443`. |
-| `CONTROLLER_API_KEY` | unset | cisco | A UniFi OS console's API key; or `CONTROLLER_USER` + `CONTROLLER_PASS`. Keep it in an env file. |
-| `CONTROLLER_USER` | unset | cisco | A self-hosted controller's local admin. |
-| `CONTROLLER_PASS` | unset | cisco | That admin's password. Keep it in an env file. |
-| `CONTROLLER_SITE` | `default` | cisco | The site's short name. |
-| `CONTROLLER_CA` | unset | cisco | A PEM file in the container to verify the controller's certificate with. |
-| `CONTROLLER_PIN` | unset | cisco | Instead of a CA: the SHA-256 fingerprint of the controller's certificate (a UniFi OS console's own self-signed one). |
-| `CONTROLLER_INSECURE` | `0` | cisco | `1` skips the certificate check (a self-signed lab controller). |
+| `CONTROLLER_URL` | unset | all but sim | Optional REST access to the controller, to write the switch's own port settings into its device record after an adoption (`docs/seed.md`): `https://<console>` or a self-hosted controller's `https://<host>:8443`. |
+| `CONTROLLER_API_KEY` | unset | all but sim | A UniFi OS console's API key; or `CONTROLLER_USER` + `CONTROLLER_PASS`. Keep it in an env file. |
+| `CONTROLLER_USER` | unset | all but sim | A self-hosted controller's local admin. |
+| `CONTROLLER_PASS` | unset | all but sim | That admin's password. Keep it in an env file. |
+| `CONTROLLER_SITE` | `default` | all but sim | The site's short name. |
+| `CONTROLLER_CA` | unset | all but sim | A PEM file in the container to verify the controller's certificate with. |
+| `CONTROLLER_PIN` | unset | all but sim | Instead of a CA: the SHA-256 fingerprint of the controller's certificate (a UniFi OS console's own self-signed one). |
+| `CONTROLLER_INSECURE` | `0` | all but sim | `1` skips the certificate check (a self-signed lab controller). |
 | `DEVICE_COPPER_PORTS` | `24` | sim | Copper ports, numbered first. |
 | `DEVICE_SFP_PORTS` | `2` | sim | SFP+ cages after them; the last port is the uplink. |
 | `DEVICE_COPPER_MEDIA` | `GE` | sim | Copper port media: `GE`, or `2P5GE` for 2.5G. |
@@ -186,6 +186,16 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO_ALLOW_RELOAD` | `0` | cisco | `1` lets the controller's Restart reload the switch. |
 | `CISCO_POWERCYCLE_BOUNCE` | `0` | cisco | `1` turns a PoE power-cycle into a link bounce on a switch without PoE. |
 | `CISCO_POWERCYCLE_PAUSE` | `5` | cisco | Seconds the bounced port stays down. |
+| `ROUTEROS_HOST` | required | routeros | The switch's management address. |
+| `ROUTEROS_PORT` | `443` | routeros | The port of its HTTPS service (`www-ssl`). |
+| `ROUTEROS_USER` | required | routeros | Its login (`docs/routeros.md` has the group it needs). |
+| `ROUTEROS_PW` | required | routeros | Its password. Keep it in an env file. |
+| `ROUTEROS_PORTS` | required | routeros | Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`. |
+| `ROUTEROS_BRIDGE` | `bridge` | routeros | The bridge those ports are in. |
+| `ROUTEROS_APPLY` | `0` | routeros | `1` applies the translated config; `0` only logs what differs. |
+| `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `ROUTEROS_ROLLBACK` | `60` | routeros | Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "Applying"). |
+| `ROUTEROS_REPIN` | `0` | routeros | `1` replaces the pinned TLS certificate with what the switch presents next, once per start; unset it afterwards. |
 <!-- env-table:end -->
 
 ## Health

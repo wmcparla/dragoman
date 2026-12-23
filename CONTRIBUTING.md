@@ -58,7 +58,8 @@ they are what the protocol docs record.
 `docs/backends.md` is the checklist. The agent around the backend (inform, adoption, capability claims) stays the
 same, so a backend is mostly translators plus a way to read the switch's state. Backends we would like:
 
-- **MikroTik RouterOS 7**, through its REST API.
+- **MikroTik RouterOS 7** exists and has run on a virtual MikroTik only (`docs/routeros.md`): reports from real
+  switches, and PoE, link aggregation, isolation and storm control, are what it needs next.
 - **OpenWrt on Realtek RTL930x switches**: the VLAN and port-state translators exist and are untested on
   hardware (`docs/openwrt.md`); the on-switch agent runs a Go port of them on the switch (`docs/switch.md`).
 

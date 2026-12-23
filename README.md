@@ -12,11 +12,11 @@ There are two agents:
 | | On the switch: `dragoman-switch` | Beside the controller: the container |
 |---|---|---|
 | For | switches running OpenWrt | switches whose own system stays on them |
-| Runs on so far | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Cisco Catalyst 3850 |
+| Runs on so far | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+) | Cisco Catalyst 3850; MikroTik RouterOS 7 as a starting point, tested on a virtual MikroTik only |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
-| Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF |
-| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules |
-| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md` |
+| Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik) |
+| Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, port names, Reset Stats; reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik: VLANs, port names, disable, RSTP with edge ports and BPDU guard |
+| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
 nothing.
@@ -40,6 +40,10 @@ nothing.
 - **Beside the controller (Catalyst): working.** Run against a Network 10.6 lab controller and a UDM Pro on Network 11.2
   with two Catalyst 3850s (a 3850-24T presented as a USW Pro 24, a 3850-12XS as a USW Pro Aggregation), including
   production traffic through the 24T.
+- **Beside the controller (MikroTik RouterOS 7): a starting point, tested on a virtual MikroTik only.** Run against a
+  RouterOS 7.25.3 CHR and a Network 10.6 lab controller; **no physical MikroTik has run it**. Link speeds, SFP ports, the
+  switch chip's hardware offload and temperature are written but unproven, and PoE, link aggregation, port isolation and
+  storm control are not done. Try it on a switch you can afford to lose, in dry run first (`docs/routeros.md`).
 
 ## Before you run it
 
@@ -52,7 +56,7 @@ The container holds the keys to your network: a full-privilege login on the swit
 API key that can change anything on the controller. Run it on a host only you can reach. The on-switch agent runs as
 root on the switch and keeps only its own inform key.
 
-Start either one in dry run, `CISCO_APPLY=0` for the container and `apply '0'` on the switch: it then logs what it would
+Start either one in dry run, `CISCO_APPLY=0` or `ROUTEROS_APPLY=0` (the defaults) for the container and `apply '0'` on the switch: it then logs what it would
 change instead of changing it.
 
 ## How it was written
@@ -86,12 +90,12 @@ before you let it send it.
 
 | Path | What |
 |---|---|
-| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `redact.py` |
+| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `routeros.py` (MikroTik backend, `docs/routeros.md`) on `polled.py` and `portcfg.py` (a base for further backends: `docs/backends.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `redact.py` |
 | `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators (a port of `agent/openwrt_*.py`), the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file |
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
-| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
+| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
 | `examples/` | a compose stack for two switches, with settings files |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and MIPS build on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binary to the release |
 | `NOTICE` | material taken from other projects, with their licences |
