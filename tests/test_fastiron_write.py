@@ -113,6 +113,18 @@ class Writing(unittest.TestCase):
         ports = b.seeder.seed.call_args[0][0]
         self.assertEqual((set(ports), ports[11]["native"], ports[11]["tagged"]), ({11}, 1, {6}))
 
+    def test_an_upgrade_that_offers_more_is_held_until_it_matches(self):
+        b = self.ready()                             # as a version left it that wrote down nothing about what it offered
+        self.assertTrue(b.apply(config()))
+        os.remove(os.path.join(self.dir, "fastiron-change.json"))
+        self.port("1/1/4")["lines"].add("no spanning-tree")
+        b, typed = self.backend(), len(self.sw.typed)
+        self.assertIs(b.apply(config()), lifecycle.HELD)
+        self.assertEqual(len(self.sw.typed), typed)
+        self.assertTrue(b.apply(config({4: {"stp.port_mode": "disabled"}})))
+        self.assertFalse(self.backend().first.held)              # once, not at every start
+        self.assertTrue(self.backend(FASTIRON_POE="1").first.held)
+
     def test_what_is_refused(self):
         b = self.ready()
         off = config({5: {"status": "disabled"}})

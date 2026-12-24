@@ -310,6 +310,12 @@ class FastIronBackend(CliWriteBackend):
                          protect=os.environ.get("FASTIRON_PROTECT", ""), save=os.environ.get("FASTIRON_SAVE", "1"))
         self._default, self._addressed, self._version = None, set(), ""      # as read_config() found them
         self.poe, self._poe, self._budget = os.environ.get("FASTIRON_POE", "0") == "1", {}, 0
+        if not self.read_only:
+            self.hold_if_new({"device-ssh"})        # up to 0.17.1 it only read
+
+    @property
+    def offers(self):
+        return self.features | ({"poe"} if self.poe else set())
 
     def _map(self, found):
         """The port map of "auto", made once and logged so it can be checked: every port but the stacking ones."""
