@@ -1,0 +1,171 @@
+<html>
+<head>
+<title>VLAN Port Information</title>
+</head>
+<body>
+<h3>802.1Q VLAN Setting</h3>
+<div class="tipdiv" id="tipbox" style="margin-left:500px;display:none"><p style="margin-left:20px;color:red">Error</p><br>
+<p id='tipinfo' style="width:238;margin-left:60px"></p><br>
+<input type="button" value="Confirm" onclick="tipboxbtnClick()" style="margin-left:120px">
+</div>
+<form method="post" id="portVlan" action="/vlan.cgi?page=port_based">
+<div class="tblcfgdiv"><table>
+	<tr>
+		<th style="width:128px;height:50px">Port</th>
+		<th style="width:168px">Port vlan type</th>
+		<th style="width:128px">Access VLAN</th>
+		<th style="width:128px">Native VLAN</th>
+		<th style="width:220px">Trunk vlan</th>
+	</tr>
+	<tr>
+		<td style="width:138px;text-align:left">
+	<div class="port-container">
+		<input id="ports" readonly value=Select Port>
+		<div class="arrow-icon"></div>
+		<div class="option-container" id="option-container">
+			<input type="checkbox" id="all" name="all" class="allchkp" onclick=allchkClick(this)><label id="lports" for="all">Select All</label><br>
+			<input type="checkbox" id=port0 name=port0 class="chkp" onclick=chkClick(this)><label id=lport0 for=port0>Port 1</label><br>
+			<input type="checkbox" id=port1 name=port1 class="chkp" onclick=chkClick(this)><label id=lport1 for=port1>Port 2</label><br>
+			<input type="checkbox" id=port2 name=port2 class="chkp" onclick=chkClick(this)><label id=lport2 for=port2>Port 3</label><br>
+			<input type="checkbox" id=port3 name=port3 class="chkp" onclick=chkClick(this)><label id=lport3 for=port3>Port 4</label><br>
+			<input type="checkbox" id=port4 name=port4 class="chkp" onclick=chkClick(this)><label id=lport4 for=port4>Port 5</label><br>
+			<input type="checkbox" id=port5 name=port5 class="chkp" onclick=chkClick(this)><label id=lport5 for=port5>Port 6</label><br>
+	</div>
+		</td>
+		<td>
+			<select name="vlan_type" id=vlan_type onchange="VlanTypeChange()">
+			<option value="0">Access
+			<option value="1">Trunk
+			<option value="2">Hybrid
+			</select>
+			<div style="display: none" id=accept_type>
+			<div style="height:25px; text-align:left">Accepted Frame Type:</div>
+				<select name="accept_type">
+				<option value="0">All
+				<option value="1">Tag Only
+				<option value="2">Untag Only
+				</select>
+			</div>
+		</td>
+		<td>
+			<select name="vlan_access" id='vlanAccess'>
+			<option value="1">VLAN 1
+			<option value="10">VLAN 10
+			<option value="20">VLAN 20
+			</select>
+		</td>
+		<td>
+			<select name="vlan_native" id='vlanTrunk' onchange="VlanTrunkChange()" disabled>
+			<option value="1">VLAN 1
+			<option value="10">VLAN 10
+			<option value="20">VLAN 20
+			</select>
+		</td>
+		<td style="width:138px;text-align:left">
+			<div style="display:none" id='vlanboxHybrid'>
+				<div style="height:25px">Tagged VLAN:</div>
+		<div class="port-container" style="width:198px;display:block">
+			<input id="vlans_tag" readonly value=Select VLAN style="width:198px">
+			<div class="arrow-icon"></div>
+			<div class="option-container" id="vlan_option-container_tag" style="width:198px">
+			<input type="checkbox" id="vlanall_tag" name="vlanall_tag" class="vlanallchkp" onclick=vlanallchkClick_tag(this)><label id="lvlans_tag" for="vlanall_tag">Select All</label><br>
+			<input type="checkbox" id=VLAN1_tag name=VLAN1_tag class="chkvlan_tag" onclick=vlanchkClick_tag(this)><label id=lVLAN1_tag for=VLAN1_tag>VLAN 1</label><br>
+			<input type="checkbox" id=VLAN10_tag name=VLAN10_tag class="chkvlan_tag" onclick=vlanchkClick_tag(this)><label id=lVLAN10_tag for=VLAN10_tag>VLAN 10</label><br>
+			<input type="checkbox" id=VLAN20_tag name=VLAN20_tag class="chkvlan_tag" onclick=vlanchkClick_tag(this)><label id=lVLAN20_tag for=VLAN20_tag>VLAN 20</label><br>
+			</div>
+		</div>
+				<div style="height:25px">Untagged VLAN:</div>
+		<div class="port-container" style="width:198px;display:block">
+			<input id="vlans_untag" readonly value=Select VLAN style="width:198px">
+			<div class="arrow-icon"></div>
+			<div class="option-container" id="vlan_option-container_untag" style="width:198px">
+			<input type="checkbox" id="vlanall_untag" name="vlanall_untag" class="vlanallchkp" onclick=vlanallchkClick_untag(this)><label id="lvlans_untag" for="vlanall_untag">Select All</label><br>
+			<input type="checkbox" id=VLAN1_untag name=VLAN1_untag class="chkvlan_untag" onclick=vlanchkClick_untag(this)><label id=lVLAN1_untag for=VLAN1_untag>VLAN 1</label><br>
+			<input type="checkbox" id=VLAN10_untag name=VLAN10_untag class="chkvlan_untag" onclick=vlanchkClick_untag(this)><label id=lVLAN10_untag for=VLAN10_untag>VLAN 10</label><br>
+			<input type="checkbox" id=VLAN20_untag name=VLAN20_untag class="chkvlan_untag" onclick=vlanchkClick_untag(this)><label id=lVLAN20_untag for=VLAN20_untag>VLAN 20</label><br>
+			</div>
+		</div>
+			</div>
+		<div class="port-container" style="width:198px;display:none" id='vlanboxTrunk'>
+			<input id="vlans" readonly value=Select VLAN style="width:198px">
+			<div class="arrow-icon"></div>
+			<div class="option-container" id="vlan_option-container" style="width:198px">
+			<input type="checkbox" id="vlanall" name="vlanall" class="vlanallchkp" onclick=vlanallchkClick(this)><label id="lvlans" for="vlanall">Select All</label><br>
+			<input type="checkbox" id=VLAN1 name=VLAN1 class="chkvlan" onclick=vlanchkClick(this)><label id=lVLAN1 for=VLAN1>VLAN 1</label><br>
+			<input type="checkbox" id=VLAN10 name=VLAN10 class="chkvlan" onclick=vlanchkClick(this)><label id=lVLAN10 for=VLAN10>VLAN 10</label><br>
+			<input type="checkbox" id=VLAN20 name=VLAN20 class="chkvlan" onclick=vlanchkClick(this)><label id=lVLAN20 for=VLAN20>VLAN 20</label><br>
+			</div>
+		</div>
+		<div style="width:198px;display:block;margin:0 auto" id='vlanboxAccess'>
+			<select style="width:198px" disabled>
+			<option>Select VLAN
+			</select>
+		</div>
+		</td>
+	</tr>
+</table>
+<br style="line-height:50%">
+<input type="button" value="Apply" onclick="chkVlanEnable()">
+<input type="hidden" id="vlanState" value="1">
+</div>
+</form>
+<hr>
+<div class="showdiv"><table>
+	<tr>
+		<th style="width:138px">Port</th>
+		<th style="width:168px">Port vlan type</th>
+		<th style="width:128px">Access VLAN</th>
+		<th style="width:128px">Native VLAN</th>
+		<th style="width:220px">Trunk vlan</th>
+	</tr>
+	<tr>
+		<td>Port 1</td>
+		<td>Hybrid:All</td>
+		<td>-</td>
+		<td>1</td>
+		<td style="text-align:left">
+<div class=vlancontent>Tagged VLAN: 20</div>
+<div class=vlancontent>Untagged VLAN: 1</div>
+		</td>
+	</tr>
+	<tr>
+		<td>Port 2</td>
+		<td>Access</td>
+		<td>10</td>
+		<td>-</td>
+		<td>-</td>
+	</tr>
+	<tr>
+		<td>Port 3</td>
+		<td>Access</td>
+		<td>1</td>
+		<td>-</td>
+		<td>-</td>
+	</tr>
+	<tr>
+		<td>Port 4</td>
+		<td>Access</td>
+		<td>1</td>
+		<td>-</td>
+		<td>-</td>
+	</tr>
+	<tr>
+		<td>Port 5</td>
+		<td>Access</td>
+		<td>1</td>
+		<td>-</td>
+		<td>-</td>
+	</tr>
+	<tr>
+		<td>Port 6</td>
+		<td>Trunk</td>
+		<td>-</td>
+		<td>1</td>
+		<td class=vlancontent>
+1,10,20
+		</td>
+	</tr>
+</table>
+</div>
+</body>
+</html>

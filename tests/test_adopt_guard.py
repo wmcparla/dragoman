@@ -8,6 +8,7 @@ from unittest import mock
 import tests.util  # noqa: F401  (puts agent/ on the path)
 import cisco
 import fastiron
+import horaco
 import junos
 import routeros
 import snmp
@@ -24,6 +25,7 @@ WRITING = {
 }
 READING = {
     "FASTIRON": (fastiron.FastIronBackend, LOGIN),
+    "HORACO": (horaco.HoracoBackend, LOGIN),
     "SNMP": (snmp.SnmpBackend, {"HOST": "192.0.2.9", "COMMUNITY": "c"}),
 }
 OWN, OTHER = "http://192.0.2.5:8080/inform", "http://198.51.100.7:8080/inform"

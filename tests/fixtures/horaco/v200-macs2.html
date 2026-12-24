@@ -1,0 +1,123 @@
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title>MAC Address Information</title>
+</head>
+<body>
+<h3>MAC Address Table</h3>
+<div class="tipdiv" id="tipbox" style="margin-left:500px;display:none"><p style="margin-left:20px;color:red">Error</p><br>
+<p id='tipinfo' style="width:238;margin-left:60px"></p><br>
+<input type="button" value="Confirm" onclick="tipboxbtnClick()" style="margin-left:120px">
+</div>
+<form method="post" name = "search_tbl" action="/mac.cgi?page=search">
+<div class="tblcfgdiv"><table class="infotbl" style="width:820px">
+	<tr>
+		<td style="padding-left:0px;width:252px;"><input type="text" name="mac_search" value="" id='mac_search' maxlength="18"></td>
+		<td><input type="button" value="Search" id=search onclick="btnSearchClick(this.id)"></td>
+		<td><input type="button" value="Clear" id=clear onclick="btnSearchClick(this.id)"></td>
+		<td style="width:230px;"></td>
+		<td style="width:230px;"></td>
+	</tr>
+</table>
+<input type="hidden" id=cmds name="cmds" value="">
+</div>
+</form>
+<br>
+<form method="post" name = "fwd_tbl" action="/mac.cgi?page=fwd_tbl">
+<div class="tblcfgdiv"><table>
+	<tr>
+		<th style="width:230px;">MAC Address</th>
+		<th style="width:120px;">Type</th>
+		<th style="width:250px;">Port</th>
+		<th style="width:210px;">VLAN ID</th>
+	</tr>
+<tr>
+	<td >02:00:00:00:01:09</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:0A</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:0B</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:0C</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:0D</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:0E</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:0F</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:10</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:11</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+<tr>
+	<td >02:00:00:00:01:12</td>
+	<td >dynamic</td>
+	<td >2</td>
+	<td >10</td>
+</tr>
+</table>
+<br style="line-height:50%">
+<table style="border-width:0px">
+	<td style="width:100px;border:0px"><label>Total 46 Items,</label></td>
+	<td style="width:145px;border:0px"><label>Current 11-20 Items,</label></td>
+	<td style="width:150px;border:0px">
+		<label>PerPage</label>
+		<select name='perpage' id='perpage' style="width:50px" onchange="btnClick(this.id)">
+			<option value="1" selected>10</option>
+			<option value="2" >20</option>
+			<option value="3" >30</option>
+		</select>
+		<label>Items</label>
+	</td>
+	<td style="width:32px;border:0px;font-size:16px;color:#000;transform:scaleY(1.5)"><label id=first onclick="btnClick(this.id)" style="cursor:pointer;"><<</label></td>
+	<td style="width:32px;border:0px;font-size:16px;color:#000;transform:scaleY(1.5)"><label id=prev onclick="btnClick(this.id)" style="cursor:pointer;"><</label></td>
+	<td style="width:18px;border:0px;">
+		<div style="display:flex;justify-content:center;align-items:center;width:20px;height:20px;background-color:rgb(62,140,213);color:#fff">2</div>
+	</td>
+	<td style="width:32px;border:0px;font-size:16px;color:#000;transform:scaleY(1.5)"><label id=next onclick="btnClick(this.id)" style="cursor:pointer;">></label></td>
+	<td style="width:32px;border:0px;font-size:16px;color:#000;transform:scaleY(1.5)"><label id=last onclick="btnClick(this.id)" style="cursor:pointer;">>></label></td>
+	<td style="width:95px;border:0px"><input type='text' name='pageidx' id='pageidx' maxlength='3' style="width:30px" value="2"> /<label id='totalpage'>5 </label>Pages</td>
+	<td style="width:55px;border:0px"><input type='button' value="Goto" id=goto onclick="btnClick(this.id)" style="width:50px;height:25px"></td>
+	<td style="width:115px;border:0px"></td>
+</table>
+<input type="hidden" id=cmd name="cmd" value="">
+</div>
+</form>
+</body>
+</html>

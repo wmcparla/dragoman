@@ -1,7 +1,7 @@
 # Contributing
 
 Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. The MikroTik RouterOS,
-Juniper and SNMP backends have run on virtual switches only, and the Brocade and Ruckus ICX, SwOS Lite and TP-Link Easy Smart
+Juniper, Horaco and SNMP backends have run on virtual switches only, and the Brocade and Ruckus ICX, SwOS Lite and TP-Link Easy Smart
 ones on one switch each: they are starting points for somebody with the hardware to finish.
 This page is what a change needs to be merged.
 
@@ -68,6 +68,8 @@ at the top. These exist and need somebody with the hardware:
   switches, trying its PoE (`ROUTEROS_POE`), and isolation and storm control, are what it needs next.
 - **MikroTik SwOS Lite** (`docs/swos.md`) and **TP-Link Easy Smart** (`docs/tplink.md`) have each run on one switch: reports from
   other models are what they need next.
+- **Horaco** and the same switches under other brands are shown read-only (`docs/horaco.md`), tried on the vendors' firmware in
+  an emulator only: a report from a physical one comes first, then writing and PoE.
 - **Juniper EX and QFX** has run on a virtual Juniper only (`docs/junos.md`): a report of what it reads from a physical switch
   comes first.
 - **Brocade and Ruckus ICX** are shown read-only over SSH (`docs/fastiron.md`) and have run on one ICX7250: PoE readings
