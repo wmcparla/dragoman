@@ -14,16 +14,19 @@ type Features struct {
 	EgressLimit  bool // egress rate limits
 	Mirroring    bool // port mirroring
 	IGMPSnooping bool
+	IGMPAdvanced bool // fast leave and multicast router ports
 	Jumbo        bool // jumbo frames
 	// The filters of GuardRules.
 	BlockedClients bool
 	DHCPSnooping   bool
+	DHCPGuarding   bool // DHCP servers by name (DHCPGuardRules)
 	LoopProtection bool
 	PortSecurity   bool // locked ports
 	ACL            bool // IPv4 ACL rules (ACLRules)
 	LAG            bool // link aggregation
 	FlowControl    bool // pause frames as the controller says (flowOptions)
 	Routing        bool // networks routed on the switch
+	PortSTP        bool // a spanning tree daemon that can leave a port out
 	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
 	Dot1X          bool // 802.1X
 }
@@ -77,6 +80,12 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		c.dot1x = dot1xCfg{}
 	}
+	c.DHCPGuarding = f.DHCPGuarding
+	if !f.DHCPGuarding && len(c.DHCPGuard) > 0 {
+		note("DHCP guarding not available on this switch")
+		c.DHCPGuard = nil
+	}
+	c.IGMPAdvanced = f.IGMPAdvanced
 	ports := map[int]*Port{}
 	for _, idx := range c.portIndexes() {
 		p := *c.Ports[idx]

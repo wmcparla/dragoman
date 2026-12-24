@@ -82,6 +82,9 @@ func portSections(cfg Cfg, l Layout, lags map[int]LAG, notes *[]string) []Sectio
 		if mtu > 0 {
 			s.set("mtu", mtu)
 		}
+		if lags[idx].Ports == nil {
+			multicastPort(s, cfg, l, idx, notes)
+		}
 		if cfg.dot1xMode(idx) != "" {
 			s.set("auth", 1) // netifd gives the port no VLAN until the agent, in control of it, says so
 		}

@@ -47,11 +47,14 @@ config dragoman 'main'
 	#option port_security 'auto'
 	#option dot1x 'auto'
 	#option edge_ports 'auto'
+	#option port_stp 'auto'
+	#option dhcp_guarding 'auto'
 	#option igmp_snooping 'auto'
 	#option jumbo 'auto'
 	# Only on when set to 1; read about them in docs/switch.md first.
 	#option lag '0'
 	#option flow_control '0'
+	#option igmp_advanced '0'
 	# Networks routed on the switch, in the chip where it can and else on its processor; off until you set 1. It needs firewall4.
 	#option l3_routing '0'
 	# 0 keeps routing out of the chip.

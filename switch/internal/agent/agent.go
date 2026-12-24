@@ -91,6 +91,10 @@ type Agent struct {
 	aliases      map[string]string // the port names as the agent last set them
 	aliasesKnown bool
 	routing      bool                          // networks are routed
+	guardTable   string                        // the DHCP guard's table as loaded, "" for none
+	guardWanted  bool                          // the last rules hand it frames
+	guardKnown   bool                          // a table of an earlier run was looked for
+	guardAt      time.Time                     // when it was last seen in the kernel
 	fenceTried   time.Time                     // when the firewall was last asked to load its rules again
 	counterBase  map[string]telemetry.Counters // per port, the counters at its last Reset Stats
 }

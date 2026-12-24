@@ -47,13 +47,14 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 		loop[dev] = true
 	}
 	limited := stormPorts(cfg, l)
+	guarded := GuardedDHCPPorts(cfg, l, uplinks)
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		dev := l.Netdev(idx)
 		if slices.Contains(uplinks, dev) {
 			continue
 		}
 		var to []string
-		if limited[dev] && (snoop || len(blocked) > 0) {
+		if limited[dev] && (snoop || guarded[dev] || len(blocked) > 0) {
 			to = []string{"dst_mac", notGroup}
 			*notes = append(*notes, fmt.Sprintf("port %d: with storm control on, broadcast and multicast frames of blocked "+
 				"clients and DHCP servers still pass", idx))
@@ -69,9 +70,13 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 		for _, mac := range blocked {
 			add([]string{"pref", strconv.Itoa(prefBlock), "flower", "skip_sw", "src_mac", mac}, []string{"action", "drop"})
 		}
-		if snoop {
+		if snoop || guarded[dev] {
+			verdict := "drop"
+			if guarded[dev] {
+				verdict = "trap" // DHCPGuardRules decides
+			}
 			add([]string{"protocol", "ip", "pref", strconv.Itoa(prefSnoop), "flower", "skip_sw", "ip_proto", "udp",
-				"src_port", "67"}, []string{"action", "drop"})
+				"src_port", "67"}, []string{"action", verdict})
 		}
 	}
 	return append(out, lagRules(cfg, l)...)

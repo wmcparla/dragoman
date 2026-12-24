@@ -99,7 +99,7 @@ func bridgePort(idx int, l Layout, lags map[int]LAG) string {
 
 // lagSections is a bonding device per aggregation. The transmit hash is one the driver can do in the chip on every
 // family, and a member without a link is found within 100 ms.
-func lagSections(cfg Cfg, l Layout, lags []LAG, mtu int) []Section {
+func lagSections(cfg Cfg, l Layout, lags []LAG, mtu int, notes *[]string) []Section {
 	var out []Section
 	for _, g := range lags {
 		members := make([]string, 0, len(g.Ports))
@@ -114,6 +114,7 @@ func lagSections(cfg Cfg, l Layout, lags []LAG, mtu int) []Section {
 		if mtu > 0 {
 			s.set("mtu", mtu)
 		}
+		multicastPort(s, cfg, l, g.Ports[0], notes)
 		out = append(out, *s)
 	}
 	return out

@@ -224,6 +224,7 @@ type driver struct {
 	filters map[string]string // "lan2 ingress": what tc shows
 	now     []string          // rules and flags in place
 	calls   int
+	nft     int
 	used    map[string]bool // devices touched
 	secured map[string]bool // ports that are locked already
 }
@@ -304,7 +305,15 @@ func (d *driver) SetLocked(dev string, on bool) error {
 
 func (d *driver) Locked() (map[string]bool, error) { return d.secured, nil }
 
-func (d *driver) TakesEdge() bool { return !d.refuse["edge"] }
+func (d *driver) TakesEdge() bool    { return !d.refuse["edge"] }
+func (d *driver) TakesPortSTP() bool { return !d.refuse["port-stp"] }
+func (d *driver) NFT(script string) error {
+	if d.refuse["nft"] {
+		return fmt.Errorf("nft: Could not process rule")
+	}
+	d.nft++
+	return nil
+}
 
 func newDriver(refuse ...string) *driver {
 	d := &driver{refuse: map[string]bool{}, qdiscs: map[string]string{}, used: map[string]bool{}}
@@ -328,7 +337,7 @@ func request(t *testing.T, chip string, ports []fakePort, d *driver) Request {
 	return q
 }
 
-var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true}
+var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true, DHCPGuarding: true}
 
 func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	d := newDriver()
@@ -343,7 +352,7 @@ func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	// RTL838x with the same driver: mirroring and drops, no policing.
 	d = newDriver("police-in", "police-out")
 	f, res := Features(request(t, "realtek,rtl8380-switch", board(8, modes1G, 2, 9970), d))
-	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true}) {
+	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true, DHCPGuarding: true}) {
 		t.Errorf("RTL838x: %+v", f)
 	}
 	if !strings.Contains(res[1].Why, "refused:") || strings.Contains(res[1].Why, "\n") || len(d.now) != 0 {
@@ -352,13 +361,13 @@ func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 
 	// Everything refused, and a driver with a small MTU.
 	d = newDriver("police-in", "police-out", "mirror", "drop", "isolated", "locked", "edge")
-	if f, _ := Features(request(t, "other,switch", board(4, modes1G, 0, 1500), d)); f != (openwrt.Features{}) || len(d.now) != 0 {
+	if f, _ := Features(request(t, "other,switch", board(4, modes1G, 0, 1500), d)); f != (openwrt.Features{PortSTP: true}) || len(d.now) != 0 {
 		t.Errorf("another chip: %+v, left %q", f, d.now)
 	}
 
 	// No switch chip: nothing is asked. Its MTU is read all the same.
 	d = newDriver()
-	if f, _ := Features(request(t, "", board(4, modes1G, 0, 65535), d)); f != (openwrt.Features{Jumbo: true, EdgePorts: true}) || d.calls != 0 {
+	if f, _ := Features(request(t, "", board(4, modes1G, 0, 65535), d)); f != (openwrt.Features{Jumbo: true, EdgePorts: true, PortSTP: true}) || d.calls != 0 {
 		t.Errorf("no chip: %+v after %d calls", f, d.calls)
 	}
 
@@ -424,7 +433,7 @@ func TestSettingsDecide(t *testing.T) {
 	d := newDriver()
 	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 1500), d)
 	q.Set = map[string]bool{Isolation: false, StormControl: false, EgressLimit: false, Mirroring: false, IGMPSnooping: false, Jumbo: true,
-		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false, ACL: false, Dot1X: false}
+		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false, ACL: false, Dot1X: false, PortSTP: false, DHCPGuarding: false}
 	if f, _ := Features(q); f != (openwrt.Features{Jumbo: true}) || d.calls != 0 {
 		t.Errorf("%+v after %d calls", f, d.calls)
 	}

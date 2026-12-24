@@ -49,6 +49,9 @@ type fakeHost struct {
 	security            []string        // calls
 	refuseStatic        bool
 	edges               []string
+	nft                 []string // scripts loaded
+	table, failNFT      bool
+	order               *[]string // nft and tc calls in the order they came, if set
 	configsHost
 }
 
@@ -59,6 +62,12 @@ func (h *fakeHost) SetAlias(dev, alias string) error {
 	h.aliases[dev] = alias
 	h.aliasWrites++
 	return nil
+}
+
+func (h *fakeHost) did(what string) {
+	if h.order != nil {
+		*h.order = append(*h.order, what)
+	}
 }
 
 func (h *fakeHost) ShowNetwork() (string, error) { return h.committed, nil }
@@ -486,6 +495,7 @@ func TestAReplayedAnswerIsIgnored(t *testing.T) {
 }
 
 func (h *fakeHost) TC(args ...string) error {
+	h.did(strings.Join(args, " "))
 	h.tc = append(h.tc, strings.Join(args, " "))
 	if strings.HasPrefix(strings.Join(args, " "), "qdisc del") {
 		return fmt.Errorf("tc: Cannot delete qdisc with handle of zero")

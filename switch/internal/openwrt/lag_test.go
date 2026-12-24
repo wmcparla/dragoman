@@ -131,7 +131,7 @@ func TestAggregationGuards(t *testing.T) {
 	if len(notes) != 3 {
 		t.Errorf("notes %q", notes)
 	}
-	edges := EdgePorts(cfg, first)
+	edges := EdgePorts(cfg, first, nil)
 	if _, ok := edges["lan9"]; ok || edges["bond1"] != "disabled" || len(edges) != first.NumPorts()-1 {
 		t.Errorf("edges %v", edges)
 	}

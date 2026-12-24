@@ -28,6 +28,9 @@ const (
 	LoopProtection = "loop_protection"
 	PortSecurity   = "port_security"
 	EdgePorts      = "edge_ports"
+	PortSTP        = "port_stp"
+	DHCPGuarding   = "dhcp_guarding"
+	IGMPAdvanced   = "igmp_advanced"
 	ACL            = "acl"
 	FlowControl    = "flow_control"
 	LAG            = "lag"
@@ -36,7 +39,7 @@ const (
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing}
+var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing, PortSTP, DHCPGuarding, IGMPAdvanced}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -46,6 +49,8 @@ type Host interface {
 	SetLocked(netdev string, on bool) error
 	Locked() (map[string]bool, error)
 	TakesEdge() bool // ustpd has the port_config method
+	TakesPortSTP() bool
+	NFT(script string) error
 }
 
 // Result is what was found about one feature.
@@ -104,6 +109,16 @@ func Features(q Request) (openwrt.Features, []Result) {
 				r.On, r.Why = true, "ustpd has the port_config method"
 			}
 			results = append(results, r)
+		case PortSTP:
+			r := Result{Name: PortSTP, Why: "ustpd cannot leave a port out"}
+			if q.Host == nil {
+				r.Why = "not tested"
+			} else if q.Host.TakesPortSTP() {
+				r.On, r.Why = true, "ustpd can leave a port out"
+			}
+			results = append(results, r)
+		case IGMPAdvanced:
+			results = append(results, Result{Name: name, Why: "only when set: UniFi then offers more than fast leave, and not all of it is done"})
 		case Jumbo:
 			results = append(results, q.jumbo())
 		case FlowControl:
@@ -153,6 +168,12 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.PortSecurity = r.On
 		case EdgePorts:
 			f.EdgePorts = r.On
+		case PortSTP:
+			f.PortSTP = r.On
+		case DHCPGuarding:
+			f.DHCPGuarding = r.On
+		case IGMPAdvanced:
+			f.IGMPAdvanced = r.On
 		case ACL:
 			f.ACL = r.On
 		case FlowControl:
@@ -296,10 +317,20 @@ func (q Request) test(known []string) map[string]Result {
 		// Every key a rule can have; the port mask leaves one port, 0, which nobody uses.
 		{ACL, []string{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "src_ip", "192.0.2.0/25", "dst_ip",
 			"198.51.100.0/25", "src_port", "0/0xffff", "dst_port", "0/0xffff", "action", "drop"}},
+		{DHCPGuarding, []string{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "src_port", "67", "action", "trap"}},
 		{LoopProtection, []string{"protocol", "0x9000", "flower", "skip_sw", "dst_mac", "cf:00:00:00:00:00", "action", "trap"}},
 	} {
 		if need(r.name, 1) {
 			rule(r.name, free[0], []string{"ingress"}, r.args...)
+		}
+	}
+	if r := out[DHCPGuarding]; r.On {
+		const name = "table netdev dragoman_test"
+		err := q.Host.NFT(name + " {\n\tchain t {\n\t\ttype filter hook ingress device \"" + free[0] + "\" priority 0; policy accept;\n" +
+			"\t\tvlan id 1 udp sport 67 ip saddr { 192.0.2.1 } accept\n\t}\n}\ndelete " + name + "\n")
+		if err != nil {
+			r.On, r.Why = false, "nftables does not take the rules: "+reason(err)
+			out[DHCPGuarding] = r
 		}
 	}
 	if !slices.Contains(known, PortSecurity) || !slices.Contains(known, Dot1X) {

@@ -42,7 +42,8 @@ it in `files/etc/sysupgrade.conf`; check that `sysupgrade -l` on the switch list
 add it there too if not.
 
 For the controller's per-port edge setting, copy `patches/ustp/` here to `package/network/services/ustp/patches/` in the
-OpenWrt tree before building; without it the agent does not offer that setting.
+OpenWrt tree before building; without them the agent does not offer that setting, nor spanning tree off on one port, which
+the second patch adds.
 
 To route in the chip of an RTL930x, apply `patches/realtek/` here in the OpenWrt tree (`patch -p1`) before building; without it the
 switch routes with its processor (`docs/switch.md`, "Routing in the chip").

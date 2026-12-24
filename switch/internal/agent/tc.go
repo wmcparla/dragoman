@@ -17,6 +17,11 @@ import (
 func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	var notes []string
 	cfg := a.parse(systemCfg, nil)
+	table := openwrt.DHCPGuardRules(cfg, a.layout, a.cfg.Uplinks(), &notes)
+	if a.guardWanted = table != ""; a.guardWanted && !a.loadGuard(table) {
+		a.guardWanted, cfg.DHCPGuarding = false, false
+		notes = append(notes, "DHCP guarding is not on: its table did not load")
+	}
 	rules := openwrt.TCRules(cfg, a.layout, &notes)
 	rules = append(rules, openwrt.GuardRules(cfg, a.layout, a.cfg.Uplinks(), a.blocked(), &notes)...)
 	if len(cfg.ACL) > 0 {
@@ -48,6 +53,11 @@ func (a *Agent) controllerPath() openwrt.Path {
 // the ports have, so it clears all of them. A rule the chip refuses is logged and left out: every rule is skip_sw,
 // so nothing falls back to the CPU. A port with a refused rule is tried again after driftEvery.
 func (a *Agent) syncTC(rules []openwrt.TCRule) {
+	defer func() {
+		if !a.guardWanted && a.features.DHCPGuarding {
+			a.dropGuard()
+		}
+	}()
 	retry := len(a.tcRefused) > 0 && a.now().Sub(a.tcAt) >= driftEvery
 	var changed []string // port order, for a readable log
 	for _, dev := range a.layout.Netdevs() {
@@ -118,7 +128,15 @@ func (a *Agent) syncPorts(systemCfg string) {
 		}
 	}
 	if a.features.EdgePorts && a.cfg.Apply {
-		a.syncEdges(openwrt.EdgePorts(cfg, a.layout))
+		var notes []string
+		off := openwrt.WithoutSTP(cfg, a.layout, a.cfg.Uplinks(), &notes)
+		if !a.features.PortSTP && len(off) > 0 {
+			off, notes = nil, append(notes, "spanning tree off on a port: not available on this switch; it stays on")
+		}
+		for _, n := range notes {
+			a.logOnce("stp "+n, "not translated: %s", n)
+		}
+		a.syncEdges(openwrt.EdgePorts(cfg, a.layout, off))
 	}
 	if a.features.PortSecurity && a.cfg.Apply {
 		var notes []string

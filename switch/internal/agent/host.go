@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wmcparla/dragoman/switch/internal/bridge"
+	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
 // Host is what the agent changes on the switch. OpenWrt is the real one; tests use a model.
@@ -26,9 +27,11 @@ type Host interface {
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error
 	TC(args ...string) error             // tc, for what netifd cannot express (openwrt.TCRules)
+	NFT(script string) error             // nft -f, all of it or nothing
+	HasTable(name string) bool           // whether the netdev table is loaded
 	SetAlias(netdev, alias string) error // /sys/class/net/<netdev>/ifalias
 	Reboot() error
-	SetEdge(netdev, edge string) error      // ustpd's edge setting: auto, enabled, disabled
+	SetEdge(netdev, edge string) error      // ustpd's edge setting: auto, enabled, disabled, or openwrt.STPOff
 	SetLocked(netdev string, on bool) error // the bridge port's lock (port security), and its static addresses
 	Locked() (map[string]bool, error)
 	AddStatic(netdev, mac string, vlan int) error
@@ -73,6 +76,16 @@ func (OpenWrt) TC(args ...string) error {
 	return err
 }
 
+func (OpenWrt) NFT(script string) error {
+	_, err := run(script, "nft", "-f", "-")
+	return err
+}
+
+func (OpenWrt) HasTable(name string) bool {
+	_, err := run("", "nft", "-t", "list", "table", "netdev", name)
+	return err == nil
+}
+
 // TCShow is a tc command that only reads.
 func (OpenWrt) TCShow(args ...string) (string, error) { return run("", "tc", args...) }
 
@@ -91,8 +104,20 @@ func (OpenWrt) TakesEdge() bool {
 	return err == nil && strings.Contains(out, `"port_config"`)
 }
 
+// TakesPortSTP says whether ustpd can have spanning tree off on one port (the second patch there).
+func (OpenWrt) TakesPortSTP() bool {
+	out, err := run("", "ubus", "-v", "list", "ustp")
+	_, method, ok := strings.Cut(out, `"port_config"`)
+	method, _, _ = strings.Cut(method, "\n")
+	return err == nil && ok && strings.Contains(method, `"stp"`)
+}
+
 func (OpenWrt) SetEdge(netdev, edge string) error {
-	_, err := run("", "ubus", "call", "ustp", "port_config", fmt.Sprintf(`{"name":%q,"edge":%q}`, netdev, edge))
+	stp := edge != openwrt.STPOff
+	if !stp {
+		edge = "enabled"
+	}
+	_, err := run("", "ubus", "call", "ustp", "port_config", fmt.Sprintf(`{"name":%q,"edge":%q,"stp":%t}`, netdev, edge, stp))
 	return err
 }
 

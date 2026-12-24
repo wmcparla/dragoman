@@ -77,7 +77,9 @@ agent claims to the controller, and translates, only what it finds. The start lo
 | `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
 | `l3_routing` | not found out: off unless set to `1`, and then only with firewall4 installed and enabled ("Routing") |
 | `igmp_snooping` | by age, since the driver gives no sign of it: a Realtek switch on an OpenWrt snapshot from 2026-12-22 (8cf07bd664) or later, or a release from 2027 on |
-| `lag`, `flow_control` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control") |
+| `port_stp` | asked: ustpd's `port_config` knows `stp` ("Port security, BPDU guard and edge ports") |
+| `dhcp_guarding` | the driver takes a `trap` rule, and nftables the table's rules |
+| `lag`, `flow_control`, `igmp_advanced` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control") |
 
 - **An accepted rule is not proof that the chip acts on it.** It says that the driver took it. Only a measurement shows the rest,
   and only the RTL9302D has been measured ("Proven on hardware").
@@ -128,9 +130,10 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
-| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `dhcp_guarding`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
 | `l3_offload` | `1` | `0` keeps routing out of the switch chip ("Routing in the chip") |
+| `igmp_advanced` | `0` | `1`: IGMP fast leave ("IGMP snooping") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
 | `l3_routing` | `0` | `1`: networks are routed on the switch ("Routing") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
@@ -319,7 +322,13 @@ switch off its controller. They use the packages named above.
   32 are taken, with a note: each costs a rule on every port, of the chip's 2048.
 - DHCP snooping (DHCP_SNOOPING, 128; `switch.dhcp_snoop.status=enabled`, UniFi's default): a drop of IPv4 UDP from port 67,
   what a DHCP server sends. Only a server behind the uplink is heard: with one on any other port, turn DHCP
-  snooping off in the controller first. IPv6 and the controller's DHCP guarding (`switch.dhcp_guard.*`) are not covered.
+  snooping off in the controller first, or name it in the network's DHCP guarding (below). IPv6 is not covered.
+- DHCP guarding (a network's setting; `switch.dhcp_guard.N.server/.vlan/.status`): on every port but the uplinks that carries a guarded
+  network, only the servers named for it are heard; a named one may be on any port, also with DHCP snooping on. The chip hands the
+  port's DHCP server frames to the processor (`trap`), and an nftables table, `netdev dragoman_dhcp`, lets the named ones through: it knows an untagged
+  frame's network from the port's settings, which no tc filter can say. The table is loaded before the traps and taken off after them, looked
+  for once a minute, and if it does not load DHCP snooping stays as it was, with a line in the log. What comes in by an uplink is not
+  judged here. IPv4 only. `nft list table netdev dragoman_dhcp` counts what was dropped. No claim for it is known.
 - Loop protection (KEEPALIVE_LOOP_PROTECTION, 1048576; `switch.port.N.keepalive=enabled`; `switch/internal/loopguard`): a
   probe (EtherType 0x9000, to `cf:00:00:00:00:00`) leaves each such port with a link every 5 s, and a filter traps it to the
   CPU when one comes in. A port that gets back its own probe of this run is shut and reported as `error_disabled` with
@@ -354,6 +363,9 @@ client, and broadcast DHCP answers, still pass there.
   soon as it has a link, `disabled` never treats it as an edge, `auto` (ustpd's own way) finds out in about 3 s. OpenWrt's
   ustpd has no setting for it: the claim is made only with the patch in `switch/openwrt/patches`, which adds the ubus
   method `ustp port_config`. The agent sets it on a change, and every 10 minutes in case ustpd was restarted.
+- Spanning tree off on a port (`switch.port.N.stp.port_mode=disabled`): it forwards at once, sends no BPDUs and drops those it gets, so **a loop
+  through it is not noticed**; loop protection on the port is the thing to have on then. It needs both patches of `patches/ustp`. An uplink keeps
+  spanning tree while there is a `backup_uplink`: the two would be a loop.
 
 ## 802.1X
 
@@ -623,12 +635,18 @@ From the controller's per-VLAN keys (`switch.vlan.N.igmp_*`, docs/protocol.md "M
 | `igmp_querier_status=true` | that VLAN's `mcast_querier '1'`; the bridge queries from 0.0.0.0 |
 | `igmp_maxresponse`, `igmp_groupmembership` | `query_response_interval` and `query_interval` = (membership - response) / 2, robustness 2, in 1/100 s; one set for the bridge, the first snooping VLAN's (a note if another VLAN's differ) |
 
-Noted, not translated: `igmp_supression=true` (the bridge forwards every report to router ports), `igmp_fastleave`
-and `igmp_querier` (sent only with IGMP_SNOOPING_ADVANCED, not claimed), `igmp_mcrtrexpiretime` (the bridge's own
+Noted, not translated: `igmp_supression=true` (the bridge forwards every report to router ports), `igmp_querier`
+(sent only with IGMP_SNOOPING_ADVANCED, below), `igmp_mcrtrexpiretime` (the bridge's own
 timer), and `switch.multicast.forward_unk_mcast_router_ports=true`: the bridge floods unknown multicast in a
 snooping VLAN. The RTL93xx driver cannot keep it off a port at all, and the RTL83xx's switch for it is per port, for every VLAN on
 it: it would also take away multicast on networks that do not snoop, where nothing learns who wants it (IPv6 needs it to work). Multicast router ports are not passed to the
 driver, so the chip does not send known groups to them.
+
+**`option igmp_advanced '1'`** claims IGMP_SNOOPING_ADVANCED, for fast leave: `igmp_fastleave=true` becomes the bridge port's `multicast_fast_leave`, so a group
+stops on a port with the first report that a host leaves it. UniFi has it per network and the bridge per port: a port gets it only if every snooping network it carries has it.
+Off by default, as the claim brings more into UniFi than is done: a multicast router port (`igmp_mroute_port`) is set on the bridge
+(`multicast_router 2`), but the chip still sends a known group to its members only, and a querier address is not used. Do not turn fast leave on where a
+port leads to another switch: the first receiver to leave cuts the group off for the others there.
 
 Without a querier on the network, hosts report a group only when they join: the chip then sends that group only to
 members that reported since the switch learned it (until 260 s pass without a report), and a member that joined
@@ -828,6 +846,8 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
     meanwhile; a controller behind the management interface's gateway stayed reachable with the transit's default route in place;
   - the firewall stopped: routing went off at the next inform, and came back with it; a zone deleted by hand came back; routing turned
     off left no section behind.
+- Spanning tree off on a port (2026-12-24, ustpd with both patches): forwarding as the link came up, and nothing sent in 6 s against 10 frames before; two
+  other ports with a cable between them kept one of the two blocked.
 
 The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 
@@ -850,6 +870,9 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
 
 - 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
   host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
+- DHCP guarding on a switch chip: that a frame the chip hands over is sent on by the bridge when it is let through. The table was tested with tagged and
+  untagged frames from named and other servers through a Linux kernel.
+- Fast leave on a switch: only that netifd has the option.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.
