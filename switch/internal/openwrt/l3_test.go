@@ -190,3 +190,26 @@ func TestRoutingOffIsNothing(t *testing.T) {
 		t.Errorf("%+v %q", cfg.L3, notes)
 	}
 }
+
+// What the switch answers from its management address goes back by the management gateway, not by the transit.
+func TestAnswersGoBackTheirWay(t *testing.T) {
+	cfg := cfgWith(t, "system_cfg_l3_dhcp_server.txt", nil)
+	env := L3Env{Management: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, Default: netip.MustParseAddr("192.0.2.1")}
+	l3, _ := RenderL3(cfg, env)
+	batch, err := Batch(l3.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"unifi_l3_answers.table='210'", "unifi_l3_answers.gateway='192.0.2.1'",
+		"unifi_l3_answers_near.in='loopback'", "unifi_l3_answers_near.src='192.0.2.0/24'", "unifi_l3_answers_near.lookup='254'",
+		"unifi_l3_answers_near.suppress_prefixlength='1'", "unifi_l3_answers_near.priority='210'",
+		"unifi_l3_answers_far.in='loopback'", "unifi_l3_answers_far.lookup='210'", "unifi_l3_answers_far.priority='211'"} {
+		if !strings.Contains(batch, want) {
+			t.Errorf("no %s", want)
+		}
+	}
+	env.Default = netip.Addr{}
+	if l3, _ = RenderL3(cfg, env); slices.ContainsFunc(l3.Network, func(s Section) bool { return s.Type == "rule" }) {
+		t.Error("rules without a gateway to answer by")
+	}
+}

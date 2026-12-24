@@ -22,16 +22,17 @@ import (
 // world is a bridge, its wires and a clock, all modelled; the RADIUS server is a real one on the loopback.
 type world struct {
 	*Service
-	t      *testing.T
-	ports  map[string]bridge.PortState
-	fdb    map[string]string // "mac vlan": netdev
-	link   map[string]bridge.Link
-	gate   map[string]bool
-	sent   map[string][][]byte
-	at     time.Time
-	failOn string // SetLocked fails on this port
-	logs   bytes.Buffer
-	cancel context.CancelFunc
+	t       *testing.T
+	ports   map[string]bridge.PortState
+	fdb     map[string]string // "mac vlan": netdev
+	link    map[string]bridge.Link
+	gate    map[string]bool
+	sent    map[string][][]byte
+	at      time.Time
+	failOn  string // SetLocked fails on this port
+	noFlood bool   // the driver knows no flood flags
+	logs    bytes.Buffer
+	cancel  context.CancelFunc
 }
 
 func (w *world) States() (map[string]bridge.PortState, error) {
@@ -52,6 +53,9 @@ func (w *world) SetLocked(dev string, on bool) error {
 	return nil
 }
 func (w *world) SetFlood(dev string, on bool) error {
+	if w.noFlood {
+		return syscall.EOPNOTSUPP
+	}
 	st := w.ports[dev]
 	st.Flood = on
 	w.ports[dev] = st
@@ -211,8 +215,11 @@ func accepts(t *testing.T, asked *atomic.Int32, macs ...mac) openwrt.Dot1XServer
 
 var a, b = mac{2, 0, 0, 0, 0, 0xa}, mac{2, 0, 0, 0, 0, 0xb}
 
-func start(t *testing.T, d openwrt.Dot1X) *world {
+func start(t *testing.T, d openwrt.Dot1X, set ...func(*world)) *world {
 	w := newWorld(t)
+	for _, f := range set {
+		f(w)
+	}
 	w.Set(d, nil)
 	w.pass(5 * time.Second)
 	return w
@@ -552,4 +559,28 @@ func bpf(t *testing.T, prog []syscall.SockFilter, f []byte) bool {
 	}
 	t.Fatal("the filter does not end")
 	return false
+}
+
+// A driver that cannot keep broadcasts from a port: one that waits for a password is in no VLAN until somebody is in. One that lets
+// hosts in by address stays in its VLANs, as their first frame has to get here.
+func TestWithoutFloodControl(t *testing.T) {
+	d := dot1x(accepts(t, nil), map[string]string{"lan2": openwrt.Dot1XMultiHost, "lan3": openwrt.Dot1XMACBased})
+	w := start(t, d, func(w *world) { w.noFlood = true })
+	if v := w.ports["lan2"].VLANs; len(v) != 0 {
+		t.Errorf("a shut port is in %v", v)
+	}
+	if len(w.ports["lan3"].VLANs) == 0 {
+		t.Error("the port for addresses is in no VLAN")
+	}
+	w.login("lan2", a, "good")
+	if v := w.ports["lan2"].VLANs; len(v) != 2 || len(w.in(a)) != 2 {
+		t.Errorf("let in: VLANs %v, entries %v", v, w.fdb)
+	}
+	w.eap("lan2", a, eapolLogoff, nil)
+	if v := w.ports["lan2"].VLANs; len(v) != 0 || len(w.fdb) != 0 {
+		t.Errorf("after the logoff: %v %v", v, w.fdb)
+	}
+	if n := strings.Count(w.logs.String(), "cannot keep broadcasts"); n != 1 {
+		t.Errorf("said %d times", n)
+	}
 }

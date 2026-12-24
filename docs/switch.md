@@ -394,7 +394,9 @@ installed.
 - An answer counts only if its Response Authenticator and exactly one Message-Authenticator are right (Blast-RADIUS,
   CVE-2024-3596); **a server that sends no Message-Authenticator cannot be used**. FreeRADIUS 3.2.7 does.
   Requests carry it first. RADIUS itself is not encrypted: keep the servers on a network its hosts cannot reach.
-- An unauthenticated host is not sent broadcasts, multicast or frames for unknown addresses either.
+- An unauthenticated host is not sent broadcasts, multicast or frames for unknown addresses either. The RTL93xx driver cannot
+  keep those from a port, so there a port that waits for a password is in no VLAN until somebody is in. **With MAC Address, or a
+  fallback VLAN, it stays in its VLANs and an unauthenticated host hears their broadcasts** (it can send nothing): its first frame has to reach the agent.
 - What it can make the agent do is bounded: 100 frames read a second and socket, 10 authentications begun at once and one a second after that, 4 waiting
   for a server, 64 hosts remembered and 32 let in, all per port, so it takes them from its own port only.
 
@@ -421,7 +423,8 @@ Reported per port: `dot1x_mode` (`unknown`, `force_auth`, `force_unauth`, `auto`
 Known limits: 802.1X without MACsec ties a session to an address, so somebody on the same port (behind the same hub) can use
 an authenticated host's address, or log it off with a forged EAPOL-Logoff. No accounting, no change of authorization (RFC 5176), no VLAN names.
 A port that is rebuilt by a network reload while a host is in is unlocked until the kernel's message about it has been read,
-milliseconds later. A Forget opens the ports; removing the agent for good needs `auth` deleted from the device sections by hand.
+milliseconds later. A Forget opens the ports; removing the agent for good needs `auth` set to `0` in the device sections by hand. Deleting it is
+not enough: netifd keeps the last value until it is restarted, and shuts the port the next time its link goes down. The agent writes the `0` itself.
 
 ## Backup uplink
 
@@ -472,7 +475,8 @@ and enabled; without it the networks are routed and the missing DHCP is logged. 
   management interface has (same metric), or be replaced by it, so it is written as two halves, which win without touching it.
   A controller behind a gateway gets a host route by the management interface's gateway (`network.unifi_l3_controller`); if that gateway is
   not known, the default route is left out. Everything else the switch itself asks for (DNS, time) goes by the transit, which works once
-  the uplink carries its VLAN (4040).
+  the uplink carries its VLAN (4040). What it answers from its management address, such as an SSH session from another network, goes back
+  by the management gateway (table 210, `network.unifi_l3_answers*`): by the transit it would come out somewhere else than it went in.
 - **Left out, with a line in the log:** a network on the management VLAN or overlapping its addresses, or on a VLAN or addresses
   that an interface or device made by hand has; a route into the management network, or by a next hop in no routed network.
 - **Order.** The firewall is loaded before the network. firewall4 lets nothing through for a device in none of its zones, so a new
@@ -535,19 +539,20 @@ renegotiates every link once, a few seconds without it, and from then on a port 
   nothing dependable: there it is `rxpause` and `txpause`, on or off, and both ends must be set alike.
 - UniFi refuses the setting for one switch (`api.err.FlowControlChangeNotAllowed`) while that switch follows the site's
   global switch settings; exclude it from them first (`docs/protocol.md`, "Site settings").
-- Not run on a switch yet.
+- On an RTL9302D the port's link came up as set, and as `off` on the others.
 
 ## Link aggregation
 
 `option lag '1'` translates UniFi's aggregations: `switch.port.N.opmode=aggregate` with `.lag=K` on each member becomes an 802.3ad
 bonding device `bondK`, which takes the members' place in the bridge and which the realtek driver turns into a trunk of the chip.
 The lowest member is the master: its networks, isolation and spanning tree edge are the aggregation's, as in UniFi. It needs
-`kmod-bonding` in the image. **It is off by default because it has not run against an LACP partner on a switch chip.**
+`kmod-bonding` in the image. **It is off by default because it has not run against an LACP partner on a switch chip**; the chip's trunk and the way of LACP
+frames to the processor were seen on one ("Proven on hardware").
 
-- LACP frames get to the CPU by a `flower` trap on each member, as the driver sets none. That the chip lets it act is what a
-  switch still has to show; if it does not, the partner never answers, and one member at most carries traffic.
+- LACP frames get to the CPU by a `flower` trap on each member, as the driver sets none.
 - Making or undoing an aggregation restarts the network (`/etc/init.d/network restart`) where other changes reload it: netifd's
-  reload leaves a new bond without members. That is about 20 s without management, and the rollback does the same.
+  reload leaves a new bond without members. That is about 20 s without management, and up to 30 s for
+  what hangs on a port whose spanning tree edge is off. The rollback does the same.
 - The uplink may be a member. The switch at the other end has to be changed at about the same time: if the agent cannot reach the
   controller within `rollback` seconds, it goes back. With a `backup_uplink` neither uplink can be a member.
 - Loop protection, BPDU guard and port security are not set on a member, with a note. Blocked clients, DHCP snooping, ACL rules,
@@ -773,6 +778,24 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
 - A settings change needs `/etc/init.d/dragoman restart`: `reload_config` did not restart the agent.
 - At adoption the controller sent request 18, logged as not supported.
 
+On 2026-12-23 (OpenWrt main with the driver patch, a stand-in for the controller on the switch, two made-up networks and a device
+that was in both by VLAN on one 1G port):
+
+- **Routing in the chip: 935 Mbit/s** between the two networks, all that port can do, with 20 packets a second through the processor. The same with
+  `l3_offload '0'`: 68 Mbit/s, 8300 packets a second, the processor 60 % busy. The chip's tables had the hosts as forwarding, and its router
+  MAC entries only the VLANs of the ordinary networks and the transit.
+- What may reach what, 11 pairs, the same in the chip and by the processor: ordinary networks each other, a network behind a next hop and the
+  transit; an isolated one the transit only; none the management network. Routing turned off left nothing behind.
+- With routing on, SSH from behind the management gateway stopped working until the answers were given their own way back ("Routing").
+- ACL rules: of two UDP ports from one routed network to the other, the one allowed ahead of the block had 20 of 20 packets through and the other
+  none, in the chip. A rule on the 10G uplink dropped what it named, by its counter.
+- LACP and EAPOL frames reached the processor, 10 of 10 each. An aggregation of two ports without a link was made as a trunk in the
+  chip and undone.
+- Flow control: the port it was turned on for negotiated pause frames both ways, the others none.
+- 802.1X by address: a known one let in, a second one on the same port refused by the server and given no answer to pings, also after it
+  had sent LLDP, EAPOL and LACP frames; with 802.1X off it got its answers. A port waiting for a password sent its prompts and heard no broadcast.
+  Taking 802.1X off a port and pulling its cable left it working, which it did not before the `auth '0'` above.
+
 ## Checked in a virtual machine
 
 OpenWrt snapshot r39708 (x86/64, kernel 6.18.68) with eight network cards named `lan1`-`lan8` and OpenWrt's own first-boot network
@@ -825,8 +848,8 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
 
 ## Not proven
 
-- **802.1X on a switch chip**: that the chip takes only the hosts' frames, that it passes EAPOL and a new host's first frame
-  to the CPU from a locked port, and that it stops flooding to a port. The driver's source says all three. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
+- 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
+  host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.
@@ -835,12 +858,10 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
   port of a bridge. Since then a looped port of a Linux bridge is shut, reported and opened again. On the switch, the trap
   is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.
-- ACL rules on a switch: that the chip takes these filters and drops by them. What the list comes to was checked against
-  first-match on random lists, and tc's reading of the filters with packets through a Linux kernel.
-- Link aggregation through a switch chip: its trunk, and that LACP frames reach the CPU. Flow control on any switch.
+- Link aggregation with an LACP partner through a switch chip.
 - An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.
-- Routing on a switch chip: its speed, that the driver keeps it out of the chip as read, and that a frame routed by the processor leaves on the
-  right port. With a real controller and gateway: only the keys were captured from one (`docs/protocol.md`).
+- Routing with a real controller and gateway: only the keys were captured from one (`docs/protocol.md`). In the chip, faster than 1 Gbit/s, and on
+  any chip but the RTL9302D. DHCP from the switch on hardware.
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
 - Jumbo frames through the chip end to end (only the ports' MTU was checked).
 - What the controller does with the pretended upgrade.

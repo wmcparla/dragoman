@@ -200,3 +200,45 @@ func TestPVIDs(t *testing.T) {
 	sh, _ := ParseShow("network.v=bridge-vlan\nnetwork.v.device='switch'\nnetwork.v.vlan='1'\nnetwork.v.ports='lan1 lan2'\n")
 	eq(t, sh.PVIDs(), map[string]int{"lan1": 1, "lan2": 1})
 }
+
+// netifd does not notice that the option is gone, so it is turned off, and stays so.
+func TestAPortIsReleasedFrom8021X(t *testing.T) {
+	sections, _, err := Render(udm(t), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := Batch(sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	show := func(extra string) Show {
+		n, err := ucisim.Parse("")
+		if err == nil {
+			var set []string
+			for _, l := range strings.Split(strings.TrimSpace(batch), "\n") {
+				if !strings.HasPrefix(l, "delete ") {
+					set = append(set, l)
+				}
+			}
+			err = n.Batch(strings.Join(set, "\n") + "\n" + extra)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		sh, err := ParseShow(n.Show())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sh
+	}
+	p, err := MakePlan(sections, first, show("set network.unifi_lan7.auth='1'"))
+	if err != nil || !strings.Contains(p.Batch, "set network.unifi_lan7.auth='0'") || len(p.Changed) != 1 {
+		t.Fatalf("%v %q", err, p.Batch)
+	}
+	if p, _ = MakePlan(sections, first, show("set network.unifi_lan7.auth='0'")); !p.Empty() {
+		t.Errorf("written again: %q", p.Batch)
+	}
+	if p, _ = MakePlan(sections, first, show("set network.unifi_lan7.name='lan7'")); !p.Empty() {
+		t.Errorf("a port that never had it: %q", p.Batch)
+	}
+}

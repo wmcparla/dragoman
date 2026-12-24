@@ -139,6 +139,9 @@ func (a *Agent) routingEnv(firewall openwrt.Show) (openwrt.L3Env, error) {
 	dev := a.show.ManagementDevice()
 	best := -1
 	for _, r := range parseRoutes(a.tel.File("proc/net/route")) {
+		if r.dev == dev && r.gateway.IsValid() && r.dst.Bits() == 0 {
+			env.Default = r.gateway
+		}
 		switch {
 		case r.dev != dev:
 		case !r.gateway.IsValid():

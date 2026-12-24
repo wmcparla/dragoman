@@ -126,6 +126,7 @@ type L3Env struct {
 	Controller netip.Addr     // the address informed
 	Management []netip.Prefix // the management interface's own networks
 	Gateway    netip.Addr     // the management interface's next hop toward the controller, if the controller is not on-link
+	Default    netip.Addr     // the management interface's default gateway, if it has one
 	NoDHCP     string         // why DHCP cannot be served or relayed, "" when it can
 }
 
@@ -190,6 +191,7 @@ func RenderL3(cfg Cfg, env L3Env) (L3Sections, []string) {
 		out.DHCP = append(out.DHCP, dhcp...)
 	}
 	out.Network = append(out.Network, env.routes(nets, note)...)
+	out.Network = append(out.Network, env.answers()...)
 	out.Firewall = firewallSections(nets)
 	return out, notes
 }
@@ -357,6 +359,29 @@ func (env L3Env) routes(nets []routed, note func(string, ...any)) []Section {
 		}
 	}
 	return out
+}
+
+// answersTable is the routing table of answers, and the priorities of its rules.
+const answersTable = 210
+
+// answers keeps what the switch says from its management address on the management network's own way. Without it the
+// transit's default route takes the answers to somebody who asked from behind the management gateway, such as an SSH session, and
+// they come out somewhere else than they went in. Its rules are for what the switch itself sends (in loopback), which the
+// realtek driver knows; any other rule would take routing out of the chip.
+func (env L3Env) answers() []Section {
+	if !env.Default.Is4() || len(env.Management) == 0 {
+		return nil
+	}
+	rule := func(name string, priority int) *Section {
+		return newSection(name, "rule").set("in", "loopback").set("src", env.Management[0]).set("priority", priority)
+	}
+	return []Section{
+		*newSection("l3_answers", "route").set("interface", ManagementInterface).set("target", "0.0.0.0/0").
+			set("gateway", env.Default).set("table", answersTable),
+		// Everything the main table knows better than by a default route, then the default of its own.
+		*rule("l3_answers_near", answersTable).set("lookup", 254).set("suppress_prefixlength", 1),
+		*rule("l3_answers_far", answersTable+1).set("lookup", answersTable),
+	}
 }
 
 func (r routed) id() string {

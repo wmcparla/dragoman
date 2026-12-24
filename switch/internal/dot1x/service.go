@@ -10,11 +10,13 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/wmcparla/dragoman/switch/internal/bridge"
@@ -84,6 +86,7 @@ type Service struct {
 	cfg    openwrt.Dot1X
 	ports  map[string]*port
 	server int             // the one that answered last
+	floods bool            // the driver cannot keep broadcasts from a port
 	gone   map[string]bool // ports with netifd's option that nobody controls, and are open
 	logged map[string]string
 }
@@ -458,6 +461,18 @@ func (s *Service) apply(p *port, states map[string]bridge.PortState) {
 			vlans[p.Native] = true
 		}
 	}
+	if !any && st.Flood && !s.floods {
+		if err := s.Bridge.SetFlood(p.dev, false); errors.Is(err, syscall.EOPNOTSUPP) {
+			s.floods = true
+			s.Log.Printf("802.1X: this switch cannot keep broadcasts from a shut port; one that waits for a password is in no VLAN " +
+				"instead, one that lets hosts in by address hears its networks' broadcasts")
+		} else {
+			do("still sent broadcasts", err)
+		}
+	}
+	if !any && s.floods && !s.hears(p) {
+		clear(vlans) // EAPOL needs none
+	}
 	want := map[entry]bool{}
 	for _, h := range p.hosts {
 		if !h.in && !h.fallback || h.probing {
@@ -481,9 +496,6 @@ func (s *Service) apply(p *port, states map[string]bridge.PortState) {
 		if !want[e] && do("address not removed", s.Bridge.DelStatic(p.dev, e.mac.String(), e.vlan)) {
 			delete(p.entries, e)
 		}
-	}
-	if !any && st.Flood {
-		do("still sent broadcasts", s.Bridge.SetFlood(p.dev, false))
 	}
 	// Netifd looks at a port's VLANs a second after its link came up and makes it anew if they are not what it set.
 	if p.since.IsZero() {
@@ -522,7 +534,7 @@ func (s *Service) apply(p *port, states map[string]bridge.PortState) {
 			p.entries[e] = true
 		}
 	}
-	if any && !st.Flood {
+	if any && !st.Flood && !s.floods {
 		do("sent no broadcasts", s.Bridge.SetFlood(p.dev, true))
 	}
 	if p.opened() && st.Locked {
@@ -607,6 +619,11 @@ func (s *Service) idleTimer(p *port, h *host, now time.Time) {
 	}
 }
 
+// hears says whether hosts that do not speak 802.1X matter on the port: their first frame has to reach the agent.
+func (s *Service) hears(p *port) bool {
+	return !p.opened() && (p.Mode == openwrt.Dot1XMACBased || s.cfg.Fallback != 0)
+}
+
 // listen tells Wire what to hear on the port.
 func (s *Service) listen(p *port) {
 	if p.Mode == openwrt.Dot1XForceUnauthorized || !p.link.Up {
@@ -623,7 +640,7 @@ func (s *Service) listen(p *port) {
 		}
 	}
 	slices.SortFunc(known, func(a, b mac) int { return cmp.Compare(a.String(), b.String()) })
-	all := !p.opened() && (p.Mode == openwrt.Dot1XMACBased || s.cfg.Fallback != 0)
+	all := s.hears(p)
 	text := fmt.Sprint(all, known)
 	if text == p.watch {
 		return

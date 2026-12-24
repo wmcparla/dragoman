@@ -162,6 +162,11 @@ func carry(s Section, sources []string, cur Show) Section {
 			}
 		}
 	}
+	// A port that waited for 802.1X is told that it does not any more: netifd keeps an `auth '1'` it has once read when the
+	// option is gone, and takes the port's VLANs away the next time its link goes down.
+	if have := cur.Sections[s.Name]; have != nil && s.Type == "device" && have.Get("auth") != "" && s.Get("auth") == nil {
+		s.Options = append(s.Options, Option{Key: "auth", Values: []string{"0"}})
+	}
 	return s
 }
 
