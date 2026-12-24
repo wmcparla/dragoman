@@ -20,6 +20,7 @@ import dragoman
 import inform
 import sshd
 import lifecycle
+import webread
 from redact import redact, redact_text
 
 KEY = "6b2e1f0c9d8a7b6c5d4e3f2a1b0c9d8e"
@@ -252,7 +253,7 @@ class ControllerURLTest(unittest.TestCase):
 
     def test_redirects_are_not_followed(self):
         c = controller_api.Controller("https://192.0.2.1:8443", "default", api_key="k")
-        self.assertTrue(any(isinstance(h, controller_api._NoRedirect) for h in c.opener.handlers))
+        self.assertTrue(any(isinstance(h, webread.NoRedirect) for h in c.opener.handlers))
 
 
 class SSHLimitsTest(unittest.TestCase):

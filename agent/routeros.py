@@ -26,6 +26,7 @@ from backend import POE_8023AF, POE_8023AT
 from cisco_lagmirror import annotate
 import polled
 import portcfg
+import webread
 from polled import PolledBackend
 
 log = logging.getLogger("dragoman.routeros")
@@ -47,7 +48,7 @@ class Rest:
     def __init__(self, host, port, user, password, pins):
         self.base = f"https://{host}:{port}/rest"
         self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
-        self.opener = urllib.request.build_opener(pins.https_handler())
+        self.opener = urllib.request.build_opener(pins.https_handler(), webread.NoRedirect)
 
     def __call__(self, method, path, body=None):
         """One request on a connection of its own; the decoded answer. Raises Refused, or OSError for no answer."""
@@ -56,10 +57,10 @@ class Rest:
                                      headers={"Authorization": self.auth, "Content-Type": "application/json"})
         try:
             with self.opener.open(req, timeout=TIMEOUT) as r:
-                raw = r.read()
+                raw = webread.read(r)
         except urllib.error.HTTPError as exc:
             try:
-                why = json.loads(exc.read())
+                why = json.loads(exc.read(webread.MAX_ERROR))
                 why = why.get("detail") or why.get("message")
             except (ValueError, AttributeError):
                 why = None

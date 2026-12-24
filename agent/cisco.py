@@ -53,6 +53,7 @@ import cisco_cmd
 import pin
 import cisco_portstate
 import lifecycle
+import webread
 
 log = logging.getLogger("dragoman.cisco")
 
@@ -401,13 +402,13 @@ class Restconf:
         self.base = f"https://{host}/restconf/data/"
         self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
         # A self-signed certificate, pinned on first use (pin.py): checked before the password is sent.
-        self.opener = urllib.request.build_opener(pins.https_handler())
+        self.opener = urllib.request.build_opener(pins.https_handler(), webread.NoRedirect)
 
     def get(self, path):
         req = urllib.request.Request(self.base + path, headers={
             "Authorization": self.auth, "Accept": "application/yang-data+json"})
         with self.opener.open(req, timeout=20) as r:
-            body = r.read()
+            body = webread.read(r)
         # A model with nothing to report (no transceivers fitted) answers 204 with an empty body.
         return json.loads(body) if body.strip() else {}
 
