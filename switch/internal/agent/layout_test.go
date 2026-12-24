@@ -8,7 +8,7 @@ import (
 )
 
 var allFeatures = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true,
-	Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true}
+	Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, Dot1X: true}
 
 func layout(copper, copperSpeed, cages, cageSpeed int) openwrt.Layout {
 	l := openwrt.Layout{MaxMTU: 12258}
@@ -46,7 +46,7 @@ func TestSwitchCapsFollowTheFeatures(t *testing.T) {
 	if none["feature_caps"] != 80 || none["max_mirror_sessions"] != 0 {
 		t.Errorf("%v", none)
 	}
-	if all := switchCaps(allFeatures); all["feature_caps"] != 1573884 || all["max_mirror_sessions"] != 1 {
+	if all := switchCaps(allFeatures); all["feature_caps"] != 1573886 || all["max_mirror_sessions"] != 1 {
 		t.Errorf("%v", all)
 	}
 	if f := switchCaps(openwrt.Features{Jumbo: true}); f["feature_caps"].(int)-none["feature_caps"].(int) != 524288 {

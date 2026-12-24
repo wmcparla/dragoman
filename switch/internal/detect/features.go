@@ -32,10 +32,11 @@ const (
 	FlowControl    = "flow_control"
 	LAG            = "lag"
 	Routing        = "l3_routing"
+	Dot1X          = "dot1x"
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing}
+var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -160,8 +161,10 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.LAG = r.On
 		case Routing:
 			f.Routing = r.On
+		case Dot1X:
+			f.Dot1X = r.On
 		}
-		if r.On && r.Tested {
+		if r.On && (r.Tested || tests[r.Name].On) {
 			found = append(found, r.Name)
 		}
 	}
@@ -299,8 +302,14 @@ func (q Request) test(known []string) map[string]Result {
 			rule(r.name, free[0], []string{"ingress"}, r.args...)
 		}
 	}
-	if !slices.Contains(known, PortSecurity) {
-		out[PortSecurity] = q.testLock(free)
+	if !slices.Contains(known, PortSecurity) || !slices.Contains(known, Dot1X) {
+		r := q.testLock(free)
+		out[PortSecurity] = r
+		if r.Name = Dot1X; !r.Tested && slices.Contains(q.knownOnce(), Dot1X) {
+			// Off would open every port 802.1X closes. If the driver does not take the lock any more, they stay closed.
+			r.On, r.Why = true, "accepted by the driver before the last upgrade; "+r.Why
+		}
+		out[Dot1X] = r
 	}
 	if !slices.Contains(known, Isolation) {
 		out[Isolation] = q.testIsolation(free, why)
@@ -320,7 +329,7 @@ func (q Request) testLock(free []string) Result {
 	}
 	ports := append(slices.Clone(free), q.Layout.Netdevs()...)
 	i := slices.IndexFunc(ports, func(dev string) bool {
-		return dev != q.Uplink && !locked[dev] && q.Reader.File("sys/class/net", dev, "carrier") != "1"
+		return dev != q.Uplink && !locked[dev] && q.Reader.Exists("sys/class/net", dev, "brport") && q.Reader.File("sys/class/net", dev, "carrier") != "1"
 	})
 	if i < 0 {
 		return r
@@ -455,6 +464,15 @@ func loadKnown(dir, kernel, board string) []string {
 	var k knownFeatures
 	if err != nil || json.Unmarshal(b, &k) != nil || k.Kernel != kernel || k.Board != board {
 		return nil // another kernel, another driver: test again
+	}
+	return k.Accepted
+}
+
+// knownOnce is what the last test found, on whatever kernel.
+func (q Request) knownOnce() []string {
+	var k knownFeatures
+	if b, err := os.ReadFile(filepath.Join(q.StateDir, featureFile)); q.StateDir == "" || err != nil || json.Unmarshal(b, &k) != nil {
+		return nil
 	}
 	return k.Accepted
 }

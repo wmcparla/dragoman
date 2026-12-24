@@ -97,7 +97,7 @@ func TestAdoptedPayload(t *testing.T) {
 		t.Errorf("if_table %v uplink %v", ift, m["uplink"])
 	}
 	caps := m["switch_caps"].(map[string]any)
-	if caps["feature_caps"] != 1573884.0 || caps["vlan_caps"] != 6.0 || caps["stp_caps"] != 3.0 || m["fw_caps"] != 2.0 {
+	if caps["feature_caps"] != 1573886.0 || caps["vlan_caps"] != 6.0 || caps["stp_caps"] != 3.0 || m["fw_caps"] != 2.0 {
 		t.Errorf("caps %v fw_caps %v", caps, m["fw_caps"])
 	}
 	if m["serial"] != "020000000001" || m["uptime"] != 100.0 || m["locating"] != false {

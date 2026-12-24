@@ -76,7 +76,7 @@ func (a *Agent) blocked() []string {
 func (a *Agent) parse(systemCfg string, notes *[]string) openwrt.Cfg {
 	cfg := openwrt.ParseCfg(systemCfg)
 	cfg.L3Processor = !a.cfg.L3Offload
-	return cfg.Limit(a.features, notes)
+	return cfg.Limit(a.features, notes).OpenDot1X(a.layout, a.cfg.Uplinks(), notes)
 }
 
 // plan renders a system_cfg and compares it with the switch's network config.

@@ -104,6 +104,7 @@ func rulesOn(dev string, rules []openwrt.TCRule) []openwrt.TCRule {
 // loop protection and BPDU guard watch, port security (set by syncSecurity), and what LLDP-MED tells phones.
 func (a *Agent) syncPorts(systemCfg string) {
 	cfg := a.parse(systemCfg, nil)
+	a.syncDot1X(systemCfg)
 	a.syncAliases(openwrt.PortNames(cfg, a.layout))
 	if a.Backup != nil {
 		a.Backup.Watch(openwrt.PortEnabled(cfg, a.layout, a.cfg.Backup))

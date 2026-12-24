@@ -38,6 +38,7 @@ func golden(t *testing.T, name string, got []byte) {
 func TestTheFirstBoardReportsWhatItAlwaysDid(t *testing.T) {
 	for name, adopted := range map[string]bool{"inform-rtl9302d-adopted.json": true, "inform-rtl9302d-pending.json": false} {
 		r := newRig(t, true, adopted)
+		r.a.features.Dot1X = false // not there then
 		writeTree(t, r.a.tel.Root, map[string]string{
 			"proc/sys/kernel/arch":                              "mips\n",
 			"proc/sys/kernel/osrelease":                         "6.18.68\n",

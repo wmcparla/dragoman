@@ -46,6 +46,7 @@ type Cfg struct {
 	// L3 is what the switch routes, and L3Processor keeps all of it out of the chip (the setting l3_offload).
 	L3          L3
 	L3Processor bool
+	dot1x       dot1xCfg
 }
 
 var (
@@ -141,6 +142,7 @@ func ParseCfg(text string) Cfg {
 	slices.SortFunc(cfg.ACL, func(a, b ACLRule) int { return a.Index - b.Index })
 	cfg.L3 = parseL3(kv)
 	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]
+	cfg.dot1x = parseDot1X(kv)
 	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]
 	for _, name := range []string{"status", "version", "priority"} {
 		if v, ok := kv["switch.stp."+name]; ok {

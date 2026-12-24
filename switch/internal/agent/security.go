@@ -25,6 +25,10 @@ func (a *Agent) syncSecurity() {
 		a.clearOldEntries(locked)
 	}
 	for _, dev := range a.layout.Netdevs() {
+		if _, ok := a.dot1x.Ports[dev]; ok { // the lock and the addresses are 802.1X's, which keeps to the list
+			delete(a.allowed, dev)
+			continue
+		}
 		want, on := a.secured[dev]
 		have, set := a.allowed[dev]
 		if on && locked[dev] && set && !a.notAll[dev] && slices.Equal(want.MACs, have.MACs) && slices.Equal(want.VLANs, have.VLANs) {
@@ -79,6 +83,7 @@ func (a *Agent) forgetProtection() {
 	}
 	a.syncTC(nil)
 	a.secured = map[string]openwrt.Allowed{}
+	a.syncDot1X("")
 	if a.Loops != nil {
 		a.Loops.Watch(nil, nil)
 	}
@@ -99,7 +104,7 @@ func (a *Agent) clearOldEntries(locked map[string]bool) {
 		return
 	}
 	for _, e := range entries {
-		if e.Static && locked[e.Netdev] {
+		if _, ok := a.dot1x.Ports[e.Netdev]; e.Static && locked[e.Netdev] && !ok {
 			if err := a.host.DelStatic(e.Netdev, e.MAC, e.VLAN); err != nil {
 				a.log.Printf("port security: %s: old address %s not removed: %v", e.Netdev, e.MAC, err)
 			}

@@ -25,6 +25,7 @@ type Features struct {
 	FlowControl    bool // pause frames as the controller says (flowOptions)
 	Routing        bool // networks routed on the switch
 	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
+	Dot1X          bool // 802.1X
 }
 
 // Limit is cfg without the settings of features the switch does not do. The controller can send them all the same (it
@@ -69,6 +70,12 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 			note("routing not available on this switch")
 		}
 		c.L3 = L3{}
+	}
+	if !f.Dot1X {
+		if c.dot1x.Status == "enabled" {
+			note("802.1X not available on this switch: every port is open")
+		}
+		c.dot1x = dot1xCfg{}
 	}
 	ports := map[int]*Port{}
 	for _, idx := range c.portIndexes() {

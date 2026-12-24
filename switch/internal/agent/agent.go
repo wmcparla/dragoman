@@ -41,10 +41,11 @@ const (
 
 // Agent is one switch presenting itself to one controller.
 type Agent struct {
-	Loops  LoopGuard   // loop protection and BPDU guard; nil: none
-	Backup BackupGuard // the backup uplink; nil: none
-	MED    MEDSender   // LLDP-MED; nil: none
-	PoE    poe.Source  // nil: the switch has no PoE
+	Loops  LoopGuard     // loop protection and BPDU guard; nil: none
+	Backup BackupGuard   // the backup uplink; nil: none
+	MED    MEDSender     // LLDP-MED; nil: none
+	PoE    poe.Source    // nil: the switch has no PoE
+	Dot1X  Authenticator // 802.1X; nil: none
 
 	cfg      config.Config
 	host     Host
@@ -83,6 +84,8 @@ type Agent struct {
 	secured      map[string]openwrt.Allowed     // the last config's port security; nil before the first
 	allowed      map[string]openwrt.Allowed     // the addresses set on each locked port; nil: not known yet
 	notAll       map[string]bool                // locked ports with an address that was not taken
+	dot1x        openwrt.Dot1X                  // the last config's 802.1X
+	dot1xOn      bool                           // it is on in that config
 	edges        map[string]string              // the ports' edge setting as last sent to ustpd
 	edgesAt      time.Time
 	aliases      map[string]string // the port names as the agent last set them
@@ -109,6 +112,12 @@ type BackupGuard interface {
 	Watch(enabled bool)
 	Down() bool
 	Recover() bool
+}
+
+// Authenticator is 802.1X (dot1x.Service).
+type Authenticator interface {
+	Set(d openwrt.Dot1X, release []string)
+	Authorized(netdev string) bool
 }
 
 // MEDSender takes what each port tells phones (lldp.Service).
@@ -190,6 +199,7 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 
 // Run informs until ctx ends.
 func (a *Agent) Run(ctx context.Context) {
+	a.syncDot1X(a.session.State().SystemCfg) // not after the first inform: nobody watches the ports until then
 	for {
 		wait := a.cycle(ctx)
 		t := time.NewTimer(wait)
@@ -220,6 +230,7 @@ func (a *Agent) cycle(ctx context.Context) time.Duration {
 	}
 	a.syncSecurity()
 	a.syncRouting()
+	a.releaseDot1X()
 	started := a.now()
 	answered, wait := a.inform(ctx)
 	if p := a.probation; p != nil {

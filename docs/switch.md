@@ -72,6 +72,7 @@ agent claims to the controller, and translates, only what it finds. The start lo
 | Setting | How it is found out |
 |---|---|
 | `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
+| `port_security`, `dot1x` | the locked flag of a bridge port without a link is set and cleared again. `dot1x` found once stays on after an OpenWrt upgrade that leaves no port to test on: off would open every port it closes |
 | `isolation` | a bridge port's isolated flag is set and cleared again. On a kernel before 6.18 it counts as not available: there the bridge may keep the flag without telling the driver |
 | `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
 | `l3_routing` | not found out: off unless set to `1`, and then only with firewall4 installed and enabled ("Routing") |
@@ -127,7 +128,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
-| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
 | `l3_offload` | `1` | `0` keeps routing out of the switch chip ("Routing in the chip") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
@@ -277,7 +278,7 @@ device section, the bridge's isolated port, which reaches only ports that are no
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
 written, and netifd clears the flag. IPv4 ACL rules are claimed by their count (`max_custom_ip_acls` 64), link aggregation
 (LACP, 8192, with `max_aggregate_sessions` 8) only when set. Routing (L3_ROUTING, 1) comes
-with its two limits, also only when set. No 802.1X or MAC ACLs.
+with its two limits, also only when set. No MAC ACLs. 802.1X (DOT1X, 2): below.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -339,7 +340,8 @@ client, and broadcast DHCP answers, still pass there.
   netlink (`switch/internal/bridge`), as netifd has no option for them. A locked port takes in only frames from those
   addresses; the driver has the chip do it. Locking also drops what the port had learned, and turns learning off on it: the
   Linux bridge learns the sender of a frame to a reserved address (LLDP, EAPOL, LACP) on a locked port too, and one such
-  frame would let him in (seen on Linux 6.12; every version up to 0.12.0 locks without that). The lock is checked every cycle
+  frame would let him in (seen on Linux 6.12; every version up to 0.12.0 locks without that). On a port 802.1X controls the
+  list says who may authenticate ("802.1X", below). The lock is checked every cycle
   and put back after a network reload, so a port that a reload rebuilds is open for up to about 5 seconds. If an address
   cannot be set the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
   The bridge holds an address on one port per VLAN: one listed for several ports counts on the first, with a note.
@@ -352,6 +354,74 @@ client, and broadcast DHCP answers, still pass there.
   soon as it has a link, `disabled` never treats it as an edge, `auto` (ustpd's own way) finds out in about 3 s. OpenWrt's
   ustpd has no setting for it: the claim is made only with the patch in `switch/openwrt/patches`, which adds the ubus
   method `ustp port_config`. The agent sets it on a change, and every 10 minutes in case ustpd was restarted.
+
+## 802.1X
+
+`switch/internal/dot1x`, claimed as DOT1X (2). A controlled port is locked, as with port security, and the agent gives a host
+an entry on it when a RADIUS server accepts the host. The agent is a pass-through authenticator: it carries EAP between the
+host and the server and decides on no credential itself, so the EAP method is the server's and the host's business.
+
+**Why not hostapd.** Its wired driver authenticates hosts by EAPOL, but does nothing to the port or the bridge (it has no
+`sta_set_flags`), asks a RADIUS server about an address only for Wi-Fi stations (`hostapd_allowed_address` is called from
+`ieee802_11.c` alone), and has no idle timeout or fallback VLAN for a wired port. UniFi's MAC Address mode needs all of
+that, and so a RADIUS client in the agent anyway. It would also need the full hostapd package: the basic and mini ones are built without RADIUS. What is left to
+write is the EAPOL framing and one kind of RADIUS request; the cryptography of EAP stays in the server. Nothing has to be
+installed.
+
+| UniFi `system_cfg` | On the switch |
+|---|---|
+| `switch.dot1x.status=enabled`, `switch.radius.auth.N.ip/.port/.secret` | the servers, in the controller's order. The next one is asked when one does not answer (three tries of 2 s); a new authentication begins with the one that answered last |
+| port `dot1x.mode=force_authorized`, or no mode | the port is not controlled |
+| `auto` (Credentials) | one host that authenticates opens the port to every host behind it, until it logs off or the link goes down |
+| `multi_host` (Multiple Credentials) | each host authenticates; only those pass |
+| `mac_based` (MAC Address) with `.idle_timeout` | as `multi_host`, and a host that does not speak 802.1X is asked about by its address: user name and password both twelve upper-case hex digits, as UniFi documents it |
+| `force_unauthorized` | the port takes nothing in |
+| any other mode | as `force_unauthorized`, with a note |
+| `switch.dot1x.dynvlan=enabled` | the VLAN in the server's answer (Tunnel-Type 13, Tunnel-Medium-Type 6, Tunnel-Private-Group-ID a number) |
+| `switch.dot1x.guest_vlan` | the VLAN of hosts the server refuses, and of hosts that do not speak 802.1X |
+
+**It fails closed:**
+
+- An uncontrolled port and a controlled one differ in the network config: the controlled one's device section has `option auth '1'`. Netifd
+  then gives the port no VLAN until the agent says so, which it does when the port is locked, and takes them away when
+  the link goes down. So after a boot, and with the agent stopped or crashed, a port with a new cable passes nothing.
+- No server, no answer, or an answer that does not check out: nobody is let in. A host that is in and starts again (or for whom
+  somebody forges an EAPOL-Start) stays in until its session runs out. A session the server wants renewed ends if that fails.
+- **When the agent restarts** every session ends: it locks the controlled ports, takes off the addresses of the run before and asks the ports who is
+  there. Hosts with a supplicant were back after 2 to 4 s in the test, known addresses with their next frame. After a stop the ports are shut. If the agent is
+  killed, hosts that were in stay in until it is started again (procd does, 15 s later) or their link goes down, and nobody else gets in,
+  except on a port a host had opened to all (`auto`).
+- An answer counts only if its Response Authenticator and exactly one Message-Authenticator are right (Blast-RADIUS,
+  CVE-2024-3596); **a server that sends no Message-Authenticator cannot be used**. FreeRADIUS 3.2.7 does.
+  Requests carry it first. RADIUS itself is not encrypted: keep the servers on a network its hosts cannot reach.
+- An unauthenticated host is not sent broadcasts, multicast or frames for unknown addresses either.
+- What it can make the agent do is bounded: 100 frames read a second and socket, 10 authentications begun at once and one a second after that, 4 waiting
+  for a server, 64 hosts remembered and 32 let in, all per port, so it takes them from its own port only.
+
+**Never controlled:** the uplink and the backup uplink, a mirror destination and a port of an aggregation. The port stays
+open, with a note.
+
+**VLANs from the server.** A port has one native VLAN, so an assigned (or fallback) VLAN takes the place of all the port's VLANs, set on the
+bridge port over netlink and not in the network config, where it is no drift. The port's own come back when the last host in
+it is gone. A second host that belongs in another VLAN is refused, and so is one whose VLAN the switch does not have or is
+given as a name. Without an assigned VLAN a host may use every VLAN of the port, tagged ones included. A host in the fallback VLAN gives way to one that is let in,
+and is asked about by its address again every 5 minutes. A host for whom no server answered is not put there.
+
+**Idle timeout.** The chip forwards a known host's frames without the agent, so who is silent shows only on a port with one
+host and nobody else heard, by its counter. Otherwise, half way through the timeout the hosts' entries come off for a moment and the next frame of each, which is lost, puts it
+back. 60 s is the shortest used.
+
+**An address in use on another port:** a host that authenticates by 802.1X moves here; one known by its address alone is refused until the
+other is gone. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
+instead of to everybody. An address port security allows on another port is refused.
+
+Reported per port: `dot1x_mode` (`unknown`, `force_auth`, `force_unauth`, `auto`, `mac_based`) and `dot1x_status`
+(`disabled`, `authorized`, `unauthorized`), the words of `docs/cisco.md`. The secret is in `state.json` with the rest of the config (mode 0600) and in no log line.
+
+Known limits: 802.1X without MACsec ties a session to an address, so somebody on the same port (behind the same hub) can use
+an authenticated host's address, or log it off with a forged EAPOL-Logoff. No accounting, no change of authorization (RFC 5176), no VLAN names.
+A port that is rebuilt by a network reload while a host is in is unlocked until the kernel's message about it has been read,
+milliseconds later. A Forget opens the ports; removing the agent for good needs `auth` deleted from the device sections by hand.
 
 ## Backup uplink
 
@@ -738,8 +808,25 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
 
 The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 
+## 802.1X in network namespaces
+
+Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_supplicant 2.10 (wired) and FreeRADIUS 3.2.7,
+2026-12-23. No switch chip and no controller: the config was put in the agent's state.
+
+- EAP-TTLS and EAP-MD5 with the right password, a wrong one, a second host behind the same hub, logoff, a cable pulled; the port
+  opened to all in `auto`; a known and an unknown address; the assigned VLAN, one that does not exist, its removal; the fallback
+  VLAN both ways; the idle timeout with one and two hosts; a session renewed by the server's Session-Timeout; the server away and back.
+- The agent stopped, killed and started; netifd started without the agent: controlled ports had no VLAN. A host that was
+  not in got no answer to a stream of pings during two network reloads, one of which rebuilt its port.
+- Attacks, none of which let anybody in. The reserved-address frames, the borrowed address and the RADIUS answers each had a control that did get in: LLDP, EAPOL and LACP frames from an unauthenticated host (with learning on
+  they let it in), 4000 malformed EAPOL frames, forged EAPOL-Start, EAP Success from a host, a flood of
+  addresses, another host's address and the switch's own, and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
+  wrong one, for another request, and with the code changed.
+
 ## Not proven
 
+- **802.1X on a switch chip**: that the chip takes only the hosts' frames, that it passes EAPOL and a new host's first frame
+  to the CPU from a locked port, and that it stops flooding to a port. The driver's source says all three. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.

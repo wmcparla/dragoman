@@ -96,6 +96,13 @@ func (OpenWrt) SetEdge(netdev, edge string) error {
 	return err
 }
 
+// SetAuthorized tells netifd whether a port with `option auth '1'` may have its VLANs. Netifd takes them again when the link
+// goes down, and does not give them after a boot.
+func (OpenWrt) SetAuthorized(netdev string, on bool) error {
+	_, err := run("", "ubus", "-t", "5", "call", "network.device", "set_state", fmt.Sprintf(`{"name":%q,"auth_status":%t}`, netdev, on))
+	return err
+}
+
 func (OpenWrt) Batch(batch string) error {
 	_, err := run(batch, "uci", "batch")
 	return err
