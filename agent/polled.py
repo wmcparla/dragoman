@@ -148,15 +148,15 @@ class PolledBackend(Backend, abc.ABC):
 
     def _reconcile(self, drift=False):
         self._check_t = time.time()
-        want, notes = portcfg.parse(self._cfg, len(self.ports))
-        want = self.fit(portcfg.limit(want, self.features, notes), notes)
         try:
-            live = self.read_config()
+            live = self.read_config()   # first: a backend may learn its ports from the switch (SNMP_PORTS=auto)
         except ERRORS as exc:
             if str(exc) != self._said:   # once, not every minute
                 log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
             self._said = str(exc)
             return None
+        want, notes = portcfg.parse(self._cfg, len(self.ports))
+        want = self.fit(portcfg.limit(want, self.features, notes), notes)
         found = portcfg.diff(want, live)
         words = [f"{'port ' + str(w) if isinstance(w, int) else w}: {t}" for w, t, _ in found]
         news = (words, notes) != self._said
