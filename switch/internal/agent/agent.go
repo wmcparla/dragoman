@@ -308,6 +308,10 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 		a.log.Printf("inform: answer ignored: %s", reason)
 		return true, pendingWait
 	}
+	if kind := unproven(plain, key); kind != "" {
+		a.logOnce("unproven", "inform: %s answer ignored: this device is not adopted", kind)
+		return true, pendingWait
+	}
 	if text := badKey(plain, key); text != "" {
 		a.log.Printf("inform: answer ignored: it gives a key that is none (%s)", text)
 		return true, pendingWait

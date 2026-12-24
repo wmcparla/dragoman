@@ -44,7 +44,7 @@ hand and stays.
 | `FIRST_PUSH` | `hold` (default) or `apply` (the controller's first config goes through as before) |
 
 A state directory without `first-push.json` counts as held only if it has no applied record either, so an agent
-that ran before this existed is not held when it is upgraded. A Forget followed by a new adoption holds again.
+that ran before this existed is not held when it is upgraded. A Forget holds again, and so does the adoption after it.
 An adoption also drops the config kept from the earlier one (`system_cfg.txt` and the backend's copy) and reports
 no cfgversion until the new controller's config arrives: the switch usually runs that old config, so the
 once-a-minute check would otherwise find it matching and end the hold before the new controller's defaults came
