@@ -3,6 +3,28 @@
 Report a vulnerability privately through "Report a vulnerability" on this repository's Security tab, not in a
 public issue. Expect an answer within a week; this is a spare-time project.
 
+## Who the agent trusts
+
+Whoever adopts dragoman runs the switch, as far as the backend can change it. What protects that:
+
+- **Before adoption, almost nothing.** The key a new device informs with is public, and so is the `ubnt` / `ubnt`
+  login of the container's SSH server. Someone who can answer in the controller's place, or reach that SSH port, can
+  adopt the agent first, and someone who can read an adoption over inform learns the new key. A real UniFi device has
+  the same weakness. Adopt over a network you trust, with applying off.
+- **While applying is on**, the container refuses a new adoption, unless the first push is held (`FIRST_PUSH=hold`,
+  `docs/seed.md`) and the adoption keeps it on the controller in `INFORM_URL`. **The on-switch agent has no such
+  check**: leave `apply '0'` until your controller has adopted it, and set it back before you use Forget.
+- **After adoption**, answers sealed with the public key are ignored, and the public SSH login cannot move the agent
+  to another controller or key. The controller itself is trusted: whoever runs it runs the switch.
+- **The host is trusted.** Whoever controls the container's host can read the switch's login, the inform key and, if
+  you set one, the controller API key.
+- **The path to the switch** depends on the backend. The Catalyst, RouterOS, Juniper and ICX backends pin the switch's
+  identity on first use, so the first connection is the one to make on a network you trust. TP-Link Easy Smart and
+  Horaco switches take their password in clear text, and SNMPv2c sends its community the same way: keep those on a
+  management network.
+
+`docs/protocol.md` ("Adoption", "Lifecycle", "Device SSH") has the details.
+
 ## What counts
 
 The agent sits between a controller and a switch and holds credentials for both, so the reports that matter
