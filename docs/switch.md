@@ -916,6 +916,10 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
   puts it in queue 7, all 13 003. A stream that marks itself CS7 did not get ahead of the policy's. A match on DSCP 46 did the same, and with the match on the other
   stream the result turned round. What an ACL rule drops stayed dropped when a QoS filter matched it too. Without a profile the queues were as before.
 - IGMP fast leave: a group was gone from the port 0.1 s after the host left it, and 2.2 s after without fast leave.
+- DHCP guarding: 2000 server frames each from a named and another server, tagged and untagged. The named server's reached the uplink, all of the other's were
+  dropped. Without driver patch 0004 neither's did.
+- Spanning tree off on a port: no BPDU in 4 s, where 4 came with it on, also after the link had been down twice. The port forwarded 0.01 s after its link came up,
+  against 21 s with spanning tree on and edge off.
 
 ## Not proven
 
@@ -924,8 +928,6 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
   stand-in that sends the same lines.
 - 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
   host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
-- DHCP guarding on a switch chip: that a frame the chip hands over is sent on by the bridge when it is let through. The table was tested with tagged and
-  untagged frames from named and other servers through a Linux kernel.
 - A multicast router port on a switch.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut

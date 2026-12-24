@@ -74,7 +74,7 @@ nothing.
   broadcast storm control, mirroring and egress rate limits (each done in the switch chip, and measured), blocked
   clients, DHCP snooping, port security, edge ports, a backup uplink, Restart, the jumbo frame MTU, port names, Reset Stats, temperature and SFP+ module details, and the rollback: a config that cut the
   switch off from the controller was undone by the agent after 98 seconds. Also measured in the chip,
-  with a patched driver: multicast and unknown-unicast storm control, QoS profiles, and IGMP fast leave. Not done: spanning tree cost per port, MAC ACL rules (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end, loop protection against a
+  with a patched driver: multicast and unknown-unicast storm control, QoS profiles, and IGMP fast leave, DHCP guarding and spanning tree off on a port. Not done: spanning tree cost per port, MAC ACL rules (`docs/switch.md` says why for each). Forced port speed, jumbo frames end to end, loop protection against a
   real loop, BPDU guard shutting a port, 802.1X and LLDP-MED with a phone are written but not proven there. On any other OpenWrt switch it is a starting
   point: the agent reads the ports from the switch and offers only the features the driver takes, tried in a virtual
   machine and on fake switches only ("Using it on another switch", below).
