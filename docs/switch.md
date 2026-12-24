@@ -685,8 +685,9 @@ driver, so the chip does not send known groups to them.
 stops on a port with the first report that a host leaves it. UniFi has it per network and the bridge per port: a port gets it only if every snooping network it carries has it.
 Off by default, as the claim brings more into UniFi than is done: a multicast router port (`igmp_mroute_port`) is set on the bridge
 (`multicast_router 2`), but the chip still sends a known group to its members only, and a querier address is not used. Do not turn fast leave on where a
-port leads to another switch: the first receiver to leave cuts the group off for the others there. Turning it on or off takes each port whose setting
-changes out of the bridge for a moment; a port that is not an edge port then waits for spanning tree again, up to half a minute.
+port leads to another switch: the first receiver to leave cuts the group off for the others there. Setting the option rewrites every
+port once, and turning fast leave on or off in UniFi each port it changes: such a port loses its link for a moment, and one that is not an edge port then
+waits for spanning tree again, 35 to 40 s in all. An uplink among them takes the switch off the controller for that time.
 
 Without a querier on the network, hosts report a group only when they join: the chip then sends that group only to
 members that reported since the switch learned it (until 260 s pass without a report), and a member that joined
