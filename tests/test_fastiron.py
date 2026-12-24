@@ -265,6 +265,18 @@ class Reading(unittest.TestCase):
         self.assertIn("port 2: native 10, wanted 1", said)
         self.assertNotIn("not compared", said)
 
+    def test_every_inform_carries_new_counters(self):
+        # The controller's rates are the change in the counters between two informs: a repeated reading shows as 0 (#57).
+        sw = Switch()
+        b, seen = self.backend(sw), []
+        for now in range(1000, 1090, 15):    # the shortest wait the controller asked for in the lab
+            answers = {c: text(f) for c, f in sw.answers.items()}
+            answers["show interfaces"] = answers["show interfaces"].replace("765022677409544 bytes", f"{now * 1000} bytes")
+            with mock.patch.object(b, "_get", return_value=answers), mock.patch.object(polled.time, "time", return_value=now):
+                b.tick()
+            seen.append(next(r["rx_bytes"] for r in b.table() if r["port_idx"] == 2))
+        self.assertEqual(seen, [now * 1000 for now in range(1000, 1090, 15)])
+
     def test_nothing_but_reading_is_ever_sent(self):
         s = Switch()
         b = self.backend(s)

@@ -21,7 +21,7 @@ from polled import PolledBackend
 log = logging.getLogger("dragoman.fastiron")
 
 SSH_TIMEOUT, TIMEOUT = 30, 60       # seconds; an ICX6450 takes several for the key exchange alone
-READ_EVERY = 30
+READ_EVERY = 10                     # seconds: below the 15 between informs, or the rates read 0 (agent/rates.py)
 MAX_OUTPUT = 8 * 1024 * 1024        # characters of one command
 # FastIron 08.0.30, the last release for the ICX6xxx, offers only these. Behind the current ones, so a newer release
 # never uses them.

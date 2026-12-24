@@ -66,7 +66,11 @@ Some real switch firmware sends `rx_bytes-r`, `tx_bytes-r` and `bytes-r` (bytes 
 (the USW-XG-16 and ECS Aggregation captures from 10.6.106; not the 10.6.109 or 11.0.99 ones). The agent sends them,
 worked out from the counters between two informs (`agent/rates.py`; 0.0 on the first and after a counter reset).
 The lab controller ignores them: it showed its own figures when the device sent a fixed 12345, and it works them
-out for a device that sends none. No captured switch sends `rx_rate` / `tx_rate`, so the agent does not.
+out for a device that sends none. Its figures are the change in `rx_bytes` and `tx_bytes` between two informs, so an
+inform that repeats a reading shows 0 on every port and the next one too much: with a steady 100 kB/s, informs every
+15 to 19 s and a reading every 30 s it showed 0 and about 200 kB/s in turn. Leaving the counters out of the repeat, or
+sending the old reading's `time` with it, did not help; a reading for every inform did. No captured switch sends
+`rx_rate` / `tx_rate`, so the agent does not.
 
 ## Hardware identity
 

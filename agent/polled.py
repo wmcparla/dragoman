@@ -90,7 +90,7 @@ class PolledBackend(Backend, abc.ABC):
             self._read_t = now
             self._read(now)
         elif self._rows:
-            self.table_stale = True   # an old reading: the rates repeat instead of reading 0
+            self.table_stale = True   # an old reading: our own rates repeat (the controller's read 0, rates.py)
         if self._cfg and not self._stale_since and now - self._check_t >= CHECK_EVERY:
             try:
                 self._reconcile(drift=not self.first.held)

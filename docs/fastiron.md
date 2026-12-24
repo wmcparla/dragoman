@@ -62,7 +62,8 @@ eight it draws two; all eight are in its list of SFP ports.
 
 The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
 empty and is logged once. PoE, temperature, CPU, memory, the spanning-tree root port and aggregations as such are not read. It
-reads the switch every 30 seconds, over a new login each time.
+reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
+controller works the traffic rates out from the counters of two informs, and shows 0 when they have not moved.
 
 ## The controller's settings
 
@@ -91,4 +92,6 @@ On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barre
 login, adoption, the port map, links and speeds, clients and traffic totals.
 
 Not proven: any other model, neighbours and traffic rates on a real switch, and FastIron 09 and 10. In that report every rate the
-controller showed was 0, which is not explained yet.
+controller showed was 0. Up to 0.16.0 the switch was read every 30 seconds, less often than the controller hears from the agent, and
+in the lab (Network 10.6.109, a stand-in for the switch with steady traffic) the rates were then 0 half of the time and double the
+other half; read before every inform they are right. That it was the same on the real switch is likely, not confirmed.

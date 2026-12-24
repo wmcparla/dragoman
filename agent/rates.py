@@ -3,9 +3,10 @@
 Real switches send them on every port in some firmware (captured informs from a USW-XG-16 and an ECS Aggregation on
 Network 10.6.106; not every model or release has them). They are the change in the port's byte counters since the
 previous inform, divided by the time between the two readings: 0.0 on the first reading, for a port whose counters
-went backwards (cleared, or the switch restarted) and for a port without counters. The lab controller (10.6.109)
-works the same figures out itself when a device leaves them out, so they matter for matching a real switch, not for
-the graphs.
+went backwards (cleared, or the switch restarted) and for a port without counters. They only match a real switch: the
+lab controller (10.6.109) ignores them and shows its own, the change in the counters between two informs. An inform that
+repeats an old reading therefore shows as 0 there, and the next one as too much: a backend that reads its switch less
+often than it informs shows wrong rates, whatever `stale` does here.
 
 No `rx_rate` / `tx_rate`: none of the real switch informs we have carries them (the controller derives the
 uplink's rates from the port counters).
