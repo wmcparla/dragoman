@@ -225,6 +225,7 @@ type driver struct {
 	now     []string          // rules and flags in place
 	calls   int
 	used    map[string]bool // devices touched
+	secured map[string]bool // ports that are locked already
 }
 
 func (d *driver) TCShow(args ...string) (string, error) {
@@ -300,6 +301,8 @@ func (d *driver) SetLocked(dev string, on bool) error {
 	}
 	return nil
 }
+
+func (d *driver) Locked() (map[string]bool, error) { return d.secured, nil }
 
 func (d *driver) TakesEdge() bool { return !d.refuse["edge"] }
 
@@ -468,6 +471,24 @@ func TestPortSecurityIsFoundBesideRules(t *testing.T) {
 	}
 	if f, r := Features(q); !f.PortSecurity || d.used["lan1"] || len(d.now) != 0 {
 		t.Errorf("%+v, touched %v, left %q", r, d.used, d.now)
+	}
+}
+
+// The running agent's secured ports are not unlocked by a test beside it.
+func TestALockedPortIsNotTestedOn(t *testing.T) {
+	d := newDriver()
+	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 1500), d)
+	d.secured = map[string]bool{}
+	for _, dev := range q.Layout.Netdevs()[:7] {
+		d.secured[dev] = true
+	}
+	last := q.Layout.Netdevs()[7]
+	if r := q.testLock(q.Layout.Netdevs()[:2]); !r.On || len(d.used) != 1 || !d.used[last] {
+		t.Errorf("%+v, touched %v", r, d.used)
+	}
+	d.secured[last] = true
+	if r := q.testLock(nil); r.Tested {
+		t.Errorf("%+v", r)
 	}
 }
 

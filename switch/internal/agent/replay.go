@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -121,4 +122,34 @@ func configSum(plain []byte) [sha256.Size]byte {
 	delete(m, "server_time_in_utc")
 	b, _ := json.Marshal(m) // keys sorted
 	return sha256.Sum256(b)
+}
+
+// badKey says what is wrong with the key an answer gives the device, or "": one that cannot be used would be saved, and
+// the agent could neither inform nor start again.
+func badKey(plain []byte, key string) string {
+	var r struct {
+		Cmd  string `json:"cmd"`
+		Key  string `json:"key"`
+		Mgmt string `json:"mgmt_cfg"`
+	}
+	if json.Unmarshal(plain, &r) != nil {
+		return ""
+	}
+	given := ""
+	if r.Cmd == "set-adopt" || r.Cmd == "adopt" {
+		given = r.Key
+	} else if key == inform.DefaultKey { // the only time one in mgmt_cfg is taken
+		for line := range strings.Lines(r.Mgmt) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "authkey="); ok {
+				given = v
+			}
+		}
+	}
+	if given == "" {
+		return ""
+	}
+	if _, err := inform.ParseKey(given); err != nil {
+		return fmt.Sprintf("%d characters, not 32 hex digits", len(given))
+	}
+	return ""
 }

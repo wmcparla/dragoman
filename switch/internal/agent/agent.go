@@ -82,6 +82,7 @@ type Agent struct {
 	tcAt         time.Time                      // when syncTC last changed something
 	secured      map[string]openwrt.Allowed     // the last config's port security; nil before the first
 	allowed      map[string]openwrt.Allowed     // the addresses set on each locked port; nil: not known yet
+	notAll       map[string]bool                // locked ports with an address that was not taken
 	edges        map[string]string              // the ports' edge setting as last sent to ustpd
 	edgesAt      time.Time
 	aliases      map[string]string // the port names as the agent last set them
@@ -118,6 +119,8 @@ type probation struct {
 	cfgversion string           // "" for a re-apply after drift
 	network    []byte           // /etc/config/network from before it
 	tc         []openwrt.TCRule // the tc rules from before it
+	tcOnly     bool             // the network config did not change
+	resumed    bool             // from before the agent was restarted
 	settleAt   time.Time
 	deadline   time.Time
 }
@@ -127,6 +130,7 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
 	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now, synced: clockSynced,
 		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
+		notAll:   map[string]bool{},
 		poeCycle: map[string]time.Time{}, poeTries: map[string]int{}}
 	hostname := cfg.Hostname
 	if hostname == "" {
@@ -147,7 +151,7 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 			u, config.Path, cfg.InformURL, cfg.StateDir, stateFile)
 	}
 	var err error
-	if a.counterBase, err = loadCounterBase(cfg.StateDir); err != nil {
+	if a.counterBase, err = loadCounterBase(cfg.StateDir, a.bootID()); err != nil {
 		a.log.Printf("counter resets not read (%v): totals are reported from the chip's counters", err)
 	}
 	if a.mark, err = loadMark(cfg.StateDir); err != nil {
@@ -158,10 +162,14 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 		return nil, err
 	}
 	if j != nil {
-		// Stopped while a config was on probation: it is confirmed by the next answer or rolled back as usual.
+		// Stopped while a config was on probation: it is confirmed by the next answer or rolled back as usual. If that was
+		// before the commit, the batch is still staged.
+		if err := host.Revert(); err != nil {
+			a.log.Printf("uci revert failed: %v", err)
+		}
 		a.log.Printf("config %q was on probation when the agent stopped: confirmed by the controller's next answer "+
 			"or rolled back in %d s", j.CfgVersion, cfg.Rollback)
-		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network)} // times set by the first cycle
+		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network), resumed: true} // times set by the first cycle
 	}
 	mode := "dry run: configs are logged, nothing is changed"
 	if cfg.Apply {
@@ -280,6 +288,10 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 		a.log.Printf("inform: answer ignored: %s", reason)
 		return true, pendingWait
 	}
+	if text := badKey(plain, key); text != "" {
+		a.log.Printf("inform: answer ignored: it gives a key that is none (%s)", text)
+		return true, pendingWait
+	}
 	a.resetCounters(plain)
 	return true, a.handle(a.session.Apply(now, plain))
 }
@@ -308,6 +320,7 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 		case inform.EffectFactoryReset:
 			a.log.Printf("the controller forgot this device: back on the default key; the switch's network config is left as it is")
 			a.held = ""
+			a.forgetProtection()
 			wait = soonWait
 		case inform.EffectRebooted:
 			if a.cfg.AllowReboot {

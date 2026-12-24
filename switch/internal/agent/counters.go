@@ -14,23 +14,42 @@ import (
 // bring the old totals back. The chip's counters cannot be cleared from Linux, so a reset is this baseline.
 const counterFile = "counters.json"
 
-func loadCounterBase(dir string) (map[string]telemetry.Counters, error) {
+// savedBase is the file. The counters start again when the switch does, so a baseline counts for one boot only.
+type savedBase struct {
+	Boot  string                        `json:"boot_id"`
+	Ports map[string]telemetry.Counters `json:"ports"`
+}
+
+// bootID is the kernel's name for this boot, "" if it has none.
+func (a *Agent) bootID() string { return a.tel.File("proc/sys/kernel/random/boot_id") }
+
+func loadCounterBase(dir, boot string) (map[string]telemetry.Counters, error) {
+	none := map[string]telemetry.Counters{}
 	b, err := os.ReadFile(filepath.Join(dir, counterFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]telemetry.Counters{}, nil
+		return none, nil
 	}
 	if err != nil {
-		return map[string]telemetry.Counters{}, err
+		return none, err
 	}
-	out := map[string]telemetry.Counters{}
-	if err := json.Unmarshal(b, &out); err != nil {
-		return map[string]telemetry.Counters{}, err
+	var saved savedBase
+	if err := json.Unmarshal(b, &saved); err != nil {
+		return none, err
 	}
-	return out, nil
+	if saved.Ports == nil { // up to 0.10.1: the ports alone, without the boot
+		if err := json.Unmarshal(b, &saved.Ports); err != nil {
+			return none, err
+		}
+		saved.Boot = boot
+	}
+	if saved.Boot != boot {
+		return none, nil
+	}
+	return saved.Ports, nil
 }
 
 func (a *Agent) saveCounterBase() {
-	b, _ := json.Marshal(a.counterBase)
+	b, _ := json.Marshal(savedBase{Boot: a.bootID(), Ports: a.counterBase})
 	tmp := filepath.Join(a.cfg.StateDir, counterFile+".tmp")
 	err := os.WriteFile(tmp, b, 0o600)
 	if err == nil {

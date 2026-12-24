@@ -164,15 +164,18 @@ config is logged again (or applied, if `apply` is now `1`).
 1. Refuse the config if the management path would not survive it: `network.lan` must sit on `switch.<vid>`, the
    config must have VLAN `<vid>`, the uplink port must be in it (untagged or tagged) and must stay enabled. The agent
    never writes `network.lan` or any section outside its own and the takeover list.
-2. Copy `/etc/config/network` into `state_dir/rollback.json`.
-3. `uci batch` with the batch on stdin, then `uci commit network`. If either fails: `uci revert network` (and the
+2. Wait while somebody's own changes to the network config are not committed (`uci changes network`): the agent's commit
+   would take them along. It looks again before every inform.
+3. Copy `/etc/config/network` into `state_dir/rollback.json`.
+4. `uci batch` with the batch on stdin, then `uci commit network`. If either fails: `uci revert network` (and the
    copy written back after a failed commit), and the config is refused.
-4. `/etc/init.d/network reload`, run in a session of its own (`setsid`) so it cannot take the agent with it; the agent
+5. `/etc/init.d/network reload`, run in a session of its own (`setsid`) so it cannot take the agent with it; the agent
    waits for the script up to 60 s.
-5. Probation: informs every 5 s. The first inform sent at least 10 s after the reload that the controller answers
+6. Probation: informs every 5 s. The first inform sent at least 10 s after the reload that the controller answers
    (HTTP 200, empty or with an answer sealed with the device's key, or 404) confirms the config: the copy is deleted
    and the cfgversion reported. If no such answer comes within `rollback` seconds, the copy is written back to
-   `/etc/config/network`, `uci revert network` and the reload are run, and the config is logged as rolled back.
+   `/etc/config/network` and the network is reloaded, and the config is logged as rolled back. A config that changes no
+   network setting goes on probation too when it puts a new tc rule on an uplink (a rate limit, say).
 
 A refused or rolled-back config is not tried again until the controller sends another one or the agent restarts.
 Until then the switch is kept on the applied config: clients can be blocked, and port security, the guards, the port names
@@ -394,7 +397,7 @@ A port's name (`switch.port.N.name`, "Port N" when unnamed) becomes its netdev's
 The controller's Reset Stats arrive as `{"cmd": "clear-counters", "port": N}` and `{"cmd": "clear-all-counters"}`.
 Linux cannot clear the chip's counters, so the agent keeps the counters at the reset as a baseline per port
 (`state_dir/counters.json`, so a restart of the agent keeps it) and reports the counters less it. A counter below its
-baseline means the switch restarted: the baseline is dropped.
+baseline means the switch restarted: the baseline is dropped, as it is when the kernel's boot id is another one.
 
 ## MTU
 
@@ -442,7 +445,7 @@ for groups already in the chip.
 |---|---|
 | Restart (`reboot`) | `reboot` if `allow_reboot '1'`; otherwise logged and nothing done |
 | Firmware upgrade | unifi-emu's pretended upgrade: nothing is downloaded or installed; the reported version becomes the one asked for (kept in `state.json`) and the reported uptime starts again. Not watched against a controller yet: whether this clears a pending or nightly upgrade |
-| Forget (`setdefault`) | back to the default key, pending; the network config is left alone |
+| Forget (`setdefault`) | back to the default key, pending; the network config is left alone; tc rules (blocked clients too), port locks and the guards are taken off |
 | Locate | logged as not supported; `locating` stays false |
 | Block, Unblock (`block-sta`, `unblock-sta`) | the client's drop rules are added or removed (Blocked clients) |
 | Re-enable (`port-recovery`) | a port shut by loop protection is opened |

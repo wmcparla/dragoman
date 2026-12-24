@@ -39,6 +39,7 @@ type Host interface {
 	TCShow(args ...string) (string, error)
 	SetIsolated(netdev string, on bool) error
 	SetLocked(netdev string, on bool) error
+	Locked() (map[string]bool, error)
 	TakesEdge() bool // ustpd has the port_config method
 }
 
@@ -271,12 +272,17 @@ func (q Request) test(known []string) map[string]Result {
 
 // testLock sets and clears the locked flag of a port without a link. The bridge asks the driver before it takes the flag.
 // It takes one of the free ports, or, as tc rules are not in its way, any without a link: with DHCP snooping on, every port
-// but the uplink has a rule.
+// but the uplink has a rule. A port that is locked already is one the running agent secures, and is left alone.
 func (q Request) testLock(free []string) Result {
 	r := Result{Name: PortSecurity, Why: "not tested: no port without a link"}
+	locked, err := q.Host.Locked()
+	if err != nil {
+		r.Why = "not tested: the ports' locks not read: " + reason(err)
+		return r
+	}
 	ports := append(slices.Clone(free), q.Layout.Netdevs()...)
 	i := slices.IndexFunc(ports, func(dev string) bool {
-		return dev != q.Uplink && q.Reader.File("sys/class/net", dev, "carrier") != "1"
+		return dev != q.Uplink && !locked[dev] && q.Reader.File("sys/class/net", dev, "carrier") != "1"
 	})
 	if i < 0 {
 		return r

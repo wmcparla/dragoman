@@ -26,7 +26,7 @@ func (a *Agent) syncSecurity() {
 	for _, dev := range a.layout.Netdevs() {
 		want, on := a.secured[dev]
 		have, set := a.allowed[dev]
-		if on && locked[dev] && set && slices.Equal(want.MACs, have.MACs) && slices.Equal(want.VLANs, have.VLANs) {
+		if on && locked[dev] && set && !a.notAll[dev] && slices.Equal(want.MACs, have.MACs) && slices.Equal(want.VLANs, have.VLANs) {
 			continue
 		}
 		if !on && !locked[dev] {
@@ -61,12 +61,28 @@ func (a *Agent) syncSecurity() {
 			continue
 		}
 		a.logOnce("lock "+dev, "port security: %s takes only %d address(es)", dev, len(want.MACs))
+		// All of the list, also when some of it was not taken: what was has to come off again one day. The rest is tried
+		// again on the next cycle.
+		a.allowed[dev], a.notAll[dev] = want, !ok
 		if ok {
 			a.logOnce("static "+dev, "")
-			a.allowed[dev] = want
-		} else {
-			delete(a.allowed, dev) // tried again on the next cycle
 		}
+	}
+}
+
+// forgetProtection takes off what the controller that forgot the switch had asked of it and nobody could take back: blocked
+// clients and the other tc rules, port locks, shut ports. A restart would do the same.
+func (a *Agent) forgetProtection() {
+	if !a.cfg.Apply {
+		return
+	}
+	a.syncTC(nil)
+	a.secured = map[string]openwrt.Allowed{}
+	if a.Loops != nil {
+		a.Loops.Watch(nil, nil)
+	}
+	if a.probation != nil {
+		a.probation.tc = nil
 	}
 }
 

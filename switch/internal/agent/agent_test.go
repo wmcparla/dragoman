@@ -34,20 +34,20 @@ const (
 // fakeHost is uci and the init scripts, modelled: a committed config, what a batch has staged, and a count of
 // reloads. ReadNetwork and WriteNetwork take the file as `uci show` text.
 type fakeHost struct {
-	committed, staged     string
-	batches               []string
-	commits, reverts      int
-	reloads, writes       int
-	failBatch, failReboot bool
-	tc                    []string // tc calls, arguments joined
-	refuse                string   // filters with this in them are refused
-	aliases               map[string]string
-	aliasWrites           int
-	locks                 map[string]bool
-	statics               map[string]bool // netdev|mac|vlan
-	security              []string        // calls
-	refuseStatic          bool
-	edges                 []string
+	committed, staged   string
+	batches             []string
+	commits, reverts    int
+	reloads, writes     int
+	failBatch, byOthers bool
+	tc                  []string // tc calls, arguments joined
+	refuse              string   // filters with this in them are refused
+	aliases             map[string]string
+	aliasWrites         int
+	locks               map[string]bool
+	statics             map[string]bool // netdev|mac|vlan
+	security            []string        // calls
+	refuseStatic        bool
+	edges               []string
 }
 
 func (h *fakeHost) SetAlias(dev, alias string) error {
@@ -84,6 +84,7 @@ func (h *fakeHost) Commit() error {
 }
 
 func (h *fakeHost) Revert() error                { h.reverts++; h.staged = ""; return nil }
+func (h *fakeHost) Staged() (bool, error)        { return h.byOthers, nil }
 func (h *fakeHost) ReloadNetwork() error         { h.reloads++; return nil }
 func (h *fakeHost) ReadNetwork() ([]byte, error) { return []byte(h.committed), nil }
 func (h *fakeHost) WriteNetwork(b []byte) error  { h.writes++; h.committed = string(b); return nil }
@@ -585,7 +586,7 @@ func TestResetStats(t *testing.T) {
 		t.Fatalf("port 1 rx %v tx %v, port 2 rx %v", p1["rx_bytes"], p1["tx_bytes"], p2["rx_bytes"])
 	}
 	// The baseline outlives a restart of the agent.
-	base, err := loadCounterBase(r.dir)
+	base, err := loadCounterBase(r.dir, "")
 	if err != nil || base["lan1"].RxBytes != 1000 {
 		t.Fatalf("saved %v %v", base, err)
 	}

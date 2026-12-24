@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"oddparts.dev/unifi-emu/inform"
+
+	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
 const board = "system_cfg_us24pro2_udm.txt"
@@ -215,5 +217,162 @@ func TestTheSameConfigIsNotWrittenAgain(t *testing.T) {
 	r.a.replayed(plainAt(r.now.Add(time.Minute), `"_type":"reboot"`), siteKey)
 	if b, _ := os.ReadFile(path); string(b) == string(first) {
 		t.Fatal("a command is not written")
+	}
+}
+
+// A rate limit on the uplink can cut the switch off as a VLAN can, and changes no network config.
+func TestARateLimitOnTheUplinkIsRolledBack(t *testing.T) {
+	r := newRig(t, true, true)
+	applied(t, r, "c1")
+	onUplink := func() int { return len(rulesOn("lan24", r.a.tcApplied)) }
+	limit := push("slow", fixture(t, board, "switch.port.24.egress_rate_limit_kbps=64"))
+	r.ctl.queue(limit)
+	r.cycle(t)
+	r.ctl.setStatus(500)
+	r.cycle(t)
+	if onUplink() != 1 || r.a.probation == nil || r.a.session.State().CfgVersion != "c1" {
+		t.Fatalf("not on probation: %d rules, cfgversion %s", onUplink(), r.a.session.State().CfgVersion)
+	}
+	reloads := r.host.reloads
+	r.now = r.now.Add(91 * time.Second)
+	r.cycle(t)
+	if onUplink() != 0 || r.host.reloads != reloads || r.a.held != "slow" {
+		t.Fatalf("not rolled back: %d rules, held %q", onUplink(), r.a.held)
+	}
+	// One the controller still answers over is kept, after a restart in between too.
+	r.ctl.setStatus(0)
+	limit["cfgversion"] = "fast"
+	r.ctl.queue(limit)
+	r.cycle(t)
+	r.cycle(t)
+	r.restart(t)
+	r.cycle(t)
+	if onUplink() != 1 || r.a.probation == nil {
+		t.Fatal("not tried with a probation after a restart")
+	}
+	r.now = r.now.Add(settle)
+	r.cycle(t)
+	if v := r.a.session.State().CfgVersion; v != "fast" || r.a.probation != nil {
+		t.Fatalf("cfgversion %s", v)
+	}
+}
+
+func TestAnAddressThatWasNotTakenDoesNotHideTheOthers(t *testing.T) {
+	r := newRig(t, true, true)
+	h := &pickyHost{r.host, "02:00:00:00:00:0f"}
+	r.a.host = h
+	mac := func(n int, last string) string {
+		return fmt.Sprintf("switch.port.5.port-security.mac.%d=02:00:00:00:00:%s", n, last)
+	}
+	applied(t, r, "c1", "switch.port.5.port-security=enabled", mac(1, "01"), mac(2, "0f"))
+	if len(r.host.allowed()) == 0 {
+		t.Fatal("nothing allowed")
+	}
+	applied(t, r, "c2", "switch.port.5.port-security=enabled", mac(1, "0f"))
+	if got := r.host.allowed(); len(got) != 0 {
+		t.Fatalf("still allowed: %q", got)
+	}
+	h.no = ""
+	r.cycle(t)
+	if len(r.host.allowed()) == 0 {
+		t.Fatal("not tried again")
+	}
+}
+
+// pickyHost refuses one address.
+type pickyHost struct {
+	*fakeHost
+	no string
+}
+
+func (h *pickyHost) AddStatic(dev, mac string, vlan int) error {
+	if mac == h.no {
+		return fmt.Errorf("invalid argument")
+	}
+	return h.fakeHost.AddStatic(dev, mac, vlan)
+}
+
+func TestAKeyThatIsNoneIsNotTaken(t *testing.T) {
+	r := newRig(t, true, true)
+	r.ctl.queue(map[string]any{"_type": "cmd", "cmd": "set-adopt", "key": "zz"})
+	r.cycle(t)
+	if r.a.session.AuthKey() != siteKey {
+		t.Fatal("taken")
+	}
+	r.restart(t)
+	r = newRig(t, true, false)
+	r.ctl.queue(map[string]any{"_type": "setparam", "mgmt_cfg": "cfgversion=a\nauthkey=1234\n"})
+	r.cycle(t)
+	if r.a.session.Adopted() || r.a.session.AuthKey() != inform.DefaultKey {
+		t.Fatal("adopted with it")
+	}
+	if badKey([]byte(`{"cmd":"set-adopt","key":"`+siteKey+`"}`), siteKey) != "" ||
+		badKey([]byte(`{"mgmt_cfg":"authkey=x\n"}`), siteKey) != "" {
+		t.Fatal("a good answer refused")
+	}
+}
+
+func TestForgetTakesTheProtectionOff(t *testing.T) {
+	r := newRig(t, true, true)
+	loops := &fakeLoops{}
+	r.a.Loops = loops
+	applied(t, r, "c1", append(lockPort6, "switch.port.3.keepalive=enabled")...)
+	r.ctl.queue(map[string]any{"_type": "setdefault", "_key": inform.DefaultKey})
+	r.cycle(t)
+	r.cycle(t)
+	if len(r.host.locks) != 0 || len(r.a.tcApplied) != 0 || len(loops.watched) != 0 {
+		t.Fatalf("locks %v, %d rules, loop protection %v", r.host.locks, len(r.a.tcApplied), loops.watched)
+	}
+}
+
+// Somebody's uncommitted changes are neither committed nor dropped; blocking goes on meanwhile.
+func TestSomebodysStagedChangesAreLeftAlone(t *testing.T) {
+	r := newRig(t, true, true)
+	applied(t, r, "c1")
+	r.host.byOthers = true
+	commits, reverts := r.host.commits, r.host.reverts
+	cfg := push("c2", fixture(t, board, "switch.port.5.status=disabled"))
+	cfg["blocked_sta"] = "02:00:00:00:00:aa"
+	r.ctl.queue(cfg)
+	for range 3 {
+		r.cycle(t)
+	}
+	if r.host.commits != commits || r.host.reverts != reverts || !slices.Contains(r.host.tc, blockRule("02:00:00:00:00:aa")) {
+		t.Fatalf("%d commits, %d reverts", r.host.commits-commits, r.host.reverts-reverts)
+	}
+	if strings.Count(r.logs.String(), "WAITING: somebody's changes") != 1 {
+		t.Fatalf("log:\n%s", r.logs)
+	}
+	r.host.byOthers = false
+	r.cycle(t)
+	if r.host.commits != commits+1 {
+		t.Fatal("not applied once they were gone")
+	}
+}
+
+func TestACounterResetIsForOneBoot(t *testing.T) {
+	r := newRig(t, false, true)
+	boot := func(id string) {
+		writeTree(t, r.a.tel.Root, map[string]string{"proc/sys/kernel/random/boot_id": id + "\n"})
+	}
+	boot("one")
+	r.a.counterBase["lan1"] = telemetry.Counters{RxBytes: 5}
+	r.a.saveCounterBase()
+	r.restart(t)
+	if r.a.counterBase["lan1"].RxBytes != 5 {
+		t.Fatal("lost by a restart of the agent")
+	}
+	boot("two")
+	r.restart(t)
+	if len(r.a.counterBase) != 0 {
+		t.Fatal("kept after a reboot")
+	}
+	// The file of an older release.
+	if err := os.WriteFile(filepath.Join(r.dir, counterFile), []byte(`{"lan2":{"RxBytes":7}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(t)
+	if r.a.counterBase["lan2"].RxBytes != 7 {
+		t.Fatalf("%v", r.a.counterBase)
 	}
 }

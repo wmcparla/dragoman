@@ -30,9 +30,7 @@ func (a *Agent) syncTC(rules []openwrt.TCRule) {
 	retry := len(a.tcRefused) > 0 && a.now().Sub(a.tcAt) >= driftEvery
 	var changed []string // port order, for a readable log
 	for _, dev := range a.layout.Netdevs() {
-		same := slices.EqualFunc(rulesOn(dev, rules), rulesOn(dev, a.tcApplied), func(x, y openwrt.TCRule) bool {
-			return x.Hook == y.Hook && slices.Equal(x.Args, y.Args)
-		})
+		same := sameRules(rulesOn(dev, rules), rulesOn(dev, a.tcApplied))
 		if !a.tcKnown || !same || retry && a.tcRefused[dev] {
 			changed = append(changed, dev)
 		}
@@ -64,6 +62,10 @@ func (a *Agent) syncTC(rules []openwrt.TCRule) {
 		}
 	}
 	a.tcApplied, a.tcKnown = rules, true
+}
+
+func sameRules(a, b []openwrt.TCRule) bool {
+	return slices.EqualFunc(a, b, func(x, y openwrt.TCRule) bool { return x.Hook == y.Hook && slices.Equal(x.Args, y.Args) })
 }
 
 // rulesOn is the rules of one port, in order.

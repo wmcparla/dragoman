@@ -18,6 +18,7 @@ type Host interface {
 	Batch(batch string) error     // uci batch, the lines on stdin (changes are staged, not yet committed)
 	Commit() error                // uci commit network
 	Revert() error                // uci revert network: drops what is staged
+	Staged() (bool, error)        // whether uci has network changes that are not committed
 	ReloadNetwork() error         // /etc/init.d/network reload, in a session of its own
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error
@@ -104,6 +105,11 @@ func (OpenWrt) Commit() error {
 func (OpenWrt) Revert() error {
 	_, err := run("", "uci", "revert", "network")
 	return err
+}
+
+func (OpenWrt) Staged() (bool, error) {
+	out, err := run("", "uci", "-q", "changes", "network")
+	return strings.TrimSpace(out) != "", err
 }
 
 // reloadWait is how long the agent waits for the reload script before it goes on without it.
