@@ -4,13 +4,14 @@ It shows the switch in the controller (ports, traffic, clients, spanning-tree st
 VLANs, port names and disabled ports with the controller's config. It never changes the switch: Cli.run() sends nothing
 but `show` commands, `enable` and `skip-page-display`.
 
-The parsers are pure functions of the command output, written from recorded output of FastIron 08.0.30 to 08.0.90.
+The parsers are pure functions of the command output, written from recorded output of FastIron 08.0.30 to 08.0.95.
 """
 
 import logging
 import os
 import re
 
+import backend
 import clishell
 import polled
 import portcfg
@@ -22,6 +23,7 @@ PORT = r"\d+(?:/\d+){0,2}"
 STATES = {"FORWARDING": "forwarding", "FORWARD": "forwarding", "LEARNING": "learning", "LISTENING": "discarding", "BLOCKING": "discarding"}
 UNITS = {"mbit": 1, "gbit": 1000}
 STATE = ("show interfaces", "show interfaces brief", "show mac-address", "show lldp neighbors detail", "show version")
+POE = "show inline power"            # only with FASTIRON_POE: UniFi shows no PoE without offering to change it
 
 
 class Cli(clishell.Cli):
@@ -133,6 +135,18 @@ def neighbours(text, ports):
     return out
 
 
+def inline_power(text):
+    """({port: its row}, the budget in watts) from `show inline power`; ({}, 0) when it holds no ports."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(rf"\s*({PORT})\s+(On|Off)\s+(\S+)\s+(\d+)\s+\d+\s+(.*)", line)
+        if m:
+            kind = re.search(r"\bClass \d", m[5])
+            out[m[1]] = {"enabled": m[2] == "On", "on": m[3] == "On", "watts": int(m[4]) / 1000, "class": kind[0] if kind else ""}
+    # Of a stack, the capacity of every unit that is listed.
+    return out, sum(int(n) for n in re.findall(r"Power Capacity:\s+Total is (\d+) mWatts", text)) // 1000 if out else 0
+
+
 def uptime(text):
     m = re.search(r"system uptime is (.*)", text)
     if not m:
@@ -211,6 +225,7 @@ class FastIronBackend(CliBackend):
                          os.environ.get("FASTIRON_UPLINK"), os.environ.get("FASTIRON_REPIN"), "FASTIRON_REPIN",
                          (int(os.environ.get("FASTIRON_PORT", "22")), os.environ["FASTIRON_USER"],
                           os.environ["FASTIRON_PW"], os.environ.get("FASTIRON_ENABLE_PW", "")))
+        self.poe, self._poe, self._budget = os.environ.get("FASTIRON_POE", "0") == "1", {}, 0
 
     def _map(self, found):
         """The port map of "auto", made once and logged so it can be checked: every port but the stacking ones."""
@@ -219,7 +234,7 @@ class FastIronBackend(CliBackend):
             log.info("fastiron: UniFi ports 1 to %d are %s", len(self.ports), ", ".join(self.ports))
 
     def read_state(self):
-        a = self._get(STATE, STATE[:2])
+        a = self._get(STATE + (POE,) * self.poe, STATE[:2])
         found, short = interfaces(a[STATE[0]]), brief(a[STATE[1]])
         self._map(found)
         trunks = {}
@@ -227,9 +242,32 @@ class FastIronBackend(CliBackend):
             trunk = short.get(p, (None, None))[1]
             if trunk and (trunk not in trunks or not found[trunks[trunk]]["up"] and p in found and found[p]["up"]):
                 trunks[trunk] = p
+        self._power(a.get(POE, ""))
         up = uptime(a["show version"])
         return rows(self.ports, found, macs(a["show mac-address"], trunks)), {} if up is None else {"uptime": up}, \
             neighbours(a["show lldp neighbors detail"], self.ports), {}
+
+    # --- PoE (FASTIRON_POE) ----------------------------------------------------------------------------------------
+    def _power(self, text):
+        found, self._budget = inline_power(text)
+        self._poe = {i: found[p] for i, p in enumerate(self.ports, start=1) if p in found}
+        if self.poe and not self._poe and POE not in self._missing:   # not refused either
+            self._missing.add(POE)
+            log.info("fastiron: %s: %s names none of the ports; no PoE shown", self.host, POE)
+
+    def poe_ports(self):
+        return dict.fromkeys(self._poe, backend.POE_8023AF | backend.POE_8023AT)
+
+    def poe_budget(self):
+        return self._budget if self._poe else 0
+
+    def poe_status(self):
+        """Without voltage and current, which the switch does not say here."""
+        return {i: {"poe_mode": "auto" if p["enabled"] else "off", "poe_enable": p["on"], "poe_good": p["on"],
+                    "poe_class": p["class"] or "Unknown", "poe_power": f"{p['watts']:.2f}"} for i, p in self._poe.items()}
+
+    def power_cycle(self, port):
+        log.info("power-cycle port %d: not done, as this backend only reads", port)
 
     def read_config(self):
         wanted = ("show interfaces", "show interfaces brief", "show running-config vlan")
@@ -240,4 +278,8 @@ class FastIronBackend(CliBackend):
 
     def fit(self, want, notes):
         """How a port is set up as an edge, and the bridge priority, are not read, so not compared."""
+        asked = dict(line.partition("=")[::2] for line in (self._cfg or "").splitlines())
+        for i, mode in backend.poe_modes(asked, [i for i in self._poe if f"switch.port.{i}.poe" in asked]).items():
+            if (mode == "off") == self._poe[i]["enabled"]:
+                notes.append(f"port {i}: PoE {mode} is not set, as this backend only reads")
         return want._replace(ports={i: p._replace(edge="auto") for i, p in want.ports.items()}, priority=None)

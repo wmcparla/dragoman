@@ -1,0 +1,9 @@
+Power Capacity:         Total is 720000 mWatts. Current Free is 384000 mWatts.
+Power Allocations:      Requests Honored 146 times
+Port   Admin   Oper    ---Power(mWatts)---  PD Type  PD Class  Pri  Fault/
+        State   State   Consumed  Allocated                          Error
+--------------------------------------------------------------------------
+1/1/1  On      On          6385       7000  802.3af  Class 2     3  n/a
+1/1/2  On      On          6479       7000  802.3af  Class 2     3  n/a
+--------------------------------------------------------------------------
+Total                    306950     336000

@@ -244,6 +244,7 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_ENABLE_PW` | unset | fastiron | The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file. |
 | `FASTIRON_PORTS` | `auto` | fastiron | `auto` (every port but the stacking ones, in the switch's order) or ports, UniFi port 1 first, e.g. `1/1/1-48,1/2/1-4`. The agent logs the map it uses. |
 | `FASTIRON_UPLINK` | unset | fastiron | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing on this read-only backend (`docs/fastiron.md`, "PoE"). |
 | `FASTIRON_REPIN` | `0` | fastiron | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `EDGESWITCH_HOST` | required | edgeswitch | The switch's management address. |
 | `EDGESWITCH_PORT` | `22` | edgeswitch | Its SSH port. |

@@ -151,3 +151,11 @@ Copyright Ansible project and contributors. Licensed under the GNU General Publi
 The fixtures in tests/fixtures/edgeswitch/ follow the layout of its recorded EdgeSwitch output, and some of their lines are
 the same; ports, names, VLANs and addresses are made up. agent/edgeswitch.py was written from the same recordings; none of
 its code is used.
+
+Ruckus FastIron documentation (https://docs.ruckuswireless.com)
+----------------------------------------------------------------
+Copyright Ruckus / CommScope; published without an open licence.
+
+tests/fixtures/fastiron/poe-0830.txt and poe-0870.txt quote a few lines of the sample output of `show inline power` in the
+FastIron Administration Guide 08.0.30 ("Displaying PoE operational status") and the FastIron Command Reference 08.0.70
+("show inline power"), as the format agent/fastiron.py has to read.

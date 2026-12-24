@@ -1,0 +1,105 @@
+Local port: 1/1/12
+  Neighbor: 0200.0000.0001, TTL 3445 seconds
+    + Chassis ID (MAC address): 0200.0000.0001
+    + Port ID (MAC address): 0200.0000.0001
+    + Time to live: 3601 seconds
+
+    + 802.3 MAC/PHY          : auto-negotiation enabled
+      Advertised capabilities: 1000BaseT-FD
+      Operational MAU type   : Other
+    + MED capabilities: capabilities
+      MED device type : Endpoint Class I
+
+Local port: 1/1/13
+  Neighbor: 0200.0000.0002, TTL 114 seconds
+    + Chassis ID (MAC address): 0200.0000.0002
+    + Port ID (interface name): eth0
+    + Time to live: 120 seconds
+    + System name: "gateway"
+    + System description  : "UBNT UniFi-Gateway-4 running on v4.4.57.5578372.2\
+                             30112.0824"
+    + System capabilities : bridge, WLAN access point, router
+      Enabled capabilities: router
+    + Management address (IPv4): 192.0.2.1
+    + Port description    : "LAN"
+    + VLAN name (VLAN 3): "eth0.3"
+    + VLAN name (VLAN 6): "eth0.6"
+    + VLAN name (VLAN 2): "eth0.2"
+    + Link aggregation: capable, but not aggregated
+    + 802.3 MAC/PHY          : auto-negotiation enabled
+      Advertised capabilities: 10BaseT-HD, 10BaseT-FD, 100BaseTX-HD,
+                               100BaseTX-FD, 1000BaseT-FD
+      Operational MAU type   : 1000BaseT-FD
+    + Maximum frame size: 0 octets
+    + MED capabilities: capabilities, networkPolicy, location, extendedPSE,
+                        extendedPD, inventory
+      MED device type : Network Connectivity
+    + MED Software revision : "3.10.107-UBNT"
+
+Local port: 1/1/17
+  Neighbor: 0200.0000.0003, TTL 3441 seconds
+    + Chassis ID (MAC address): 0200.0000.0003
+    + Port ID (MAC address): 0200.0000.0003
+    + Time to live: 3601 seconds
+
+    + 802.3 MAC/PHY          : auto-negotiation enabled
+      Advertised capabilities: 1000BaseT-FD
+      Operational MAU type   : Other
+    + MED capabilities: capabilities
+      MED device type : Endpoint Class I
+
+Local port: 1/1/23
+  Neighbor: 0200.0000.0004, TTL 95 seconds
+    + Chassis ID (MAC address): 0200.0000.0004
+    + Port ID (MAC address): 0200.0000.0004
+    + Time to live: 120 seconds
+    + System name: "ap-one"
+    + System description  : "UAP-AC-Pro-Gen2, 6.8.2.15592"
+    + System capabilities : bridge, WLAN access point, router, station only
+      Enabled capabilities: bridge, WLAN access point, router
+    + Management address (IPv4): 192.0.2.2
+    + Management address (IPv6): 2001:db8::1
+    + Port description    : "eth0"
+    + MED capabilities: capabilities, networkPolicy, location, extendedPSE,
+                        extendedPD, inventory
+      MED device type : Network Connectivity
+    + MED Software revision : "4.4.153"
+    + MED Extended Power via MDI
+      Power Type     : PD device
+      Power Source   : PSE Power Source
+      Power Priority : High (2)
+      Power Value    : 12.9 watts (PSE equivalent: 13777 mWatts)
+
+Local port: 1/1/24
+  Neighbor: 0200.0000.0005, TTL 91 seconds
+    + Chassis ID (MAC address): 0200.0000.0005
+    + Port ID (MAC address): 0200.0000.0005
+    + Time to live: 120 seconds
+    + System name: "ap-two"
+    + System description  : "UAP-AC-Pro-Gen2, 6.8.2.15592"
+    + System capabilities : bridge, WLAN access point, router, station only
+      Enabled capabilities: bridge, WLAN access point, router
+    + Management address (IPv4): 192.0.2.3
+    + Management address (IPv6): 2001:db8::2
+    + Port description    : "eth0"
+    + MED capabilities: capabilities, networkPolicy, location, extendedPSE,
+                        extendedPD, inventory
+      MED device type : Network Connectivity
+    + MED Software revision : "4.4.153"
+    + MED Extended Power via MDI
+      Power Type     : PD device
+      Power Source   : PSE Power Source
+      Power Priority : High (2)
+      Power Value    : 12.9 watts (PSE equivalent: 13777 mWatts)
+
+Local port: 1/2/2
+  Neighbor: 0200.0000.0006, TTL 3434 seconds
+    + Chassis ID (MAC address): 0200.0000.0006
+    + Port ID (MAC address): 0200.0000.0006
+    + Time to live: 3601 seconds
+
+    + 802.3 MAC/PHY          : auto-negotiation enabled
+      Advertised capabilities: 1000BaseT-FD
+      Operational MAU type   : Other
+    + MED capabilities: capabilities
+      MED device type : Endpoint Class I

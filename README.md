@@ -162,7 +162,7 @@ ES-16-XG**, the only one that has run that backend. It only reads the switch.
 **Can code, or work with an AI tool?**
 
 - **Finish a starting point.** Each guide lists what is missing. MikroTik's PoE is written and needs somebody to try it;
-  Juniper has neither PoE nor link aggregation; EdgeSwitch and ICX show no PoE and change nothing yet.
+  Juniper has neither PoE nor link aggregation; EdgeSwitch and ICX change nothing yet; EdgeSwitch shows no PoE, ICX only with `FASTIRON_POE=1`.
 - **Add a switch**: Aruba, Arista, Zyxel, Dell, or anything with an API, a command line or SNMP. The UniFi side is
   done, so most of the work is translating ports and VLANs. Start with [`docs/backends.md`](docs/backends.md).
 

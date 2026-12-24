@@ -386,6 +386,9 @@ SPEC = [
             "`1/1/1-48,1/2/1-4`. The agent logs the map it uses."),
     Setting("FASTIRON_UPLINK", None, "fastiron", integer(0),
             "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("FASTIRON_POE", "0", "fastiron", flag,
+            "`1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing on this "
+            "read-only backend (`docs/fastiron.md`, \"PoE\")."),
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),

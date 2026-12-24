@@ -59,11 +59,22 @@ eight it draws two; all eight are in its list of SFP ports.
 | clients per port and VLAN | `show mac-address` |
 | neighbours in the topology | `show lldp neighbors detail` (needs `lldp run` on the switch) |
 | uptime | `show version` |
+| PoE, with `FASTIRON_POE=1` | `show inline power` |
 
 The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
-empty and is logged once. PoE, temperature, CPU, memory, the spanning-tree root port and aggregations as such are not read. It
+empty and is logged once. Temperature, CPU, memory, the spanning-tree root port and aggregations as such are not read. It
 reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
 controller works the traffic rates out from the counters of two informs, and shows 0 when they have not moved.
+
+## PoE
+
+`FASTIRON_POE=1` shows which ports have PoE, the watts each draws and the switch's budget. It is off by default, because
+UniFi cannot show PoE without offering to change it: a port's PoE Off and its Power Cycle are then in the controller, which
+accepts them, and **they do nothing**. A device you power-cycle there keeps running. The agent logs each one it did not do.
+
+Every PoE port is shown as PoE+ (802.3at), also one that can do more. Voltage and current are not in the switch's answer and are left
+out; the class is reported, but Network 10.6.109 did not show it anywhere we looked. A switch without PoE, or one that
+refuses the command, is shown as without the setting.
 
 ## The controller's settings
 
@@ -89,9 +100,12 @@ ports, they agree on link, state and speed. The SSH login, with 08.0.30's algori
 ran against a small SSH server (`tests/test_fastiron.py`).
 
 On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barrel0Memes97) with a self-hosted UniFi OS Server: the
-login, adoption, the port map, links and speeds, clients and traffic totals.
+login, adoption, the port map, links and speeds, clients, traffic totals and, since 0.17.0, traffic rates. The parsers read its
+`show inline power` and `show lldp neighbors detail` right.
 
-Not proven: any other model, neighbours and traffic rates on a real switch, and FastIron 09 and 10. In that report every rate the
-controller showed was 0. Up to 0.16.0 the switch was read every 30 seconds, less often than the controller hears from the agent, and
-in the lab (Network 10.6.109, a stand-in for the switch with steady traffic) the rates were then 0 half of the time and double the
-other half; read before every inform they are right. That it was the same on the real switch is likely, not confirmed.
+PoE reads the output of that switch and two samples in Ruckus's manuals (08.0.30 and 08.0.70), and was shown in a lab controller from a
+stand-in for the switch; nobody has run it with `FASTIRON_POE=1` on a real one yet. No sample shows a port with PoE switched off, one
+denied power or a stack of several units.
+
+Not proven: any other model, and FastIron 09 and 10. Up to 0.16.0 every rate the controller showed for that switch was 0, because it was
+read less often than the controller hears from the agent; read before every inform, the rates follow the traffic.

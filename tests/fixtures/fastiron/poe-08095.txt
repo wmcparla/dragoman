@@ -1,0 +1,34 @@
+Power Capacity:         Total is 370000 mWatts. Current Free is 296246 mWatts.
+
+Power Allocations:      Requests Honored 139 times
+
+
+ Port   Admin   Oper    ---Power(mWatts)---  PD Type  PD Class     Pri  Fault/
+        State   State   Consumed  Allocated                             Error
+-----------------------------------------------------------------------------
+  1/1/1 On      On          2000      15400  2P-IEEE  n/a            3  n/a
+  1/1/2 On      Off            0          0  n/a      n/a            3  n/a
+  1/1/3 On      On          2300      15400  Legacy   n/a            3  n/a
+  1/1/4 On      Off            0          0  n/a      n/a            3  n/a
+  1/1/5 On      On          2000      15400  Legacy   n/a            3  n/a
+  1/1/6 On      Off            0          0  n/a      n/a            3  n/a
+  1/1/7 On      Off            0          0  n/a      n/a            3  n/a
+  1/1/8 On      Off            0          0  n/a      n/a            3  PD Detection Fault
+  1/1/9 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/10 On      Non-PD         0          0  n/a      n/a            3  n/a
+ 1/1/11 On      Non-PD         0          0  n/a      n/a            3  n/a
+ 1/1/12 On      Non-PD         0          0  n/a      n/a            3  n/a
+ 1/1/13 On      Non-PD         0          0  n/a      n/a            3  n/a
+ 1/1/14 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/15 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/16 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/17 On      Non-PD         0          0  n/a      n/a            3  n/a
+ 1/1/18 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/19 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/20 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/21 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/22 On      Off            0          0  n/a      n/a            3  n/a
+ 1/1/23 On      On          9400      13777  2P-IEEE  n/a            3  n/a
+ 1/1/24 On      On          3800      13777  2P-IEEE  n/a            3  n/a
+-----------------------------------------------------------------------------
+ Total                     19500      73754
