@@ -7,7 +7,7 @@ repository's GitHub container registry for every `v*` tag (`.github/workflows/ci
     docker pull ghcr.io/wmcparla/dragoman:0.15.0      # a release; tags 0.15.0 and 0.15 (the latest 0.15.x)
     docker build -t dragoman agent/                  # or build it yourself
 
-`examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
+`examples/one-switch.yaml` runs one container for one switch (the README's quick start). `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
 `switch-b.env` hold each one's settings, `secrets/` its login (`secrets/switch-a.env.example` shows the form). Copy
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same

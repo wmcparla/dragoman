@@ -36,6 +36,8 @@ needs no switch and no controller (`docs/testing.md`). To try the agent against 
 - **What you ran it on.** For anything that touches a switch or a controller, the pull request says which switch
   and firmware, which controller and version, and what you saw. The backend's doc records it the same way. If you
   could not test something on hardware, say so: it can still be merged, marked as not proven.
+- **The README's tables.** A new backend gets a row in "Does it work with my switch?", and one that changes the switch a
+  column in "Features". `tests/test_readme.py` compares both with the code.
 - **Honest claims.** A backend claims a feature to the controller (`features` in its class) only when the switch
   really does it, including undoing it when the setting goes back to default. Claiming something so that a
   control appears in the UI, when it does nothing on the switch, will not be merged.
@@ -57,6 +59,21 @@ Nothing from your own network goes in the repository. Before you commit a fixtur
 The tools miss fields they do not know, so read every file before you commit it. Also don't commit firmware,
 controller code or anything else copied from Ubiquiti. Field names and how the controller behaves are fine:
 they are what the protocol docs record.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class every backend subclasses, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `routeros.py` (MikroTik, `docs/routeros.md`), `swos.py` (MikroTik SwOS Lite, `docs/swos.md`), `tplink.py` (TP-Link Easy Smart, `docs/tplink.md`), `horaco.py` (Horaco, read-only, `docs/horaco.md`), `junos.py` (Juniper, `docs/junos.md`), `fastiron.py` (Brocade and Ruckus ICX, read-only, `docs/fastiron.md`) and `snmp.py` (read-only, `docs/snmp.md`) on `polled.py` and `portcfg.py` (the base all but the Catalyst share: `docs/backends.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `webread.py` (size limit and no redirects for the APIs it asks), `redact.py` |
+| `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators (a port of `agent/openwrt_*.py`), the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file |
+| `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
+| `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
+| `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
+| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `swos.md`, `tplink.md`, `horaco.md`, `junos.md`, `fastiron.md`, `snmp.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
+| `examples/` | `one-switch.yaml` (the README's quick start), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
+| `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
+| `NOTICE` | material taken from other projects, with their licences |
+| `CONTRIBUTING.md`, `SECURITY.md` | how to contribute; how to report a vulnerability |
 
 ## Adding a backend
 

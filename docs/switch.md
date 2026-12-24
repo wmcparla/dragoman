@@ -32,6 +32,43 @@ That switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board s
 image (or copy them onto a running switch), fill in `/etc/config/dragoman`, enable the service. It logs to the
 system log (`logread -e dragoman`).
 
+## Using it on another switch
+
+What it takes depends on what the switch runs. Only the RTL9302D switch has been done.
+
+| The switch | What it takes |
+|---|---|
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **No such switch but one has run it** |
+| Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
+| Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
+| Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
+| A closed system (Catalyst IOS XE, most managed switches) | Not possible on the switch. Write a backend for the container instead: `docs/backends.md` |
+
+For a switch that already runs OpenWrt:
+
+1. **Look first.** Copy the binary to the switch's `/tmp` and run `/tmp/dragoman-switch -probe`. It changes nothing and prints
+   the board, chip, ports, features and free flash, without MACs, serial numbers or addresses. Check that the ports, their
+   kinds and speeds are right; the settings can correct them ("Which ports", below). **Post the output as a
+   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) even if you go no
+   further.**
+2. **Settings.** `model`, `model_display` and `sysid` should name a UniFi model with the same ports, and `uplink` is the port
+   toward the controller: it must be right, as it is what the agent protects, and with DHCP snooping (on by default in
+   UniFi) the only port DHCP servers are heard on.
+3. **Room.** The binary takes about 1.5 MB of an image. Many of these boards have 16 MB of flash in all or less.
+4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
+   interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
+   and have to be changed first. A section that clashes and is not in the agent's takeover list ("Takeover", below) makes it refuse the config and name the section.
+5. **What the driver does in hardware.** The agent claims port isolation, storm control, mirroring, egress limits, DHCP and IGMP
+   snooping, loop protection and jumbo frames only where the driver takes them ("Which features", below, with what each Realtek
+   family has). **That a driver takes a setting does not prove that the chip acts on it**: measure what you rely on, as
+   "Proven on hardware" does, and turn off in the settings what does not work.
+6. **PoE.** The agent uses OpenWrt's `realtek-poe` daemon or the kernel's PoE drivers, whichever the switch has
+   ("PoE", below). No switch with PoE has run it.
+7. **First run.** Dry run, then apply with the rollback on, as in the README's quick start. Keep another way in, such as the serial console. Test the rollback on purpose before you rely on
+   it.
+
+A pull request that makes a switch work better is welcome: say what you ran it on and what you saw (`CONTRIBUTING.md`).
+
 ## Looking first: -probe
 
 `dragoman-switch -probe` prints what the agent finds: the board, OpenWrt version, switch chip, ports, bridge, features,

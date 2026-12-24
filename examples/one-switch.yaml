@@ -1,0 +1,22 @@
+# One switch, one container (the README's quick start). Settings go in switch.env, the password in secrets/switch.env, and
+# the controller's IP address below; then: docker compose -f one-switch.yaml up -d
+# Nothing is published: the controller then adopts over the inform connection and lists the container's own address.
+# docs/deploy.md, "Networking", has the other ways, and compose.yaml an example with two switches.
+services:
+  dragoman:
+    image: ghcr.io/wmcparla/dragoman:0.15.0
+    restart: unless-stopped
+    read_only: true                 # all state is in /state
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: [./switch.env, ./secrets/switch.env]
+    environment:
+      INFORM_URL: http://192.0.2.1:8080/inform   # your controller, by IP address
+      DEVICE_SSH_PORT: "2222"       # an unprivileged port inside the container
+    volumes: [state:/state]         # the adoption: keep it across upgrades
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "3"}
+
+volumes:
+  state:
