@@ -23,7 +23,7 @@ type Host interface {
 	ReloadNetwork() error                           // /etc/init.d/network reload, in a session of its own
 	HostRoutes() (map[bridge.HostRoute]bool, error) // the agent's own, and whether the chip has them
 	SetHostRoute(r bridge.HostRoute, on bool) error
-	RestartNetwork() error        // the same with restart: a reload leaves a new bonding device without its members
+	RestartNetwork() error        // the same with restart, which takes every port down
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error
 	TCShow(args ...string) (string, error)

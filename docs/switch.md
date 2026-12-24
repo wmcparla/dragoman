@@ -189,7 +189,7 @@ config is logged again (or applied, if `apply` is now `1`).
 4. `uci batch` with the batch on stdin, then `uci commit network`. If either fails: `uci revert network` (and the
    copy written back after a failed commit), and the config is refused.
 5. `/etc/init.d/network reload`, run in a session of its own (`setsid`) so it cannot take the agent with it; the agent
-   waits for the script up to 60 s.
+   waits for the script up to 60 s. A change of a link aggregation takes two reloads, and in some cases a restart ("Link aggregation").
 6. Probation: informs every 5 s. The first inform sent at least 10 s after the reload that the controller answers
    (HTTP 200, empty or with an answer sealed with the device's key, or 404) confirms the config: the copy is deleted
    and the cfgversion reported. If no such answer comes within `rollback` seconds, the copy is written back to
@@ -601,9 +601,15 @@ The lowest member is the master: its networks, isolation and spanning tree edge 
 frames to the processor were seen on one ("Proven on hardware").
 
 - LACP frames get to the CPU by a `flower` trap on each member, as the driver sets none.
-- Making or undoing an aggregation restarts the network (`/etc/init.d/network restart`) where other changes reload it: netifd's
-  reload leaves a new bond without members. That is about 20 s without management, and up to 30 s for
-  what hangs on a port whose spanning tree edge is off. The rollback does the same.
+- Making, changing or removing an aggregation reloads the network, as other changes do, and interrupts only the ports that go into or
+  out of it: they lose their link for about two seconds and then wait for LACP or spanning tree. The other ports, and aggregations that do not change, go on forwarding.
+- A port goes into an aggregation in two reloads: out of the bridge, then into the bond. With one, netifd (2026.12.23) hands the port to the
+  bonding driver while it is still in the bridge, the kernel refuses it, and netifd goes on as if it were in. Between the two the port is
+  in neither and forwards nothing. `rollback.json` says that the change is half done, and an agent that finds that at its start (it was
+  killed, or the switch lost power) puts the config from before back at once, without waiting for the controller.
+- **The network is restarted instead** (`/etc/init.d/network restart`, every port down, up to 30 s for what hangs on a port whose spanning
+  tree edge is off) when an uplink goes into an aggregation, because the switch would be without its uplink between the two
+  reloads, and when 10 s after a reload a port is not where it belongs. The log says which.
 - The uplink may be a member. The switch at the other end has to be changed at about the same time: if the agent cannot reach the
   controller within `rollback` seconds, it goes back. With a `backup_uplink` neither uplink can be a member.
 - Loop protection, BPDU guard and port security are not set on a member, with a note. Blocked clients, DHCP snooping, ACL rules,
@@ -871,11 +877,30 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
 - PoE, with a stand-in for the realtek-poe daemon on the ubus (the same object, methods and answers, from its source): its ports
   and budget shown by the controller, a port switched off and on, a power cycle, and the daemon's refusal of a port logged.
   The request that switches a kernel driver's port was read by a real kernel, on a device without PoE.
-- Link aggregation (2026-12-23, OpenWrt main with kernel 6.18.68, controller 10.6.109): made in UniFi on two ports with a Linux bond at
-  the other end, both links bundled within 2 s; with either cable out at both ends 40 of 40 pings came through, and it was bundled
-  again 2 s after. Undone in UniFi, the ports went back to the bridge. With the controller cut off right after, the agent undid it by
-  itself after the rollback time. Management was away about 10 s each time. The trap for LACP frames was refused, as there is no chip,
-  and is not needed there.
+- Link aggregation (OpenWrt main with kernel 6.18.68, controller 10.6.109): made in UniFi on two ports with a Linux bond at the other
+  end, both links were bundled; with either cable out at both ends 40 of 40 pings came through, and it was bundled again 2 s
+  after. The trap for LACP frames was refused, as there is no chip, and is not needed there.
+- Changing link aggregations (2026-12-24, the same with nine e1000 ports, netifd 2026.12.23), pings every 100 ms for 45 to 50 s. "Before" is
+  0.13.1, which restarted the network for each change:
+
+  | Change in UniFi | Ports that lost their link, before | now | Longest silence through a port outside, before | now | Through the aggregation itself, before | now |
+  |---|---|---|---|---|---|---|
+  | Make one | all 9 | its 2 | 9.8 s | none | 9.8 s | 5.3 s |
+  | Make a second | all 9 | its 2 | 10.0 s | none | first: 10.0 s, second: 10.0 s | first: none, second: 5.3 s |
+  | Add a member | all 9 | that 1 | 10.0 s | none | 10.0 s | none |
+  | Remove a member | all 9 | that 1 | 10.1 s | none | 10.1 s | none |
+  | Remove one of two | all 9 | its 2 | 11.0 s | none | the other: 11.0 s | the other: none |
+
+  With one reload instead of two, the control, the kernel said "Device is in use and cannot be enslaved" and the bond had no members.
+  - Rolled back with the controller cut off, a new one and a removed one: the config file was the old one byte for byte, no ping through a port outside was lost.
+  - The agent killed, and the machine reset, with the ports out of the bridge and not yet in the bond: nothing went through those
+    ports, and at its next start the agent put the old config back at once.
+  - The uplink made a member with its other end changed at the same time: the network restarted (9.1 s), both links were bundled and the
+    controller confirmed it. Taken out again: only the uplink and the other member lost their link.
+  - With netifd's reload disabled by hand the ports did not move: after 10 s the network was restarted and the aggregation came up.
+  - Two cables to a plain bridge without spanning tree, aggregation removed and made: the two ports, looked at every 5 ms, never forwarded at
+    the same time outside the bond.
+  - An aggregation added on lower ports got the next free number and left the first one alone.
 - Routing, with firewall4 and dnsmasq added, configs from a stand-in for the controller, and hosts in network namespaces on the bridge:
   - reached: two routed networks each other, a network behind a next hop, and what is behind the transit, both ways; a management host a routed
     network by way of the gateway;
@@ -939,7 +964,8 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
   port of a bridge. Since then a looped port of a Linux bridge is shut, reported and opened again. On the switch, the trap
   is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.
-- Link aggregation with an LACP partner through a switch chip.
+- Link aggregation with an LACP partner through a switch chip, and changing one there without a restart: the virtual machine shows what
+  netifd and the kernel do, not the chip.
 - An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.
 - Routing with a real controller and gateway: only the keys were captured from one (`docs/protocol.md`). In the chip, faster than 1 Gbit/s, and on
   any chip but the RTL9302D. DHCP from the switch on hardware.

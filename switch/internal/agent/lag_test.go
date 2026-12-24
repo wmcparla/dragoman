@@ -2,7 +2,6 @@ package agent
 
 import (
 	"testing"
-	"time"
 
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
@@ -10,6 +9,7 @@ import (
 func lagRig(t *testing.T) *rig {
 	r := newRig(t, true, true)
 	r.a.features.LAG = true
+	r.a.portWait = 0 // no port moves here
 	r.ctl.queue(push("c1", fixture(t, "system_cfg_us24pro2_udm.txt")))
 	r.cycle(t)
 	r.cycle(t)
@@ -20,30 +20,6 @@ func lagRig(t *testing.T) *rig {
 		"switch.port.10.opmode=aggregate", "switch.port.10.lag=1")))
 	r.cycle(t)
 	return r
-}
-
-// A bond needs the network's restart, and so does undoing it.
-func TestAggregationRestartsTheNetwork(t *testing.T) {
-	r := lagRig(t)
-	before := r.host.committed
-	r.ctl.setStatus(503)
-	r.cycle(t)
-	if r.host.restarts != 1 || r.host.reloads != 0 {
-		t.Fatalf("applied with %d restarts, %d reloads", r.host.restarts, r.host.reloads)
-	}
-	r.now = r.now.Add(91 * time.Second)
-	r.cycle(t)
-	if r.host.committed != before || r.host.restarts != 2 || r.host.reloads != 0 {
-		t.Fatalf("rolled back with %d restarts, %d reloads", r.host.restarts, r.host.reloads)
-	}
-	// Anything else is still a reload.
-	r.ctl.setStatus(0)
-	r.ctl.queue(push("c3", fixture(t, "system_cfg_us24pro2_udm.txt", "switch.port.9.status=disabled")))
-	r.cycle(t)
-	r.cycle(t)
-	if r.host.restarts != 2 || r.host.reloads != 1 {
-		t.Fatalf("a port change: %d restarts, %d reloads", r.host.restarts, r.host.reloads)
-	}
 }
 
 func TestAggregationIsReported(t *testing.T) {

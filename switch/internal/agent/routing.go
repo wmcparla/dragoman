@@ -247,8 +247,9 @@ func (a *Agent) restoreOthers(files map[string]string) error {
 
 // reloadAll has the services take configs that were written. The firewall goes first: firewall4 lets nothing through for a
 // device in none of its zones, so a new network is closed until its zone is there, and one that is going is closed before it
-// goes. routed is the networks it must know; while it does not, the network config is not loaded and the error says so.
-func (a *Agent) reloadAll(others []string, routed []string) error {
+// goes. from is the network config that was replaced, nil if not known. routed is the networks the firewall must know; while it
+// does not, the network config is not loaded and the error says so.
+func (a *Agent) reloadAll(from []byte, others []string, routed []string) error {
 	if slices.Contains(others, openwrt.FirewallConfig) {
 		err := a.host.ReloadService("firewall")
 		if len(routed) > 0 && !a.fenced(routed) {
@@ -261,7 +262,9 @@ func (a *Agent) reloadAll(others []string, routed []string) error {
 	if len(routed) > 0 {
 		a.closeManagement()
 	}
-	if err := a.activate(); err != nil {
+	if err := a.activate(from); errors.Is(err, errHalfway) {
+		return err
+	} else if err != nil {
 		a.log.Printf("%v", err)
 	}
 	if slices.Contains(others, openwrt.DHCPConfig) {

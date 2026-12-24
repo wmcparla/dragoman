@@ -52,7 +52,9 @@ type fakeHost struct {
 	edges               []string
 	nft                 []string // scripts loaded
 	table, failNFT      bool
-	order               *[]string // nft and tc calls in the order they came, if set
+	order               *[]string    // nft and tc calls in the order they came, if set
+	netifd              *netifdModel // nil: a reload moves no port
+	failWrite           func(text string) bool
 	configsHost
 }
 
@@ -99,13 +101,32 @@ func (h *fakeHost) Commit() error {
 	return nil
 }
 
-func (h *fakeHost) Revert() error                { h.reverts++; h.staged = ""; return nil }
-func (h *fakeHost) Staged() (bool, error)        { return h.byOthers, nil }
-func (h *fakeHost) ReloadNetwork() error         { h.reloads++; return nil }
-func (h *fakeHost) RestartNetwork() error        { h.restarts++; return nil }
+func (h *fakeHost) Revert() error         { h.reverts++; h.staged = ""; return nil }
+func (h *fakeHost) Staged() (bool, error) { return h.byOthers, nil }
+func (h *fakeHost) ReloadNetwork() error {
+	h.reloads++
+	if h.netifd != nil {
+		h.netifd.reload(h.committed)
+	}
+	return nil
+}
+func (h *fakeHost) RestartNetwork() error {
+	h.restarts++
+	if h.netifd != nil {
+		h.netifd.restart(h.committed)
+	}
+	return nil
+}
 func (h *fakeHost) ReadNetwork() ([]byte, error) { return []byte(h.committed), nil }
-func (h *fakeHost) WriteNetwork(b []byte) error  { h.writes++; h.committed = string(b); return nil }
-func (h *fakeHost) Reboot() error                { return nil }
+func (h *fakeHost) WriteNetwork(b []byte) error {
+	h.writes++
+	if h.failWrite != nil && h.failWrite(string(b)) {
+		return syscall.ENOSPC
+	}
+	h.committed = string(b)
+	return nil
+}
+func (h *fakeHost) Reboot() error { return nil }
 
 // controller is a UniFi controller as far as the agent can tell: it reads each inform with the key it expects and
 // answers from a queue (a noop when it is empty).

@@ -80,6 +80,13 @@ func (n *Network) Batch(batch string) error {
 				return fmt.Errorf("uci: Entry not found: %s", line)
 			}
 			n.sections = slices.DeleteFunc(n.sections, func(s *section) bool { return s.name == path[0] })
+		case cmd == "delete" && len(path) == 2:
+			s := n.find(path[0])
+			if s == nil || !slices.Contains(s.keys, path[1]) {
+				return fmt.Errorf("uci: Entry not found: %s", line)
+			}
+			s.keys = slices.DeleteFunc(s.keys, func(k string) bool { return k == path[1] })
+			delete(s.opts, path[1])
 		case cmd == "set" && len(path) == 1:
 			if s := n.find(path[0]); s != nil {
 				s.kind = value

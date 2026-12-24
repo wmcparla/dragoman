@@ -82,6 +82,9 @@ type journal struct {
 	Network    string `json:"network"`
 	// Others is the other configs the apply changed (routing), by name.
 	Others map[string]string `json:"others,omitempty"`
+	// Halfway is set while ports move into an aggregation (moveIn): the network config in place is neither the old nor the
+	// new one, so a start that finds it rolls back at once.
+	Halfway bool `json:"halfway,omitempty"`
 }
 
 func loadJournal(dir string) (*journal, error) {
