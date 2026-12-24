@@ -8,17 +8,26 @@ import (
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
-// applyDue applies the config push waiting in the Session, or puts the agent's sections back if they were changed
-// behind its back (drift).
+// applyDue applies the config push waiting in the Session. Otherwise, and with a push that was refused or rolled back
+// waiting, it keeps the switch on the applied config: the agent's sections if they were changed behind its back (drift),
+// and what is not network config (tc rules, blocked clients, port security).
 func (a *Agent) applyDue() {
 	if version, cfg, ok := a.session.Pending(); ok {
 		if version != a.held {
 			a.applyConfig(version, cfg)
 		}
-		return
+		if version != a.held {
+			return
+		}
 	}
 	st := a.session.State()
-	if !a.cfg.Apply || !st.Adopted || st.SystemCfg == "" {
+	if !a.cfg.Apply || !st.Adopted {
+		return
+	}
+	if st.SystemCfg == "" { // no config was ever applied, but clients can be blocked
+		if len(st.BlockedSTA) > 0 || a.tcKnown {
+			a.syncTC(a.tcRules(st.CfgVersion, ""))
+		}
 		return
 	}
 	plan, err := a.plan(st.SystemCfg)
@@ -28,9 +37,9 @@ func (a *Agent) applyDue() {
 	}
 	rules := a.tcRules(st.CfgVersion, st.SystemCfg)
 	a.syncPorts(st.SystemCfg)
+	a.syncTC(rules) // nothing when the ports already have them; not held up by drift
 	if plan.Empty() {
 		a.logOnce("drift", "")
-		a.syncTC(rules) // nothing when the ports already have them
 		a.syncPoE(st.SystemCfg)
 		return
 	}
@@ -146,6 +155,7 @@ func (a *Agent) applyPlan(version string, plan openwrt.Plan, rules []openwrt.TCR
 		err = saveJournal(a.cfg.StateDir, journal{CfgVersion: version, Network: string(before)})
 	}
 	if err != nil {
+		a.syncPorts(a.session.State().SystemCfg)
 		a.refuse(version, fmt.Sprintf("no copy of the network config to roll back to: %v", err))
 		return
 	}
@@ -174,7 +184,8 @@ func (a *Agent) applyPlan(version string, plan openwrt.Plan, rules []openwrt.TCR
 	a.log.Printf("config %s: network reloaded; rolled back unless the controller answers within %d s", version, a.cfg.Rollback)
 }
 
-// undoStaged drops staged changes after a failed write and refuses the config.
+// undoStaged drops staged changes after a failed write, puts the applied config's port settings back and refuses the
+// config.
 func (a *Agent) undoStaged(version, reason string) {
 	if err := a.host.Revert(); err != nil {
 		a.log.Printf("uci revert failed: %v", err)
@@ -182,6 +193,7 @@ func (a *Agent) undoStaged(version, reason string) {
 	if err := removeJournal(a.cfg.StateDir); err != nil {
 		a.log.Printf("%v", err)
 	}
+	a.syncPorts(a.session.State().SystemCfg)
 	a.refuse(version, reason)
 }
 
@@ -201,16 +213,19 @@ func (a *Agent) confirm() {
 }
 
 // rollback ends a probation that failed: the network config from before is written back and reloaded, and the
-// config is not tried again until another arrives.
+// config is not tried again until another arrives. If the file cannot be written the probation goes on, and the next cycle
+// tries again: ended there, the config still on the switch would be taken for an applied one.
 func (a *Agent) rollback(reason string) {
 	p := a.probation
-	a.probation = nil
-	a.log.Printf("ROLLBACK of config %q: %s; restoring the network config from before it", p.cfgversion, reason)
+	a.logOnce("rollback", "ROLLBACK of config %q: %s; restoring the network config from before it", p.cfgversion, reason)
 	if err := a.host.WriteNetwork(p.network); err != nil {
-		a.log.Printf("ROLLBACK FAILED: the network config was not written back: %v; %s/%s keeps the copy",
+		a.logOnce("rollback failed", "ROLLBACK FAILED: the network config was not written back: %v; %s/%s keeps the copy; trying again",
 			err, a.cfg.StateDir, journalFile)
 		return
 	}
+	a.probation = nil
+	a.logOnce("rollback", "")
+	a.logOnce("rollback failed", "")
 	if err := a.host.Revert(); err != nil {
 		a.log.Printf("uci revert failed: %v", err)
 	}
@@ -221,6 +236,7 @@ func (a *Agent) rollback(reason string) {
 		a.log.Printf("%v", err)
 	}
 	a.syncTC(p.tc)
+	a.syncPorts(a.session.State().SystemCfg) // applyConfig set the port settings of the config rolled back
 	if p.cfgversion != "" {
 		a.held = p.cfgversion
 	}

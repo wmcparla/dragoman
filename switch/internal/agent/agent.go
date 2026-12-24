@@ -8,7 +8,6 @@ package agent
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -37,7 +36,7 @@ const (
 	maxBackoff      = 60 * time.Second
 	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
 	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
-	clockLead       = 5 * time.Minute  // how far ahead of the agent's clock a controller's answer time is kept
+	clockLead       = 5 * time.Minute  // how far a controller's clock may be from the switch's to be taken for right
 )
 
 // Agent is one switch presenting itself to one controller.
@@ -56,12 +55,11 @@ type Agent struct {
 	features openwrt.Features // what the switch does: the rest is neither claimed nor translated
 	now      func() time.Time
 
-	interval time.Duration // the controller's inform interval
-	failures int           // informs in a row with no answer, for the back-off
-	// lastAnswer is the newest server_time_in_utc taken on an adopted key (milliseconds); an answer not newer is a
-	// replay. Kept in memory only: a restart forgets it.
-	lastAnswer int64
-	logged     map[string]string // the last message of each kind logged once, so repeats stay quiet
+	interval time.Duration     // the controller's inform interval
+	failures int               // informs in a row with no answer, for the back-off
+	mark     replayMark        // the newest answer taken (replay.go)
+	synced   func() bool       // whether the clock was set from the network
+	logged   map[string]string // the last message of each kind logged once, so repeats stay quiet
 
 	show         openwrt.Show // the switch's network config, read once per inform
 	held         string       // a cfgversion that was refused or rolled back: not tried again until another comes
@@ -119,7 +117,7 @@ type probation struct {
 // New makes the agent for a switch with the ports of layout that does features. state is what LoadState returned (nil for a device never adopted).
 func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, host Host, tel telemetry.Reader,
 	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
-	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now,
+	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now, synced: clockSynced,
 		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
 		poeCycle: map[string]time.Time{}, poeTries: map[string]int{}}
 	hostname := cfg.Hostname
@@ -143,6 +141,9 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 	var err error
 	if a.counterBase, err = loadCounterBase(cfg.StateDir); err != nil {
 		a.log.Printf("counter resets not read (%v): totals are reported from the chip's counters", err)
+	}
+	if a.mark, err = loadMark(cfg.StateDir); err != nil {
+		return nil, err
 	}
 	j, err := loadJournal(cfg.StateDir)
 	if err != nil {
@@ -282,33 +283,6 @@ func (a *Agent) backoff() time.Duration {
 	return min(d, maxBackoff)
 }
 
-// replayed says why an answer on an adopted key is one the agent has had before, or "" (agent/lifecycle.py's
-// rule): every answer but a noop carries the controller's clock, and only a newer one is taken.
-func (a *Agent) replayed(plain []byte, key string) string {
-	if key == inform.DefaultKey {
-		return ""
-	}
-	var r struct {
-		Type string      `json:"_type"`
-		Time json.Number `json:"server_time_in_utc"`
-	}
-	if json.Unmarshal(plain, &r) != nil || r.Type == "noop" {
-		return ""
-	}
-	sent, err := r.Time.Int64()
-	if err != nil {
-		if a.lastAnswer != 0 {
-			return fmt.Sprintf("%q answer without the controller's time", r.Type)
-		}
-		return ""
-	}
-	if sent <= a.lastAnswer {
-		return fmt.Sprintf("%q answer not newer than the last one (played back?)", r.Type)
-	}
-	a.lastAnswer = min(sent, a.now().Add(clockLead).UnixMilli())
-	return ""
-}
-
 // handle acts on what the Session did with an answer and returns the wait before the next inform.
 func (a *Agent) handle(effects []inform.Effect) time.Duration {
 	wait := a.interval
@@ -319,14 +293,13 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			wait = a.interval
 		case inform.EffectAdoptingViaSetAdopt, inform.EffectAdoptingViaMgmtCfg:
 			a.log.Printf("adopted: the controller gave its key")
-			a.lastAnswer = 0
 			wait = soonWait
 		case inform.EffectCfgPending:
 			a.log.Printf("config %s received", e.Text)
 			wait = time.Second // applied at the start of the next cycle
 		case inform.EffectFactoryReset:
 			a.log.Printf("the controller forgot this device: back on the default key; the switch's network config is left as it is")
-			a.lastAnswer, a.held = 0, ""
+			a.held = ""
 			wait = soonWait
 		case inform.EffectRebooted:
 			if a.cfg.AllowReboot {
