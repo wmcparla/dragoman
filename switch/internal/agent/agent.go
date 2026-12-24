@@ -76,6 +76,8 @@ type Agent struct {
 	modulesAt    time.Time                      // when they were read
 	tcApplied    []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
 	tcKnown      bool                           // false until the first syncTC: the ports' rules are unknown
+	strict       bool                           // the ports serve their queues in order (syncQueues)
+	queuesKnown  bool                           // false until the first syncQueues
 	tcRefused    map[string]bool                // ports with a rule the chip did not take
 	poe          poe.Status                     // this round's PoE readings
 	poeCycle     map[string]time.Time           // ports without power for a power cycle, and until when

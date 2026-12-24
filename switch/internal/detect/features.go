@@ -19,6 +19,9 @@ import (
 const (
 	Isolation      = "isolation"
 	StormControl   = "storm_control"
+	StormMulticast = "storm_multicast"
+	StormUnicast   = "storm_unicast"
+	QoS            = "qos"
 	EgressLimit    = "egress_limit"
 	Mirroring      = "mirroring"
 	IGMPSnooping   = "igmp_snooping"
@@ -39,7 +42,7 @@ const (
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing, PortSTP, DHCPGuarding, IGMPAdvanced}
+var Names = []string{Isolation, StormControl, StormMulticast, StormUnicast, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing, PortSTP, DHCPGuarding, IGMPAdvanced, QoS}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -88,6 +91,10 @@ func Features(q Request) (openwrt.Features, []Result) {
 	for _, name := range Names {
 		if name == LAG {
 			results = append(results, q.lag())
+			continue
+		}
+		if name == QoS {
+			results = append(results, q.qos())
 			continue
 		}
 		if name == Routing { // a setting alone does not decide it
@@ -150,6 +157,12 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.Isolation = r.On
 		case StormControl:
 			f.StormControl = r.On
+		case StormMulticast:
+			f.StormMulticast = r.On
+		case StormUnicast:
+			f.StormUnicast = r.On
+		case QoS:
+			f.QoS = r.On
 		case EgressLimit:
 			f.EgressLimit = r.On
 		case Mirroring:
@@ -208,6 +221,60 @@ func (q Request) lag() Result {
 	return r
 }
 
+// qos is on only when set, and then only if the driver takes such rules: that a rule for a queue hides no rule that drops has
+// not been seen on a switch yet, so it is not turned on by itself.
+func (q Request) qos() Result {
+	r := Result{Name: QoS, Why: "only when set: not proven on a switch chip yet"}
+	switch {
+	case !q.Set[QoS]:
+	case !q.Switch.DSA:
+		r.Why = "no switch chip"
+	case q.Host == nil:
+		r.Why = "not tested"
+	default:
+		return q.testQoS()
+	}
+	return r
+}
+
+// testQoS asks the driver for one rule of each protocol a policy can have, and for strict queues, on a port without a link.
+func (q Request) testQoS() Result {
+	r := Result{Name: QoS, Tested: true}
+	free, owned, why := q.freePorts()
+	if len(free) == 0 {
+		return Result{Name: QoS, On: true, Why: "set in the settings file; " + why}
+	}
+	dev := free[0]
+	if owned[dev] {
+		_ = q.Host.TC("qdisc", "del", "dev", dev, "clsact")
+		_ = q.Host.TC("qdisc", "del", "dev", dev, "root")
+	}
+	if err := q.Host.TC("qdisc", "add", "dev", dev, "clsact"); err != nil {
+		r.Why = reason(err)
+		return r
+	}
+	defer func() { _ = q.Host.TC("qdisc", "del", "dev", dev, "clsact") }()
+	for i, match := range [][]string{{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "ip_tos", "0xb8/0xfc", "dst_port", "0/0xffff"},
+		{"protocol", "802.1Q", "flower", "skip_sw", "vlan_prio", "5"}} {
+		args := []string{"filter", "add", "dev", dev, "ingress", "pref", []string{prefTestFirst, prefTest}[i]}
+		if err := q.Host.TC(slices.Concat(args, match, []string{"action", "skbedit", "priority", "0"})...); err != nil {
+			r.Why = reason(err)
+			return r
+		}
+	}
+	defer func() { _ = q.Host.TC("qdisc", "del", "dev", dev, "root") }()
+	if err := q.Host.TC(append([]string{"qdisc", "replace", "dev", dev}, openwrt.StrictQueues...)...); err != nil {
+		r.Why = "strict queues: " + reason(err)
+		return r
+	}
+	if text, err := q.Host.TCShow("qdisc", "show", "dev", dev, "root"); err != nil || !strings.Contains(text, "offloaded") {
+		r.Why = "the driver does not serve queues in order"
+		return r
+	}
+	r.On, r.Why = true, "set, and the driver accepted test rules on "+dev
+	return r
+}
+
 // jumbo reads the largest MTU the driver takes. UniFi's jumbo frame size is fixed, so less is no use.
 func (q Request) jumbo() Result {
 	r := Result{Name: Jumbo, On: q.Layout.MaxMTU >= openwrt.JumboMTU, Why: fmt.Sprintf("the driver takes an MTU up to %d", q.Layout.MaxMTU)}
@@ -257,7 +324,10 @@ func kernelDate(version string) (time.Time, bool) {
 }
 
 // The filter preferences of the tests, apart from the agent's own (openwrt.TCRules).
-const prefTest = "49099"
+const (
+	prefTest      = "49099"
+	prefTestFirst = "49098" // of a rule that has to be there before
+)
 
 // test asks the driver to take one rule of each kind, on ports with no link that carry no rule or limit of anybody's, and
 // takes each away at once. skip_sw makes the kernel refuse a rule the driver does not take. No rule limits anything
@@ -276,7 +346,7 @@ func (q Request) test(known []string) map[string]Result {
 		}
 		return true
 	}
-	rule := func(name, dev string, hooks []string, args ...string) {
+	rule := func(name, dev string, hooks []string, first []string, args ...string) {
 		if owned[dev] {
 			_ = q.Host.TC("qdisc", "del", "dev", dev, "clsact")
 		}
@@ -285,6 +355,12 @@ func (q Request) test(known []string) map[string]Result {
 			return
 		}
 		defer func() { _ = q.Host.TC("qdisc", "del", "dev", dev, "clsact") }()
+		if first != nil {
+			if err := q.Host.TC(first...); err != nil {
+				out[name] = Result{Name: name, Tested: true, Why: reason(err)}
+				return
+			}
+		}
 		for _, hook := range hooks {
 			if err := q.Host.TC(append([]string{"filter", "add", "dev", dev, hook, "pref", prefTest}, args...)...); err != nil {
 				out[name] = Result{Name: name, Tested: true, Why: reason(err)}
@@ -294,15 +370,27 @@ func (q Request) test(known []string) map[string]Result {
 		out[name] = Result{Name: name, On: true, Tested: true, Why: "the driver accepted a test rule on " + dev}
 	}
 	if need(StormControl, 1) {
-		rule(StormControl, free[0], []string{"ingress"}, "flower", "skip_sw", "dst_mac", "ff:ff:ff:ff:ff:ff", "action",
+		rule(StormControl, free[0], []string{"ingress"}, nil, "flower", "skip_sw", "dst_mac", "ff:ff:ff:ff:ff:ff", "action",
 			"police", "pkts_rate", "1000000", "pkts_burst", "65535", "conform-exceed", "drop")
 	}
+	storm := func(match ...string) []string {
+		return slices.Concat([]string{"flower", "skip_sw"}, match, []string{"action", "police", "pkts_rate", "1000000",
+			"pkts_burst", "65535", "conform-exceed", "drop"})
+	}
+	if need(StormMulticast, 1) {
+		dev := free[0] // the driver wants a broadcast limit ahead of it
+		first := append([]string{"filter", "add", "dev", dev, "ingress", "pref", prefTestFirst}, storm("dst_mac", "ff:ff:ff:ff:ff:ff")...)
+		rule(StormMulticast, dev, []string{"ingress"}, first, storm("dst_mac", "01:00:00:00:00:00/01:00:00:00:00:00")...)
+	}
+	if need(StormUnicast, 1) {
+		rule(StormUnicast, free[0], []string{"ingress"}, nil, storm("dst_mac", "00:00:00:00:00:00/01:00:00:00:00:00", "l2_miss", "1")...)
+	}
 	if need(EgressLimit, 1) {
-		rule(EgressLimit, free[0], []string{"egress"}, "flower", "skip_sw", "action", "police", "rate", "10gbit", "burst",
+		rule(EgressLimit, free[0], []string{"egress"}, nil, "flower", "skip_sw", "action", "police", "rate", "10gbit", "burst",
 			"64k", "conform-exceed", "drop")
 	}
 	if need(Mirroring, 2) {
-		rule(Mirroring, free[0], []string{"ingress", "egress"}, "matchall", "skip_sw", "action", "mirred", "egress",
+		rule(Mirroring, free[0], []string{"ingress", "egress"}, nil, "matchall", "skip_sw", "action", "mirred", "egress",
 			"mirror", "dev", free[1])
 	}
 	// The drops and the trap of openwrt.GuardRules, the first for a station that does not exist. The storm rule is gone again by now:
@@ -321,7 +409,7 @@ func (q Request) test(known []string) map[string]Result {
 		{LoopProtection, []string{"protocol", "0x9000", "flower", "skip_sw", "dst_mac", "cf:00:00:00:00:00", "action", "trap"}},
 	} {
 		if need(r.name, 1) {
-			rule(r.name, free[0], []string{"ingress"}, r.args...)
+			rule(r.name, free[0], []string{"ingress"}, nil, r.args...)
 		}
 	}
 	if r := out[DHCPGuarding]; r.On {
@@ -447,7 +535,7 @@ var reFilterPref = regexp.MustCompile(`(?m)^filter .*?\bpref (\d+) `)
 // short. qdiscs is what tc shows of its qdiscs.
 func (q Request) onlyOwnRules(dev, qdiscs string) bool {
 	for _, l := range strings.Split(strings.TrimSpace(qdiscs), "\n") {
-		if !plainQdisc.MatchString(l) && !strings.HasPrefix(l, "qdisc clsact ") {
+		if !plainQdisc.MatchString(l) && !strings.HasPrefix(l, "qdisc clsact ") && !strings.HasPrefix(l, "qdisc ets "+openwrt.QoSHandle) {
 			return false
 		}
 	}
@@ -461,7 +549,7 @@ func (q Request) onlyOwnRules(dev, qdiscs string) bool {
 			return false // not read as filters: not ours to take
 		}
 		for _, m := range prefs {
-			if n, err := strconv.Atoi(m[1]); err != nil || !(openwrt.OwnPref(n) || m[1] == prefTest) {
+			if n, err := strconv.Atoi(m[1]); err != nil || !(openwrt.OwnPref(n) || m[1] == prefTest || m[1] == prefTestFirst) {
 				return false
 			}
 		}

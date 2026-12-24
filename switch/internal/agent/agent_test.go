@@ -40,8 +40,9 @@ type fakeHost struct {
 	reloads, writes     int
 	restarts            int
 	failBatch, byOthers bool
-	tc                  []string // tc calls, arguments joined
-	refuse              string   // filters with this in them are refused
+	tc                  []string          // tc calls, arguments joined
+	roots               map[string]string // netdev: its root qdisc, if not the plain one
+	refuse              string            // filters with this in them are refused
 	aliases             map[string]string
 	aliasWrites         int
 	locks               map[string]bool
@@ -494,9 +495,25 @@ func TestAReplayedAnswerIsIgnored(t *testing.T) {
 	r.logged(t, `answer ignored: "setdefault" answer not newer than the last one`)
 }
 
+// TCShow knows the ports' root qdisc.
+func (h *fakeHost) TCShow(args ...string) (string, error) {
+	return "qdisc noqueue 0: dev x root refcnt 2 \n" + h.roots[args[3]], nil
+}
+
 func (h *fakeHost) TC(args ...string) error {
 	h.did(strings.Join(args, " "))
 	h.tc = append(h.tc, strings.Join(args, " "))
+	switch {
+	case args[0] == "qdisc" && args[1] == "replace":
+		if h.roots == nil {
+			h.roots = map[string]string{}
+		}
+		h.roots[args[3]] = "qdisc ets 5d1: root refcnt 2 offloaded bands 8 strict 8 \n"
+		return nil
+	case args[0] == "qdisc" && args[1] == "del" && args[4] == "root":
+		delete(h.roots, args[3])
+		return nil
+	}
 	if strings.HasPrefix(strings.Join(args, " "), "qdisc del") {
 		return fmt.Errorf("tc: Cannot delete qdisc with handle of zero")
 	}

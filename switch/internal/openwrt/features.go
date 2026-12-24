@@ -11,11 +11,15 @@ import (
 type Features struct {
 	Isolation    bool // port isolation
 	StormControl bool // broadcast storm control
-	EgressLimit  bool // egress rate limits
-	Mirroring    bool // port mirroring
-	IGMPSnooping bool
-	IGMPAdvanced bool // fast leave and multicast router ports
-	Jumbo        bool // jumbo frames
+	// The other two kinds of storm control, which need a driver patch and StormControl.
+	StormMulticast bool
+	StormUnicast   bool // unknown unicast
+	QoS            bool // QoS profiles
+	EgressLimit    bool // egress rate limits
+	Mirroring      bool // port mirroring
+	IGMPSnooping   bool
+	IGMPAdvanced   bool // fast leave and multicast router ports
+	Jumbo          bool // jumbo frames
 	// The filters of GuardRules.
 	BlockedClients bool
 	DHCPSnooping   bool
@@ -68,6 +72,7 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		c.ACL = nil
 	}
 	c.FlowControl, c.LAG = f.FlowControl, f.LAG
+	c.StormMcast, c.StormUcast = f.StormMulticast, f.StormUnicast
 	if !f.Routing {
 		if c.L3.Enabled {
 			note("routing not available on this switch")
@@ -103,6 +108,9 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		if !f.StormControl {
 			drop(p.Keys["stormctrl.status"] == "enabled", "storm control", "stormctrl.status")
+		}
+		if !f.QoS {
+			drop(c.QoS != nil && p.Keys["qos"] != "", "its QoS profile (set feature qos)", "qos")
 		}
 		if !f.EgressLimit {
 			drop(p.Keys["egress_rate_limit_kbps"] != "", "an egress rate limit", "egress_rate_limit_kbps")

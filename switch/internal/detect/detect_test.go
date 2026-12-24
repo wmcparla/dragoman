@@ -227,6 +227,7 @@ type driver struct {
 	nft     int
 	used    map[string]bool // devices touched
 	secured map[string]bool // ports that are locked already
+	ets     map[string]bool // ports whose queues are served in order
 }
 
 func (d *driver) TCShow(args ...string) (string, error) {
@@ -236,7 +237,10 @@ func (d *driver) TCShow(args ...string) (string, error) {
 	if args[0] == "filter" {
 		return d.filters[args[3]+" "+args[4]], nil
 	}
-	dev := args[len(args)-1]
+	dev := args[3]
+	if d.ets[dev] {
+		return "qdisc ets 5d1: root refcnt 2 offloaded bands 8 strict 8 \n", nil
+	}
 	return "qdisc noqueue 0: dev " + dev + " root refcnt 2 \n" + d.qdiscs[dev], nil
 }
 
@@ -250,7 +254,15 @@ func (d *driver) TC(args ...string) error {
 			return errors.New("Exclusivity flag on")
 		}
 		d.now = append(d.now, dev)
+	case "qdisc replace":
+		if d.ets = map[string]bool{dev: !d.refuse["ets"]}; d.refuse["ets"] {
+			return nil // the kernel does it by itself
+		}
 	case "qdisc del":
+		if args[len(args)-1] == "root" {
+			delete(d.ets, dev)
+			return nil
+		}
 		if strings.HasPrefix(d.qdiscs[dev], "qdisc clsact") {
 			delete(d.qdiscs, dev)
 		}
@@ -264,11 +276,16 @@ func (d *driver) TC(args ...string) error {
 		if strings.HasSuffix(text, "drop") && !strings.Contains(text, "police") || strings.HasSuffix(text, "trap") {
 			kind = "drop"
 		}
+		for _, k := range []string{"l2_miss", "01:00:00:00:00:00/01", "skbedit"} {
+			if strings.Contains(text, k) && !strings.Contains(text, "00:00:00:00:00:00/01") || k == "l2_miss" && strings.Contains(text, k) {
+				kind = k
+			}
+		}
 		if strings.Contains(text, "matchall") {
 			kind = "mirror"
 			d.used[args[len(args)-1]] = true
 		}
-		if d.refuse[kind] {
+		if d.refuse[kind] || d.refuse["police-in"] && strings.Contains(text, "police") && strings.Contains(text, "ingress") {
 			return errors.New("exit status 2: RTNETLINK answers: Operation not supported\nWe have an error talking to the kernel")
 		}
 	}
@@ -337,7 +354,7 @@ func request(t *testing.T, chip string, ports []fakePort, d *driver) Request {
 	return q
 }
 
-var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true, DHCPGuarding: true}
+var all = openwrt.Features{Isolation: true, StormControl: true, StormMulticast: true, StormUnicast: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true, DHCPGuarding: true}
 
 func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	d := newDriver()
@@ -433,7 +450,7 @@ func TestSettingsDecide(t *testing.T) {
 	d := newDriver()
 	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 1500), d)
 	q.Set = map[string]bool{Isolation: false, StormControl: false, EgressLimit: false, Mirroring: false, IGMPSnooping: false, Jumbo: true,
-		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false, ACL: false, Dot1X: false, PortSTP: false, DHCPGuarding: false}
+		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false, ACL: false, Dot1X: false, PortSTP: false, DHCPGuarding: false, StormMulticast: false, StormUnicast: false}
 	if f, _ := Features(q); f != (openwrt.Features{Jumbo: true}) || d.calls != 0 {
 		t.Errorf("%+v after %d calls", f, d.calls)
 	}
@@ -581,5 +598,38 @@ func TestOnlyWhenSet(t *testing.T) {
 	write(t, q.Reader.Root, "sys/module/bonding/refcnt", "0\n")
 	if f, _ := Features(q); !f.LAG {
 		t.Errorf("set, with the module: %+v", f)
+	}
+}
+
+// A driver without the patches: broadcast is limited as before, the other two kinds each found out, and QoS is off though set.
+func TestAnUnpatchedDriver(t *testing.T) {
+	d := newDriver("l2_miss", "01:00:00:00:00:00/01", "skbedit")
+	q := request(t, "realtek,rtl9301-switch", board(24, modes2G5, 2, 12258), d)
+	q.Set = map[string]bool{QoS: true}
+	f, res := Features(q)
+	if !f.StormControl || f.StormMulticast || f.StormUnicast || f.QoS || len(d.now) != 0 || len(d.ets) != 0 {
+		t.Errorf("%+v left %q", f, d.now)
+	}
+	if i := slices.IndexFunc(res, func(r Result) bool { return r.Name == QoS }); !strings.Contains(res[i].Why, "refused") {
+		t.Errorf("%+v", res[i])
+	}
+	if f, _ := Features(request(t, "realtek,rtl9301-switch", board(24, modes2G5, 2, 12258), newDriver("l2_miss"))); !f.StormMulticast || f.StormUnicast {
+		t.Errorf("only unknown unicast refused: %+v", f)
+	}
+}
+
+func TestQoSIsOnlyWhenSetAndTaken(t *testing.T) {
+	d := newDriver()
+	q := request(t, "realtek,rtl9301-switch", board(24, modes2G5, 2, 12258), d)
+	if f, _ := Features(q); f.QoS {
+		t.Error("on by itself")
+	}
+	q.Set = map[string]bool{QoS: true}
+	if f, r := Features(q); !f.QoS || len(d.now) != 0 || len(d.ets) != 0 {
+		t.Errorf("%+v left %q %v", r, d.now, d.ets)
+	}
+	q.Host = newDriver("ets") // no kmod-sched-ets offload: queues in order are part of a profile
+	if f, _ := Features(q); f.QoS {
+		t.Error("on without strict queues")
 	}
 }

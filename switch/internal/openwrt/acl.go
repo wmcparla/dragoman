@@ -21,9 +21,8 @@ type ACLRule struct {
 const (
 	// MaxACLRules is what is claimed as max_custom_ip_acls: the rules a user may assign to the switch.
 	MaxACLRules = 64
-	// maxACLFilters is the filters all ports together may take, half the RTL930x's 2048: blocked clients and the chip's own
-	// use of the table need the rest.
-	maxACLFilters = 1024
+	// maxACLFilters is the filters all ports together may take, if nothing else needs the room (FitChip).
+	maxACLFilters = chipFilters
 	// maxACLPieces ends the arithmetic of a list that will not fit anyway.
 	maxACLPieces = 4096
 )
@@ -259,19 +258,21 @@ func (b aclBox) match() []string {
 	if b.dst.Bits() > 0 {
 		out = append(out, "dst_ip", b.dst.String())
 	}
-	for _, p := range []struct {
-		key  string
-		span portSpan
-	}{{"src_port", b.sport}, {"dst_port", b.dport}} {
-		switch p.span.Len {
-		case 0:
-		case 16:
-			out = append(out, p.key, strconv.Itoa(int(p.span.Port)))
-		default:
-			out = append(out, p.key, fmt.Sprintf("%d/%#x", p.span.Port, p.span.mask()))
-		}
+	if b.sport.Len > 0 {
+		out = append(out, "src_port", b.sport.String())
+	}
+	if b.dport.Len > 0 {
+		out = append(out, "dst_port", b.dport.String())
 	}
 	return out
+}
+
+// String is the span as tc takes one, a port or port/mask.
+func (p portSpan) String() string {
+	if p.Len == 16 {
+		return strconv.Itoa(int(p.Port))
+	}
+	return fmt.Sprintf("%d/%#x", p.Port, p.mask())
 }
 
 // Path is the switch's own way to its controller, which no ACL rule may cut.

@@ -44,6 +44,10 @@ type Cfg struct {
 	// DHCPGuard is the switch.dhcp_guard.N groups in order (server, vlan, status), DHCPGuarding whether the switch does it.
 	DHCPGuard    []map[string]string
 	DHCPGuarding bool
+	// StormMcast and StormUcast: the chip limits multicast and unknown unicast too (Features.StormMulticast, StormUnicast).
+	StormMcast, StormUcast bool
+	// QoS is the profiles by id, nil when there are none.
+	QoS map[string]QoSProfile
 	// ACL is the switch.acl.ip.N groups in order.
 	ACL []ACLRule
 	// FlowControl: the ports' pause frames follow the config (Features.FlowControl). The controller sends
@@ -167,6 +171,7 @@ func ParseCfg(text string) Cfg {
 	}
 	slices.SortFunc(cfg.ACL, func(a, b ACLRule) int { return a.Index - b.Index })
 	cfg.L3 = parseL3(kv)
+	cfg.QoS = parseQoS(kv)
 	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]
 	cfg.dot1x = parseDot1X(kv)
 	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]

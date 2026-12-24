@@ -38,6 +38,8 @@ config dragoman 'main'
 	# What the switch's driver does is found out. auto, or 0 or 1 to decide it.
 	#option isolation 'auto'
 	#option storm_control 'auto'
+	#option storm_multicast 'auto'
+	#option storm_unicast 'auto'
 	#option egress_limit 'auto'
 	#option mirroring 'auto'
 	#option blocked_clients 'auto'
@@ -55,6 +57,7 @@ config dragoman 'main'
 	#option lag '0'
 	#option flow_control '0'
 	#option igmp_advanced '0'
+	#option qos '0'
 	# Networks routed on the switch, in the chip where it can and else on its processor; off until you set 1. It needs firewall4.
 	#option l3_routing '0'
 	# 0 keeps routing out of the chip.

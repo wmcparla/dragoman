@@ -15,12 +15,13 @@ const (
 	ectpType   = "0x9000"            // loopguard.EtherType
 	ectpGroup  = "cf:00:00:00:00:00" // loopguard.Group
 	notGroup   = "00:00:00:00:00:00/01:00:00:00:00:00"
-	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the chip's 2048
+	anyGroup   = "01:00:00:00:00:00/01:00:00:00:00:00"
+	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the 1024 there is room for (chipFilters)
 )
 
-// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules).
+// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules, QoSRules).
 func OwnPref(pref int) bool {
-	return pref >= prefLoop && pref <= prefLACP || pref >= prefMirrorIn && pref <= prefEgress
+	return pref >= prefLoop && pref <= prefLACP || pref >= prefQoS && pref <= prefQoSLast || pref >= prefMirrorIn && pref <= prefStormUcast
 }
 
 // GuardRules is the tc rules of blocked clients, DHCP snooping, loop protection and LACP (lagRules) (docs/switch.md). The uplinks get

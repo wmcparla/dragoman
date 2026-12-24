@@ -26,6 +26,7 @@ type Host interface {
 	RestartNetwork() error        // the same with restart: a reload leaves a new bonding device without its members
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error
+	TCShow(args ...string) (string, error)
 	TC(args ...string) error             // tc, for what netifd cannot express (openwrt.TCRules)
 	NFT(script string) error             // nft -f, all of it or nothing
 	HasTable(name string) bool           // whether the netdev table is loaded

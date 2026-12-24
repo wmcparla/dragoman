@@ -45,14 +45,15 @@ For the controller's per-port edge setting, copy `patches/ustp/` here to `packag
 OpenWrt tree before building; without them the agent does not offer that setting, nor spanning tree off on one port, which
 the second patch adds.
 
-To route in the chip of an RTL930x, apply `patches/realtek/` here in the OpenWrt tree (`patch -p1`) before building; without it the
-switch routes with its processor (`docs/switch.md`, "Routing in the chip").
+For an RTL930x, apply the patches in `patches/realtek/` here in the OpenWrt tree (`patch -p1`), in the order of their numbers, before
+building. Without 0001 the switch routes with its processor (`docs/switch.md`, "Routing in the chip"), without 0002 it limits
+only broadcast storms, and without 0003 it takes no QoS profiles. 0002 and 0003 have been compiled, but not run on a switch.
 
 Add `ustp` to the image's packages too: with it the switch runs RSTP (OpenWrt's ustpd), without it the kernel's
 slower STP. Storm control, port mirroring and egress rate limits need tc and its modules in the image: add `tc-tiny kmod-sched-core kmod-sched-flower
 kmod-sched-act-police` to the image's packages (`DEVICE_PACKAGES`, or the Image Builder's `PACKAGES`). Without them
 the agent logs each rule it could not add and the rest works. ACL rules, blocked clients and DHCP snooping need the
-same three; link aggregation (`option lag '1'`) needs `kmod-bonding`.
+same three; link aggregation (`option lag '1'`) needs `kmod-bonding`, and QoS profiles (`option qos '1'`) `kmod-sched-ets`.
 
 The init system starts a service only once it is enabled, which is two links: `etc/rc.d/S99dragoman` and
 `etc/rc.d/K10dragoman`, both to `../init.d/dragoman` (`START` and `STOP` in the script). Add them under `files/` to

@@ -27,6 +27,8 @@ func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	if len(cfg.ACL) > 0 {
 		rules = append(rules, openwrt.ACLRules(cfg, a.layout, a.cfg.Uplinks(), a.controllerPath(), &notes)...)
 	}
+	rules = append(rules, openwrt.QoSRules(cfg, a.layout, &notes)...)
+	rules = openwrt.FitChip(rules, &notes)
 	for _, n := range notes {
 		a.logOnce("tc "+n, "config %s: not translated: %s", version, n)
 	}
@@ -58,6 +60,7 @@ func (a *Agent) syncTC(rules []openwrt.TCRule) {
 			a.dropGuard()
 		}
 	}()
+	defer a.syncQueues()
 	retry := len(a.tcRefused) > 0 && a.now().Sub(a.tcAt) >= driftEvery
 	var changed []string // port order, for a readable log
 	for _, dev := range a.layout.Netdevs() {
@@ -89,6 +92,10 @@ func (a *Agent) syncTC(rules []openwrt.TCRule) {
 			if err := a.host.TC(append([]string{"filter", "add", "dev", r.Dev, r.Hook}, r.Args...)...); err != nil {
 				a.log.Printf("tc: %s %s %s refused: %v", r.Dev, r.Hook, strings.Join(r.Args, " "), err)
 				a.tcRefused[dev] = true
+				if r.IsQoS() {
+					a.dropQoS(dev, mine)
+					break
+				}
 			}
 		}
 	}

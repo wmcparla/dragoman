@@ -71,7 +71,7 @@ agent claims to the controller, and translates, only what it finds. The start lo
 
 | Setting | How it is found out |
 |---|---|
-| `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
+| `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
 | `port_security`, `dot1x` | the locked flag of a bridge port without a link is set and cleared again. `dot1x` found once stays on after an OpenWrt upgrade that leaves no port to test on: off would open every port it closes |
 | `isolation` | a bridge port's isolated flag is set and cleared again. On a kernel before 6.18 it counts as not available: there the bridge may keep the flag without telling the driver |
 | `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
@@ -80,6 +80,7 @@ agent claims to the controller, and translates, only what it finds. The start lo
 | `port_stp` | asked: ustpd's `port_config` knows `stp` ("Port security, BPDU guard and edge ports") |
 | `dhcp_guarding` | the driver takes a `trap` rule, and nftables the table's rules |
 | `lag`, `flow_control`, `igmp_advanced` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control") |
+| `qos` | off unless set to `1`, and then only if the driver takes the filters and the strict queues of a profile ("QoS profiles") |
 
 - **An accepted rule is not proof that the chip acts on it.** It says that the driver took it. Only a measurement shows the rest,
   and only the RTL9302D has been measured ("Proven on hardware").
@@ -102,6 +103,7 @@ What OpenWrt's Realtek driver holds, read from its source (`target/linux/realtek
 | Port mirroring | yes | yes | yes | yes |
 | Egress rate limit | no | no | yes | yes |
 | Broadcast storm control (since 2026-12-14) | no | no | yes | no |
+| Multicast and unknown-unicast storm control; QoS profiles | no | no | with our patches | no |
 | Drop and trap filters (blocked clients, DHCP snooping, loop protection, ACL rules) | yes | yes | yes | no |
 | Multicast groups in the chip (IGMP snooping) | yes | yes | since 2026-12-22 | since 2026-12-22 |
 | Link aggregation: trunks | 8 | 16 | 16 | 16 |
@@ -130,8 +132,9 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
-| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `dhcp_guarding`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `dhcp_guarding`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
+| `qos` | `0` | `1`: QoS profiles, if the driver takes them ("QoS profiles") |
 | `l3_offload` | `1` | `0` keeps routing out of the switch chip ("Routing in the chip") |
 | `igmp_advanced` | `0` | `1`: IGMP fast leave ("IGMP snooping") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
@@ -287,7 +290,8 @@ IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP sno
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
 second), egress rate limits (EGRESS_RATE_LIMIT, 32) and one mirror session (`max_mirror_sessions` 1): see Storm
 control, mirroring and egress rate limits, below. Routing (L3_ROUTING, 1, with `max_l3_intf` 64 and `max_static_routes`
-256), only where it is turned on: see Routing, below.
+256), only where it is turned on: see Routing, below. QoS profiles (PROAV_QOS, 8388608, with `max_qos_profiles` 8 and
+`max_class_maps` 64), also only where turned on: see QoS profiles, below.
 
 ## Storm control, mirroring and egress rate limits
 
@@ -308,9 +312,18 @@ were on a rollback, and are checked with the drift check. The image needs `tc-ti
   dropping: a PC sending at line rate through a 50 Mbit/s limit slowed to 49 Mbit/s.
 - Storm control: `switch.port.N.stormctrl.status=enabled` with `.bcast=R` is a `flower dst_mac ff:ff:ff:ff:ff:ff`
   filter with a `police pkts_rate R pkts_burst B` action (B = R, at most 65535) on N's ingress, which the driver
-  turns into the chip's per-port broadcast limiter. The driver offers no multicast or unknown-unicast limiter on the
-  RTL930x: `.mcast` and `.ucast` are noted, not translated. Percentages (`type=level`) are not claimed. The chip
-  cannot police broadcast on a port whose received frames it mirrors: the mirror wins, with a note.
+  turns into the chip's per-port broadcast limiter. The chip cannot police a port whose received frames it mirrors: the
+  mirror wins over all three kinds, with a note.
+- `.mcast=R` and `.ucast=R` do the same in the chip's two other limiters, which OpenWrt's driver does not offer: they need
+  `switch/openwrt/patches/realtek/0002-*.patch`. Each kind is found out by itself; without the patch broadcast is limited
+  as before and the others are noted in the log.
+  - Multicast is every group address but broadcast, whether the chip knows the group or not (`dst_mac
+    01:00:00:00:00:00/01:00:00:00:00:00`). That filter names broadcast too, which the chip counts apart. So a broadcast
+    limit always stands ahead of it, and if none was asked for it is one that no port can reach (16 million a second).
+  - Unicast is only what goes to a station the switch does not know (`l2_miss 1`), not all unicast.
+  - Which frames each limiter counts is read from register names, not measured ("Not proven").
+- Percentages (`type=level`) are not claimed: the chip counts frames here, and 1 % of a port's speed is another number of
+  frames for each frame size.
 
 ## Blocked clients, DHCP snooping and loop protection
 
@@ -319,7 +332,7 @@ switch off its controller. They use the packages named above.
 
 - Blocked clients: a `flower src_mac <MAC>` drop per client and port, from the controller's list (`blocked_sta`, and the
   `block-sta` / `unblock-sta` commands, which arrive with the answer to the next inform, up to half a minute later). No claim is needed. The list is the whole site's, so at most
-  32 are taken, with a note: each costs a rule on every port, of the chip's 2048.
+  32 are taken, with a note: each costs a rule on every port, of the 1024 the driver has room for.
 - DHCP snooping (DHCP_SNOOPING, 128; `switch.dhcp_snoop.status=enabled`, UniFi's default): a drop of IPv4 UDP from port 67,
   what a DHCP server sends. Only a server behind the uplink is heard: with one on any other port, turn DHCP
   snooping off in the controller first, or name it in the network's DHCP guarding (below). IPv6 is not covered.
@@ -527,8 +540,8 @@ blocks: each block rule less every allow rule before it (`openwrt.ACLRules`). Th
 filters that needs no order, the same on every port, on what the port takes in.
 
 - An allow rule narrower than a later block rule splits it, one filter per bit of the difference: allowing one address and
-  TCP port ahead of a block of a /24 comes to about 30 filters. All ports together get at most 1024. Fewer allow rules, or
-  wider ones, need less.
+  TCP port ahead of a block of a /24 comes to about 30 filters. The driver takes 1024 on all ports together, less what blocked
+  clients, the guards and QoS profiles need. Fewer allow rules, or wider ones, need less.
 - **A list that cannot be done whole is not done at all**, and the log says `NO ACL RULE IS APPLIED` and why. The controller has
   no way to be told and shows the rules as applied, so look at the log after a change.
 - On the uplinks the controller's packets to the switch always pass, whatever the list says. A list that cuts the controller off
@@ -539,6 +552,31 @@ filters that needs no order, the same on every port, on what the port takes in.
 - On a port with storm control, broadcast and multicast pass the rules (the chip's limit, as for blocked clients).
 - IPv4 only, as UniFi's rules are. MAC rules are not claimed: the chip can match a frame's VLAN only on a tagged frame, and
   every MAC rule names a VLAN.
+
+## QoS profiles
+
+`option qos '1'` takes UniFi's QoS profiles (`switch.qos.*`, `switch.port.N.qos`), the presets included. It is **off by default because no
+switch chip has run it yet**. It needs an RTL930x, the driver with `switch/openwrt/patches/realtek/0003-*.patch` and `kmod-sched-ets` in the
+image; without them the feature stays off, and the log says why.
+
+- **What a profile does here: it chooses the queue.** Each policy becomes `flower` filters on what the port takes in, with `action
+  skbedit priority Q`. Queue Q is priority Q on every port the frame leaves by, 7 the first served, 0 the last. The first policy
+  that matches decides, as in UniFi: a port's filters stand in one block of the chip's table, in the order of the policies.
+- A policy can match one of DSCP, IP precedence (IPv4 only) and 802.1p, with TCP, UDP, ICMP or IGMP and a source or destination port. IPv4 and
+  IPv6 are both matched. 802.1p is matched only on a tagged frame.
+- **Marks are not written.** How the chip is told to is not known. A policy that marks a frame with what it already matched is fine; the
+  others are not possible.
+- **A profile that cannot be done whole is not done at all**: the log says `QOS PROFILE ... IS NOT APPLIED` and why. The controller has no
+  way to be told and shows it as applied, so look at the log after a change.
+- **Queues are strict on every port while any port has a profile**, as what it puts ahead can leave by any port (`tc qdisc show`: `ets
+  ... strict 8`). A busy high queue can then hold back the lower ones without end. Nothing else is shared between two profiles but the room
+  in the table. Without a profile, all queues are served equally, as OpenWrt has it; taking the last one off puts that back.
+- Traffic that no policy matches, and that of ports without a profile, keeps the queue the chip gives it: by its 802.1p priority, else
+  its DSCP (the upper three bits), else 0. So a device that marks its own traffic high gets a high queue on a port without a profile too.
+- Not on a port with storm control: a frame meets one tc filter, so it would escape the one or the other. The limit stays, with a note.
+- Room: 384 filters on all ports, 128 on one. The Dante preset takes 12 a port. If the profiles do not fit, none is applied. They
+  take from the ACL's room, in steps of 128.
+- Later fragments of a packet carry no ports, so a policy with a port does not see them.
 
 ## Flow control
 
@@ -868,6 +906,13 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
 
 ## Not proven
 
+- Multicast and unknown-unicast storm limits, and QoS profiles, on any switch chip: the driver patches were only compiled. In a network
+  namespace the kernel took every kind of filter (without `skip_sw`), put frames in the queue of the first policy that matches, and
+  counted broadcasts against their own limit only. What only a switch can show:
+  - that the multicast limiter leaves broadcasts alone, and the unicast one counts only unknown destinations;
+  - that the chip finds DSCP and 802.1p where the patch looks for them, and the first of two policies wins;
+  - that a frame an ACL rule or a blocked client's rule drops is still dropped when a QoS filter matches it as well;
+  - that the priority a filter gives wins over the frame's own, and a full port serves queue 7 before queue 0.
 - 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
   host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
 - DHCP guarding on a switch chip: that a frame the chip hands over is sent on by the bridge when it is let through. The table was tested with tagged and
