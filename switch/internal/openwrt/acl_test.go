@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -268,5 +269,22 @@ func TestFlowControl(t *testing.T) {
 	var notes []string
 	if cfg.Limit(Features{}, &notes); !slices.Contains(notes, "port 1: flow control (set feature flow_control) not available on this switch") {
 		t.Errorf("notes %q", notes)
+	}
+}
+
+// The rules as a controller sent them (Network 10.6.109): a list with an allow rule between block rules.
+func TestACLFromAController(t *testing.T) {
+	b, err := os.ReadFile("../../../tests/fixtures/system_cfg_l3_relay_acl_qos.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ParseCfg(string(b))
+	var notes []string
+	rules := on(ACLRules(cfg, first, nil, Path{}, &notes), "lan1")
+	if len(cfg.ACL) != 11 || len(rules) < 10 || len(notes) != 0 {
+		t.Fatalf("%d rules, %d filters on a port, notes %q", len(cfg.ACL), len(rules), notes)
+	}
+	if want := "ingress protocol ip pref 48004 flower skip_sw ip_proto tcp src_ip 203.0.113.0/24 dst_ip 198.51.100.0/24 dst_port 443 action drop"; rules[0] != want {
+		t.Errorf("first %q", rules[0])
 	}
 }

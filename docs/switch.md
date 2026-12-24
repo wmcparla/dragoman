@@ -646,6 +646,11 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
 - PoE, with a stand-in for the realtek-poe daemon on the ubus (the same object, methods and answers, from its source): its ports
   and budget shown by the controller, a port switched off and on, a power cycle, and the daemon's refusal of a port logged.
   The request that switches a kernel driver's port was read by a real kernel, on a device without PoE.
+- Link aggregation (2026-12-23, OpenWrt main with kernel 6.18.68, controller 10.6.109): made in UniFi on two ports with a Linux bond at
+  the other end, both links bundled within 2 s; with either cable out at both ends 40 of 40 pings came through, and it was bundled
+  again 2 s after. Undone in UniFi, the ports went back to the bridge. With the controller cut off right after, the agent undid it by
+  itself after the rollback time. Management was away about 10 s each time. The trap for LACP frames was refused, as there is no chip,
+  and is not needed there.
 
 The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 
@@ -661,7 +666,7 @@ The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 - LLDP-MED with a phone.
 - ACL rules on a switch: that the chip takes these filters and drops by them. What the list comes to was checked against
   first-match on random lists, and tc's reading of the filters with packets through a Linux kernel.
-- Link aggregation with an LACP partner on a switch, and flow control on any.
+- Link aggregation through a switch chip: its trunk, and that LACP frames reach the CPU. Flow control on any switch.
 - An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
 - Jumbo frames through the chip end to end (only the ports' MTU was checked).
