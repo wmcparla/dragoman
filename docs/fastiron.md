@@ -67,8 +67,9 @@ reads the switch every 30 seconds, over a new login each time.
 ## The controller's settings
 
 Nothing the controller sends reaches the switch: the code sends no command but `show ...`, `enable` and
-`skip-page-display`. The agent compares the controller's config with the switch's VLANs (`show running-config vlan`), native
-VLANs, port names, disabled ports and BPDU guard, and logs the differences. With `CONTROLLER_URL` set it writes the switch's
+`skip-page-display`. The agent compares the controller's config with the switch's port names, disabled ports and BPDU guard,
+and logs the differences. VLANs (`show running-config vlan`) are compared only if the config names any: this backend does
+not claim them, and Network 10.6.109 then sends none. With `CONTROLLER_URL` set it writes the switch's
 own settings into the controller (`docs/seed.md`), so that the controller shows the ports as they are. The controller
 still offers settings such as VLANs, and shows them as applied: remember that they are not.
 
@@ -91,6 +92,3 @@ login, adoption, the port map, links and speeds, clients and traffic totals.
 
 Not proven: any other model, neighbours and traffic rates on a real switch, and FastIron 09 and 10. In that report every rate the
 controller showed was 0, which is not explained yet.
-
-Known fault: the log says `native 1, wanted None` for the ports. This backend does not claim VLANs, so the controller's config names none
-(seen on Network 10.6.109 too), and the comparison takes that for a difference. Ignore those lines.

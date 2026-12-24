@@ -122,6 +122,12 @@ def limit(want, features, notes):
     return want if "igmp-snooping" in features else want._replace(igmp=None)
 
 
+def same_vlans(want, live):
+    """`want` with the VLANs `live` has on each port, for a config that says nothing about VLANs."""
+    return want._replace(ports={i: p._replace(native=live.ports[i].native, tagged=live.ports[i].tagged) if i in live.ports
+                                else p for i, p in want.ports.items()})
+
+
 def _vlans(value):
     return value if value == ALL else ",".join(map(str, sorted(value))) or "none"
 

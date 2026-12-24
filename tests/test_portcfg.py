@@ -167,6 +167,15 @@ class PolledTest(unittest.TestCase):
             self.assertIs(b.apply(cfg({1: {"name": "AP"}})), True)
             self.assertEqual(len(b.pushed), 1)
 
+    def test_a_config_without_vlans_is_held_where_the_switch_can_be_changed(self):
+        with mock.patch.dict(os.environ, {"FIRST_PUSH": "hold"}):
+            b = Fake(self.tmp.name, self.same)
+            b.adopted()
+            with self.assertLogs("dragoman", "INFO") as logs:
+                self.assertEqual(b.apply(cfg(nets=())), lifecycle.HELD)
+            self.assertIn("wanted None", "\n".join(logs.output))
+            self.assertEqual(b.pushed, [])
+
     def test_a_held_push_seeds_the_ports_that_differ(self):
         with mock.patch.dict(os.environ, {"FIRST_PUSH": "hold"}):
             live = self.same._replace(ports={**self.same.ports, 2: Port(name="NAS", native=20)}, priority=4096)

@@ -240,6 +240,21 @@ class Reading(unittest.TestCase):
             b.read_state()
         self.assertEqual(other.typed, [])
 
+    def test_a_config_without_vlans_is_no_difference_in_vlans(self):
+        # What a controller sends a device that claims none (#57).
+        b = self.backend(Switch())
+        b.seeder = mock.Mock()
+        b.seeder.seed.return_value = ([], [])
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(cfg({2: {"name": "changed"}}, nets=())))
+        said = "\n".join(logs.output)
+        self.assertIn("names no VLANs", said)
+        self.assertIn("port 2: name None, wanted changed", said)
+        for wrong in ("native", "tagged VLANs"):
+            self.assertNotIn(wrong, said)
+        ports = b.seeder.seed.call_args[0][0]   # the switch's own VLANs still go to the controller
+        self.assertEqual((ports[2]["native"], ports[2]["tagged"]), (10, {20}))
+
     def test_nothing_but_reading_is_ever_sent(self):
         s = Switch()
         b = self.backend(s)
