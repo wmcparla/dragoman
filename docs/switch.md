@@ -78,8 +78,7 @@ agent claims to the controller, and translates, only what it finds. The start lo
 | `l3_routing` | not found out: off unless set to `1`, and then only with firewall4 installed and enabled ("Routing") |
 | `igmp_snooping` | by age, since the driver gives no sign of it: a Realtek switch on an OpenWrt snapshot from 2026-12-22 (8cf07bd664) or later, or a release from 2027 on |
 | `port_stp` | asked: ustpd's `port_config` knows `stp` ("Port security, BPDU guard and edge ports") |
-| `dhcp_guarding` | the driver takes a `trap` rule, and nftables the table's rules |
-| `lag`, `flow_control`, `igmp_advanced` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control") |
+| `lag`, `flow_control`, `igmp_advanced`, `dhcp_guarding` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control", "IGMP snooping", "Blocked clients, DHCP snooping and loop protection") |
 | `qos` | off unless set to `1`, and then only if the driver takes the filters and the strict queues of a profile ("QoS profiles") |
 
 - **An accepted rule is not proof that the chip acts on it.** It says that the driver took it. Only a measurement shows the rest,
@@ -132,11 +131,12 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
-| `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `dhcp_guarding`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
 | `qos` | `0` | `1`: QoS profiles, if the driver takes them ("QoS profiles") |
 | `l3_offload` | `1` | `0` keeps routing out of the switch chip ("Routing in the chip") |
 | `igmp_advanced` | `0` | `1`: IGMP fast leave ("IGMP snooping") |
+| `dhcp_guarding` | `0` | `1`: a network's DHCP servers by name; an RTL93xx needs a patched driver ("Blocked clients, DHCP snooping and loop protection") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
 | `l3_routing` | `0` | `1`: networks are routed on the switch ("Routing") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
@@ -311,7 +311,7 @@ were on a rollback, and are checked with the drift check. The image needs `tc-ti
   used on egress). Claimed as EGRESS_RATE_LIMIT (32). The chip holds back the sender with pause frames as well as
   dropping: a PC sending at line rate through a 50 Mbit/s limit slowed to 49 Mbit/s.
 - Storm control: `switch.port.N.stormctrl.status=enabled` with `.bcast=R` is a `flower dst_mac ff:ff:ff:ff:ff:ff`
-  filter with a `police pkts_rate R pkts_burst B` action (B = R, at most 65535) on N's ingress, which the driver
+  filter with a `police pkts_rate R pkts_burst B` action (B = R, at most 60000) on N's ingress, which the driver
   turns into the chip's per-port broadcast limiter. The chip cannot police a port whose received frames it mirrors: the
   mirror wins over all three kinds, with a note.
 - `.mcast=R` and `.ucast=R` do the same in the chip's two other limiters, which OpenWrt's driver does not offer: they need
@@ -321,7 +321,6 @@ were on a rollback, and are checked with the drift check. The image needs `tc-ti
     01:00:00:00:00:00/01:00:00:00:00:00`). That filter names broadcast too, which the chip counts apart. So a broadcast
     limit always stands ahead of it, and if none was asked for it is one that no port can reach (16 million a second).
   - Unicast is only what goes to a station the switch does not know (`l2_miss 1`), not all unicast.
-  - Which frames each limiter counts is read from register names, not measured ("Not proven").
 - Percentages (`type=level`) are not claimed: the chip counts frames here, and 1 % of a port's speed is another number of
   frames for each frame size.
 
@@ -336,12 +335,14 @@ switch off its controller. They use the packages named above.
 - DHCP snooping (DHCP_SNOOPING, 128; `switch.dhcp_snoop.status=enabled`, UniFi's default): a drop of IPv4 UDP from port 67,
   what a DHCP server sends. Only a server behind the uplink is heard: with one on any other port, turn DHCP
   snooping off in the controller first, or name it in the network's DHCP guarding (below). IPv6 is not covered.
-- DHCP guarding (a network's setting; `switch.dhcp_guard.N.server/.vlan/.status`): on every port but the uplinks that carries a guarded
+- DHCP guarding (`option dhcp_guarding '1'`; a network's setting; `switch.dhcp_guard.N.server/.vlan/.status`): on every port but the uplinks that carries a guarded
   network, only the servers named for it are heard; a named one may be on any port, also with DHCP snooping on. The chip hands the
   port's DHCP server frames to the processor (`trap`), and an nftables table, `netdev dragoman_dhcp`, lets the named ones through: it knows an untagged
   frame's network from the port's settings, which no tc filter can say. The table is loaded before the traps and taken off after them, looked
   for once a minute, and if it does not load DHCP snooping stays as it was, with a line in the log. What comes in by an uplink is not
   judged here. IPv4 only. `nft list table netdev dragoman_dhcp` counts what was dropped. No claim for it is known.
+  **An RTL93xx needs `switch/openwrt/patches/realtek/0004-*.patch`.** OpenWrt's own driver takes the rule but then loses the frames that are let
+  through, so the named servers would not be heard either. The agent cannot see that, so the feature is off until you set it.
 - Loop protection (KEEPALIVE_LOOP_PROTECTION, 1048576; `switch.port.N.keepalive=enabled`; `switch/internal/loopguard`): a
   probe (EtherType 0x9000, to `cf:00:00:00:00:00`) leaves each such port with a link every 5 s, and a filter traps it to the
   CPU when one comes in. A port that gets back its own probe of this run is shut and reported as `error_disabled` with
@@ -555,8 +556,8 @@ filters that needs no order, the same on every port, on what the port takes in.
 
 ## QoS profiles
 
-`option qos '1'` takes UniFi's QoS profiles (`switch.qos.*`, `switch.port.N.qos`), the presets included. It is **off by default because no
-switch chip has run it yet**. It needs an RTL930x, the driver with `switch/openwrt/patches/realtek/0003-*.patch` and `kmod-sched-ets` in the
+`option qos '1'` takes UniFi's QoS profiles (`switch.qos.*`, `switch.port.N.qos`), the presets included. It is off by default,
+because one profile changes how every port serves its queues. It needs an RTL930x, the driver with `switch/openwrt/patches/realtek/0003-*.patch` and `kmod-sched-ets` in the
 image; without them the feature stays off, and the log says why.
 
 - **What a profile does here: it chooses the queue.** Each policy becomes `flower` filters on what the port takes in, with `action
@@ -684,7 +685,8 @@ driver, so the chip does not send known groups to them.
 stops on a port with the first report that a host leaves it. UniFi has it per network and the bridge per port: a port gets it only if every snooping network it carries has it.
 Off by default, as the claim brings more into UniFi than is done: a multicast router port (`igmp_mroute_port`) is set on the bridge
 (`multicast_router 2`), but the chip still sends a known group to its members only, and a querier address is not used. Do not turn fast leave on where a
-port leads to another switch: the first receiver to leave cuts the group off for the others there.
+port leads to another switch: the first receiver to leave cuts the group off for the others there. Turning it on or off takes each port whose setting
+changes out of the bridge for a moment; a port that is not an edge port then waits for spanning tree again, up to half a minute.
 
 Without a querier on the network, hosts report a group only when they join: the chip then sends that group only to
 members that reported since the switch learned it (until 260 s pass without a report), and a member that joined
@@ -904,20 +906,27 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
   addresses, another host's address and the switch's own, and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
   wrong one, for another request, and with the code changed.
 
+On the same switch with the four driver patches, OpenWrt main 7f6df9c, 2026-12-24. The agent took its config from a stand-in for the controller, and a host on
+a gigabit port sent frames in a VLAN of its own; counted is what left the uplink.
+
+- Storm limits of 10 a second, 2000 frames of a kind sent, all of which passed without a limit. Broadcast alone: 15 passed, the other kinds untouched.
+  Multicast alone: 14, with all 2000 broadcasts untouched. Unknown unicast alone: limited, broadcast and multicast untouched. All three together: each limited.
+  With the unicast limit on, 2000 of 2000 frames to a known station passed; with the multicast limit on, 29 of 2000 to a group the switch knows.
+- QoS, on an uplink held to 50 Mbit/s with one stream of 13 000 packets against one twice as fast. Without a profile 7421 of the first arrived; with a policy that
+  puts it in queue 7, all 13 003. A stream that marks itself CS7 did not get ahead of the policy's. A match on DSCP 46 did the same, and with the match on the other
+  stream the result turned round. What an ACL rule drops stayed dropped when a QoS filter matched it too. Without a profile the queues were as before.
+- IGMP fast leave: a group was gone from the port 0.1 s after the host left it, and 2.2 s after without fast leave.
+
 ## Not proven
 
-- Multicast and unknown-unicast storm limits, and QoS profiles, on any switch chip: the driver patches were only compiled. In a network
-  namespace the kernel took every kind of filter (without `skip_sw`), put frames in the queue of the first policy that matches, and
-  counted broadcasts against their own limit only. What only a switch can show:
-  - that the multicast limiter leaves broadcasts alone, and the unicast one counts only unknown destinations;
-  - that the chip finds DSCP and 802.1p where the patch looks for them, and the first of two policies wins;
-  - that a frame an ACL rule or a blocked client's rule drops is still dropped when a QoS filter matches it as well;
-  - that the priority a filter gives wins over the frame's own, and a full port serves queue 7 before queue 0.
+- QoS profiles that match on 802.1p, on a switch chip. DSCP and ports were measured, on an RTL9302D only.
+- Storm limits, QoS profiles, DHCP guarding, spanning tree off and fast leave set in a real controller's pages: on the switch they came from a
+  stand-in that sends the same lines.
 - 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
   host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
 - DHCP guarding on a switch chip: that a frame the chip hands over is sent on by the bridge when it is let through. The table was tested with tagged and
   untagged frames from named and other servers through a Linux kernel.
-- Fast leave on a switch: only that netifd has the option.
+- A multicast router port on a switch.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.

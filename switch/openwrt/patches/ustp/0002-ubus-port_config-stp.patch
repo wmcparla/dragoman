@@ -8,20 +8,66 @@ noticed.
 ---
 --- a/bridge_track.c
 +++ b/bridge_track.c
-@@ -97,10 +97,12 @@
- static void apply_port_edge(port_t *prt, enum port_edge edge)
- {
- 	CIST_PortConfig cfg = {
--		.admin_edge_port = edge == PORT_EDGE_ENABLED,
-+		.admin_edge_port = edge == PORT_EDGE_ENABLED || edge == PORT_EDGE_NO_STP,
- 		.set_admin_edge_port = true,
- 		.auto_edge_port = edge != PORT_EDGE_DISABLED,
- 		.set_auto_edge_port = true,
-+		.bpdu_filter_port = edge == PORT_EDGE_NO_STP,
-+		.set_bpdu_filter_port = true,
- 	};
+@@ -94,18 +94,6 @@
  
- 	MSTP_IN_set_cist_port_config(prt, &cfg);
+ static LIST_HEAD(port_edges);
+ 
+-static void apply_port_edge(port_t *prt, enum port_edge edge)
+-{
+-	CIST_PortConfig cfg = {
+-		.admin_edge_port = edge == PORT_EDGE_ENABLED,
+-		.set_admin_edge_port = true,
+-		.auto_edge_port = edge != PORT_EDGE_DISABLED,
+-		.set_auto_edge_port = true,
+-	};
+-
+-	MSTP_IN_set_cist_port_config(prt, &cfg);
+-}
+-
+ static struct port_edge_config *find_port_edge(const char *name)
+ {
+ 	struct port_edge_config *pe;
+@@ -117,6 +105,31 @@
+ 	return NULL;
+ }
+ 
++/* The BPDU filter is on if the bridge port has it, or takes no part in the
++ * spanning tree.
++ */
++static bool want_bpdu_filter(port_t *prt)
++{
++	struct port_edge_config *pe = find_port_edge(prt->sysdeps.name);
++
++	return (pe && pe->edge == PORT_EDGE_NO_STP) ||
++	       get_bpdu_filter(prt->sysdeps.name) > 0;
++}
++
++static void apply_port_edge(port_t *prt, enum port_edge edge)
++{
++	CIST_PortConfig cfg = {
++		.admin_edge_port = edge == PORT_EDGE_ENABLED || edge == PORT_EDGE_NO_STP,
++		.set_admin_edge_port = true,
++		.auto_edge_port = edge != PORT_EDGE_DISABLED,
++		.set_auto_edge_port = true,
++		.bpdu_filter_port = want_bpdu_filter(prt),
++		.set_bpdu_filter_port = true,
++	};
++
++	MSTP_IN_set_cist_port_config(prt, &cfg);
++}
++
+ void bridge_set_port_edge(const char *name, enum port_edge edge)
+ {
+ 	struct port_edge_config *pe = find_port_edge(name);
+@@ -327,7 +340,7 @@
+             changed = true;
+         }
+ 
+-	bpdu_filter = get_bpdu_filter(prt->sysdeps.name);
++	bpdu_filter = want_bpdu_filter(prt);
+ 	if (bpdu_filter != prt->bpduFilterPort) {
+ 	    CIST_PortConfig cfg = {
+ 		    .bpdu_filter_port = bpdu_filter,
 --- a/bridge_track.h
 +++ b/bridge_track.h
 @@ -24,12 +24,14 @@
