@@ -469,6 +469,9 @@ class RouterOSBackend(PolledBackend):
                          os.environ["ROUTEROS_PW"], self.pins)
         if self.read_only:
             self.rest, self.features = ReadOnly(self.rest), frozenset()
+            # Offered no feature, the controller sends a config without VLANs, which is kept and applied at the next
+            # start: with ROUTEROS_APPLY=1 by then, it has to match the switch first.
+            self.first.forgotten()
         self.limits["max_aggregate_sessions"] = len(self.ports) // 2
         self.allow_reboot = os.environ.get("ROUTEROS_ALLOW_REBOOT", "0") == "1" and not self.read_only
         # The budget in watts; 0: PoE left alone. The controller cannot show PoE without offering to change it.
@@ -527,10 +530,10 @@ class RouterOSBackend(PolledBackend):
             try:
                 return rest("GET", "/ip/neighbor/lldp?.proplist=" + LLDP)
             except Refused as exc:
-                if "no such command" not in str(exc):
-                    raise
-                self._chassis_ids = False   # not asked again
-                log.info("RouterOS before 7.23 on %s: no LLDP chassis IDs; neighbours go by their frames' MAC", self.host)
+                if "no such command" in str(exc):
+                    self._chassis_ids = False   # not asked again
+                    log.info("RouterOS before 7.23 on %s: no LLDP chassis IDs; neighbours go by their frames' MAC",
+                             self.host)
         # MNDP and CDP neighbours are not LLDP.
         return [n for n in rest("GET", "/ip/neighbor") if "lldp" in (n.get("discovered-by") or "")]
 

@@ -301,6 +301,16 @@ class RouterOSTest(unittest.TestCase):
                          [("02:00:00:00:00:DC", 2, "Port 1")])
         self.assertNotIn("/ip/neighbor", [c[1] for c in self.sw.calls])
 
+    def test_a_refused_chassis_id_request_does_not_fail_the_reading(self):
+        def rest(method, path, body=None):
+            if path.startswith("/ip/neighbor/lldp"):
+                raise routeros.Refused("HTTP 500 no")
+            return self.sw(method, path, body)
+        self.sw.menus["/ip/neighbor"] = [{"interface": "ether1", "mac-address": "02:00:00:00:00:CC",
+                                          "discovered-by": "lldp"}]
+        self.assertEqual([n["chassis_id"] for n in self.b._read_state(rest)[2]], ["02:00:00:00:00:CC"])
+        self.assertTrue(self.b._chassis_ids)   # asked again at the next reading
+
     def test_port_recovery(self):
         self.b.port_recovery(2)
         self.assertEqual([c[1:] for c in self.writes()], [("/interface/bridge/port/*A2", {"disabled": v})
@@ -470,6 +480,15 @@ class ReadOnlyTest(unittest.TestCase):
         later.rest = FakeSwitch()
         self.assertIs(later.first.held, True)
         self.assertIsNot(later.apply(cfg({2: {"pvid": 20}})), True)
+        self.assertEqual([c for c in later.rest.calls if c[0] != "GET"], [])
+
+    def test_applying_again_after_read_only_is_held(self):
+        self.b.first.release()   # in service, applying, before read-only; never adopted again
+        routeros.RouterOSBackend(self.dir)
+        with mock.patch.dict(os.environ, {"ROUTEROS_READ_ONLY": "0"}):
+            later = routeros.RouterOSBackend(self.dir)
+        later.rest = FakeSwitch()
+        self.assertIsNot(later.apply("switch.port.1.name=Port 1\n"), True)   # what a device without features is sent
         self.assertEqual([c for c in later.rest.calls if c[0] != "GET"], [])
 
     def test_no_command_reaches_the_switch(self):

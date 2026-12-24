@@ -59,6 +59,9 @@ switch feature, and the config it sends is ignored, so a port setting made there
 and bonds made by hand are shown as aggregations: name their ports in `ROUTEROS_PORTS`, not the bond. PoE is not shown,
 since the controller would offer to change it: `ROUTEROS_POE` is refused.
 
+After read-only, `ROUTEROS_APPLY=1` starts as after an adoption: the controller's config is held until it matches the
+switch (`docs/seed.md`), since the one it sent meanwhile may name no VLANs. `FIRST_PUSH=apply` turns that off too.
+
 Give the login a group that cannot write, so that the switch refuses a change too:
 
     /user/group/add name=dragoman policy=read,test,api,rest-api
