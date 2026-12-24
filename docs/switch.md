@@ -576,7 +576,7 @@ image; without them the feature stays off, and the log says why.
   its DSCP (the upper three bits), else 0. So a device that marks its own traffic high gets a high queue on a port without a profile too.
 - Not on a port with storm control: a frame meets one tc filter, so it would escape the one or the other. The limit stays, with a note.
 - Room: 384 filters on all ports, 128 on one. The Dante preset takes 12 a port. If the profiles do not fit, none is applied. They
-  take from the ACL's room, in steps of 128.
+  take from the ACL's room: 128 for each port with a profile, up to 384.
 - Later fragments of a packet carry no ports, so a policy with a port does not see them.
 
 ## Flow control
@@ -914,7 +914,8 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
   With the unicast limit on, 2000 of 2000 frames to a known station passed; with the multicast limit on, 29 of 2000 to a group the switch knows.
 - QoS, on an uplink held to 50 Mbit/s with one stream of 13 000 packets against one twice as fast. Without a profile 7421 of the first arrived; with a policy that
   puts it in queue 7, all 13 003. A stream that marks itself CS7 did not get ahead of the policy's. A match on DSCP 46 did the same, and with the match on the other
-  stream the result turned round. What an ACL rule drops stayed dropped when a QoS filter matched it too. Without a profile the queues were as before.
+  stream the result turned round. What an ACL rule drops stayed dropped when a QoS filter matched it too, also
+  behind 400 other rules. Without a profile the queues were as before.
 - IGMP fast leave: a group was gone from the port 0.1 s after the host left it, and 2.2 s after without fast leave.
 - DHCP guarding: 2000 server frames each from a named and another server, tagged and untagged. The named server's reached the uplink, all of the other's were
   dropped. Without driver patch 0004 neither's did.

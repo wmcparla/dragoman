@@ -130,10 +130,10 @@ func TestFitChip(t *testing.T) {
 		t.Fatalf("the preset on every port: %d rules %q", len(qos), notes)
 	}
 	big := cfg.QoS["1"]
-	for idx := 9; idx <= first.NumPorts(); idx++ {
+	for idx := 3; idx <= first.NumPorts(); idx++ {
 		delete(cfg.Ports[idx].Keys, "qos")
 	}
-	few := QoSRules(cfg, first, &notes) // one block of the chip's table
+	few := QoSRules(cfg, first, &notes) // two blocks of the chip's table, one a port
 	var blocked []string
 	for i := range 20 {
 		blocked = append(blocked, "02:00:00:00:01:"+string("0123456789abcdef"[i/16])+string("0123456789abcdef"[i%16]))

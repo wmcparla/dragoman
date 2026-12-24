@@ -347,21 +347,22 @@ var StrictQueues = []string{"root", "handle", QoSHandle, "ets", "bands", "8", "s
 const chipFilters = 1024
 
 // FitChip takes the ACL off if all rules together do not fit in the chip: part of a list blocks or passes something else than
-// was asked for, and the other rules are guards. QoS filters count whole blocks, as they share none.
+// was asked for, and the other rules are guards. QoS filters count whole blocks: they share none with other rules, and the driver
+// starts a new one for each port while it has one.
 func FitChip(rules []TCRule, notes *[]string) []TCRule {
-	other, acl, qos := 0, 0, 0
+	other, acl, qos := 0, 0, map[string]bool{}
 	for _, r := range rules {
 		switch {
 		case r.Hook != "ingress" || r.Pref() >= prefMirrorIn: // the port's own limiters, not the table's
 		case r.IsQoS():
-			qos++
+			qos[r.Dev] = true
 		case r.Pref() == prefACL:
 			acl++
 		default:
 			other++
 		}
 	}
-	room := chipFilters - other - (qos+maxQoSPortRows-1)/maxQoSPortRows*maxQoSPortRows
+	room := chipFilters - other - min(len(qos)*maxQoSPortRows, maxQoSFilters)
 	if acl == 0 || acl <= room {
 		return rules
 	}
