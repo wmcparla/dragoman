@@ -74,7 +74,7 @@ func TestLimitLeavesOutWhatTheSwitchDoesNotDo(t *testing.T) {
 	if !strings.Contains(batch, "ports='lan5:u*'") {
 		t.Error("a port that was to mirror has no VLAN")
 	}
-	if rules := TCRules(limited, first, &notes); len(rules)+len(GuardRules(limited, first, "lan24", nil, &notes)) != 0 {
+	if rules := TCRules(limited, first, &notes); len(rules)+len(GuardRules(limited, first, []string{"lan24"}, nil, &notes)) != 0 {
 		t.Errorf("rules %v", rules)
 	}
 	for _, want := range []string{"jumbo frames", "IGMP snooping", "port 1: port isolation", "port 5: mirroring",

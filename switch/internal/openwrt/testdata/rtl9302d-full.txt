@@ -509,5 +509,5 @@ note port 26: speed 2500 not possible on lan26; left on auto
 note unknown multicast to router ports only not translated: the bridge floods it in snooping VLANs
 note port 27: not in the port map; VLANs not translated
 note port 6: storm control of multicast (100) not translated: the chip limits broadcast only
-note port 24: loop protection not possible on the uplink
+note port 24: loop protection not possible on an uplink
 note port 6: with storm control on, broadcast and multicast frames of blocked clients and DHCP servers still pass

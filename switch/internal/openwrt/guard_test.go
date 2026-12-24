@@ -9,7 +9,7 @@ import (
 func guards(t *testing.T, blocked []string, extra ...string) ([]string, []string) {
 	t.Helper()
 	var notes, out []string
-	for _, r := range GuardRules(udm(t, extra...), first, "lan24", blocked, &notes) {
+	for _, r := range GuardRules(udm(t, extra...), first, []string{"lan24"}, blocked, &notes) {
 		out = append(out, r.Dev+" "+r.Hook+" "+strings.Join(r.Args, " "))
 	}
 	return out, notes
@@ -55,7 +55,7 @@ func TestLoopPorts(t *testing.T) {
 	got, notes := guards(t, nil, "switch.dhcp_snoop.status=disabled", "switch.port.5.keepalive=enabled",
 		"switch.port.6.keepalive=enabled", "switch.port.6.status=disabled", "switch.port.24.keepalive=enabled")
 	want := []string{"lan5 ingress protocol 0x9000 pref 48001 flower skip_sw dst_mac cf:00:00:00:00:00 action trap"}
-	if !slices.Equal(got, want) || !slices.Equal(notes, []string{"port 24: loop protection not possible on the uplink"}) {
+	if !slices.Equal(got, want) || !slices.Equal(notes, []string{"port 24: loop protection not possible on an uplink"}) {
 		t.Fatalf("%q %q", got, notes)
 	}
 }
@@ -83,5 +83,19 @@ func TestMEDPorts(t *testing.T) {
 	}
 	if !slices.Equal(notes, []string{"port 7: voice VLAN 30 is not tagged on the port; not advertised"}) {
 		t.Errorf("%q", notes)
+	}
+}
+
+// A backup uplink must take DHCP answers too: the server is behind it once the main one is gone.
+func TestNoRulesOnABackupUplink(t *testing.T) {
+	var notes []string
+	rules := GuardRules(udm(t, "switch.dhcp_snoop.status=enabled"), first, []string{"lan25", "lan22"}, []string{"02:00:00:00:00:aa"}, &notes)
+	for _, r := range rules {
+		if r.Dev == "lan25" || r.Dev == "lan22" {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if len(rules) != 2*24 {
+		t.Fatalf("%d rules", len(rules))
 	}
 }

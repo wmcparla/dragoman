@@ -18,7 +18,7 @@ func TestSecuredPorts(t *testing.T) {
 		"switch.port.24.port-security=enabled", "switch.port.24.port-security.mac.1=aa:bb:cc:00:00:02",
 	}, "\n"))
 	var notes []string
-	got := SecuredPorts(cfg, first, "lan24", &notes)
+	got := SecuredPorts(cfg, first, []string{"lan24"}, &notes)
 	if len(got) != 2 || !slices.Equal(got["lan1"].MACs, []string{"aa:bb:cc:00:00:01"}) || !slices.Equal(got["lan1"].VLANs, []int{1, 30}) {
 		t.Fatalf("%+v", got)
 	}

@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -20,7 +21,7 @@ func OwnPref(pref int) bool {
 	return pref >= prefLoop && pref <= prefSnoop || pref >= prefMirrorIn && pref <= prefEgress
 }
 
-// GuardRules is the tc rules of blocked clients, DHCP snooping and loop protection (docs/switch.md). The uplink gets
+// GuardRules is the tc rules of blocked clients, DHCP snooping and loop protection (docs/switch.md). The uplinks get
 // none: a rule there could cut the switch off its controller, and it is the port DHCP answers come from.
 //
 // Blocked clients: a drop of every frame from the client's MAC, on every port.
@@ -32,7 +33,7 @@ func OwnPref(pref int) bool {
 //
 // The chip does not take a rule that could match a broadcast on a port whose broadcasts it limits (storm control). On
 // such a port the drops match only frames to a single station, with a note.
-func GuardRules(cfg Cfg, l Layout, uplink string, blocked []string, notes *[]string) []TCRule {
+func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]string) []TCRule {
 	var out []TCRule
 	if len(blocked) > maxBlocked {
 		*notes = append(*notes, fmt.Sprintf("%d blocked clients: only the first %d are blocked here", len(blocked), maxBlocked))
@@ -40,7 +41,7 @@ func GuardRules(cfg Cfg, l Layout, uplink string, blocked []string, notes *[]str
 	}
 	snoop := cfg.DHCPSnoop == "enabled"
 	loop := map[string]bool{}
-	for _, dev := range LoopPorts(cfg, l, uplink, notes) {
+	for _, dev := range LoopPorts(cfg, l, uplinks, notes) {
 		loop[dev] = true
 	}
 	limited := map[string]bool{}
@@ -51,7 +52,7 @@ func GuardRules(cfg Cfg, l Layout, uplink string, blocked []string, notes *[]str
 	}
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		dev := l.Netdev(idx)
-		if dev == uplink {
+		if slices.Contains(uplinks, dev) {
 			continue
 		}
 		var to []string
@@ -81,15 +82,15 @@ func GuardRules(cfg Cfg, l Layout, uplink string, blocked []string, notes *[]str
 
 // LoopPorts is the ports with loop protection on (switch.port.N.keepalive=enabled) that are not disabled. The uplink
 // is never one: shutting it would cut the switch off its controller.
-func LoopPorts(cfg Cfg, l Layout, uplink string, notes *[]string) []string {
+func LoopPorts(cfg Cfg, l Layout, uplinks []string, notes *[]string) []string {
 	var out []string
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["keepalive"] != "enabled" || p.Keys["status"] == "disabled" {
 			continue
 		}
-		if l.Netdev(idx) == uplink {
-			*notes = append(*notes, fmt.Sprintf("port %d: loop protection not possible on the uplink", idx))
+		if slices.Contains(uplinks, l.Netdev(idx)) {
+			*notes = append(*notes, fmt.Sprintf("port %d: loop protection not possible on an uplink", idx))
 			continue
 		}
 		out = append(out, l.Netdev(idx))

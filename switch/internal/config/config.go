@@ -30,6 +30,7 @@ type Config struct {
 	Hostname     string // "": the kernel's host name
 	IP           string // "": the switch's own source address toward the controller
 	Uplink       string // "" until ResolveUplink when the file does not say
+	Backup       string // a second way to the controller; "": none
 	Apply        bool
 	Rollback     int // seconds
 	StateDir     string
@@ -56,7 +57,7 @@ var defaults = map[string]string{
 }
 
 var known = map[string]bool{"inform_url": true, "mac": true, "model": true, "model_display": true, "sysid": true,
-	"version": true, "hostname": true, "ip": true, "uplink": true, "apply": true, "rollback": true,
+	"version": true, "hostname": true, "ip": true, "uplink": true, "backup_uplink": true, "apply": true, "rollback": true,
 	"state_dir": true, "allow_reboot": true, "lldp_transmit": true, "poe": true,
 	"poe_budget": true, "ports": true, detect.Isolation: true,
 	detect.StormControl: true, detect.EgressLimit: true, detect.Mirroring: true, detect.IGMPSnooping: true,
@@ -176,7 +177,7 @@ func check(opts map[string]string, ports []string) (Config, error) {
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 	c := Config{Model: get("model"), ModelDisplay: get("model_display"), Version: get("version"),
-		Hostname: get("hostname"), Uplink: get("uplink"), StateDir: get("state_dir")}
+		Hostname: get("hostname"), Uplink: get("uplink"), Backup: get("backup_uplink"), StateDir: get("state_dir")}
 
 	if p := URLProblem(get("inform_url")); p != "" {
 		bad("inform_url: %s", p)
@@ -302,7 +303,18 @@ func (c *Config) ResolveUplink(l openwrt.Layout) error {
 	if l.PortIndex(c.Uplink) == 0 {
 		return fmt.Errorf("uplink %q: not a port of this switch (%s)", c.Uplink, ports)
 	}
+	if c.Backup != "" && (l.PortIndex(c.Backup) == 0 || c.Backup == c.Uplink) {
+		return fmt.Errorf("backup_uplink %q: not another port of this switch than the uplink (%s)", c.Backup, ports)
+	}
 	return nil
+}
+
+// Uplinks is the uplink, and the backup uplink if there is one.
+func (c Config) Uplinks() []string {
+	if c.Backup == "" {
+		return []string{c.Uplink}
+	}
+	return []string{c.Uplink, c.Backup}
 }
 
 func flag(v string) (bool, error) {

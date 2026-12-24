@@ -15,7 +15,7 @@ func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	var notes []string
 	cfg := a.parse(systemCfg, nil)
 	rules := openwrt.TCRules(cfg, a.layout, &notes)
-	rules = append(rules, openwrt.GuardRules(cfg, a.layout, a.cfg.Uplink, a.blocked(), &notes)...)
+	rules = append(rules, openwrt.GuardRules(cfg, a.layout, a.cfg.Uplinks(), a.blocked(), &notes)...)
 	for _, n := range notes {
 		a.logOnce("tc "+n, "config %s: not translated: %s", version, n)
 	}
@@ -82,10 +82,13 @@ func rulesOn(dev string, rules []openwrt.TCRule) []openwrt.TCRule {
 func (a *Agent) syncPorts(systemCfg string) {
 	cfg := a.parse(systemCfg, nil)
 	a.syncAliases(openwrt.PortNames(cfg, a.layout))
+	if a.Backup != nil {
+		a.Backup.Watch(openwrt.PortEnabled(cfg, a.layout, a.cfg.Backup))
+	}
 	if a.Loops != nil {
 		var notes []string
-		a.Loops.Watch(openwrt.LoopPorts(cfg, a.layout, a.cfg.Uplink, new([]string)), // tcRules logs the note
-			openwrt.GuardedPorts(cfg, a.layout, a.cfg.Uplink, &notes))
+		a.Loops.Watch(openwrt.LoopPorts(cfg, a.layout, a.cfg.Uplinks(), new([]string)), // tcRules logs the note
+			openwrt.GuardedPorts(cfg, a.layout, a.cfg.Uplinks(), &notes))
 		for _, n := range notes {
 			a.logOnce("bpdu "+n, "not translated: %s", n)
 		}
@@ -95,7 +98,7 @@ func (a *Agent) syncPorts(systemCfg string) {
 	}
 	if a.features.PortSecurity && a.cfg.Apply {
 		var notes []string
-		a.secured = openwrt.SecuredPorts(cfg, a.layout, a.cfg.Uplink, &notes)
+		a.secured = openwrt.SecuredPorts(cfg, a.layout, a.cfg.Uplinks(), &notes)
 		for _, n := range notes {
 			a.logOnce("security "+n, "not translated: %s", n)
 		}

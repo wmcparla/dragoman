@@ -19,7 +19,7 @@ func TestTheFirstBoardGetsWhatItAlwaysDid(t *testing.T) {
 	batch, notes := render(t, cfg)
 	var out strings.Builder
 	out.WriteString(batch)
-	rules := append(TCRules(cfg, first, &notes), GuardRules(cfg, first, "lan24", []string{"02:00:00:00:00:99"}, &notes)...)
+	rules := append(TCRules(cfg, first, &notes), GuardRules(cfg, first, []string{"lan24"}, []string{"02:00:00:00:00:99"}, &notes)...)
 	for _, r := range rules {
 		out.WriteString("tc " + r.Dev + " " + r.Hook + " " + strings.Join(r.Args, " ") + "\n")
 	}

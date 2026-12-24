@@ -31,6 +31,12 @@ func speedOptions(s *Section, p *Port, l Layout, idx int, notes *[]string) {
 	s.set("autoneg", b2i(!forced)).set("speed", speed).set("duplex", b2i(full))
 }
 
+// PortEnabled says whether the controller has a port enabled.
+func PortEnabled(cfg Cfg, l Layout, netdev string) bool {
+	idx := l.PortIndex(netdev)
+	return idx != 0 && cfg.port(idx).Keys["status"] != "disabled"
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1

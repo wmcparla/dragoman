@@ -115,6 +115,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `hostname` | the switch's host name | |
 | `ip` | the switch's own address toward the controller | the address reported (see "Adoption") |
 | `uplink` | required | the port toward the controller: reported as the uplink, and checked before every apply. Only a switch with 26 ports may leave it out, for `lan24` |
+| `backup_uplink` | none | a second port toward the controller, which spanning tree keeps blocked until `uplink` fails ("Backup uplink", below) |
 | `ports` | from the switch | the ports' netdevs in UniFi port order, separated by spaces ("Which ports") |
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
@@ -331,6 +332,21 @@ client, and broadcast DHCP answers, still pass there.
   ustpd has no setting for it: the claim is made only with the patch in `switch/openwrt/patches`, which adds the ubus
   method `ustp port_config`. The agent sets it on a change, and every 10 minutes in case ustpd was restarted.
 
+## Backup uplink
+
+A second cable from the switch toward the controller, over another path, takes over when the first one or a switch on its
+way fails. Spanning tree does the switching; `option backup_uplink` names the port, and changes two things:
+
+- It is treated as the uplink is: no DHCP snooping, blocked-client, loop protection, port security or BPDU guard on it, or a
+  switch running on it would get no DHCP answers.
+- The agent looks once a second whether both ports forward. That is a loop, and means that something between them does not
+  pass spanning tree's frames on. After 3 s it shuts the backup port, reports it as `error_disabled` with reason 1, and opens
+  it when the main uplink is gone or on Re-enable. It stays shut when the agent stops, and the next start opens it.
+
+**Before plugging it in**, give the port the same networks as the uplink and spanning tree edge off, with spanning tree on in
+the controller, and check that the path passes spanning tree's frames. A gateway in it may not take part itself: a UDM Pro
+(UniFi OS 6.1) runs no spanning tree and does pass them on. `apply '0'` watches nothing.
+
 ## Not translated yet: link aggregation and flow control
 
 Link aggregation (`switch.port.N.opmode=aggregate`, `.lag=K`; the controller sends it only with `feature_caps` LACP)
@@ -521,6 +537,9 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   port and the port was locked; with a PC's own address listed on its port none of 90 pings was lost. By hand, without the PC's
   address on the list, everything from it was dropped, and it was back as soon as the lock was off. Turning the
   setting off in the controller unlocked the ports.
+- Backup uplink: 10G to a switch, and 1G to the UDM Pro that switch hangs on. The 1G port went to blocked and stayed there. With
+  the 10G link down for 20 s, devices behind the switch were back within 5 s and a DHCP request over the 1G link was
+  answered; with it up again the 1G port was blocked, after a gap of at most 10 s. The loop guard shut a port on a Linux bridge.
 - Edge ports, with the patched ustpd: a PC's port passed traffic 2.9 s after its link came up on `auto`, and 0.02 s after it
   with `enabled` set in the controller.
 - Restart from the controller (`allow_reboot '1'`): the switch was back after 63 s with its rules in place.

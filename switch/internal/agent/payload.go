@@ -13,6 +13,7 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
+	"github.com/wmcparla/dragoman/switch/internal/loopguard"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
@@ -239,6 +240,9 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		}
 		if a.PoE != nil {
 			poeRow(row, a.poe, p.Netdev)
+		}
+		if a.Backup != nil && p.Netdev == a.cfg.Backup && a.Backup.Down() {
+			row["enable"], row["error_disabled"], row["error_disabled_reason"] = true, true, loopguard.Loop
 		}
 		if reason, ok := shut[p.Netdev]; ok {
 			// Down because the agent shut it, not by the controller's word.

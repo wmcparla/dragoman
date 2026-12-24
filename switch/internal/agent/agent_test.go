@@ -668,7 +668,7 @@ func TestLoopProtectionAndVoice(t *testing.T) {
 	if !slices.Equal(loops.guarded, []string{"lan7", "lan11"}) {
 		t.Fatalf("BPDU guard on %v", loops.guarded)
 	}
-	r.logged(t, "port 24: BPDU guard not possible on the uplink")
+	r.logged(t, "port 24: BPDU guard not possible on an uplink")
 	if row := payload(t, r)["port_table"].([]any)[6].(map[string]any); row["error_disabled_reason"] != 2.0 {
 		t.Fatalf("port 7 %v", row)
 	}

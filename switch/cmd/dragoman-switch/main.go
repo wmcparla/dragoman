@@ -98,6 +98,11 @@ func main() {
 		mac, _ := net.ParseMAC(cfg.MAC) // checked by config.Load
 		loops := &loopguard.Service{MAC: mac, Links: loopguard.Kernel{}, Log: logger}
 		a.Loops = loops
+		if cfg.Backup != "" {
+			backup := &loopguard.Backup{Main: cfg.Uplink, Port: cfg.Backup, Links: loopguard.Kernel{}, Forwarding: loopguard.PortForwards, Log: logger}
+			a.Backup = backup
+			go backup.Run(ctx)
+		}
 		go func() {
 			defer close(loopsDone)
 			if err := loops.Run(ctx); err != nil {

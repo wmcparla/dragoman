@@ -41,9 +41,10 @@ const (
 
 // Agent is one switch presenting itself to one controller.
 type Agent struct {
-	Loops LoopGuard  // loop protection and BPDU guard; nil: none
-	MED   MEDSender  // LLDP-MED; nil: none
-	PoE   poe.Source // nil: the switch has no PoE
+	Loops  LoopGuard   // loop protection and BPDU guard; nil: none
+	Backup BackupGuard // the backup uplink; nil: none
+	MED    MEDSender   // LLDP-MED; nil: none
+	PoE    poe.Source  // nil: the switch has no PoE
 
 	cfg      config.Config
 	host     Host
@@ -98,6 +99,13 @@ type LoopGuard interface {
 	Watch(loop, bpdu []string)
 	Down() map[string]int // netdev: error_disabled_reason
 	Recover(netdev string) bool
+}
+
+// BackupGuard keeps a backup uplink from making a loop (loopguard.Backup).
+type BackupGuard interface {
+	Watch(enabled bool)
+	Down() bool
+	Recover() bool
 }
 
 // MEDSender takes what each port tells phones (lldp.Service).
@@ -321,7 +329,11 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			wait = time.Second // the rules are set at the start of the next cycle
 		case inform.EffectPortRecovery:
 			idx, _ := strconv.Atoi(e.Text)
-			if dev := a.layout.Netdev(idx); a.Loops == nil || dev == "" || !a.Loops.Recover(dev) {
+			if dev := a.layout.Netdev(idx); a.Backup != nil && dev != "" && dev == a.cfg.Backup {
+				if !a.Backup.Recover() {
+					a.log.Printf("re-enable of port %s: not shut", e.Text)
+				}
+			} else if a.Loops == nil || dev == "" || !a.Loops.Recover(dev) {
 				a.log.Printf("re-enable of port %s: not shut by loop protection or BPDU guard", e.Text)
 			}
 			wait = soonWait
