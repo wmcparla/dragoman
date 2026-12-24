@@ -28,7 +28,7 @@ your UniFi gear.
 | **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
 | **Brocade, Ruckus** ICX | Show only: starting point | One real ICX7250 | [fastiron](docs/fastiron.md) |
-| **Ubiquiti EdgeSwitch** | Show only: starting point | Recorded output only; no switch yet | [edgeswitch](docs/edgeswitch.md) |
+| **Ubiquiti EdgeSwitch** | Show only: starting point | A stand-in built from recorded output; no real switch yet | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show only: starting point | The makers' firmware in an emulator | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Other makers' virtual switches; no TP-Link or Netgear | [snmp](docs/snmp.md) |
 
@@ -156,12 +156,13 @@ patched driver or extra packages ([`docs/switch.md`](docs/switch.md#which-featur
 
 **Have a switch? You don't need to write code.** Run dragoman in dry run, or `-probe` on OpenWrt, and send a
 [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
-didn't. That is how a starting point becomes a working switch.
+didn't. That is how a starting point becomes a working switch. **Most wanted: an EdgeSwitch**, as nobody has run that backend on a
+real one yet. It only reads the switch.
 
 **Can code, or work with an AI tool?**
 
 - **Finish a starting point.** Each guide lists what is missing. MikroTik's PoE is written and needs somebody to try it;
-  Juniper has neither PoE nor link aggregation.
+  Juniper has neither PoE nor link aggregation; EdgeSwitch and ICX show no PoE and change nothing yet.
 - **Add a switch**: Aruba, Arista, Zyxel, Dell, or anything with an API, a command line or SNMP. The UniFi side is
   done, so most of the work is translating ports and VLANs. Start with [`docs/backends.md`](docs/backends.md).
 
