@@ -26,6 +26,8 @@ class Port(NamedTuple):
     lag: Optional[int] = None             # the aggregation it is in, UniFi's number
     loop: bool = False                    # loop protection
     odd: str = ""                         # what the switch does on this port that UniFi cannot express
+    isolated: bool = False                # no traffic to other isolated ports
+    poe: Optional[bool] = None            # None: no PoE there, or not the agent's
 
 
 class Config(NamedTuple):
@@ -35,6 +37,7 @@ class Config(NamedTuple):
     priority: Optional[int] = None        # bridge priority; None: leave it
     igmp: Optional[bool] = None           # IGMP snooping on; None: not known, or not the agent's
     other: tuple = ()                     # device-wide states on the switch that a push would change, in words
+    snoop: Optional[frozenset] = None     # (VLAN id, querier) of the VLANs with IGMP snooping; None: not known per VLAN
 
 
 def clean_name(name):
@@ -83,7 +86,7 @@ def parse(text, count):
             tagged=frozenset(tagged - {native}), edge=edge if edge in ("enabled", "disabled") else "auto",
             guard=p.get("stp.bpdu_guard") == "enabled", stp=p.get("stp.port_mode", "enabled") != "disabled",
             lag=ascii_int(p.get("lag"), 1, 1000) if p.get("opmode") == "aggregate" else None,
-            loop=p.get("keepalive") == "enabled")
+            loop=p.get("keepalive") == "enabled", isolated=p.get("isolation") == "enabled")
         if p.get("autoneg") == "disabled" and p.get("speed"):
             notes.append(f"port {idx}: forced speed {p['speed']} is not translated; the port keeps the switch's setting")
         if p.get("opmode") == "mirror":
@@ -104,22 +107,24 @@ def parse(text, count):
                                              guard=first.guard, stp=first.stp, lag=lag if len(members) > 1 else None)
         if len(members) == 1:
             notes.append(f"port {members[0]}: an aggregation of one port is an ordinary port")
-    snooping = [kv.get(f"switch.vlan.{i}.igmp_snooping") == "true" for i in vlans]
+    snooping = [(v, kv.get(f"switch.vlan.{i}.igmp_querier_status") == "true") for i, (v, _) in vlans.items()
+                if kv.get(f"switch.vlan.{i}.igmp_snooping") == "true"]
     natives = {p.native for p in ports.values() if p.native}
     return Config(ports, frozenset(v for v, _ in vlans.values()) | natives,
-                  kv.get("switch.stp.status") == "enabled", priority, any(snooping)), notes
+                  kv.get("switch.stp.status") == "enabled", priority, bool(snooping), snoop=frozenset(snooping)), notes
 
 
 def limit(want, features, notes):
     """`want` without the settings a backend with these `features` does not have, noted where the controller asks for
     one: they then compare as equal and are never sent."""
     for feature, field, off, words in (("lacp", "lag", None, "link aggregation"),
-                                       ("loop-protection", "loop", False, "loop protection")):
+                                       ("loop-protection", "loop", False, "loop protection"),
+                                       ("isolation", "isolated", False, "port isolation")):
         asked = [i for i, p in want.ports.items() if getattr(p, field)]
         if asked and feature not in features:
             notes.append(f"ports {asked}: {words} is not translated")
             want = want._replace(ports={i: p._replace(**{field: off}) for i, p in want.ports.items()})
-    return want if "igmp-snooping" in features else want._replace(igmp=None)
+    return want if "igmp-snooping" in features else want._replace(igmp=None, snoop=None)
 
 
 def as_said(want, live, text, notes):
@@ -153,6 +158,10 @@ def diff(want, live):
         out.append(("switch", f"bridge priority {live.priority}, wanted {want.priority}", False))
     if None not in (want.igmp, live.igmp) and want.igmp != live.igmp:
         out.append(("switch", f"IGMP snooping {'on' if live.igmp else 'off'}, wanted {'on' if want.igmp else 'off'}", False))
+    if None not in (want.snoop, live.snoop) and want.snoop != live.snoop:
+        def said(vlans):
+            return ", ".join(f"{v}{' as querier' if q else ''}" for v, q in sorted(vlans)) or "none"
+        out.append(("switch", f"IGMP snooping in VLANs {said(live.snoop)}, wanted {said(want.snoop)}", False))
     for idx, w in want.ports.items():
         have = live.ports.get(idx)
         if have is None:
@@ -199,7 +208,7 @@ def protected(want, live, ports, setting):
 def seed_state(port, features=()):
     """A Port as seed.port_state, for writing the switch's settings into the controller. Aggregation is not seeded."""
     return seed.port_state(enabled=port.enabled, name=port.name, native=port.native, tagged=port.tagged,
-                           edge=port.edge, bpdu_guard=port.guard, stp=port.stp,
+                           edge=port.edge, bpdu_guard=port.guard, stp=port.stp, isolation=port.isolated,
                            keepalive=port.loop if "loop-protection" in features else None)
 
 

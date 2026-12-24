@@ -1,5 +1,5 @@
 """Writing over a switch's command line, for the backends whose switch runs a change at once and forgets it at a restart until it
-is saved (docs/backends.md).
+is saved (docs/backends.md): EdgeSwitch and FastIron.
 
 A change is written down (the journal), typed in one login and read back over a new one. It is saved only when it is right;
 otherwise it is taken back. A change that was cut off, by a lost connection or a restart of the agent, is finished or taken back
@@ -45,7 +45,8 @@ def digest(want):
     """A short name for a config, to know it again after a restart."""
     ports = [[i, *(v if v == portcfg.ALL else sorted(v) if isinstance(v, frozenset) else v for v in p)]
              for i, p in sorted(want.ports.items())]
-    return hashlib.sha256(json.dumps(ports).encode()).hexdigest()[:16]
+    whole = [sorted(want.vlans), want.priority, sorted(want.snoop or ())]
+    return hashlib.sha256(json.dumps([ports, whole]).encode()).hexdigest()[:16]
 
 
 class CliWriteBackend(CliBackend):

@@ -27,7 +27,7 @@ your UniFi gear.
 | **MikroTik**, SwOS Lite | Show and change: starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
-| **Brocade, Ruckus** ICX | Show only: starting point | One real ICX7250 | [fastiron](docs/fastiron.md) |
+| **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only | [fastiron](docs/fastiron.md) |
 | **Ubiquiti EdgeSwitch** | Show and change: starting point | Showing: a real ES-16-XG. Changing: a simulated switch only | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | The makers' firmware in an emulator; no real switch | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Other makers' virtual switches; no TP-Link or Netgear | [snmp](docs/snmp.md) |
@@ -47,7 +47,7 @@ Not listed? See [Help wanted](#help-wanted).
   host only you can reach.
 - **It starts in dry run.** It logs what it would change and changes nothing until you turn that on.
 - **Have another way into the switch**, such as its serial console, before you let it make changes. OpenWrt, RouterOS and
-  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco and EdgeSwitch can't, so read "Where the agent may run"
+  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, EdgeSwitch and ICX can't, so read "Where the agent may run"
   in their guides. Manage a Catalyst through its management port.
 
 It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some switches with other versions, as their guides say.
@@ -116,34 +116,34 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 What you can set from UniFi. The show-only switches are left out.
 
-| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper | EdgeSwitch |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ |
-| Port speed | ✅ | ✅ | – | – | – | – | – | – |
-| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | – |
-| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – |
-| Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – |
-| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | – | – | – |
-| IGMP snooping | ✅ | ✅ | ✅ | – | – | – | – | – |
-| Port isolation | ✅ | ✅ | – | – | – | – | – | – |
-| Port mirroring | ✅ | ✅ | – | – | – | – | – | – |
-| Storm control | ✅ | ✅ | – | – | – | – | – | – |
-| Egress rate limits | ✅ | ✅ | – | – | – | – | – | – |
-| Jumbo frames | ✅ | ✅ | – | – | – | – | – | – |
-| DHCP snooping | ✅ | ✅ | – | – | – | – | – | – |
-| Port security | ✅ | ✅ | – | – | – | – | – | – |
-| Blocked clients | ✅ | ✅ | – | – | – | – | – | – |
-| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – | – |
-| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – | – |
-| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – | – |
-| ACL rules by MAC address | ✅ | – | – | – | – | – | – | – |
-| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – |
-| QoS profiles | opt-in | – | – | – | – | – | – | – |
-| PoE | untested | – | untested | – | – | – | – | – |
-| Reset port counters | ✅ | ✅ | ✅ | – | – | – | ✅ | – |
-| Restart the switch | opt-in | opt-in | opt-in | – | – | – | opt-in | – |
+| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper | EdgeSwitch | ICX |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ |
+| Port speed | ✅ | ✅ | – | – | – | – | – | – | – |
+| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | – | ✅ |
+| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ |
+| Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ |
+| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | – | – | – | – |
+| IGMP snooping | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ |
+| Port isolation | ✅ | ✅ | – | – | – | – | – | – | ✅ |
+| Port mirroring | ✅ | ✅ | – | – | – | – | – | – | – |
+| Storm control | ✅ | ✅ | – | – | – | – | – | – | – |
+| Egress rate limits | ✅ | ✅ | – | – | – | – | – | – | – |
+| Jumbo frames | ✅ | ✅ | – | – | – | – | – | – | – |
+| DHCP snooping | ✅ | ✅ | – | – | – | – | – | – | – |
+| Port security | ✅ | ✅ | – | – | – | – | – | – | – |
+| Blocked clients | ✅ | ✅ | – | – | – | – | – | – | – |
+| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – | – | – |
+| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – | – | – |
+| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – | – | – |
+| ACL rules by MAC address | ✅ | – | – | – | – | – | – | – | – |
+| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – | – |
+| QoS profiles | opt-in | – | – | – | – | – | – | – | – |
+| PoE | untested | – | untested | – | – | – | – | – | untested |
+| Reset port counters | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ |
+| Restart the switch | opt-in | opt-in | opt-in | – | – | – | opt-in | – | – |
 
 ✅ built in · **opt-in** off until you turn it on in the settings · **untested** written, never run on a switch · – not
 available
@@ -161,8 +161,8 @@ ES-16-XG**, the only one that has run that backend, and somebody to try its chan
 **Can code, or work with an AI tool?**
 
 - **Finish a starting point.** Each guide lists what is missing. MikroTik's PoE is written and needs somebody to try it;
-  Juniper has neither PoE nor link aggregation; EdgeSwitch shows no PoE, ICX only with
-  `FASTIRON_POE=1`, and ICX changes nothing yet.
+  Juniper has neither PoE nor link aggregation; EdgeSwitch shows no PoE; ICX has no link
+  aggregation, and its changes need somebody to try them.
 - **Add a switch**: Aruba, Arista, Zyxel, Dell, or anything with an API, a command line or SNMP. The UniFi side is
   done, so most of the work is translating ports and VLANs. Start with [`docs/backends.md`](docs/backends.md).
 

@@ -184,7 +184,7 @@ SPEC = [
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
             "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
-            "MikroTik `igmp-snooping`, the others nothing.",
+            "MikroTik and ICX `igmp-snooping`, the others nothing.",
             empty_ok=True),
     Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
@@ -373,7 +373,7 @@ SPEC = [
     Setting("JUNOS_REPIN", "0", "junos", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
-    # Brocade and Ruckus ICX backend (read-only)
+    # Brocade and Ruckus ICX backend 
     Setting("FASTIRON_HOST", None, "fastiron", host, "The switch's management address.", required=True),
     Setting("FASTIRON_PORT", "22", "fastiron", integer(1, 65535), "Its SSH port."),
     Setting("FASTIRON_USER", None, "fastiron", None, "Its login (`docs/fastiron.md`).", required=True),
@@ -385,10 +385,20 @@ SPEC = [
             "`auto` (every port but the stacking ones, in the switch's order) or ports, UniFi port 1 first, e.g. "
             "`1/1/1-48,1/2/1-4`. The agent logs the map it uses."),
     Setting("FASTIRON_UPLINK", None, "fastiron", integer(0),
-            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "UniFi port number of the uplink, required with `FASTIRON_APPLY=1`: its untagged VLAN and link are never changed. "
+            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+    Setting("FASTIRON_PROTECT", None, "fastiron", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/fastiron.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("FASTIRON_APPLY", "0", "fastiron", flag,
+            "`1` applies the translated config, on FastIron 08.0.95; `0` only logs what it would send."),
+    Setting("FASTIRON_SAVE", "1", "fastiron", flag,
+            "`0` never saves a change on the switch: turning it off and on undoes everything the agent did."),
+    Setting("FASTIRON_READ_ONLY", "0", "fastiron", flag,
+            "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
     Setting("FASTIRON_POE", "0", "fastiron", flag,
-            "`1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing on this "
-            "read-only backend (`docs/fastiron.md`, \"PoE\")."),
+            "`1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing "
+            "without `FASTIRON_APPLY=1` (`docs/fastiron.md`, \"PoE\")."),
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
@@ -510,7 +520,7 @@ def validate(env):
         except ValueError as exc:
             errors.append(str(exc))
     if backend in ("routeros", "junos"):
-        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend == "routeros" else ("JUNOS_UPLINK", "JUNOS_PORTS")
+        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend in ("routeros", "fastiron") else ("JUNOS_UPLINK", "JUNOS_PORTS")
         count = len(portcfg.expand_ports(env[ports]))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
@@ -527,18 +537,19 @@ def validate(env):
             errors.append("HORACO_UPLINK: required with HORACO_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("HORACO_READ_ONLY") == "1":
             errors.append("HORACO_APPLY=1: not possible with HORACO_READ_ONLY=1")
-    if backend == "edgeswitch" and env.get("EDGESWITCH_APPLY") == "1":
-        if not int(env.get("EDGESWITCH_UPLINK") or 0):
-            errors.append("EDGESWITCH_UPLINK: required with EDGESWITCH_APPLY=1 (nothing on the switch undoes a change that cuts "
-                          "the agent off)")
-        if env.get("EDGESWITCH_READ_ONLY") == "1":
-            errors.append("EDGESWITCH_APPLY=1: not possible with EDGESWITCH_READ_ONLY=1")
+    for name in ("EDGESWITCH", "FASTIRON"):
+        if backend == name.lower() and env.get(f"{name}_APPLY") == "1":
+            if not int(env.get(f"{name}_UPLINK") or 0):
+                errors.append(f"{name}_UPLINK: required with {name}_APPLY=1 (nothing on the switch undoes a change that cuts "
+                              "the agent off)")
+            if env.get(f"{name}_READ_ONLY") == "1":
+                errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
     if backend in ("routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
-                     - ({"igmp-snooping"} if backend == "routeros" else set()))
+                     - ({"igmp-snooping"} if backend in ("routeros", "fastiron") else set()))
         if off:
             errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
-                          + ("igmp-snooping" if backend == "routeros" else "nothing"))
+                          + ("igmp-snooping" if backend in ("routeros", "fastiron") else "nothing"))
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

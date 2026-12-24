@@ -145,7 +145,7 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_HOSTNAME` | `lab-sw01` | all | Initial device name, until the controller names it. |
 | `DEVICE_IP` | unset | all | The address to report when the controller cannot reach the container's own (bridge networking); publish the adoption SSH port there (`docs/deploy.md`, "Networking"). |
 | `DEVICE_SSH_PORT` | `22` | all | The port of the agent's SSH server, which a controller's SSH adoption reaches on port 22 of `DEVICE_IP`. Below 1024 the container needs `net.ipv4.ip_unprivileged_port_start=0`. |
-| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik `igmp-snooping`, the others nothing. |
+| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik and ICX `igmp-snooping`, the others nothing. |
 | `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
@@ -243,8 +243,12 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_PW` | required | fastiron | Its password. Keep it in an env file. |
 | `FASTIRON_ENABLE_PW` | unset | fastiron | The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file. |
 | `FASTIRON_PORTS` | `auto` | fastiron | `auto` (every port but the stacking ones, in the switch's order) or ports, UniFi port 1 first, e.g. `1/1/1-48,1/2/1-4`. The agent logs the map it uses. |
-| `FASTIRON_UPLINK` | unset | fastiron | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
-| `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing on this read-only backend (`docs/fastiron.md`, "PoE"). |
+| `FASTIRON_UPLINK` | unset | fastiron | UniFi port number of the uplink, required with `FASTIRON_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `FASTIRON_PROTECT` | unset | fastiron | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/fastiron.md`, "Where the agent may run"). |
+| `FASTIRON_APPLY` | `0` | fastiron | `1` applies the translated config, on FastIron 08.0.95; `0` only logs what it would send. |
+| `FASTIRON_SAVE` | `1` | fastiron | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
+| `FASTIRON_READ_ONLY` | `0` | fastiron | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
+| `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing without `FASTIRON_APPLY=1` (`docs/fastiron.md`, "PoE"). |
 | `FASTIRON_REPIN` | `0` | fastiron | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `EDGESWITCH_HOST` | required | edgeswitch | The switch's management address. |
 | `EDGESWITCH_PORT` | `22` | edgeswitch | Its SSH port. |

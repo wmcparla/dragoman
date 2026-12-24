@@ -221,7 +221,7 @@ class Reading(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         env = {"FASTIRON_HOST": "127.0.0.1", "FASTIRON_PORT": str(switch.port), "FASTIRON_USER": "reader",
-               "FASTIRON_PW": "secret", **env}
+               "FASTIRON_PW": "secret", "FASTIRON_READ_ONLY": "1", **env}
         with mock.patch.dict(os.environ, env):
             return fastiron.FastIronBackend(d.name)
 

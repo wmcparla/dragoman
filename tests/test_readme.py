@@ -8,7 +8,7 @@ import tests.util
 import settings
 
 COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "TP-Link": "tplink", "Horaco": "horaco", "Juniper": "junos",
-           "EdgeSwitch": "edgeswitch"}
+           "EdgeSwitch": "edgeswitch", "ICX": "fastiron"}
 # README row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
 ROWS = {
     "VLANs, tagged and untagged": {"vlan-access", "vlan-tagging"},

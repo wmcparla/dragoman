@@ -1,0 +1,374 @@
+"""Writing with the FastIron backend (agent/fastiron.py, agent/fastiron_plan.py, agent/cliwrite.py) to a simulated ICX that
+keeps its settings (tests/fastiron_sim.py): what it ends up with counts, not which commands it was sent."""
+import copy
+import itertools
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import tests.util  # noqa: F401  (puts agent/ on the path)
+import cliwrite
+import fastiron
+import fastiron_plan as plan
+import lifecycle
+import settings
+from tests.fastiron_sim import OUT, Icx, vlan
+from tests.test_portcfg import cfg
+
+NETS = [(1, "untagged"), (20, "exclude"), (30, "exclude")]
+IN20 = {"pvid": 20, "@1": "exclude", "@2": "untagged"}
+CHANGE = {5: {**IN20, "@3": "tagged", "name": "Bob's desk!"}, 7: {"status": "disabled"}}
+
+
+PLAIN = {"on": True, "name": "", "plain": None, "tag": set(), "lines": set(), "poe": ""}     # a port after a factory reset
+
+
+def config(ports=None, nets=NETS, **more):
+    return cfg(ports, nets, **more)
+
+
+class Writing(unittest.TestCase):
+    def setUp(self):
+        self.sw = Icx()
+        self.addCleanup(self.sw.close)
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        for patch in (mock.patch.object(cliwrite, "READ_BACK", (0, 0)), mock.patch.object(cliwrite.clishell, "SSH_TIMEOUT", 5)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def backend(self, **env):
+        env = {"FASTIRON_HOST": "127.0.0.1", "FASTIRON_PORT": str(self.sw.port), "FASTIRON_USER": "reader",
+               "FASTIRON_PW": "secret", "FASTIRON_UPLINK": "13", "FASTIRON_APPLY": "1", **env}
+        with mock.patch.dict(os.environ, env):
+            return fastiron.FastIronBackend(self.dir)
+
+    def ready(self, **env):
+        """A backend past its first push, which matched."""
+        b = self.backend(**env)
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertFalse(b.first.held)
+        self.assertEqual(self.sw.typed, [])
+        return b
+
+    def refused(self, b, text, why):
+        before = len(self.sw.typed)
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(b.apply(text), False)
+        self.assertIn(why, "\n".join(logs.output))
+        self.assertEqual(self.sw.typed[before:], [])
+
+    def port(self, name):
+        return self.sw.run["ports"][name]
+
+    def test_a_change_is_made_read_back_and_saved(self):
+        b = self.ready()
+        self.assertTrue(b.apply(config(CHANGE)))
+        self.assertEqual(self.port("1/1/5"), {**PLAIN, "name": "Bob's desk", "plain": 20, "tag": {30}})
+        self.assertFalse(self.port("1/1/7")["on"])
+        self.assertEqual((set(self.sw.run["vlans"]), self.sw.saves, self.sw.flash), ({1, 20, 30}, 1, self.sw.run))
+        typed = len(self.sw.typed)
+        self.assertTrue(b.apply(config(CHANGE)))               # nothing left to do, and nothing saved again
+        self.assertEqual((len(self.sw.typed), self.sw.saves), (typed, 1))
+        self.assertTrue(b.apply(config()))                     # and back: a port UniFi has no name for keeps the switch's
+        self.assertEqual(self.port("1/1/5"), {**PLAIN, "name": "Bob's desk"})
+        self.assertTrue(self.port("1/1/7")["on"])
+
+    def test_every_kind_of_port_to_every_other(self):
+        kinds = [{}, IN20, {"@2": "tagged"}, {"@2": "tagged", "@3": "tagged"}, {"pvid": 30, "@1": "exclude", "@3": "untagged", "@2": "tagged"},
+                 {**IN20, "@3": "tagged"}, {"status": "disabled"}, {"@1": "exclude", "@2": "tagged"},
+                 {"stp.edge": "enabled", "stp.bpdu_guard": "enabled", "stp.port_mode": "disabled", "keepalive": "enabled",
+                  "isolation": "enabled"}]
+        b, todo, at = self.ready(), set(itertools.permutations(range(len(kinds)), 2)), 0
+        while todo:              # one walk over every pair, each step a change
+            to = next((z for a, z in sorted(todo) if a == at), None)
+            to = min(todo)[0] if to is None else to
+            todo.discard((at, to))
+            with self.subTest(a=at, z=to):
+                self.assertTrue(b.apply(config({5: kinds[to]})))
+            at = to
+        others = [p for n, p in self.sw.run["ports"].items() if n != "1/1/5"]
+        self.assertTrue(all(p == PLAIN for p in others))
+
+    def test_a_dry_run_and_the_read_only_mode_send_nothing(self):
+        for env in ({"FASTIRON_APPLY": "0", "FIRST_PUSH": "apply"}, {"FASTIRON_APPLY": "0", "FASTIRON_READ_ONLY": "1"}):
+            with self.subTest(env), mock.patch.dict(os.environ, env), self.assertLogs("dragoman", "INFO") as logs:
+                b = self.backend(**env)
+                self.assertTrue(b.apply(config(CHANGE)))
+                self.assertEqual(self.sw.typed, [])
+                self.assertEqual("would send untagged ethernet 1/1/5" in "\n".join(logs.output), "FASTIRON_READ_ONLY" not in env)
+                self.assertEqual("vlan-tagging" in b.features, "FASTIRON_READ_ONLY" not in env)
+
+    def test_the_switchs_own_vlans_go_into_the_controller_first(self):
+        # As the ICX in #57 has them: VLANs on the switch that UniFi's config does not have on those ports.
+        self.sw.run["vlans"].update({6: vlan()})
+        self.port("1/1/11")["tag"].add(6)
+        b = self.backend()
+        b.seeder = mock.Mock()
+        b.seeder.seed.return_value = (["port 11"], [])
+        self.assertIs(b.apply(config()), lifecycle.HELD)
+        self.assertEqual(self.sw.typed, [])
+        ports = b.seeder.seed.call_args[0][0]
+        self.assertEqual((set(ports), ports[11]["native"], ports[11]["tagged"]), ({11}, 1, {6}))
+
+    def test_what_is_refused(self):
+        b = self.ready()
+        off = config({5: {"status": "disabled"}})
+        self.refused(b, config({13: {"status": "disabled"}}), "is the uplink and would be disabled")
+        self.refused(b, config({13: IN20}), "its untagged VLAN would change")
+        self.refused(b, config({5: {"@1": "exclude"}}), "would have no VLAN at all")
+        self.refused(b, config({1: {"opmode": "aggregate", "lag": "1"}, 2: {"opmode": "aggregate", "lag": "1"}, 3: {"status": "disabled"}}),
+                     "link aggregation")
+        for release in ("08.0.30uT313", "08.0.70bT213", "09.0.10hT213"):
+            self.sw.release = release
+            self.refused(b, off, f"runs FastIron {release}")
+        self.sw.strike["show version"] = "refuse"
+        self.refused(b, off, "unknown version")
+        self.sw.strike.clear()
+        self.sw.release = "08.0.95qT213"
+        self.sw.run["vlans"][1]["name"] = "home"
+        self.refused(b, off, "which VLAN is its default one")
+        self.sw.run["vlans"][1]["name"] = "DEFAULT-VLAN"
+        self.sw.up = {"1/1/1"}
+        self.refused(b, off, "has no link")
+        self.refused(self.backend(FASTIRON_PROTECT="5-6", FASTIRON_UPLINK="1"), config({5: {"name": "x"}}), "FASTIRON_PROTECT")
+
+    def test_the_uplink_keeps_the_vlans_the_switch_has_an_address_in(self):
+        b = self.ready()
+        self.assertTrue(b.apply(config({13: {"@2": "tagged", "@3": "tagged"}})))
+        self.refused(b, config({13: {"@3": "tagged"}}), "may be the management VLAN")
+        self.sw.run["vlans"][30]["ve"] = True
+        self.refused(b, config(), "lose the tagged VLANs [30], in which the switch has an address")
+        self.assertTrue(b.apply(config({13: {"@3": "tagged"}})))       # 20 may go
+
+    def test_the_default_vlan_is_not_tagged(self):
+        b = self.ready()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({5: {**IN20, "@1": "tagged"}})))
+        self.assertIn("ports [5]: VLAN 1 is not tagged there", "\n".join(logs.output))
+        self.assertEqual((self.port("1/1/5")["plain"], self.port("1/1/5")["tag"]), (20, set()))
+
+    def test_a_port_with_tagged_vlans_only(self):
+        b = self.ready()
+        self.assertTrue(b.apply(config({5: {"@1": "exclude", "@2": "tagged"}})))
+        self.assertEqual((self.port("1/1/5")["plain"], self.port("1/1/5")["tag"]), (OUT, {20}))
+        self.assertEqual((b.read_config().ports[5].native, b.read_config().ports[6].native), (None, 1))
+        self.assertTrue(b.apply(config({5: IN20})))
+        self.assertEqual((self.port("1/1/5")["plain"], self.port("1/1/5")["tag"]), (20, set()))
+
+    def test_the_settings_of_a_port(self):
+        b = self.ready()
+        self.assertTrue(b.apply(config({5: {"stp.edge": "enabled", "stp.bpdu_guard": "enabled", "keepalive": "enabled"},
+                                        6: {"isolation": "enabled", "stp.port_mode": "disabled"}})))
+        self.assertEqual(self.port("1/1/5")["lines"], {"spanning-tree 802-1w admin-edge-port", "stp-bpdu-guard", "loop-detection"})
+        self.assertEqual(self.port("1/1/6")["lines"], {"protected-port", "no spanning-tree"})
+        self.assertTrue(b.apply(config()))
+        self.assertEqual((self.port("1/1/5"), self.port("1/1/6")), (PLAIN, PLAIN))
+        for key, why in (("stp.bpdu_guard", "BPDU guard"), ("keepalive", "loop protection"), ("isolation", "port isolation")):
+            self.refused(b, config({13: {key: "enabled"}}), f"is the uplink and would get {why}")
+        self.refused(b, config({13: {"stp.port_mode": "disabled"}}), "would leave spanning tree")
+
+    def test_a_new_vlan_gets_the_spanning_tree_of_the_default_one(self):
+        self.sw.run["vlans"][1].update(stp="spanning-tree 802-1w", priority=4096)
+        b = self.backend()
+        self.assertIs(b.apply(config(nets=NETS[:1])), lifecycle.HELD)          # UniFi's priority is another one
+        self.assertTrue(b.apply(config(nets=NETS[:1], priority=4096)))
+        self.assertTrue(b.apply(config(priority=8192)))
+        self.assertEqual({v: (s["stp"], s["priority"]) for v, s in self.sw.run["vlans"].items()},
+                         dict.fromkeys((1, 20, 30), ("spanning-tree 802-1w", 8192)))
+
+    def test_igmp_snooping_of_each_vlan(self):
+        b = self.ready()
+        on = "\nswitch.vlan.2.igmp_snooping=true\nswitch.vlan.2.igmp_querier_status=true\nswitch.vlan.3.igmp_snooping=true"
+        self.assertTrue(b.apply(config() + on))
+        self.assertEqual([self.sw.run["vlans"][v]["multicast"] for v in (1, 20, 30)], ["", "active", "passive"])
+        self.assertTrue(b.apply(config()))
+        self.assertEqual([self.sw.run["vlans"][v]["multicast"] for v in (1, 20, 30)], ["", "", ""])
+        self.sw.run["vlans"][20]["multicast"] = "passive"
+        b.withhold(["igmp-snooping"])
+        typed = len(self.sw.typed)
+        self.assertTrue(b.apply(config()))
+        self.assertEqual((self.sw.run["vlans"][20]["multicast"], len(self.sw.typed)), ("passive", typed))
+
+    def poe(self, **env):
+        b = self.backend(FASTIRON_POE="1", **env)
+        b.tick()
+        b.first.release()
+        b.read_config()
+        return b
+
+    def test_poe_off_and_on(self):
+        self.port("1/1/2")["poe"] = "inline power priority 1"
+        b = self.poe()
+        self.assertTrue(b.apply(config({5: {"poe": "shutdown"}, 2: {"poe": "auto"}, 6: {"poe": "auto"}})))
+        self.assertEqual([self.port(f"1/1/{n}")["poe"] for n in (2, 5, 6)], ["inline power priority 1", "no inline power", ""])
+        self.assertTrue(b.apply(config({5: {"poe": "auto"}})))
+        self.assertEqual(self.port("1/1/5")["poe"], "")
+
+    def test_a_poe_change_lost_in_a_restart_of_the_switch_is_not_taken_for_done(self):
+        b = self.poe()
+        with mock.patch.object(b, "_read_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.apply(config({5: {"poe": "shutdown"}}, nets=NETS[:1]))
+        self.assertEqual(self.port("1/1/5")["poe"], "no inline power")
+        self.sw.restart()
+        self.refused(self.poe(), config({5: {"poe": "shutdown"}}, nets=NETS[:1]), "failed on the switch before")
+        self.assertEqual(self.sw.saves, 0)
+
+    def test_a_port_without_power_on_purpose_holds_the_first_push(self):
+        self.port("1/1/5")["poe"] = "no inline power"
+        b = self.backend(FASTIRON_POE="1")
+        b.tick()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(b.apply(config({5: {"poe": "auto"}})), lifecycle.HELD)
+        self.assertIn("port 5: poe False, wanted True", "\n".join(logs.output))
+        self.assertEqual(self.sw.typed, [])
+
+    def test_a_power_cycle(self):
+        self.port("1/1/1")["poe"] = "inline power priority 1"
+        seen = []
+        with mock.patch.object(fastiron.time, "sleep", side_effect=lambda s: seen.append((s, self.port("1/1/1")["poe"]))):
+            self.poe().power_cycle(1)
+        self.assertEqual((seen, self.port("1/1/1")["poe"]), ([(fastiron.CYCLE, "no inline power")], "inline power priority 1"))
+        self.port("1/1/7")["poe"] = "no inline power"
+        typed = len(self.sw.typed)
+        for port, env in ((13, {}), (1, {"FASTIRON_PROTECT": "1"}), (1, {"FASTIRON_APPLY": "0"}), (7, {}), (25, {}), (99, {})):
+            with self.subTest(port=port, env=env):
+                self.poe(**env).power_cycle(port)
+                self.assertEqual(len(self.sw.typed), typed)
+
+    def test_a_power_cycle_cut_off_half_way_gives_the_power_back(self):
+        b = self.poe()
+        with mock.patch.object(fastiron.time, "sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.power_cycle(1)
+        self.assertEqual(self.port("1/1/1")["poe"], "no inline power")
+        b = self.backend(FASTIRON_POE="1")
+        b.tick()
+        b.apply(config())
+        self.assertEqual(self.port("1/1/1")["poe"], "")
+
+    def test_a_port_the_switch_closed_is_shown_and_enabled_again(self):
+        b = self.ready()
+        self.sw.closed = {"1/1/5": "bpduguard", "1/1/6": "loop-detection", "1/1/7": "packet-inerror"}
+        b._read_t = 0
+        b.tick()
+        rows = b.table()
+        self.assertEqual([(r["up"], r["enable"], r.get("error_disabled_reason")) for r in rows[4:7]],
+                         [(False, True, 2), (False, True, 1), (False, True, None)])
+        b.port_recovery(5)
+        self.assertEqual((set(self.sw.closed), self.port("1/1/5")["on"]), ({"1/1/6", "1/1/7"}, True))
+
+    def test_reset_stats(self):
+        b = self.ready()
+        b.clear_counters(5)
+        b.clear_counters(None)
+        self.backend(FASTIRON_APPLY="0").clear_counters(None)
+        self.assertEqual(self.sw.cleared, ["1/1/5", None])
+
+    def test_a_config_that_failed_may_be_sent_when_only_a_vlan_setting_changed(self):
+        b = self.ready()
+        self.assertTrue(b.apply(config()))
+        self.sw.strike = {"multicast passive": "refuse"}
+        on = "\nswitch.vlan.2.igmp_snooping=true"
+        self.assertIs(b.apply(config() + on), False)
+        self.refused(b, config() + on, "failed on the switch before")
+        self.assertTrue(b.apply(config() + on + "\nswitch.vlan.2.igmp_querier_status=true"))
+
+    def test_a_refused_command_takes_the_whole_change_back(self):
+        for bad, how in (("untagged ethernet 1/1/5", "refuse"), ("untagged ethernet 1/1/5", "ignore"), ("vlan 30 by port", "refuse"),
+                         ("tagged ethernet 1/1/5", "cut"), ("disable", "ignore")):
+            with self.subTest(bad=bad, how=how):
+                self.sw.restart()
+                b = self.backend() if self.sw.typed else self.ready()
+                b.first.release()
+                before, typed = copy.deepcopy(self.sw.run), len(self.sw.typed)
+                self.sw.strike = {bad: how}
+                self.assertIs(b.apply(config(CHANGE)), False)
+                self.sw.strike = {}
+                self.assertEqual((self.sw.run, self.sw.saves), (before, 0))          # names and VLANs too
+                self.assertGreater(len(self.sw.typed), typed)
+                self.refused(self.backend(), config(CHANGE), "failed on the switch before")      # also after a restart
+                os.remove(os.path.join(self.dir, "fastiron-change.json"))
+
+    def test_a_lockout_and_a_restart_of_the_switch(self):
+        b = self.ready()
+        self.sw.strike["untagged ethernet 1/1/5"] = "drop"
+        self.assertIsNone(b.apply(config(CHANGE)))
+        self.assertIsNone(b.apply(config(CHANGE)))             # still away
+        self.sw.strike.clear()
+        self.sw.restart()
+        b = self.backend()                                     # the agent restarted too
+        self.assertIs(b.apply(config(CHANGE)), False)
+        self.assertEqual((self.sw.run, self.sw.saves), (self.sw.flash, 0))
+        self.assertTrue(b.apply(config({7: {"status": "disabled"}})))
+
+    def test_an_agent_stopped_half_way_keeps_the_change(self):
+        b = self.ready()
+        with mock.patch.object(b, "_read_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.apply(config(CHANGE))
+        self.assertEqual(self.sw.saves, 0)
+        self.assertTrue(self.backend().apply(config(CHANGE)))
+        self.assertEqual((self.sw.saves, self.sw.flash), (1, self.sw.run))
+
+    def test_saving(self):
+        b = self.ready(FASTIRON_SAVE="0")
+        self.assertTrue(b.apply(config(CHANGE)))
+        self.assertEqual(self.sw.saves, 0)
+        self.sw.restart()
+        self.assertIsNone(self.port("1/1/5")["plain"])
+        b = self.backend()
+        self.sw.strike["write memory"] = lambda: "Flash access in progress. Please try later\n"
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config(CHANGE)))
+        self.assertIn("save them by hand", "\n".join(logs.output))
+
+    def test_only_its_own_commands_can_be_sent(self):
+        w = fastiron.Writer(mock.Mock())
+        for good in ("inline power priority 1 power-limit 15400", "no spanning-tree", "spanning-tree 802-1w priority 4096"):
+            w._send(good)
+        for bad in ("no vlan 1 by port", "spanning-tree single", "clear statistics dos-attack", "reload", "erase startup-config", "no vlan 1\nreload", "port-name a b", 'port-name "a" b', 'port-name "a\nb"',
+                    "username x password y", "copy running-config tftp", "show running-config", "no interface ethernet 1/1/1",
+                    "ip address 192.0.2.1/24", "write memory ", "vlan 10 name x by port"):
+            with self.subTest(bad), self.assertRaises(fastiron.CliError):
+                w._send(bad)
+
+    def test_the_settings_go_together(self):
+        env = {"DEVICE_BACKEND": "fastiron", "FASTIRON_HOST": "192.0.2.1", "FASTIRON_USER": "u", "FASTIRON_PW": "p", "FASTIRON_APPLY": "1",
+               "DEVICE_MAC": "02:00:00:00:00:01"}
+        self.assertIn("FASTIRON_UPLINK: required", "\n".join(settings.validate(env)[0]))
+        self.assertIn("not possible with FASTIRON_READ_ONLY=1",
+                      "\n".join(settings.validate({**env, "FASTIRON_UPLINK": "13", "FASTIRON_READ_ONLY": "1"})[0]))
+
+
+class Planning(unittest.TestCase):
+    A = plan.State(1, frozenset())
+
+    def test_a_port_leaves_before_it_joins(self):
+        a, b = plan.State(20, frozenset({30})), plan.State(30, frozenset({20}))
+        self.assertEqual(plan.steps({"1/1/5": a}, {"1/1/5": b}), [
+            "configure terminal", "vlan 20", "no untagged ethernet 1/1/5", "exit", "vlan 30", "no tagged ethernet 1/1/5", "exit",
+            "vlan 30", "untagged ethernet 1/1/5", "exit", "vlan 20", "tagged ethernet 1/1/5", "exit", "end"])
+
+    def test_nothing_to_do_is_nothing_sent(self):
+        self.assertEqual(plan.steps({"1/1/5": self.A}, {"1/1/5": self.A}), [])
+
+    def test_a_disabled_port_goes_off_first_and_on_last(self):
+        b = self.A._replace(enabled=False, tagged=frozenset({20}), name="old desk")
+        self.assertEqual(plan.steps({"p": self.A}, {"p": b})[1:4], ["interface ethernet p", "disable", 'port-name "old desk"'])
+        self.assertEqual(plan.steps({"p": b}, {"p": self.A})[-4:], ["interface ethernet p", "enable", "exit", "end"])
+
+    def test_the_real_config_of_an_icx7250(self):
+        text = "vlan 1 name DEFAULT-VLAN by port\n!\nvlan 20 name management by port\n tagged ethe 1/1/3 \n" \
+               " untagged ethe 1/1/1 to 1/1/2 ethe 1/2/1 \n router-interface ve 1\n spanning-tree 802-1w\n!\nvlan 30 by port\n" \
+               " tagged ethe 1/1/1 \n!\n"
+        found = {p: {"enabled": True, "name": ""} for p in ("1/1/1", "1/1/2", "1/1/3", "1/2/1")}
+        got = fastiron.states(text, found, fastiron.default_vlan(text), {})
+        self.assertEqual({p: (s.native, set(s.tagged)) for p, s in got.items() if p in found},
+                         {"1/1/1": (20, {30}), "1/1/2": (20, set()), "1/1/3": (1, {20}), "1/2/1": (20, set())})
+        self.assertEqual(fastiron.addressed(text), {20})
+        self.assertEqual(got["vlan 20"], plan.Vlan("spanning-tree 802-1w"))
+
+
+if __name__ == "__main__":
+    unittest.main()
