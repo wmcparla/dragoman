@@ -10,7 +10,8 @@ repository's GitHub container registry for every `v*` tag (`.github/workflows/ci
 `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
 `switch-b.env` hold each one's settings, `secrets/` its login (`secrets/switch-a.env.example` shows the form). Copy
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
-with `CISCO_APPLY=0`), then adopt each device in the controller.
+with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
+folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `juniper.env`, `icx.env` or `snmp.env`.
 
 ## The image
 
@@ -90,7 +91,8 @@ Wherever the agent listens on 22 itself, the container needs
 the host's own.
 
 A real-hardware backend also needs a route to the switch's management address (`CISCO_HOST`: HTTPS for RESTCONF and
-SSH for the CLI) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
+SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST` and `TPLINK_HOST`: HTTP; `JUNOS_HOST` and `FASTIRON_HOST`: SSH;
+`SNMP_HOST`: UDP 161) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
 its management port (GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it): nothing the agent writes is
 on that path. Managed in band (through an SVI), the agent does not offer routing on it and keeps SSH and HTTPS to
 the management address open in its ACL, so no UniFi setting can cut it off (`docs/cisco.md`, "Management").
@@ -102,7 +104,9 @@ to the settings file. Never put them in `compose.yaml`, the image or a build arg
 
 | Setting | What |
 |---|---|
-| `CISCO_PW` | the switch's login |
+| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `JUNOS_PW`, `FASTIRON_PW` | the switch's login |
+| `FASTIRON_ENABLE_PW` | an ICX's `enable` password, if it asks for one |
+| `SNMP_COMMUNITY` | the switch's read-only SNMP community |
 | `CONTROLLER_API_KEY` or `CONTROLLER_PASS` | the controller's API key or admin password (only with `CONTROLLER_URL`) |
 
 Anyone who can run `docker inspect` on the host sees a container's environment, so access to the Docker socket is
@@ -120,7 +124,7 @@ a typo as a running container that ignores it:
     settings: error: CISCO_PORTS: required with DEVICE_BACKEND=cisco
     settings: 2 error(s); the agent did not start (docs/deploy.md, "Settings")
 
-A setting for the other backend only draws a warning. Flags are `0` or `1`, nothing else. A variable set to the empty
+A setting for another backend only draws a warning. Flags are `0` or `1`, nothing else. A variable set to the empty
 string is an error, except where the agent reads empty as unset: the settings whose default is unset (`DEVICE_IP=`),
 `CONTROLLER_SITE` and `DEVICE_FEATURES` (empty: it claims nothing).
 

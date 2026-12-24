@@ -36,7 +36,7 @@ and reported to the controller as a failed config.
 
 ## The shared base
 
-A new backend is shorter on `polled.PolledBackend` (`agent/polled.py`), as the MikroTik and Juniper ones are. `portcfg.parse()` turns
+A new backend is shorter on `polled.PolledBackend` (`agent/polled.py`), as all but the Catalyst and the simulated one are. `portcfg.parse()` turns
 the `system_cfg` into plain port settings (name, on or off, native and tagged VLANs, edge, BPDU guard), and the
 backend reads its switch into the same shape. The base then compares the two, holds the first push, seeds the
 controller, repairs drift and handles a switch that stops answering. The backend implements three methods:

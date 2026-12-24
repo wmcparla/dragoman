@@ -17,11 +17,11 @@ virtual machine.
 | | Python agent (`agent/`) | On-switch agent (`switch/`) |
 |---|---|---|
 | Runs | in a container beside the controller | on the switch, started by procd |
-| Talks to the switch | over SSH and RESTCONF (Catalyst) | locally: `uci`, `/proc`, `/sys` |
+| Talks to the switch | over the network, as each backend's switch allows: SSH and RESTCONF (Catalyst), REST, HTTP, NETCONF, SNMP | locally: `uci`, `/proc`, `/sys` |
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
 | Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, IGMP snooping and MTU, which the Python ones lack |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
-| Features | as `docs/cisco.md` | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring, egress rate limits, blocked clients, DHCP snooping, loop protection, voice VLAN over LLDP-MED, port names, Reset Stats |
+| Features | each backend's doc (`docs/cisco.md` has the most) | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring, egress rate limits, blocked clients, DHCP snooping, port security, loop protection, BPDU guard, edge ports (patched ustpd), voice VLAN over LLDP-MED, a backup uplink, port names, Reset Stats, Restart, PoE (untested on hardware) |
 
 ## Installing
 
