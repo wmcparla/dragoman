@@ -45,7 +45,10 @@ func TestQoSInAKernel(t *testing.T) {
 		}
 		return string(out)
 	}
-	for _, args := range []string{"link add far1 type veth peer name lan1", "link add out1 type dummy", "link set lan1 up", "link set far1 up", "link set out1 up"} {
+	// No IPv6 addresses: the kernel would send frames of its own for them (to 33:33:...), and the multicast limit counts those.
+	for _, args := range []string{"link add far1 type veth peer name lan1", "link add out1 type dummy",
+		"link set lan1 addrgenmode none", "link set far1 addrgenmode none", "link set out1 addrgenmode none",
+		"link set lan1 up", "link set far1 up", "link set out1 up"} {
 		run("no namespace", append([]string{"ip"}, strings.Fields(args)...)...)
 	}
 	// What a filter gave its priority to goes on to a port with the queues in the driver's order.
