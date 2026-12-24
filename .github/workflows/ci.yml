@@ -56,7 +56,11 @@ jobs:
           cache-dependency-path: switch/go.sum
       - run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
+      # The loop protection test makes a bridge in a network namespace of its own, which Ubuntu allows only so.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: go test ./...
+        env:
+          NETNS_TESTS: "1"
       - name: Build for every processor
         run: ./build.sh dist
 

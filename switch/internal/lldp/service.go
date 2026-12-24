@@ -15,6 +15,7 @@ import (
 const (
 	Interval   = 30 * time.Second // between our frames on each port, as UniFi switches send
 	TTL        = 120              // seconds neighbours keep us: four intervals
+	logPerPort = 10               // neighbours logged as new or gone per port and minute; a device can make up any number
 	maxPerPort = 8                // neighbours kept per port; more is a broken or hostile device
 )
 
@@ -42,7 +43,36 @@ type Service struct {
 	med     map[string]MED   // per netdev, what LLDP-MED endpoints there are told; a port not in it has LLDP-MED off
 	table   map[string]Heard // port|chassis|port id
 	now     func() time.Time
+	notes   map[string]note   // per netdev, what was logged and sent lately
 	sendErr map[string]string // the last send error logged per port, so a lasting one is logged once
+}
+
+// note is how often a port was in the log this minute, and when a new endpoint there was last answered at once.
+type note struct {
+	since    time.Time
+	lines    int
+	answered time.Time
+}
+
+// logf logs a change of a port's neighbours, at most logPerPort a minute. Caller holds the lock.
+func (s *Service) logf(port, format string, args ...any) {
+	n := s.notes[port]
+	if now := s.clock(); now.Sub(n.since) >= time.Minute {
+		n.since, n.lines = now, 0
+	}
+	if n.lines++; n.lines <= logPerPort {
+		s.Log.Printf("lldp: "+port+": "+format, args...)
+	} else if n.lines == logPerPort+1 {
+		s.Log.Printf("lldp: %s: more changes of neighbour, not logged for a minute", port)
+	}
+	s.note(port, n)
+}
+
+func (s *Service) note(port string, n note) {
+	if s.notes == nil {
+		s.notes = map[string]note{}
+	}
+	s.notes[port] = n
 }
 
 // Neighbours is every neighbour whose TTL has not run out, by port, then chassis.
@@ -106,7 +136,7 @@ func (s *Service) heard(port string, n Neighbour) bool {
 	if n.TTL == 0 {
 		if known {
 			delete(s.table, key)
-			s.Log.Printf("lldp: %s: %s %s left", port, n.ChassisID, n.PortID)
+			s.logf(port, "%s %s left", n.ChassisID, n.PortID)
 		}
 		return false
 	}
@@ -120,10 +150,19 @@ func (s *Service) heard(port string, n Neighbour) bool {
 		if count >= maxPerPort {
 			return false
 		}
-		s.Log.Printf("lldp: %s: neighbour %s %s (%s)", port, n.ChassisID, n.PortID, n.SystemName)
+		s.logf(port, "neighbour %s %s (%s)", n.ChassisID, n.PortID, n.SystemName)
 	}
 	s.table[key] = Heard{Port: port, Neighbour: n, expires: s.clock().Add(time.Duration(n.TTL) * time.Second)}
-	return !known && n.MED
+	if known || !n.MED {
+		return false
+	}
+	at := s.notes[port]
+	if s.clock().Sub(at.answered) < time.Second { // one answer a second is enough for a phone
+		return false
+	}
+	at.answered = s.clock()
+	s.note(port, at)
+	return true
 }
 
 // forget drops every neighbour of a port (its link went down).

@@ -34,8 +34,6 @@ const (
 	BPDU = 2
 )
 
-const etherLLC = 0x0004 // ETH_P_802_2: frames with a length instead of a type, spanning tree's among them
-
 // bpduHeader is a spanning tree frame's address and, after the source and length, its LLC header.
 var (
 	bpduGroup = []byte{0x01, 0x80, 0xc2, 0, 0, 0}
@@ -69,6 +67,8 @@ type Service struct {
 	watched []string
 	guarded []string
 	down    map[string]shut // shut ports
+	ports   map[int]string  // {ifindex: port} of the ports with a guard
+	fd      int             // the socket while Run has it open; 0: none
 	nonce   [8]byte         // of this run: a probe recorded earlier does not count
 	now     func() time.Time
 	sendErr map[string]string // the last send error per port, so a lasting one is logged once
@@ -103,6 +103,28 @@ func (s *Service) Watch(loop, bpdu []string) {
 		}
 	}
 	s.watched, s.guarded = slices.Clone(loop), slices.Clone(bpdu)
+	s.findPorts()
+	s.listenFor()
+}
+
+// findPorts notes the guarded ports' interface numbers, for receive. The caller holds the lock.
+func (s *Service) findPorts() {
+	s.ports = map[int]string{}
+	for _, dev := range append(slices.Clone(s.watched), s.guarded...) {
+		if _, _, index := s.Links.Up(dev); index != 0 {
+			s.ports[index] = dev
+		}
+	}
+}
+
+// listenFor has the socket pass what the guards need. The caller holds the lock.
+func (s *Service) listenFor() {
+	if s.fd == 0 {
+		return
+	}
+	if err := setFilter(s.fd, frameFilter(len(s.watched) > 0, len(s.guarded) > 0)); err != nil {
+		s.Log.Printf("PORT GUARDS NOT CHANGED: the filter was not taken: %v", err)
+	}
 }
 
 // Release opens every shut port without watching fewer: the ports stay open after the agent stops.
@@ -218,6 +240,7 @@ func (s *Service) tick() map[string]int {
 			}
 		}
 	}
+	s.findPorts()
 	out := map[string]int{}
 	for _, dev := range s.watched {
 		if _, shut := s.down[dev]; shut {
@@ -235,19 +258,22 @@ func (s *Service) Run(ctx context.Context) error {
 	if _, err := rand.Read(s.nonce[:]); err != nil {
 		return err
 	}
-	fd, err := listen(EtherType)
+	fd, err := listen(frameFilter(false, false))
 	if err != nil {
 		return err
 	}
 	defer syscall.Close(fd)
-	llc, err := listen(etherLLC)
-	if err != nil {
-		return err
-	}
-	defer syscall.Close(llc)
+	s.mu.Lock()
+	s.fd = fd
+	s.listenFor()
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.fd = 0
+		s.mu.Unlock()
+	}()
 	var wg sync.WaitGroup
-	wg.Go(func() { s.receive(ctx, fd, s.received) })
-	wg.Go(func() { s.receive(ctx, llc, s.bpdu) })
+	wg.Go(func() { s.receive(ctx, fd) })
 	defer s.Release()
 	defer wg.Wait()
 	t := time.NewTicker(Interval)
@@ -266,19 +292,6 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
-// listen is a socket for the frames of one protocol on every interface.
-func listen(proto uint16) (int, error) {
-	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, int(htons(proto)))
-	if err != nil {
-		return 0, err
-	}
-	if err := syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Sec: 1}); err != nil {
-		_ = syscall.Close(fd)
-		return 0, err
-	}
-	return fd, nil
-}
-
 // sent logs a port's send error when it differs from the last one.
 func (s *Service) sent(dev string, err error) {
 	msg := ""
@@ -294,7 +307,8 @@ func (s *Service) sent(dev string, err error) {
 	s.sendErr[dev] = msg
 }
 
-func (s *Service) receive(ctx context.Context, fd int, act func(dev string, frame []byte)) {
+// receive reads frames until ctx ends and hands each to the guard it is for, with the port it came in by.
+func (s *Service) receive(ctx context.Context, fd int) {
 	buf := make([]byte, 1600)
 	for ctx.Err() == nil {
 		n, from, err := syscall.Recvfrom(fd, buf, 0)
@@ -306,61 +320,81 @@ func (s *Service) receive(ctx context.Context, fd int, act func(dev string, fram
 			continue
 		}
 		ll, ok := from.(*syscall.SockaddrLinklayer)
-		if !ok || ll.Pkttype == syscall.PACKET_OUTGOING {
+		if !ok || ll.Pkttype == syscall.PACKET_OUTGOING || n < 14 {
 			continue
 		}
-		if ifc, err := net.InterfaceByIndex(ll.Ifindex); err == nil {
-			act(ifc.Name, buf[:n])
+		s.mu.Lock()
+		dev, ok := s.ports[ll.Ifindex]
+		s.mu.Unlock()
+		switch {
+		case !ok: // not a port with a guard: the bridge, say, which sees a probe too
+		case binary.BigEndian.Uint16(buf[12:14]) == EtherType:
+			s.received(dev, buf[:n])
+		default:
+			s.bpdu(dev, buf[:n])
 		}
 	}
-}
-
-// htons is v in network byte order, as the kernel wants a protocol number (a no-op on big-endian MIPS).
-func htons(v uint16) uint16 {
-	var b [2]byte
-	binary.BigEndian.PutUint16(b[:], v)
-	return binary.NativeEndian.Uint16(b[:])
 }
 
 // Kernel is the real Links: interface flags over ioctl.
 type Kernel struct{}
 
+// Up asks for one interface at a time: package net lists every interface for one name, some 15 ms on a 26-port switch.
 func (Kernel) Up(dev string) (admin, running bool, index int) {
-	ifc, err := net.InterfaceByName(dev)
+	fd, r, err := request(dev)
 	if err != nil {
 		return false, false, 0
 	}
-	return ifc.Flags&net.FlagUp != 0, ifc.Flags&net.FlagRunning != 0, ifc.Index
+	defer syscall.Close(fd)
+	if ioctl(fd, syscall.SIOCGIFFLAGS, &r) != nil {
+		return false, false, 0
+	}
+	flags := binary.NativeEndian.Uint16(r.data[:])
+	if ioctl(fd, syscall.SIOCGIFINDEX, &r) != nil {
+		return false, false, 0
+	}
+	return flags&syscall.IFF_UP != 0, flags&syscall.IFF_RUNNING != 0, int(int32(binary.NativeEndian.Uint32(r.data[:])))
 }
 
-// ifreq is the kernel's struct ifreq as SIOCGIFFLAGS and SIOCSIFFLAGS use it.
+// ifreq is the kernel's struct ifreq: the name, then a union that begins with the flags (a short) or the index (an int).
 type ifreq struct {
-	name  [syscall.IFNAMSIZ]byte
-	flags uint16
-	_     [22]byte
+	name [syscall.IFNAMSIZ]byte
+	data [24]byte
+}
+
+// request is a socket to ask on and the request for one interface.
+func request(dev string) (int, ifreq, error) {
+	var r ifreq
+	if len(dev) >= syscall.IFNAMSIZ {
+		return 0, r, syscall.EINVAL
+	}
+	copy(r.name[:], dev)
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	return fd, r, err
+}
+
+func ioctl(fd int, what uintptr, r *ifreq) error {
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), what, uintptr(unsafe.Pointer(r))); e != 0 {
+		return e
+	}
+	return nil
 }
 
 func (Kernel) SetAdmin(dev string, up bool) error {
-	if len(dev) >= syscall.IFNAMSIZ {
-		return syscall.EINVAL
-	}
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	fd, r, err := request(dev)
 	if err != nil {
 		return err
 	}
 	defer syscall.Close(fd)
-	var r ifreq
-	copy(r.name[:], dev)
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), syscall.SIOCGIFFLAGS, uintptr(unsafe.Pointer(&r))); e != 0 {
-		return e
+	if err := ioctl(fd, syscall.SIOCGIFFLAGS, &r); err != nil {
+		return err
 	}
+	flags := binary.NativeEndian.Uint16(r.data[:])
 	if up {
-		r.flags |= syscall.IFF_UP
+		flags |= syscall.IFF_UP
 	} else {
-		r.flags &^= syscall.IFF_UP
+		flags &^= syscall.IFF_UP
 	}
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), syscall.SIOCSIFFLAGS, uintptr(unsafe.Pointer(&r))); e != 0 {
-		return e
-	}
-	return nil
+	binary.NativeEndian.PutUint16(r.data[:], flags)
+	return ioctl(fd, syscall.SIOCSIFFLAGS, &r)
 }
