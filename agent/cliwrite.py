@@ -75,6 +75,18 @@ class CliWriteBackend(CliBackend):
         if self.read_only:
             self.features = frozenset({"device-ssh"})
 
+    def hold_if_new(self, before):
+        """Hold the next config, as after an adoption, when this version offers the controller more than the last one that ran:
+        the controller then sends its own defaults for that, and they must not replace what the switch has. `before` is what a
+        version offered that did not write it down."""
+        offers = set(self.offers)
+        new = offers - set(self._note.get("offers", before))
+        if new and not self.first.held:
+            log.info("%s: new for the controller: %s. Its config is held until it matches %s", self.label, ", ".join(sorted(new)), self.host)
+            self.first.forgotten()
+        if set(self._note.get("offers", ())) != offers:
+            self._write_note(offers=sorted(offers))
+
     # --- what a backend implements ---------------------------------------------------------------------------------
     def cannot(self, want, live):
         """Why the switch must not be sent `want`, in words; empty when it can."""
@@ -108,7 +120,7 @@ class CliWriteBackend(CliBackend):
         out = self.cannot(want, live)
         out += portcfg.protected(want, live, self.protect, f"{self.prefix}_PROTECT")
         lag = [i for i, p in portcfg.parse(self._cfg or "", len(self.ports))[0].ports.items() if p.lag]
-        if lag:
+        if lag and "lacp" not in self.features:
             out.append(f"ports {lag} would be in a link aggregation, which the agent does not set")
         if self.plan.digest(want) == self._note.get("failed"):
             out.append("this config failed on the switch before. Change it in UniFi to try again")

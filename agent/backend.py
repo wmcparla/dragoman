@@ -129,6 +129,11 @@ class Backend(abc.ABC):
     which the SSH server calls from its own thread."""
 
     features = frozenset()     # capabilities.FEATURES names this backend honours
+    @property
+    def offers(self):
+        """What the controller is offered: the features, and in a backend that has it as a setting, "poe"."""
+        return self.features
+
     optional = None            # features an operator may withhold (DEVICE_FEATURES_OFF); None: any of them
     limits = {}                # switch_caps counts; 0 or absent leaves a count out
     table_stale = False        # True while table() repeats an old reading (rates then repeat instead of reading 0)

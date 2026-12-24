@@ -584,6 +584,8 @@ def handle(reply, state, backend):
             if key in reply and isinstance(reply[key], str):
                 save_text(f"{key}.txt", reply[key])
                 log.info("saved %s (%d lines)", key, reply[key].count("\n") + 1)
+                if key == "system_cfg":
+                    state["offers"] = sorted(backend.offers)
         if isinstance(reply.get("blocked_sta"), str):
             # Every setparam carries the controller's blocked clients. A config applied below takes the new list
             # with it; otherwise the backend applies a change on its own.
@@ -753,8 +755,8 @@ def main():
             with open(saved) as fh:
                 text = fh.read()
             AUTH.configure(text)
-            if lifecycle.outdated(text, ports.features):
-                log.info("the saved config is from before this backend offered VLANs; asking the controller for a new one")
+            if lifecycle.outdated(text, ports.offers, state.get("offers")):
+                log.info("the saved config is from before this backend offered all it does now; asking the controller for a new one")
                 state["cfgversion"] = "?"
                 state.pop("pending_cfg", None)
                 save_state(state)

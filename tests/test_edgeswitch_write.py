@@ -1,6 +1,8 @@
 """Writing with the EdgeSwitch backend (agent/edgeswitch.py, agent/edgeswitch_plan.py) to a simulated switch that keeps its
 settings (tests/edgeswitch_sim.py): what it ends up with counts, not which commands it was sent."""
+import copy
 import itertools
+import json
 import os
 import tempfile
 import unittest
@@ -123,12 +125,7 @@ class Writing(unittest.TestCase):
         self.refused(b, config({13: {"pvid": 20, "@1": "exclude", "@2": "untagged"}}), "its untagged VLAN would change")
         self.refused(b, config({5: {"@1": "exclude"}}), "would have no VLAN at all")
         self.refused(b, config({5: {"pvid": 4094}}), "goes up to 4093")
-        self.refused(b, config({1: {"opmode": "aggregate", "lag": "1"}, 2: {"opmode": "aggregate", "lag": "1"}, 3: {"status": "disabled"}}),
-                     "link aggregation")
-        self.sw.run["ports"][5]["mode"] = "Access"
-        self.refused(b, config(CHANGE), "switchport mode general")
-        self.sw.run["ports"][5].update(mode="General", accept="Something new")
-        self.refused(b, config({5: {"@2": "tagged"}}), "Something new")
+        self.refused(b, config({13: {"stp.port_mode": "disabled"}}), "its spanning tree would be switched off")
         self.sw.strike["show vlan brief"] = "refuse"
         self.refused(b, config({5: {"status": "disabled"}}), "does not list its VLANs")
         self.sw.strike.clear()
@@ -238,8 +235,237 @@ class Writing(unittest.TestCase):
                 w._send(bad)
 
 
+VLAN20 = {"pvid": 20, "@1": "exclude", "@2": "untagged"}
+LAG = {"opmode": "aggregate", "lag": "3"}
+
+
+class More(Writing):
+    """Port modes, spanning tree, aggregations and PoE. `carried` is worked out here from what the switch runs, not by the agent."""
+    # Writing's own tests are not run a second time
+    locals().update({name: None for name in dir(Writing) if name.startswith("test_")})
+
+    def carried(self, n):
+        """(untagged VLAN or None, tagged VLANs) of a port, that of its port-channel if it is in one."""
+        p = self.sw.run["ports"][n]
+        p = self.sw.run["lags"][p["lag"]] if p["lag"] else p
+        vlans = set(self.sw.run["vlans"])
+        if p["mode"] == "Access":
+            return p["access"], set()
+        if p["mode"] == "Trunk":
+            allowed = vlans if p["allowed"] == "All" else p["allowed"] & vlans
+            return p["native"] if p["native"] in allowed else None, allowed - {p["native"]}
+        inside = {v for v, how in p["member"].items() if how == "include"}
+        plain = inside - p["tag"]
+        self.assertLessEqual(len(plain), 1)
+        self.assertTrue(not plain or p["accept"] != "VLAN Only" and p["pvid"] in plain)
+        self.assertTrue(not inside & p["tag"] or p["accept"] != "Admit Untagged Only")
+        return next(iter(plain), None), inside & p["tag"]
+
+    def forget_failure(self):
+        path = os.path.join(self.dir, "edgeswitch-change.json")
+        with open(path) as fh:
+            note = json.load(fh)
+        self.assertTrue(note.pop("failed"))
+        with open(path, "w") as fh:
+            json.dump(note, fh)
+
+    def assertCarries(self, n, native, tagged=()):
+        self.assertEqual(self.carried(n), (native, set(tagged)))
+
+    def test_a_port_keeps_its_mode_where_that_can_do_it(self):
+        b, ports = self.ready(), self.sw.run["ports"]
+        ports[4]["mode"], ports[5]["mode"] = "Access", "Trunk"
+        ports[6].update(mode="Trunk", allowed={1})
+        self.assertTrue(b.apply(config({4: VLAN20, 5: {"@2": "tagged", "@3": "tagged"}, 6: {"@2": "tagged"}})))
+        self.assertEqual([ports[n]["mode"] for n in (4, 5, 6)], ["Access", "Trunk", "Trunk"])
+        self.assertEqual((ports[5]["allowed"], ports[6]["allowed"]), ("All", {1, 20}))      # all it is, so it stays "all"
+        self.assertCarries(4, 20)
+        self.assertCarries(5, 1, {20, 30})
+        self.assertCarries(6, 1, {20})
+        self.assertTrue(b.apply(config({4: {"@2": "tagged"}, 5: {"@2": "tagged"}, 6: {"@1": "exclude", "@2": "tagged"}})))
+        self.assertEqual([ports[n]["mode"] for n in (4, 5, 6)], ["General", "Trunk", "General"])
+        self.assertCarries(4, 1, {20})
+        self.assertCarries(5, 1, {20})
+        self.assertCarries(6, None, {20})
+
+    def test_general_settings_left_over_from_before_do_not_come_back(self):
+        b = self.ready()
+        self.sw.run["vlans"].update({20: "a", 30: "b", 40: "c"})
+        for n, self.sw.hides in ((4, False), (5, True)):
+            with self.subTest(hides=self.sw.hides):
+                self.sw.run["ports"][n].update(mode="Access", member={1: "include", 30: "include", 40: "include"}, tag={20, 30},
+                                               accept="Admit Untagged Only", pvid=40)
+                self.assertTrue(b.apply(config({4: {"@2": "tagged"}, n: {"@2": "tagged"}})))
+                self.assertCarries(n, 1, {20})
+
+    def test_a_mode_change_that_fails_is_taken_back(self):
+        for mode, more in (("Access", {"access": 1}), ("Trunk", {"allowed": {1}}), ("Trunk", {})):
+            with self.subTest(mode, **more):
+                self.sw.restart()
+                self.sw.run["ports"][4].update(mode=mode, **more)
+                self.sw.flash = copy.deepcopy(self.sw.run)
+                before, b = self.carried(4), self.backend()
+                self.assertTrue(b.apply(config(nets=NETS[:1])))
+                self.sw.strike = {"spanning-tree edgeport": "refuse"}
+                self.assertIs(b.apply(config({4: {"@1": "exclude", "@2": "tagged", "stp.edge": "enabled"}})), False)
+                self.sw.strike = {}
+                self.assertEqual((self.sw.run["ports"][4]["mode"], self.carried(4), set(self.sw.run["vlans"])), (mode, before, {1}))
+                self.forget_failure()
+
+    def test_the_uplink_keeps_its_mode(self):
+        b = self.ready()
+        self.sw.run["ports"][13]["mode"] = "Access"
+        self.refused(b, config({13: {"@2": "tagged"}}), "would have to leave access mode")
+        self.sw.run["ports"][13]["mode"] = "Trunk"
+        self.assertTrue(b.apply(config({13: {"@2": "tagged"}})))
+        self.assertCarries(13, 1, {20})
+
+    def test_spanning_tree(self):
+        b, ports = self.ready(), self.sw.run["ports"]
+        self.assertTrue(b.apply(cfg({4: {"stp.port_mode": "disabled"}, 5: {"stp.edge": "enabled"}, 6: {"stp.edge": "disabled"}}, NETS[:1], 4096)))
+        self.assertEqual((ports[4]["stp"], ports[5]["edgeport"], ports[6]["autoedge"], self.sw.run["priority"]), (False, True, False, 4096))
+        self.sw.run["stp"] = False
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertEqual((ports[4]["stp"], ports[5]["edgeport"], ports[6]["autoedge"], self.sw.run["priority"], self.sw.run["stp"]),
+                         (True, False, True, 32768, True))
+        self.sw.strike = {"spanning-tree edgeport": "refuse"}
+        self.assertIs(b.apply(cfg({4: {"stp.port_mode": "disabled"}, 5: {"stp.edge": "enabled"}}, NETS[:1], 4096)), False)
+        self.assertEqual((ports[4]["stp"], self.sw.run["priority"]), (True, 32768))
+
+    def test_firmware_that_does_not_say_how_its_spanning_tree_is_set(self):
+        self.sw.strike = {f"show spanning-tree interface detailed 0/{n}": "refuse" for n in range(1, 17)}
+        self.sw.run["ports"][4]["stp"] = False
+        b = self.backend()
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertFalse({"stp", "stp-auto-edge"} & b.features)
+        self.assertTrue(b.apply(config({4: {**VLAN20, "stp.edge": "enabled"}})))
+        self.assertCarries(4, 20)
+        self.assertFalse(self.sw.run["ports"][4]["stp"] or self.sw.run["ports"][4]["edgeport"])
+
+    def test_an_aggregation_is_made_changed_and_taken_apart(self):
+        b, ports, lags = self.ready(), self.sw.run["ports"], self.sw.run["lags"]
+        ports[4]["lacp"] = False
+        lags[1].update(static=True, on=False, member={1: "exclude", 30: "include"}, stp=False)
+        self.assertTrue(b.apply(config({4: {**LAG, "@2": "tagged"}, 5: LAG, 7: VLAN20})))
+        self.assertEqual([ports[n]["lag"] for n in (4, 5, 6, 7)], [1, 1, 0, 0])
+        self.assertEqual((ports[4]["lacp"], lags[1]["static"], lags[1]["on"], lags[1]["stp"]), (True, False, True, True))
+        self.assertCarries(4, 1, {20})
+        self.sw.up |= {4, 5}
+        rows = b.read_state()[0]
+        self.assertEqual((rows[3]["aggregate_num_ports"], rows[4]["aggregated_by"], rows[3]["stp_state"]), (2, 4, "forwarding"))
+        # Another number for it in UniFi, a third port and other VLANs: the same port-channel
+        self.assertTrue(b.apply(config({n: {"opmode": "aggregate", "lag": "1", **VLAN20, "@3": "tagged"} for n in (4, 5, 6)})))
+        self.assertEqual([ports[n]["lag"] for n in (4, 5, 6)], [1, 1, 1])
+        self.assertCarries(5, 20, {30})
+        typed = len(self.sw.typed)
+        self.assertTrue(b.apply(config({n: {"opmode": "aggregate", "lag": "1", **VLAN20, "@3": "tagged"} for n in (4, 5, 6)})))
+        self.assertEqual(len(self.sw.typed), typed)
+        self.assertTrue(b.apply(config({4: VLAN20})))
+        self.assertEqual([ports[n]["lag"] for n in (4, 5, 6)], [0, 0, 0])
+        self.assertCarries(4, 20)
+        self.assertCarries(5, 1)
+
+    def test_a_port_that_leaves_an_aggregation_gets_all_its_settings(self):
+        left = {"member": {1: "exclude", 30: "include"}, "tag": {1, 20}, "pvid": 30, "stp": False, "edgeport": True}
+        for self.sw.leaves in ({}, left):
+            with self.subTest(self.sw.leaves):
+                b = self.ready() if not self.sw.typed else self.backend()
+                self.assertTrue(b.apply(config({4: {**LAG, **VLAN20}, 5: LAG})))
+                self.assertTrue(b.apply(config({4: VLAN20})))       # the same VLANs as the aggregation had
+                self.assertCarries(4, 20)
+                self.assertCarries(5, 1)
+                self.assertTrue(self.sw.run["ports"][4]["stp"] and not self.sw.run["ports"][4]["edgeport"])
+                self.assertTrue(b.apply(config()))
+
+    def test_an_aggregation_that_fails_is_taken_back(self):
+        b = self.ready()
+        for bad in ("addport 3/1", "vlan tagging 30"):
+            with self.subTest(bad):
+                self.sw.strike = {bad: "refuse"}
+                self.assertIs(b.apply(config({4: {**LAG, "@3": "tagged"}, 5: LAG, 7: {"status": "disabled"}})), False)
+                self.sw.strike = {}
+                self.assertEqual({p["lag"] for p in self.sw.run["ports"].values()}, {0})
+                self.assertEqual((self.carried(4), self.sw.run["ports"][7]["on"], set(self.sw.run["vlans"])), ((1, set()), True, {1}))
+                self.forget_failure()
+                b = self.backend()
+        self.assertTrue(b.apply(config({4: LAG, 5: LAG})))
+        self.sw.strike = {"deleteport 3/1": "ignore"}
+        self.assertIs(b.apply(config({4: VLAN20})), False)
+        self.assertEqual([self.sw.run["ports"][n]["lag"] for n in (4, 5)], [1, 1])
+
+    def test_aggregations_that_are_refused(self):
+        b, ports = self.ready(), self.sw.run["ports"]
+        self.refused(b, config({12: LAG, 13: LAG}), "is the uplink and its link aggregation would change")
+        self.refused(b, config({n: LAG for n in range(1, 10)}), "at most 8 ports")
+        self.sw.run["lags"][1]["static"], ports[4]["lag"], ports[5]["lag"] = True, 1, 1
+        self.refused(b, config({4: LAG, 5: LAG, 6: LAG}), "is a static link aggregation")
+        self.assertTrue(b.apply(config({4: {**LAG, **VLAN20}, 5: LAG})))       # its ports stay, so it stays static
+        self.assertTrue(self.sw.run["lags"][1]["static"])
+        for n in range(2, 7):
+            ports[2 * n + (4 if n > 4 else 2)]["lag"] = n
+        self.refused(self.backend(EDGESWITCH_PORTS="0/1-5,0/13", EDGESWITCH_UPLINK="6"), config({1: LAG, 2: LAG, 4: {**LAG, "lag": "1", **VLAN20}, 5: {**LAG, "lag": "1"}}),
+                     "no port-channel left")
+        ports[7]["lag"] = 1
+        self.refused(self.backend(EDGESWITCH_PORTS="0/1-5,0/13", EDGESWITCH_UPLINK="6"), config({4: LAG, 5: LAG}), "also has ports that are not mapped")
+
+    def test_an_uplink_that_is_an_aggregation(self):
+        ports = self.sw.run["ports"]
+        ports[12]["lag"], ports[13]["lag"], self.sw.up = 2, 2, {12, 13}
+        two = {12: LAG, 13: LAG}
+        b = self.backend()
+        self.assertTrue(b.apply(config(two, NETS[:1])))
+        self.assertFalse(b.first.held)
+        self.refused(b, config({n: {**LAG, **VLAN20} for n in two}), "its untagged VLAN would change")
+        self.refused(b, config(), "its link aggregation would change")
+        self.assertTrue(b.apply(config({n: {**LAG, "@2": "tagged"} for n in two})))
+        self.assertCarries(13, 1, {20})
+
+    def test_poe(self):
+        self.sw = EdgeSwitch(poe=range(1, 9))
+        self.addCleanup(self.sw.close)
+        ports = self.sw.run["ports"]
+        ports[3]["poe"] = "Passive24V"
+        b = self.backend(EDGESWITCH_POE="1")
+        on = {n: {"poe": "auto"} for n in range(1, 9)}
+        self.assertTrue(b.apply(config(on, NETS[:1])))
+        self.assertFalse(b.first.held)
+        rows, status = b.read_state()[0], b.poe_status()
+        self.assertEqual((set(b.poe_ports()), status[6]["poe_power"], status[6]["poe_class"], status[5]["poe_good"], status[3]["poe_mode"]),
+                         (set(range(1, 9)), "12.40", "Class 4", False, "pasv24"))
+        self.assertTrue(b.apply(config({**on, 5: {"poe": "shutdown"}}, NETS[:1])))
+        self.assertEqual([ports[n]["poe"] for n in (3, 4, 5)], ["Passive24V", "Auto", "Shutdown"])
+        self.assertTrue(b.apply(config({**on, 4: {"poe": "passive24v"}}, NETS[:1])))
+        self.assertEqual([ports[n]["poe"] for n in (3, 4, 5)], ["Passive24V", "Auto", "Auto"])
+        typed = len(self.sw.typed)
+        with mock.patch.object(edgeswitch, "POE_OFF", 0):
+            b.power_cycle(6)
+            self.assertEqual([c for c in self.sw.typed[typed:] if "poe" in c], ["poe opmode shutdown", "poe opmode auto"])
+            typed = len(self.sw.typed)
+            for n in (3, 13, 0, 99):
+                b.power_cycle(n)
+            for b.protect, b.uplink in ((frozenset({6}), 13), (frozenset(), 6)):
+                b.power_cycle(6)
+        self.assertEqual((len(self.sw.typed), len(rows)), (typed, 16))
+        self.assertNotIn("poe", self.backend().offers)
+
+    def test_an_upgrade_that_offers_more_is_held_until_it_matches(self):
+        self.sw.run["ports"][4]["stp"] = False
+        b = self.backend()                           # what 0.18.0-rc.1 left: released, a record, and no note of what it offered
+        b.first.release()
+        b._write_record()
+        os.remove(os.path.join(self.dir, "edgeswitch-change.json"))
+        b = self.backend()
+        self.assertIs(b.apply(config(nets=NETS[:1])), lifecycle.HELD)
+        self.assertEqual(self.sw.typed, [])
+        self.assertTrue(b.apply(config({4: {"stp.port_mode": "disabled"}}, NETS[:1])))
+        self.assertFalse(self.backend().first.held)              # once, not at every start
+        self.assertTrue(self.backend(EDGESWITCH_POE="1").first.held)
+        with open(os.path.join(self.dir, "edgeswitch-change.json")) as fh:
+            self.assertIn("poe", json.load(fh)["offers"])
+
+
 class Planning(unittest.TestCase):
-    A = plan.State("general", 1, frozenset({1}), frozenset())
+    A = plan.State(plain=frozenset({1}))
 
     def test_a_port_that_takes_untagged_frames_only_is_opened_for_tagged_ones(self):
         a = self.A._replace(accept="untagged")
@@ -253,6 +479,8 @@ class Planning(unittest.TestCase):
     def test_the_journal_keeps_a_state(self):
         s = {"0/1": self.A._replace(tagged=frozenset({30, 20}), name="x")}
         self.assertEqual(plan.load(plan.dump(s)), s)
+        old = {"0/1": ["general", 1, [1], [], [], "all", True, ""]}        # as 0.18.0-rc.1 wrote it
+        self.assertEqual(plan.load(old), {"0/1": self.A})
 
 
 if __name__ == "__main__":

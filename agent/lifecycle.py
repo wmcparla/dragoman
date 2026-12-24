@@ -23,6 +23,7 @@ The authkey gate and the missed-Forget rule follow unifi-emu (docs/PROTOCOL.md) 
 
 import ipaddress
 import logging
+import re
 import socket
 import time
 import urllib.parse
@@ -116,10 +117,16 @@ def ip_literal(url):
     return out
 
 
-def outdated(text, features):
-    """Whether a saved system_cfg is from before the backend offered VLANs, as after an upgrade from a read-only version: the
-    controller wrote nothing about them, and sends a config that does only for a cfgversion it does not know."""
-    return "vlan-access" in features and not any(line.strip().startswith("switch.vlan.") for line in text.splitlines())
+SAID = {"vlan-access": r"switch\.vlan\.", "stp": r"switch\.(port\.\d+\.)?stp\.", "poe": r"switch\.port\.\d+\.poe="}
+
+
+def outdated(text, offers, had=None):
+    """Whether a saved system_cfg is from before the backend offered all of `offers`, as after an upgrade: the controller wrote
+    nothing about the new ones, and sends a config that does only for a cfgversion it does not know. `had` is what was offered when
+    the config came; None: not written down, and then the config itself shows it."""
+    if had is not None:
+        return bool(set(offers) - set(had))
+    return any(name in offers and not re.search("^ *" + line, text, re.M) for name, line in SAID.items())
 
 
 class ConfigApply:

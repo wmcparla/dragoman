@@ -29,10 +29,14 @@ CFG = "switch.port.1.name=a\n"
 class AgentCase(unittest.TestCase):
     def test_a_config_from_before_the_backend_offered_vlans_is_outdated(self):
         writes, reads = {"device-ssh", "vlan-access"}, {"device-ssh"}
-        for text, features, want in (("switch.port.1.name=a\n", writes, True), ("switch.port.1.name=a\n", reads, False),
-                                     ("switch.vlan.1.id=1\n", writes, False)):
-            with self.subTest(text, features=features):
-                self.assertIs(lifecycle.outdated(text, features), want)
+        vlans = "switch.vlan.1.id=1\n"
+        for text, offers, had, want in (("switch.port.1.name=a\n", writes, None, True), ("switch.port.1.name=a\n", reads, None, False),
+                                        (vlans, writes, None, False), (vlans, writes | {"stp"}, None, True),
+                                        (vlans + "switch.stp.status=enabled\n", writes | {"stp"}, None, False),
+                                        (vlans, writes | {"poe"}, None, True), (vlans, writes | {"lacp"}, writes, True),
+                                        (vlans, writes, writes | {"lacp"}, False)):
+            with self.subTest(text, offers=offers, had=had):
+                self.assertIs(lifecycle.outdated(text, offers, had), want)
 
     """dragoman with its state in a temporary directory and fresh module-level trackers."""
 
@@ -63,6 +67,8 @@ class AgentCase(unittest.TestCase):
 
 
 class Backend:
+    offers = frozenset({"vlan-access"})
+
     """A backend whose apply() answers from a list; counts the calls."""
 
     def __init__(self, *results):

@@ -260,6 +260,7 @@ the two differ or when the code reads a variable that is not in it.
 | `EDGESWITCH_PROTECT` | unset | edgeswitch | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/edgeswitch.md`, "Where the agent may run"). |
 | `EDGESWITCH_APPLY` | `0` | edgeswitch | `1` applies the translated config; `0` only logs what it would send. |
 | `EDGESWITCH_SAVE` | `1` | edgeswitch | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
+| `EDGESWITCH_POE` | `0` | edgeswitch | `1` shows PoE and lets the controller switch it on and off (`docs/edgeswitch.md`, "PoE"). |
 | `EDGESWITCH_READ_ONLY` | `0` | edgeswitch | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `EDGESWITCH_REPIN` | `0` | edgeswitch | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `SNMP_HOST` | required | snmp | The switch's management address. |

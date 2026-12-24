@@ -122,10 +122,10 @@ What you can set from UniFi. The show-only switches are left out.
 | Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ |
 | Port speed | ✅ | ✅ | – | – | – | – | – | – | – |
-| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | – | ✅ |
+| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ |
 | Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ |
 | Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ |
-| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | – | – | – | – |
+| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | – | – | ✅ | – |
 | IGMP snooping | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ |
 | Port isolation | ✅ | ✅ | – | – | – | – | – | – | ✅ |
 | Port mirroring | ✅ | ✅ | – | – | – | – | – | – | – |
@@ -141,7 +141,7 @@ What you can set from UniFi. The show-only switches are left out.
 | ACL rules by MAC address | ✅ | – | – | – | – | – | – | – | – |
 | Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – | – |
 | QoS profiles | opt-in | – | – | – | – | – | – | – | – |
-| PoE | untested | – | untested | – | – | – | – | – | untested |
+| PoE | untested | – | untested | – | – | – | – | untested | untested |
 | Reset port counters | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ |
 | Restart the switch | opt-in | opt-in | opt-in | – | – | – | opt-in | – | – |
 
@@ -161,7 +161,7 @@ ES-16-XG**, the only one that has run that backend, and somebody to try its chan
 **Can code, or work with an AI tool?**
 
 - **Finish a starting point.** Each guide lists what is missing. MikroTik's PoE is written and needs somebody to try it;
-  Juniper has neither PoE nor link aggregation; EdgeSwitch shows no PoE; ICX has no link
+  Juniper has neither PoE nor link aggregation; EdgeSwitch's PoE needs somebody to try it; ICX has no link
   aggregation, and its changes need somebody to try them.
 - **Add a switch**: Aruba, Arista, Zyxel, Dell, or anything with an API, a command line or SNMP. The UniFi side is
   done, so most of the work is translating ports and VLANs. Start with [`docs/backends.md`](docs/backends.md).

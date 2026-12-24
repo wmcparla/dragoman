@@ -1,7 +1,8 @@
 """Backend for a Ubiquiti EdgeSwitch over its SSH command line (docs/edgeswitch.md).
 
   read    ports, traffic, clients, spanning tree, LLDP neighbours, with nothing but `show` commands (Cli)
-  write   only with EDGESWITCH_APPLY=1: VLANs, port names and ports on or off (Writer; edgeswitch_plan.py makes the commands).
+  write   only with EDGESWITCH_APPLY=1: VLANs, names, ports on or off, spanning tree, aggregations, and PoE with EDGESWITCH_POE
+          (Writer; edgeswitch_plan.py makes the commands).
           A change is read back over a new login, and saved only when it is right; otherwise it is taken back
 
 The parsers are pure functions of the command output, written from recorded output of firmware 1.7, 1.8 and 1.12
@@ -11,11 +12,14 @@ and from Ubiquiti's command reference.
 import logging
 import os
 import re
+import time
 
+import backend
 import clishell
 import edgeswitch_plan as plan
 import polled
 import portcfg
+from cisco_lagmirror import annotate
 from clishell import CliError
 from cliwrite import CliWriteBackend
 
@@ -34,7 +38,11 @@ STP_ACTIVE, ENVIRONMENT = "show spanning-tree", "show environment"     # 1.12.2 
 STATE = (PORTS, DESCRIPTIONS, STATUS, LAGS, COUNTERS, MACS, STP, STP_ACTIVE, LLDP, ENVIRONMENT, "show sysinfo", "show version")
 VLANS, NETWORK = "show vlan brief", "show network"
 CONFIG = (PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, STP, STP_ACTIVE, VLANS)
+STP_SUMMARY, STP_PORT = "show spanning-tree summary", "show spanning-tree interface detailed"
+POE_PORTS, POE_STATUS = "show poe port all", "show poe status all"
+POE_OFF = 5                          # seconds without power in a power cycle
 NAME_MAX = 64
+NO_CHANNEL = 1000                    # added to UniFi's number of an aggregation the switch has no port-channel for
 
 
 class Cli(clishell.Cli):
@@ -47,7 +55,11 @@ class Cli(clishell.Cli):
 
 class Writer(Cli):
     """The session that changes the switch. Its prompt also names the mode: "(host) (Interface 0/3)#"."""
-    allowed = re.compile(r"terminal length 0|enable|configure|vlan database|exit|interface 0/\d+|(?:no )?vlan \d+|(?:no )?shutdown"
+    allowed = re.compile(r"terminal length 0|enable|configure|vlan database|exit|interface (?:0/|lag )\d+|(?:no )?vlan \d+|(?:no )?shutdown"
+                         r"|switchport mode (?:general|access|trunk)|switchport (?:access|trunk native) vlan \d+"
+                         r"|switchport trunk allowed vlan (?:all|\d+(?:,\d+)*)|(?:addport|deleteport) 3/\d+|(?:no )?port lacpmode"
+                         r"|(?:no )?port-channel static|(?:no )?spanning-tree(?: port mode| edgeport| auto-edge)?"
+                         r"|spanning-tree mst priority 0 \d+|poe opmode (?:auto|shutdown)"
                          r"|(?:no )?vlan tagging \d+|vlan pvid \d+|vlan participation (?:include|exclude|auto) \d+"
                          r"|vlan acceptframe (?:all|vlanonly|admituntaggedonly)"
                          r"|description '[^\x00-\x1f'\"\\?!|]{1,%d}'|write memory confirm" % NAME_MAX)
@@ -244,21 +256,89 @@ def _switchport(text):
 ONLY_TAGGED = re.compile(r"vlan only|only tagged|^tagged", re.I)
 
 
-def states(text, found, named):
-    """{port: plan.State} of the ports themselves, for the outputs of `show interfaces switchport`, ports() and names()."""
+def _yes(text):
+    return text.strip().lower() in ("true", "enable", "enabled")
+
+
+def facts(text):
+    """{heading: value} of "Heading...... value" lines, the first of each, headings in lower case."""
+    out = {}
+    for m in re.finditer(r"^([^\n.]+?)\.{2,} *(.*)$", text, re.M):
+        out.setdefault(m[1].strip().lower(), m[2].strip())
+    return out
+
+
+def tree(text):
+    """(takes part, edge) of a port from `show spanning-tree interface detailed`, None when it does not say."""
+    said = facts(text)
+    if not {"port mode", "edge port", "auto edge"} <= set(said):
+        return None
+    return _yes(said["port mode"]), "enabled" if _yes(said["edge port"]) else "auto" if _yes(said["auto edge"]) else "disabled"
+
+
+def bridge(summary, active):
+    """The spanning tree of the switch as a plan.State, None when it is not known."""
+    said, prio = facts(summary).get("spanning tree adminmode"), re.search(r"^Bridge Priority\.+ *(\d+)", active, re.M)
+    return plan.State(plan.BRIDGE, enabled=_yes(said), priority=int(prio[1]) if prio else None) if said else None
+
+
+def poe_modes(text):
+    """{port: "auto", "shutdown" or "passive24v"} from `show poe port all`."""
+    out = {}
+    for r in table(text):
+        mode = re.sub(r"[^a-z0-9]", "", r.get("op mode", "").lower())
+        if re.fullmatch(PORT, r.get("intf", "")) and mode:
+            out[r["intf"]] = "shutdown" if mode in ("shutdown", "off", "disable", "disabled") else "auto" if mode == "auto" else "passive24v"
+    return out
+
+
+def poe_readings(text):
+    """{port: the inform's PoE readings} from `show poe status all`."""
+    out = {}
+    for r in table(text):
+        if not re.fullmatch(PORT, r.get("intf", "")):
+            continue
+        watts, volts, amps = (r.get(k, "") if re.fullmatch(r"[\d.]+", r.get(k, "")) else "0.00"
+                              for k in ("consumed(w)", "voltage(v)", "current(ma)"))
+        on, kind = float(watts) > 0, re.search(r"\d", r.get("class", ""))
+        out[r["intf"]] = {"poe_enable": on, "poe_good": on, "poe_class": f"Class {kind[0]}" if kind else "Unknown", "poe_power": watts,
+                          "poe_voltage": volts, "poe_current": amps}
+    return out
+
+
+def channels(text):
+    """{port-channel: static} from `show port-channel all`, the empty ones too."""
+    return {r["log. intf"]: r.get("type", "").lower().startswith("sta") for r in table(text) if re.fullmatch(LAG, r.get("log. intf", ""))}
+
+
+def states(text, found, named, lag_text="", port_text="", trees=None, poe=None):
+    """{port or port-channel: plan.State}, for the outputs of `show interfaces switchport`, ports(), names(), `show port-channel
+    all`, `show port all`, {port: tree()} and poe_modes()."""
+    static, lag_of = channels(lag_text), {p: lag for lag, ps in lags(lag_text).items() for p in ps}
+    raw = {r["intf"]: r for r in table(port_text) if "intf" in r}
     def ids(said, name):
         return frozenset() if (got := _ids(said.get(f"general mode {name} vlans", ""))) == portcfg.ALL else frozenset(got)
     out = {}
     for port, said in _switchport(text):
-        if port not in found:
+        if port not in found and port not in static:
             continue
         frames = said.get("general mode acceptable frame type", "")
         accept = "tagged" if ONLY_TAGGED.search(frames) else "untagged" if re.search("untagged", frames, re.I) else \
             "all" if re.match("admit all", frames, re.I) else frames
-        m = re.match(r"\d+", said.get("general mode pvid", ""))
-        out[port] = plan.State(said.get("vlan membership mode", "").split(" ")[0].lower().replace("trunking", "trunk"),
-                               int(m[0]) if m else 1, ids(said, "untagged"), ids(said, "tagged"), ids(said, "forbidden"),
-                               accept, found[port]["enabled"], named.get(port, ""))
+
+        def vid(name):
+            m = re.match(r"\d+", said.get(name, ""))
+            return int(m[0]) if m else 1
+        allowed = _ids(said.get("trunking mode vlans enabled", "all"))
+        stp, edge = (trees or {}).get(port) or (True, "auto")
+        out[port] = plan.State(
+            said.get("vlan membership mode", "").split(" ")[0].lower().replace("trunking", "trunk"),
+            vid("general mode pvid"), ids(said, "untagged"), ids(said, "tagged"), ids(said, "forbidden"), accept,
+            found[port]["enabled"] if port in found else _yes(raw.get(port, {}).get("admin mode", "enable")),
+            named.get(port, "") if port in found else "", vid("access mode vlan"), vid("trunking mode native vlan"),
+            allowed if allowed == portcfg.ALL else frozenset(allowed), _yes(said.get("trunking mode native vlan tagging", "")), stp, edge,
+            lag_of.get(port, ""), port not in found or _yes(raw.get(port, {}).get("lacp mode", "enable")), static.get(port, False),
+            (poe or {}).get(port, ""))
     return out
 
 
@@ -301,8 +381,30 @@ def vlans(text):
 
 # --- meaning --------------------------------------------------------------------------------------------------------
 
+def running(mapped, found, now, switched, ids):
+    """The switch's settings as a portcfg.Config for writing, from states() and switchport(): a port in an aggregation has the
+    VLANs and the spanning tree of its port-channel, and a trunk that carries every VLAN carries those that exist."""
+    out = {}
+    for idx, name in enumerate(mapped, start=1):
+        if name not in found or name not in now:
+            out[idx] = portcfg.Port(odd="not found on the switch")
+            continue
+        s, kind = now[name], found[name]["type"]
+        carrier = s.lag if s.lag in switched else name
+        native, tagged, odd = switched[carrier]
+        if tagged == portcfg.ALL and ids is not None:
+            tagged = frozenset(ids - {native})
+        if kind and "mbr" not in kind.lower():
+            odd = f"a special port ({kind})"
+        out[idx] = portcfg.Port(enabled=s.enabled, name=portcfg.clean_name(s.name), native=native, tagged=tagged, edge=now[carrier].edge,
+                                stp=now[carrier].stp, lag=int(s.lag[2:]) if s.lag else None, poe=s.poe != "shutdown" if s.poe else None,
+                                odd=odd)
+    b = now.get(plan.BRIDGE)
+    return portcfg.Config(out, ids, stp=b.enabled if b else True, priority=b.priority if b else None)
+
+
 def config(mapped, found, named, members, trees, switched, ids):
-    """The switch's settings as a portcfg.Config."""
+    """The switch's settings as a portcfg.Config, for the read-only mode."""
     lag_of, out = {p: lag for lag, ps in members.items() for p in ps}, {}
     for idx, name in enumerate(mapped, start=1):
         if name not in found or name not in switched:
@@ -337,6 +439,7 @@ class EdgeSwitchBackend(CliWriteBackend):
     label, docs = "edgeswitch", "docs/edgeswitch.md"
     cli = Cli
     prefix, writer, plan, save_command = "EDGESWITCH", Writer, plan, "write memory confirm"
+    features = frozenset({"device-ssh", "vlan-access", "vlan-tagging", "stp", "stp-auto-edge", "lacp"})
 
     def __init__(self, state_dir, mac=None):
         spec = os.environ.get("EDGESWITCH_PORTS", "auto")
@@ -347,8 +450,17 @@ class EdgeSwitchBackend(CliWriteBackend):
                          read_only=os.environ.get("EDGESWITCH_READ_ONLY", "0"), apply=os.environ.get("EDGESWITCH_APPLY", "0"),
                          protect=os.environ.get("EDGESWITCH_PROTECT", ""), save=os.environ.get("EDGESWITCH_SAVE", "1"))
         self._management = None      # the VLAN of the switch's own address, as read_config() found it
+        self.poe = os.environ.get("EDGESWITCH_POE", "0") == "1"
+        self._poe, self._budget = {}, 0      # {UniFi port: readings}, watts
+        self._ids = frozenset()              # the VLANs of the switch
+        self._channels = None                # the port-channels of the switch, empty ones too
         if not self.read_only:
-            self.limits["max_vlan_count"] = plan.MAX_VLANS
+            self.limits.update(max_vlan_count=plan.MAX_VLANS, max_aggregate_sessions=6)
+            self.hold_if_new({"device-ssh", "vlan-access", "vlan-tagging"})
+
+    @property
+    def offers(self):
+        return self.features | ({"poe"} if self.poe else set())
 
     def _map(self, found):
         """The port map of "auto", made once and logged so it can be checked."""
@@ -358,46 +470,141 @@ class EdgeSwitchBackend(CliWriteBackend):
         self._check_map()
 
     def read_state(self):
-        a = self._get(STATE, STATE[:1])
+        a = self._get(STATE + (POE_PORTS, POE_STATUS) * self.poe, STATE[:1])
         found = ports(a[PORTS])
         self._map(found)
+        if self.poe:
+            modes, drawn = poe_modes(a[POE_PORTS]), poe_readings(a[POE_STATUS])
+            self._poe = {i: {"poe_mode": {"shutdown": "off", "passive24v": "pasv24"}.get(modes[p], "auto"), **drawn.get(p, {})}
+                         for i, p in enumerate(self.ports, start=1) if p in modes}
+            m = re.search(r"^Machine Model\.+ *\S*?-(\d+)W", a["show version"], re.M)
+            self._budget = int(m[1]) if m else 0
         shown = {}                       # an aggregation's clients are shown on its first port that is up
         for lag, members in lags(a[LAGS]).items():
             here = [p for p in members if p in self.ports and p in found]
             if here:
                 shown[lag] = next((p for p in here if found[p]["up"]), here[0])
         up = uptime(a["show sysinfo"])
-        return rows(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), cages(found, a["show version"], a[STATUS]),
-                    counters(a[COUNTERS]), macs(a[MACS], shown), spanning(a[STP], a[STP_ACTIVE]),
-                    a["show version"].upper()), \
+        trees = spanning(a[STP], a[STP_ACTIVE])
+        trees.update({p: trees[lag] for lag, members in lags(a[LAGS]).items() if lag in trees for p in members})
+        out = rows(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), cages(found, a["show version"], a[STATUS]),
+                   counters(a[COUNTERS]), macs(a[MACS], shown), trees, a["show version"].upper())
+        annotate(out, {int(lag[2:]): [self.ports.index(p) + 1 for p in members if p in self.ports]
+                       for lag, members in lags(a[LAGS]).items()})
+        return out, \
             {} if up is None else {"uptime": up}, neighbours(a[LLDP], self.ports), environment(a[ENVIRONMENT])
 
     def read_config(self):
-        a = self._get(CONFIG if self.read_only else CONFIG + (NETWORK,), CONFIG[:2])
+        if self.read_only:
+            a = self._get(CONFIG, CONFIG[:2])
+            found = ports(a[PORTS])
+            self._map(found)
+            return config(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), lags(a[LAGS]), spanning(a[STP], a[STP_ACTIVE]),
+                          switchport(a[SWITCHPORT]), vlans(a[VLANS]))
+        if self._channels is None:           # the spanning tree is asked for one interface at a time, so they are needed first
+            a = self._get((PORTS, LAGS), (PORTS,))
+            self._map(ports(a[PORTS]))
+            self._channels = tuple(channels(a[LAGS]))
+        each = {p: f"{STP_PORT} {p}" for p in (*self.ports, *self._channels)} if "stp" in self.features else {}
+        a = self._get((PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, VLANS, NETWORK, STP_SUMMARY, STP_ACTIVE) + (POE_PORTS,) * self.poe
+                      + tuple(each.values()), CONFIG[:2])
         found, named = ports(a[PORTS]), names(a[DESCRIPTIONS], a[STATUS])
         self._map(found)
-        if not self.read_only:
-            self._now = states(a[SWITCHPORT], found, named)
-            self._up = {i for i, p in enumerate(self.ports, start=1) if p in found and found[p]["up"]}
-            m = re.search(r"^Management VLAN ID\.+ *(\d+)", a[NETWORK], re.M)
-            self._management = int(m[1]) if m else None
-        # Spanning tree is compared only by the read-only mode: some firmware lists the active ports alone.
-        trees = spanning(a[STP], a[STP_ACTIVE]) if self.read_only else {}
-        return config(self.ports, found, named, lags(a[LAGS]), trees, switchport(a[SWITCHPORT]), vlans(a[VLANS]))
+        trees, whole = {p: tree(a[c]) for p, c in each.items()}, bridge(a[STP_SUMMARY], a[STP_ACTIVE])
+        if each and (whole is None or any(trees[p] is None for p in self.ports if p in found)):
+            log.info("edgeswitch: %s does not say how its spanning tree is set; the controller is not offered it", self.host)
+            self.features -= {"stp", "stp-auto-edge"}
+            trees, whole = {}, None
+        self._now = states(a[SWITCHPORT], found, named, a[LAGS], a[PORTS], trees, poe_modes(a.get(POE_PORTS, "")))
+        if whole and "stp" in self.features:
+            self._now[plan.BRIDGE] = whole
+        self._channels = tuple(channels(a[LAGS]))
+        self._up = {i for i, p in enumerate(self.ports, start=1) if p in found and found[p]["up"]}
+        m = re.search(r"^Management VLAN ID\.+ *(\d+)", a[NETWORK], re.M)
+        self._management = int(m[1]) if m else None
+        ids = vlans(a[VLANS])
+        self._ids = ids or frozenset()
+        return running(self.ports, found, self._now, switchport(a[SWITCHPORT]), ids)
 
     def fit(self, want, notes):
-        """Edge ports, BPDU guard and the bridge priority are not read, so not compared. When it may write, neither is
-        spanning tree, and a port without a name in UniFi keeps the switch's."""
-        fitted = {}
+        """What the switch does instead of what it cannot do, or does not say: BPDU guard, and in the read-only mode edge ports and the
+        bridge priority. A port without a name in UniFi keeps the switch's."""
+        if self.read_only:
+            return want._replace(ports={i: p._replace(edge="auto", guard=False) for i, p in want.ports.items()}, priority=None)
+        whole, fitted, asked = self._now.get(plan.BRIDGE), {}, self._asked_poe(notes)
+        groups = {}
         for i, p in want.ports.items():
-            p = p._replace(edge="auto", guard=False)
-            if not self.read_only:
-                port = self.ports[i - 1]
-                has = portcfg.clean_name(self._now[port].name) if port in self._now else None
-                name = re.sub(r"['!|]", "", p.name or "")[:NAME_MAX].strip()
-                p = p._replace(stp=True, name=name if name and (i, name) not in self._cut_names else has)
+            if p.lag:
+                groups.setdefault(p.lag, []).append(self.ports[i - 1])
+        channel = plan.assign(groups, self._now)
+        for i, p in want.ports.items():
+            s = self._now.get(self.ports[i - 1])
+            name = re.sub(r"['!|]", "", p.name or "")[:NAME_MAX].strip()
+            has = portcfg.clean_name(s.name) if s else None
+            own = self._now.get(s.lag) or s if s else plan.State()
+            p = p._replace(guard=False, name=name if name and (i, name) not in self._cut_names else has,
+                           lag=int(channel[p.lag][2:]) if p.lag in channel else NO_CHANNEL + p.lag if p.lag else None,
+                           poe=asked.get(i, s.poe != "shutdown" if s and s.poe else None))
+            if not whole:
+                p = p._replace(stp=True, edge="auto")
+            elif not p.stp:          # UniFi says nothing about the edge of such a port
+                p = p._replace(edge=own.edge)
             fitted[i] = p
-        return want._replace(ports=fitted, priority=None)
+        return want._replace(ports=fitted, priority=want.priority if whole and whole.priority is not None else None)
+
+    def _steps(self, now, to, make=(), drop=()):
+        return plan.steps(now, to, make, drop, self._ids)
 
     def cannot(self, want, live):
         return plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._management)
+
+    # --- PoE (EDGESWITCH_POE) -------------------------------------------------------------------------------------
+    def _asked_poe(self, notes):
+        """{UniFi port: power on or off} as the controller's config has it. Passive 24 V is not the agent's to switch on: it can
+        damage a device that does not expect it. A port that has it keeps it until it is switched off."""
+        kv = dict(line.strip().split("=", 1) for line in (self._cfg or "").splitlines() if "=" in line)
+        here = {i for i, p in enumerate(self.ports, start=1) if p in self._now and self._now[p].poe}
+        out = {}
+        for i, mode in backend.poe_modes(kv, [i for i in here if f"switch.port.{i}.poe" in kv]).items():
+            if mode in ("auto", "off"):
+                out[i] = mode == "auto"
+            else:
+                notes.append(f"port {i}: PoE {mode} is not set by the agent: set it on the switch")
+        return out
+
+    def poe_ports(self):
+        return {i: backend.POE_8023AF | backend.POE_8023AT | (backend.POE_PASV24 if r["poe_mode"] == "pasv24" else 0)
+                for i, r in self._poe.items()}
+
+    def poe_budget(self):
+        return self._budget if self._poe else 0
+
+    def poe_status(self):
+        return self._poe
+
+    def power_cycle(self, port):
+        name = self.ports[port - 1] if 0 < port <= len(self.ports) else None
+        s, why = self._now.get(name), None
+        if not self.apply_enabled or self.first.held or "goal" in self._note:
+            why = "a dry run, or a change is not finished"
+        elif port == self.uplink or port in self.protect:
+            why = "it is the uplink, or in EDGESWITCH_PROTECT"
+        elif not s or s.poe != "auto":
+            why = "its PoE is not on auto"
+        if why:
+            log.info("power-cycle port %d: not done: %s", port, why)
+            return
+        try:
+            self._send(["configure", f"interface {name}", "poe opmode shutdown", "exit", "exit"])
+            time.sleep(POE_OFF)
+        except polled.ERRORS as exc:
+            log.info("power-cycle port %d: %s", port, exc)
+        for wait in (0, 2, 10):
+            time.sleep(wait)
+            try:
+                self._send(["configure", f"interface {name}", "poe opmode auto", "exit", "exit"])
+                log.info("power-cycle port %d: power off for %d s", port, POE_OFF)
+                return
+            except polled.ERRORS as exc:
+                log.info("power-cycle port %d: %s", port, exc)
+        log.info("WARNING: port %d may be without PoE; the agent switches it back on when it next compares the settings", port)

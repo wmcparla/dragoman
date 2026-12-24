@@ -1,12 +1,12 @@
 # Ubiquiti EdgeSwitch backend
 
 > **A starting point. Showing has run on one real switch**, an ES-16-XG on firmware 1.12.2 (issue #83). **Changing has never run on
-> a real one**, only on a simulated switch. Its commands are from Ubiquiti's command reference. Read "Trying it safely" first, and
+> a real one**, only on a simulated switch. Its commands are from Ubiquiti's command reference and forum. Read "Trying it safely" first, and
 > use a switch whose loss would not hurt.
 
 `DEVICE_BACKEND=edgeswitch` logs in to an EdgeSwitch over SSH, reads it with `show` commands, and shows it in the UniFi
-controller. With `EDGESWITCH_APPLY=1` it also sets VLANs, port names, and ports on or off. The switch keeps its EdgeSwitch
-firmware. It is meant for the models with the full command line: ES-8-150W,
+controller. With `EDGESWITCH_APPLY=1` it also sets VLANs, port names, ports on or off, spanning tree, link
+aggregation and, if asked, PoE. The switch keeps its EdgeSwitch firmware. It is meant for the models with the full command line: ES-8-150W,
 ES-12F, ES-16-150W, ES-16-XG, and the ES-24 and ES-48 families. The EdgeSwitch X models (ES-5XP, ES-8XP, ES-10XP) run other
 software and are not supported.
 
@@ -67,8 +67,8 @@ point: the controller then draws the switch behind that.
 | temperature (the hottest sensor's) and fan level | `show environment` |
 
 The clients of a link aggregation (`show port-channel all`) are shown on its first port with a link. A command the switch
-refuses leaves its part empty and is logged once; only `show port all` is required. PoE, errors, drops, CPU,
-memory and aggregations as such are not read, and an SFP cage is shown as SFP+ even if it only does 1 Gbit/s. The agent reads
+refuses leaves its part empty and is logged once; only `show port all` is required. Errors, drops, CPU and
+memory are not read, and an SFP cage is shown as SFP+ even if it only does 1 Gbit/s. The agent reads
 the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time.
 
 ## Where the agent may run
@@ -96,27 +96,58 @@ refused whole, with the reason in the log. A new network in UniFi is a change to
 
 | UniFi | On the switch |
 |---|---|
-| native VLAN | `vlan pvid`, `vlan participation include`, `no vlan tagging`; the VLANs it replaces are set to `vlan participation exclude` |
-| tagged VLANs | `vlan participation include`, `vlan tagging` |
-| no native VLAN, only tagged ones | the same, with `vlan acceptframe vlanonly` |
+| native and tagged VLANs | in the mode the port is in, if that can do it (below) |
 | a new network | `vlan <id>` in `vlan database`, up to 255 of them, 2 to 4093 |
 | port name | `description`, up to 64 characters, without `'`, `!` and `|`. A port with UniFi's default name keeps the switch's |
 | port disabled | `shutdown` |
+| spanning tree on a port, edge port | `spanning-tree port mode`, `spanning-tree edgeport`, `spanning-tree auto-edge` |
+| STP priority | `spanning-tree mst priority 0`. Spanning tree is switched on when it is off; it is never switched off |
+| link aggregation | `addport` and `deleteport` with one of the switch's port-channels, with LACP |
+| PoE, only with `EDGESWITCH_POE=1` | `poe opmode auto` or `shutdown` ("PoE", below) |
 
-Not translated, and not offered to the controller: spanning tree, link aggregation, forced speeds, PoE, Restart, Reset Stats. VLANs
-that UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
+**VLANs by port mode.** The commands for access and trunk mode came with firmware 1.3:
+
+| Mode | Kept for | Commands |
+|---|---|---|
+| general, the factory setting | everything | `vlan pvid`, `vlan participation`, `vlan tagging`; `vlan acceptframe vlanonly` for a port without an untagged VLAN |
+| access | one untagged VLAN and no tagged ones | `switchport access vlan` |
+| trunk | an untagged VLAN and any tagged ones | `switchport trunk native vlan`, `switchport trunk allowed vlan`. A trunk that carries all VLANs stays so while UniFi wants all |
+
+A port whose mode cannot do what UniFi asks is put in general mode, except the uplink, which is refused.
+
+**Link aggregation.** The agent takes the port-channel that already has the ports, or else the first empty one (3/1 to 3/6), and sets the
+VLANs and spanning tree on it. LACP is switched on for its ports. A static port-channel stays static, and gets no new ports. A port that
+comes out of an aggregation gets all its own settings again. Set up the other end first: until it speaks LACP, the ports carry nothing.
+
+Not translated, and not offered to the controller: BPDU guard (the switch has it for all ports at once only), forced speeds, Restart, Reset
+Stats. VLANs that UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
+Firmware that does not answer `show spanning-tree interface detailed` keeps its spanning tree as it is, and UniFi is not offered it.
 
 A config is refused whole, with the reason in the log, when
 
 - the agent does not know the uplink for sure: `EDGESWITCH_UPLINK` is not set, or that port has no link;
-- it would switch the uplink off, change its untagged VLAN or take the management VLAN (`show network`) from it, or change a port in
-  `EDGESWITCH_PROTECT`;
-- it would change the VLANs of a port in access or trunk mode. The agent sets them in general mode, the factory setting: set
-  `switchport mode general` on the port, and its VLANs in that mode, first;
-- a mapped port is in a link aggregation or is a mirror port (map the others with `EDGESWITCH_PORTS`), or UniFi puts one in an
-  aggregation;
+- it would switch the uplink off, change its untagged VLAN, take the management VLAN (`show network`) from it, or change its
+  spanning tree, its mode or its link aggregation, or change a port in `EDGESWITCH_PROTECT`;
+- an aggregation would get more than eight ports, a static one more ports, or there is no empty port-channel left;
+- it would change a port-channel that also has ports which are not mapped;
+- a mapped port is a mirror port (map the others with `EDGESWITCH_PORTS`);
 - a port would have no VLAN at all, or there would be a VLAN the switch cannot have;
 - the same config failed on the switch before.
+
+## PoE
+
+Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: nobody has run it on a switch with PoE. The controller then
+shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. It is not done on the uplink or on a
+port in `EDGESWITCH_PROTECT`.
+
+**Passive 24 V is never switched on by the agent**, as it can damage a device that does not expect it. A port that has it keeps it while
+UniFi says Auto. Switched off in UniFi and on again, it comes back as Auto (802.3af/at): set passive 24 V on the switch.
+
+## After an upgrade
+
+A version that offers UniFi more than the one before it (0.18.0-rc.1 had no spanning tree or aggregation; `EDGESWITCH_POE` counts too)
+asks the controller for a new config, and holds it like the first one after an adoption: nothing is sent until it matches the switch. So
+UniFi's defaults cannot replace settings that were made on the switch. The log names the ports that differ.
 
 ## Applying
 
@@ -158,9 +189,10 @@ That stand-in, posing as an ES-16-XG with moving counters, was also adopted by a
 a `USXG`: it drew the twelve SFP+ and four copper ports, and showed the links, speeds, clients, neighbours, a blocked port and
 steady traffic rates as the stand-in had them.
 
-Changing has run only on a simulated ES-16-XG (`tests/edgeswitch_sim.py`), whose commands do what Ubiquiti's reference says. From
-Network 11.1.65 (UniFi OS Server) it was adopted on dragoman 0.17.1 and upgraded in place. A new network, a port in it with a name, and
-a disabled port were then logged in a dry run, applied, read back, saved, and set back again.
+Changing has run only on a simulated ES-16-XG (`tests/edgeswitch_sim.py`), whose commands do what Ubiquiti's reference and forum say.
+Network 11.1.65 (UniFi OS Server) adopted it, and these were applied, read back and set back again: a new network, a port in it with a
+name, a disabled port, an aggregation of two ports, spanning tree off and an edge port, the STP priority, and PoE off. It was also
+upgraded in place from 0.17.1 and from 0.18.0-rc.1; the upgrade itself changed nothing on the switch.
 
-Not proven: any change on a real switch, any other real model, a port-channel with members, ports in access and trunk mode, seeding with
+Not proven: any change on a real switch, any other real model, a port-channel with members, ports in access and trunk mode, PoE, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.

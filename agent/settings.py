@@ -422,6 +422,8 @@ SPEC = [
             "`1` applies the translated config; `0` only logs what it would send."),
     Setting("EDGESWITCH_SAVE", "1", "edgeswitch", flag,
             "`0` never saves a change on the switch: turning it off and on undoes everything the agent did."),
+    Setting("EDGESWITCH_POE", "0", "edgeswitch", flag,
+            "`1` shows PoE and lets the controller switch it on and off (`docs/edgeswitch.md`, \"PoE\")."),
     Setting("EDGESWITCH_READ_ONLY", "0", "edgeswitch", flag,
             "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
     Setting("EDGESWITCH_REPIN", "0", "edgeswitch", flag,
