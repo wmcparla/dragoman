@@ -139,6 +139,11 @@ simulated switch, adopted over inform):
   sent no authkey in `mgmt_cfg` to an adopted device in any test, and it can only answer an inform it could
   decrypt, so an adopted device it answers already holds the key it knows. A key that is not 32 hex digits is
   refused, from `mgmt_cfg` or `set-adopt`.
+- **Before adoption only an adoption counts.** The default key is public, so an answer on it proves nothing about its
+  sender. The agents act on a noop and on a `setparam` whose `mgmt_cfg` gives a new key, the only answers a controller
+  sends then; everything else (a config, an inform URL, blocked clients, a command, a restart) is ignored and logged.
+  This does not prove who adopts: someone who can answer in the controller's place at that moment can still give the
+  device a key, as with a real UniFi device. Adopt over a network you trust.
 - **Answers are read with the key the inform was sent with.** The controller seals its answer with the key of the
   inform it answers, so the agent tries no other: the default key only while it still holds it. Once adopted, an
   answer sealed with the public default key (anyone on the path between the agent and the controller can make one)

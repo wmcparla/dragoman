@@ -1,0 +1,74 @@
+<html>
+<head>
+<title>Trunking Information</title>
+</head>
+<body>
+<center>
+<fieldset>
+<legend>Trunk Group Setting</legend>
+<form method="post" action="/trunk.cgi?page=group">
+<table>
+	<tr>
+		<th>Group ID</th>
+		<th>Type</th>
+		<th>Port</th>
+	</tr>
+	<tr>
+		<td >
+			<select name="id" >
+			<option value="1" selected id=trunk_sel1>Trunk1
+			<option value="2" id=trunk_sel2>Trunk2
+			</select>
+		</td>
+		<td >
+			<select name="trunk_type" >
+			<option value="0">static
+			<option value="1">LACP
+			</select>
+		</td>
+		<td>
+			<select name="ports" multiple size="6" id=portsel>
+			<option value=0>Port 1
+			<option value=1>Port 2
+			<option value=2>Port 3
+			<option value=3>Port 4
+			<option value=4>Port 5
+			<option value=5>Port 6
+			<option value=6>Port 7
+			<option value=7>Port 8
+			<option value=8>Port 9
+			</select>
+		</td>
+	</tr>
+</table>
+<br style="line-height:50%">
+<input type="submit" value="Add / Modify">
+<input type="hidden" name="cmd" value="trunk">
+</form>
+<hr>
+<form method="post" action="/trunk.cgi?page=group_remove">
+<table>
+	<tr>
+		<th style="width:80px;">Group ID</th>
+		<th style="width:80px;">Type</th>
+		<th style="width:150px;">Member port</th>
+		<th style="width:150px;">Aggregated Port</th>
+		<th style="width:80px;">Select</th>
+	</tr>
+	<tr>
+		<td >Trunk1</td>
+		<td >static</td>
+		<td>4-5</td>
+		<td>4-5</td>
+		<td><input type="checkbox" name="remove_0" id=trunk_0></td>
+	</tr>
+  </table>
+<br style="line-height:50%">
+<input type="submit" name="Remove" value="    Delete    ">
+<input type="button" value=" Select All " onclick="trunk_selAll(1)">
+<input type="hidden" name="cmd" value="group_remove">
+</form>
+</fieldset>
+</center>
+</body>
+</html>

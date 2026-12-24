@@ -93,6 +93,11 @@ class FirstPush:
         if self._held:
             log.info("first push: adopted; the controller's config is applied once it matches the switch")
 
+    def forgotten(self):
+        """The controller forgot the device: nothing reaches the switch until a new adoption's config matches it."""
+        self._held = self.policy == "hold"
+        self._save()
+
     def refusal(self, login, url, variable):
         """Why a backend that is applying (`variable`, its *_APPLY setting, is 1) refuses an adoption, or None.
         `login` is how it came: "factory" or "site" (SSH set-adopt) or "inform" (the key in mgmt_cfg); `url` is the

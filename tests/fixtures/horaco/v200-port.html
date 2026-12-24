@@ -1,0 +1,216 @@
+<html>
+<head>
+<title>Port Setting</title>
+</head>
+<body>
+<h3>Port Setting</h3>
+<div class="tipdiv" id="tipbox" style="margin-left:500px;display:none"><p style="margin-left:20px;color:red">Error</p><br>
+<p id='tipinfo' style="width:238;margin-left:60px"></p><br>
+<input type="button" value="Confirm" onclick="tipboxbtnClick()" style="margin-left:120px">
+</div>
+<form method="post" name="portcfg" action="port.cgi">
+<div class="tblcfgdiv">	<table>
+	<tr>
+		<th style="width:150px;height:30px">Port</th>
+		<th style="width:180px;">State</th>
+		<th style="width:180px;">Duplex Mode</th>
+		<th style="width:180px;">Negotiation Speed</th>
+		<th style="width:180px;">Flow Control</th>
+	</tr>
+	<tr>
+		<td style="width:138px;text-align:left">
+	<div class="port-container">
+		<input id="ports" readonly value=Select Port>
+		<div class="arrow-icon"></div>
+		<div class="option-container" id="option-container">
+			<input type="checkbox" id="all" name="all" class="allchkp" onclick=allchkClick(this)><label id="lports" for="all">Select All</label><br>
+			<input type="checkbox" id=port0 name=port0 class="chkp" onclick=chkClick(this)><label id=lport0 for=port0>Port 1</label><br>
+			<input type="checkbox" id=port1 name=port1 class="chkp" onclick=chkClick(this)><label id=lport1 for=port1>Port 2</label><br>
+			<input type="checkbox" id=port2 name=port2 class="chkp" onclick=chkClick(this)><label id=lport2 for=port2>Port 3</label><br>
+			<input type="checkbox" id=port5 name=port5 class="chkp" onclick=chkClick(this)><label id=lport5 for=port5>Port 6</label><br>
+			<input type="checkbox" id=port6 name=port6 class="chkp" onclick=chkClick(this)><label id=lport6 for=port6>Port 7</label><br>
+			<input type="checkbox" id=port7 name=port7 class="chkp" onclick=chkClick(this)><label id=lport7 for=port7>Port 8</label><br>
+			<input type="checkbox" id=port10 name=port10 class="chkp" onclick=chkClick(this)><label id=lport10 for=port10>Trunk1</label><br>
+	</div>
+		</td>
+		<td>
+			<select name="state">
+			<option value="1">Enable
+			<option value="0">Disable
+			</select>
+		</td>
+		<td>
+			<select name="duplex" id="duplex">
+			<option value="2">Auto
+			<option value="1">Full Duplex
+			<option value="0">Half Duplex
+			</select>
+		</td>
+		<td>
+			<select name="speed" id="speed" onchange="speedChange()">
+			<option value="10">Auto
+			<option value="0">10M
+			<option value="1">100M
+			<option value="2">1000M
+			<option value="5">2500M
+			</select>
+		</td>
+		<td>
+			<select name="flowctrl">
+			<option value="0">Off
+			<option value="1">On
+			</select>
+		</td>
+	</tr>
+	</table>
+<br style="line-height:50%">
+<input type="button" value="Apply" onclick="btnPortCfgClick()">
+<input type="hidden" name="cmd" value="port">
+</div>
+</form>
+<form method="post" name="extportcfg" action="port.cgi">
+<div class="tblcfgdiv">	<table>
+	<tr>
+		<th style="width:150px;height:30px">Port</th>
+		<th style="width:180px;">State</th>
+		<th style="width:180px;">Duplex Mode</th>
+		<th style="width:180px;">Negotiation Speed</th>
+		<th style="width:180px;">Flow Control</th>
+	</tr>
+	<tr>
+		<td style="width:138px;text-align:left">
+	<div class="port-container">
+		<input id="extports" readonly value=Select Port>
+		<div class="arrow-icon"></div>
+		<div class="option-container" id="ext_option-container">
+			<input type="checkbox" id="extall" name="extall" class="extallchkp" onclick=extallchkClick(this)><label id="extlports" for="extall">Select All</label><br>
+			<input type="checkbox" id=port8 name=port8 class="extchkp" onclick=extchkClick(this)><label id=lport8 for=port8>Port 9</label><br>
+	</div>
+		</td>
+		<td>
+			<select name="state">
+			<option value="1">Enable
+			<option value="0">Disable
+			</select>
+		</td>
+		<td>
+			<select name="duplex" id="extduplex">
+			<option value="2">Auto
+			<option value="1">Full Duplex
+			</select>
+		</td>
+		<td>
+			<select name="speed" id="extspeed">
+			<option value="10">Auto
+			<option value="1">100M
+			<option value="2">1000M
+			<option value="5">2500M
+			<option value="4">10G
+			</select>
+		</td>
+		<td>
+			<select name="flowctrl">
+			<option value="0">Off
+			<option value="1">On
+			</select>
+		</td>
+	</tr>
+	</table>
+<br style="line-height:50%">
+<input type="button" value="Apply" onclick="btnExtPortCfgClick()">
+<input type="hidden" name="cmd" value="port">
+</div></form>
+<hr>
+<h3>Port List</h3><br>
+<div class="tblcfgdiv"><table>
+	<tr>
+		<th rowspan="2" style="width:90px;height:80px">Port</th>
+		<th rowspan="2" width="90">State</th>
+		<th colspan="2" style="width:280px;height:40px">Duplex Mode</th>
+		<th colspan="2" width="280">Negotiation Speed</th>
+		<th colspan="2" width="130">Flow Control</th>
+	</tr>
+	<tr>
+		<th width="140">Config Attribute</th>
+		<th width="140">Actual Status</th>
+		<th width="140">Config Attribute</th>
+		<th width="140">Actual Status</th>
+		<th width="140">Config Attribute</th>
+		<th width="140">Actual Status</th>
+	</tr>
+	<tr>
+		<td>Port 1</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Full Duplex</td>
+		<td>Auto</td>
+		<td>2500M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Port 2</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Full Duplex</td>
+		<td>Auto</td>
+		<td>2500M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Port 3</td>
+		<td>Disable</td>		<td>Half Duplex</td>
+		<td>Half Duplex</td>
+		<td>10M</td>
+		<td>10M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Port 6</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Half Duplex</td>
+		<td>Auto</td>
+		<td>10M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Port 7</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Half Duplex</td>
+		<td>Auto</td>
+		<td>10M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Port 8</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Half Duplex</td>
+		<td>Auto</td>
+		<td>10M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Port 9</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Half Duplex</td>
+		<td>Auto</td>
+		<td>10M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+	<tr>
+		<td>Trunk1</td>
+		<td>Enable</td>		<td>Auto</td>
+		<td>Half Duplex</td>
+		<td>Auto</td>
+		<td>10M</td>
+		<td>Off</td>
+		<td>Off</td>
+	</tr>
+</table>
+</div>
+</body>
+</html>

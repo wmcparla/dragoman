@@ -957,6 +957,7 @@ class CiscoBackend(Backend):
 
     def forgotten(self):
         self._cfg = None
+        self.first.forgotten()
 
     def adopted(self):
         """The agent was just adopted (dragoman.py): hold the controller's first config (seed.py). The config

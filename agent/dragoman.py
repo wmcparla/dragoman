@@ -4,7 +4,7 @@
 It speaks the inform protocol (inform.py) like a real switch: it reports in with the default key until the
 controller adopts it, takes the authkey and config the controller sends (setparam), then keeps reporting what its
 backend reads: made-up but plausible port counters from the simulated switch here, a real switch's from
-cisco.py, routeros.py, swos.py, tplink.py, junos.py, fastiron.py or snmp.py (DEVICE_BACKEND). This module itself touches
+cisco.py, routeros.py, swos.py, tplink.py, horaco.py, junos.py, fastiron.py or snmp.py (DEVICE_BACKEND). This module itself touches
 no hardware.
 
 The payload copies the fields a real USW-Pro-24-PoE sends (captured from a live switch and decoded with
@@ -409,8 +409,8 @@ def _post(opener_, url, body, late):
 
 
 def take_mgmt(mgmt, state, backend):
-    """The key and inform URL from a mgmt_cfg (lifecycle.py). Returns False when an adoption over inform is refused
-    (the backend's adopt_guard), in which case nothing else of the reply is taken."""
+    """The key and inform URL from a mgmt_cfg (lifecycle.py). Returns False when nothing else of the reply may be
+    taken: an adoption over inform is refused (the backend's adopt_guard), or the device is still not adopted."""
     # The inform URL this mgmt_cfg would leave the agent on: an adoption is judged by it, not by the one before.
     target = state["inform_url"]
     for name in ("mgmt.servers.1.url", "servers.1.url"):
@@ -437,6 +437,8 @@ def take_mgmt(mgmt, state, backend):
         else:
             log.info("mgmt_cfg carries another authkey while this device is adopted: ignored (only a device on the "
                      "default key takes one)")
+    if not state["adopted"]:
+        return False   # sealed with the public default key and adopting nothing: anyone could have sent it
     state["inform_url"] = target
     return True
 
@@ -542,6 +544,11 @@ def handle(reply, state, backend):
     kind = reply.get("_type")
     if kind == "noop":
         return interval(reply.get("interval"))
+    if kind != "setparam" and not state["adopted"]:
+        # The default key is public, so the answer proves nothing about its sender. The only thing a controller
+        # sends on it is the setparam that adopts (docs/protocol.md, "Over inform").
+        log.info("%r answer ignored: this device is not adopted", kind)
+        return 10
     if kind == "setparam":
         mgmt = kv(reply["mgmt_cfg"]) if isinstance(reply.get("mgmt_cfg"), str) else {}
         version = str(reply.get("cfgversion") or mgmt.get("cfgversion") or "")
@@ -554,10 +561,11 @@ def handle(reply, state, backend):
     if kind == "setparam":
         names = sorted(k for k in reply if not k.startswith("_"))
         log.info("setparam with %s", ", ".join(names))
+        if not take_mgmt(mgmt, state, backend):
+            log.info("setparam ignored: this device is not adopted")
+            return 10
         if isinstance(reply.get("mgmt_cfg"), str):
             save_text("mgmt_cfg.txt", reply["mgmt_cfg"])
-            if not take_mgmt(mgmt, state, backend):
-                return 10
         for key in ("system_cfg", "port_cfg"):
             if key in reply and isinstance(reply[key], str):
                 save_text(f"{key}.txt", reply[key])
@@ -673,6 +681,9 @@ def main():
     elif kind == "tplink":
         from tplink import TplinkBackend
         ports = TplinkBackend(STATE_DIR, mac=MAC)
+    elif kind == "horaco":
+        from horaco import HoracoBackend
+        ports = HoracoBackend(STATE_DIR, mac=MAC)
     elif kind == "junos":
         from junos import JunosBackend
         ports = JunosBackend(STATE_DIR, mac=MAC)

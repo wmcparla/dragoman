@@ -14,6 +14,9 @@ import (
 // waiting, it keeps the switch on the applied config: the agent's sections if they were changed behind its back (drift),
 // and what is not network config (tc rules, blocked clients, port security).
 func (a *Agent) applyDue() {
+	if !a.session.Adopted() {
+		return // a push kept in the state from before unproven() is not applied either
+	}
 	if version, cfg, ok := a.session.Pending(); ok {
 		if version != a.held {
 			if a.applyConfig(version, cfg) {
@@ -22,7 +25,7 @@ func (a *Agent) applyDue() {
 		}
 	}
 	st := a.session.State()
-	if !a.cfg.Apply || !st.Adopted {
+	if !a.cfg.Apply {
 		return
 	}
 	if st.SystemCfg == "" { // no config was ever applied, but clients can be blocked

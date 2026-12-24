@@ -1,0 +1,95 @@
+<html>
+<head>
+<title>VLAN Port Information</title>
+</head>
+<body>
+<center>
+<fieldset>
+<legend>VLAN Port Setting</legend>
+<form method="post" action="/vlan.cgi?page=port_based">
+  <table border="1">
+    <tr>
+      <th>Port</th>
+      <th align="center" width="80">PVID</th>
+      <th align="center" width="180">Accepted Frame Type</th>
+    </tr>
+    <tr>
+      <td align="center">
+        <select name="ports" multiple size="6">
+          <option value="0">Port 1
+          <option value="1">Port 2
+          <option value="2">Port 3
+          <option value="5">Port 6
+          <option value="6">Port 7
+          <option value="7">Port 8
+          <option value="8">Port 9
+          <option value="10">Trunk1
+        </select>
+      </td>
+      <td align="center"><input type="text" size="4" maxlength="4" name="pvid"></td>
+      <td align="center" style="width:180px;">
+        <select name="vlan_accept_frame_type" >
+          <option value="0">All
+          <option value="1">Tag-only
+          <option value="2">Untag-only
+        </select>
+      </td>
+    </tr>
+  </table>
+  <br style="line-height:50%">
+  <input type="submit" value="   Apply   ">
+</form>
+<hr>
+<br>
+<table border="1">
+  <tr>
+    <th width="90">Port</th>
+    <th width="90">PVID</th>
+    <th width="160">Accepted Frame Type</th>
+  </tr>
+  <tr>
+    <td align="center">Port 1</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Port 2</td>
+    <td align="center">10</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Port 3</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Port 6</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Port 7</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Port 8</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Port 9</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+  <tr>
+    <td align="center">Trunk1</td>
+    <td align="center">1</td>
+    <td align="center" style="width:180px;">All</td>
+  </tr>
+</table>
+<br>
+</fieldset>
+</center>
+</body>
+</html>

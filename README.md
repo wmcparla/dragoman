@@ -18,6 +18,7 @@ configures it like any of its own switches.
 | MikroTik, SwOS Lite (CSS610) | Starting point | **one CSS610-8G-2S+: reading, and every setting on an unused port** | `docs/swos.md` |
 | TP-Link Easy Smart (TL-SG108PE) | Starting point | **one TL-SG108PE v2: reading, and every setting on an unused port** | `docs/tplink.md` |
 | Juniper EX and QFX (ELS) | Starting point | **a virtual switch only** | `docs/junos.md` |
+| Horaco, and the same 2.5G switches as Sodola, keepLINK and others | Starting point, read-only | **six vendor firmwares in an emulator; no physical switch** | `docs/horaco.md` |
 | Brocade and Ruckus ICX (FastIron) | Starting point, read-only | one ICX7250-24P on FastIron 08.0.95 | `docs/fastiron.md` |
 | TP-Link Omada, Netgear, others with SNMP | Starting point, read-only | **other vendors' virtual switches; no TP-Link or Netgear** | `docs/snmp.md` |
 | Anything else | **Your pull request** | | `docs/backends.md` |
@@ -35,7 +36,7 @@ to help:
 
 - **Have a switch that runs OpenWrt?** Run `dragoman-switch -probe` on it (it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with the output.
-- **Have a MikroTik, TP-Link, Juniper, Brocade or Ruckus ICX, or Netgear?** Run it in dry run (the default: it changes nothing) and open a
+- **Have a MikroTik, TP-Link, Horaco, Juniper, Brocade or Ruckus ICX, or Netgear?** Run it in dry run (the default: it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
   did not. That turns "starting point" into "works on this model".
 - **Can code, or work with an AI tool?** Pick something that switch's doc lists as not translated or not claimed (MikroTik's
@@ -51,11 +52,11 @@ to help:
 | | On the switch: `dragoman-switch` | Beside the controller: the container |
 |---|---|---|
 | For | switches running OpenWrt | switches whose own system stays on them |
-| Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+), and as a starting point other OpenWrt switches | Catalyst, and as starting points MikroTik, TP-Link Easy Smart, Juniper, Brocade and Ruckus ICX, and others over SNMP |
+| Runs on | one Realtek RTL9302D switch (24 x 2.5G, 2 x SFP+), and as a starting point other OpenWrt switches | Catalyst, and as starting points MikroTik, TP-Link Easy Smart, Horaco, Juniper, Brocade and Ruckus ICX, and others over SNMP |
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
-| Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik RouterOS), the web page's own requests over HTTP (MikroTik SwOS Lite, TP-Link Easy Smart), NETCONF (Juniper); the ICX (SSH) and SNMP backends only read |
+| Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik RouterOS), the web page's own requests over HTTP (MikroTik SwOS Lite, TP-Link Easy Smart), NETCONF (Juniper); the ICX (SSH), Horaco (web pages) and SNMP backends only read |
 | Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, port security, loop protection, BPDU guard, edge ports (patched ustpd), voice VLAN (LLDP-MED), a backup uplink, port names, Reset Stats, Restart, IPv4 ACL rules, 802.1X with RADIUS; off by default: link aggregation, flow control, routing with static routes and DHCP; PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik RouterOS and Juniper: VLANs, port names, disable, RSTP with edge ports and BPDU guard, Reset Stats, Restart (off by default); RouterOS also link aggregation, loop protection and IGMP snooping, and PoE that nobody has run yet. MikroTik SwOS Lite: VLANs, port names, disable, RSTP on or off per port. TP-Link Easy Smart: VLANs, port disable. Brocade and Ruckus ICX, SNMP: show the switch, change nothing |
-| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/swos.md`, `docs/tplink.md`, `docs/junos.md`, `docs/fastiron.md`, `docs/snmp.md` |
+| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/swos.md`, `docs/tplink.md`, `docs/horaco.md`, `docs/junos.md`, `docs/fastiron.md`, `docs/snmp.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
 nothing.
@@ -92,6 +93,8 @@ nothing.
   sets, and the undo, ran on an unused port (`docs/swos.md`).
 - **Beside the controller (TP-Link Easy Smart): a starting point, on one TL-SG108PE v2.** Behind a UDM Pro SE everything
   it sets, and the undo, ran on an unused port (`docs/tplink.md`).
+- **Beside the controller (Horaco): read-only, a starting point.** It shows the switch and never changes it. It has read six of the
+  vendors' firmwares in an emulator; no physical switch and no controller has run it (`docs/horaco.md`).
 - **Beside the controller (Brocade and Ruckus ICX): read-only, a starting point.** It shows the switch in the controller
   and never changes it. It was written from recorded output of real switches, on FastIron 08.0.30 to 08.0.90, and has run
   on one ICX7250-24P (`docs/fastiron.md`).
@@ -111,7 +114,7 @@ API key that can change anything on the controller. Run it on a host only you ca
 root on the switch and keeps only its own inform key.
 
 Start either one in dry run, the default: `CISCO_APPLY=0`, `ROUTEROS_APPLY=0`, `SWOS_APPLY=0`, `TPLINK_APPLY=0` or
-`JUNOS_APPLY=0` for the container (the ICX and SNMP backends never change the switch), and `apply '0'` on the switch. It then logs what it would change instead of changing it.
+`JUNOS_APPLY=0` for the container (the Horaco, ICX and SNMP backends never change the switch), and `apply '0'` on the switch. It then logs what it would change instead of changing it.
 
 ## How it was written
 
@@ -152,7 +155,7 @@ before you let it send it.
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
-| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `swos.md`, `tplink.md`, `junos.md`, `fastiron.md`, `snmp.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
+| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `swos.md`, `tplink.md`, `horaco.md`, `junos.md`, `fastiron.md`, `snmp.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
 | `examples/` | a compose stack for two Catalysts with their settings files, and a settings file for each other backend |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `NOTICE` | material taken from other projects, with their licences |

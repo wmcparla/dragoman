@@ -124,6 +124,34 @@ func configSum(plain []byte) [sha256.Size]byte {
 	return sha256.Sum256(b)
 }
 
+// unproven names the type of an answer on the default key that is not to be acted on, or is "". That key is public, so
+// such an answer proves nothing about its sender, and the only one a controller sends on it, besides a noop, is the
+// setparam whose mgmt_cfg gives the device its key (docs/protocol.md, "Over inform").
+func unproven(plain []byte, key string) string {
+	if key != inform.DefaultKey {
+		return ""
+	}
+	var r struct {
+		Type string `json:"_type"`
+		Mgmt string `json:"mgmt_cfg"`
+	}
+	if json.Unmarshal(plain, &r) != nil || r.Type == "noop" {
+		return "" // the Session says what is wrong with one that does not decode
+	}
+	if r.Type == "setparam" {
+		given := "" // the last one counts, as in the Session
+		for line := range strings.Lines(r.Mgmt) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "authkey="); ok {
+				given = v
+			}
+		}
+		if given != "" && given != inform.DefaultKey {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%q", r.Type)
+}
+
 // badKey says what is wrong with the key an answer gives the device, or "": one that cannot be used would be saved, and
 // the agent could neither inform nor start again.
 func badKey(plain []byte, key string) string {

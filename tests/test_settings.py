@@ -30,6 +30,7 @@ ROUTEROS = dict(SIM, DEVICE_BACKEND="routeros", ROUTEROS_HOST="192.0.2.10", ROUT
 JUNOS = dict(SIM, DEVICE_BACKEND="junos", JUNOS_HOST="192.0.2.10", JUNOS_USER="u", JUNOS_PW="s3cret-value",
              JUNOS_PORTS="ge-0/0/0-23,xe-0/1/0-3")
 FASTIRON = dict(SIM, DEVICE_BACKEND="fastiron", FASTIRON_HOST="192.0.2.10", FASTIRON_USER="u", FASTIRON_PW="s3cret-value")
+HORACO = dict(SIM, DEVICE_BACKEND="horaco", HORACO_HOST="192.0.2.10", HORACO_USER="u", HORACO_PW="s3cret-value")
 SNMP = dict(SIM, DEVICE_BACKEND="snmp", SNMP_HOST="192.0.2.10", SNMP_COMMUNITY="s3cret-value")
 
 
@@ -45,7 +46,7 @@ def read_names():
 
 class OtherBackends(unittest.TestCase):
     def test_good(self):
-        for env in (ROUTEROS, JUNOS, FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold")):
+        for env in (ROUTEROS, JUNOS, HORACO, dict(HORACO, HORACO_UPLINK="9"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold")):
             self.assertEqual(settings.validate(env), ([], []))
 
     def test_bad(self):
@@ -58,6 +59,7 @@ class OtherBackends(unittest.TestCase):
                           (dict(SNMP, SNMP_PORTS="ge1"), "SNMP_PORTS"),
                           (dict(FASTIRON, FASTIRON_PORTS="ge1"), "FASTIRON_PORTS"),
                           (dict(JUNOS, DEVICE_FEATURES_OFF="stp"), "withhold"),
+                          (dict(HORACO, DEVICE_FEATURES_OFF="stp"), "withhold"), (dict(HORACO, HORACO_APPLY="1"), "HORACO_APPLY"),
                           (dict(ROUTEROS, ROUTEROS_PASWORD="x"), "ROUTEROS_PASWORD")):
             errors = settings.validate(env)[0]
             self.assertEqual(len(errors), 1, errors)
@@ -87,7 +89,7 @@ class DocsMatchCode(unittest.TestCase):
         self.assertEqual(block, settings.markdown_table(), "run python3 tools/env-table.py")
 
     def test_docs_name_only_real_settings(self):
-        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|JUNOS|FASTIRON|SNMP|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
+        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|JUNOS|FASTIRON|SNMP|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
         paths = [os.path.join(DOCS, fn) for fn in os.listdir(DOCS) if fn.endswith(".md")]
         paths.append(os.path.join(tests.util.ROOT, "README.md"))
         for path in paths:
@@ -145,7 +147,7 @@ class Validate(unittest.TestCase):
                "HEARTBEAT_MAX_AGE": "5"}
         errs = "\n".join(self.errors(env))
         for name in ("DEVICE_SSH_PORT='70000': must be 1-65535",
-                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, tplink, junos, fastiron, snmp",
+                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, tplink, horaco, junos, fastiron, snmp",
                      "DEVICE_MAC='01:00:5e:00:00:01': is a multicast", "DEVICE_IP='controller': must be an IPv4",
                      "INFORM_URL='controller:8080'", "DEVICE_SYSID='0xeb36': must be a whole number",
                      "HEARTBEAT_MAX_AGE='5': must be at least 30"):

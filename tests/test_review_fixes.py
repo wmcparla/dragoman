@@ -176,8 +176,8 @@ class SetAdoptTest(unittest.TestCase):
                   "refused": True},
                  {"inform": 404}]
         r = replay.replay(None, self, ({}, steps))
-        self.assertFalse(r.state["adopted"])
-        self.assertEqual(r.state["authkey"], inform.DEFAULT_KEY)
+        self.assertFalse(r.state.get("adopted"))   # nothing taken, so no state is written
+        self.assertEqual(r.state.get("authkey", inform.DEFAULT_KEY), inform.DEFAULT_KEY)
 
 
 class IntervalTest(unittest.TestCase):
