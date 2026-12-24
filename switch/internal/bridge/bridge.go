@@ -12,6 +12,7 @@ import (
 // Netlink constants from linux/if_link.h, linux/neighbour.h and linux/netlink.h that package syscall does not have.
 const (
 	iflaProtinfo     = 12
+	iflaBrportLearn  = 8
 	iflaBrportFlush  = 24
 	iflaBrportLocked = 39
 	nlaNested        = 0x8000
@@ -28,15 +29,17 @@ type Netlink struct{}
 
 // SetLocked sets or clears a bridge port's locked flag: a locked port takes in only frames whose source address has a
 // static entry on that port. Locking also drops the addresses the port learned while it was open, which would pass until
-// they age out. The switch driver refuses the flag if the chip cannot do it.
+// they age out. The switch driver refuses the flag if the chip cannot do it. A locked port does not learn: the bridge learns
+// the sender of a frame to a reserved address (LLDP, EAPOL) on a locked port too, and one such frame would open it to him.
 func (Netlink) SetLocked(netdev string, on bool) error {
 	body, err := ifinfo(netdev)
 	if err != nil {
 		return err
 	}
-	flags := attr(iflaBrportLocked, []byte{0})
+	flags := append(attr(iflaBrportLocked, []byte{0}), attr(iflaBrportLearn, []byte{1})...)
 	if on {
-		flags = append(attr(iflaBrportLocked, []byte{1}), attr(iflaBrportFlush, nil)...)
+		flags = append(attr(iflaBrportLocked, []byte{1}), attr(iflaBrportLearn, []byte{0})...)
+		flags = append(flags, attr(iflaBrportFlush, nil)...)
 	}
 	body = append(body, attr(iflaProtinfo|nlaNested, flags)...)
 	return request(syscall.RTM_SETLINK, syscall.NLM_F_ACK, body, nil)

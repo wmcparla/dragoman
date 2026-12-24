@@ -337,7 +337,9 @@ client, and broadcast DHCP answers, still pass there.
 - Port security (PORT_SECURITY, 512; `switch.port.N.port-security=enabled` with `.port-security.mac.K`): the bridge port is
   locked (`IFLA_BRPORT_LOCKED`), and each listed address is a static entry on it in every VLAN of the port, both set over
   netlink (`switch/internal/bridge`), as netifd has no option for them. A locked port takes in only frames from those
-  addresses; the driver has the chip do it. Locking also drops what the port had learned. The lock is checked every cycle
+  addresses; the driver has the chip do it. Locking also drops what the port had learned, and turns learning off on it: the
+  Linux bridge learns the sender of a frame to a reserved address (LLDP, EAPOL, LACP) on a locked port too, and one such
+  frame would let him in (seen on Linux 6.12; every version up to 0.12.0 locks without that). The lock is checked every cycle
   and put back after a network reload, so a port that a reload rebuilds is open for up to about 5 seconds. If an address
   cannot be set the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
   The bridge holds an address on one port per VLAN: one listed for several ports counts on the first, with a note.
