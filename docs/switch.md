@@ -12,6 +12,9 @@ checked there. On any other switch it is a starting point: the agent reads the p
 what it finds is right on that switch, and has otherwise been checked only on fake switches in the tests and in an OpenWrt
 virtual machine.
 
+That switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board support is proposed upstream in
+[openwrt/openwrt#27841](https://github.com/openwrt/openwrt/pull/27841).
+
 ## How it differs from the Python agent
 
 | | Python agent (`agent/`) | On-switch agent (`switch/`) |
