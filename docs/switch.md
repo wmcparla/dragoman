@@ -856,6 +856,10 @@ that was in both by VLAN on one 1G port):
   none, in the chip. A rule on the 10G uplink dropped what it named, by its counter.
 - LACP and EAPOL frames reached the processor, 10 of 10 each. An aggregation of two ports without a link was made as a trunk in the
   chip and undone.
+- Changing a link aggregation without a network restart (2026-12-24), on ports without a link, with a stand-in for the controller: made with two ports, a
+  third added and taken out, removed, rolled back with the controller silent, and the agent killed with the ports out of the bridge
+  and not yet in the bond. The driver logged the trunk's members right each time. No other port lost its link, and no ping of 5 a
+  second was lost through the chip from one port in use to another, or to the switch itself. The two reloads took under 2 s.
 - Flow control: the port it was turned on for negotiated pause frames both ways, the others none.
 - 802.1X by address: a known one let in, a second one on the same port refused by the server and given no answer to pings, also after it
   had sent LLDP, EAPOL and LACP frames; with 802.1X off it got its answers. A port waiting for a password sent its prompts and heard no broadcast.
@@ -964,8 +968,7 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
   port of a bridge. Since then a looped port of a Linux bridge is shut, reported and opened again. On the switch, the trap
   is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.
-- Link aggregation with an LACP partner through a switch chip, and changing one there without a restart: the virtual machine shows what
-  netifd and the kernel do, not the chip.
+- Link aggregation with an LACP partner through a switch chip, and changing one there while it carries traffic. The members had no link.
 - An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.
 - Routing with a real controller and gateway: only the keys were captured from one (`docs/protocol.md`). In the chip, faster than 1 Gbit/s, and on
   any chip but the RTL9302D. DHCP from the switch on hardware.
