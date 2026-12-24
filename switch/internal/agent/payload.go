@@ -195,7 +195,7 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	}
 	m["port_table"] = rows
 	m["satisfaction"], m["satisfaction_reason"] = switchSatisfaction(rows), 0
-	a.spanningTree(m)
+	a.spanningTree(m, rows)
 	m["has_fan"], m["total_max_power"] = false, 0 // no fan is read
 	if a.PoE != nil {
 		a.poeTotals(m)
@@ -278,7 +278,7 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			"rx_multicast": cnt.RxMulticast, "stp_state": stp,
 			"mac_table": table, "mac_table_count": len(table),
 			"dot1x_mode": "unknown", "dot1x_status": "disabled", "anomalies": 0,
-			"jumbo": p.MTU > 1500, "link_down_count": p.LinkDowns, "stp_pathcost": p.PathCost,
+			"jumbo": p.MTU > 1500, "link_down_count": p.LinkDowns,
 		}
 		row["satisfaction"], row["satisfaction_reason"] = satisfaction(cnt)
 		if a.PoE == nil {
@@ -344,22 +344,30 @@ func switchSatisfaction(rows []map[string]any) int {
 	return int(math.Round(float64(sum) / float64(n)))
 }
 
-// spanningTree is the bridge's own priority and the root it sees, left out while the bridge cannot be read. A bridge id
-// reads 8000.0200000000ab.
-func (a *Agent) spanningTree(m map[string]any) {
+// spanningTree is the bridge's own priority, the root it sees and the ports' path costs, left out while they cannot be
+// read. The kernel knows the root and the costs only while it runs spanning tree itself (stp_state 1): with ustpd
+// (2) it names this switch as the root whatever the real one. A bridge id reads 8000.0200000000ab.
+func (a *Agent) spanningTree(m map[string]any, rows []map[string]any) {
 	for _, port := range a.layout.Netdevs() {
 		br := a.tel.Master(port)
-		id := a.tel.File("sys/class/net", br, "bridge/root_id")
-		if _, root, ok := strings.Cut(id, "."); ok && len(root) == 12 {
-			var b [6]byte
-			if _, err := hex.Decode(b[:], []byte(root)); err == nil {
-				m["root_switch"] = net.HardwareAddr(b[:]).String()
-			}
-			if n, err := strconv.Atoi(a.tel.File("sys/class/net", br, "bridge/priority")); err == nil {
-				m["stp_priority"] = n
-			}
+		n, err := strconv.Atoi(a.tel.File("sys/class/net", br, "bridge/priority"))
+		if br == "" || err != nil {
+			continue
+		}
+		m["stp_priority"] = n
+		if a.tel.File("sys/class/net", br, "bridge/stp_state") != "1" {
 			return
 		}
+		_, root, _ := strings.Cut(a.tel.File("sys/class/net", br, "bridge/root_id"), ".")
+		if b, err := hex.DecodeString(root); err == nil && len(b) == 6 {
+			m["root_switch"] = net.HardwareAddr(b).String()
+		}
+		for i, row := range rows {
+			if cost, err := strconv.Atoi(a.tel.File("sys/class/net", a.layout.Netdev(i+1), "brport/path_cost")); err == nil {
+				row["stp_pathcost"] = cost
+			}
+		}
+		return
 	}
 }
 

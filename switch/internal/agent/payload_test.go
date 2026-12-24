@@ -181,3 +181,25 @@ func TestTemperatureAndSFP(t *testing.T) {
 		t.Error("a copper port reports sfp_found")
 	}
 }
+
+// With ustpd the kernel names this switch as the root, which is not known to be so.
+func TestSpanningTreeRootOnlyFromTheKernel(t *testing.T) {
+	for state, want := range map[string]any{"1": "02:00:00:00:00:0b", "2": nil} {
+		r := newRig(t, false, true)
+		writeTree(t, r.a.tel.Root, map[string]string{
+			"sys/class/net/switch/bridge/priority":  "4096\n",
+			"sys/class/net/switch/bridge/stp_state": state + "\n",
+			"sys/class/net/switch/bridge/root_id":   "1000.02000000000b\n",
+			"sys/class/net/lan1/brport/path_cost":   "4\n",
+		})
+		os.Remove(filepath.Join(r.a.tel.Root, "sys/class/net/lan1/master"))
+		if err := os.Symlink("../switch", filepath.Join(r.a.tel.Root, "sys/class/net/lan1/master")); err != nil {
+			t.Fatal(err)
+		}
+		m := payload(t, r)
+		cost := m["port_table"].([]any)[0].(map[string]any)["stp_pathcost"]
+		if m["stp_priority"] != 4096.0 || m["root_switch"] != want || (cost != nil) != (want != nil) {
+			t.Errorf("stp_state %s: priority %v root %v cost %v", state, m["stp_priority"], m["root_switch"], cost)
+		}
+	}
+}

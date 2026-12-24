@@ -294,8 +294,9 @@ the MAC tables from netlink once a minute:
   `sfp_rxfault` and `sfp_txfault` are not reported.
 - uptime, load, memory and CPU use from `/proc`. `kernel_version` and `architecture` are those of the model it poses as
   (`docs/protocol.md`, "Hardware identity"), not the switch's own.
-- per port also the number of link losses, the path cost, jumbo frames (an MTU above 1500) and the satisfaction score, and for
-  the switch the spanning tree root, its own priority and the management interface's counters.
+- per port also the number of link losses, jumbo frames (an MTU above 1500) and the satisfaction score, and for the switch
+  its spanning tree priority and the management interface's counters. The spanning tree root and the ports' path costs are
+  reported only while the kernel runs spanning tree: with ustpd the kernel does not know them.
 
 PoE, if the switch has it ("PoE"). Not reported, because the switch has none or the agent cannot read them: fans, port names.
 
