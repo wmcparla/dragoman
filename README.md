@@ -17,7 +17,7 @@ configures it like any of its own switches.
 | MikroTik, RouterOS 7 | Starting point | **a virtual switch only** | `docs/routeros.md` |
 | MikroTik, SwOS Lite (CSS610) | Starting point | **one CSS610-8G-2S+: reading, and every setting on an unused port** | `docs/swos.md` |
 | TP-Link Easy Smart (TL-SG108PE) | Starting point | **one TL-SG108PE v2: reading, and every setting on an unused port** | `docs/tplink.md` |
-| Juniper EX and QFX (ELS) | Starting point | **a virtual switch only, and only in part** | `docs/junos.md` |
+| Juniper EX and QFX (ELS) | Starting point | **a virtual switch only** | `docs/junos.md` |
 | Brocade and Ruckus ICX (FastIron) | Starting point, read-only | **recorded output of real switches; no switch** | `docs/fastiron.md` |
 | TP-Link Omada, Netgear, others with SNMP | Starting point, read-only | **other vendors' virtual switches; no TP-Link or Netgear** | `docs/snmp.md` |
 | Anything else | **Your pull request** | | `docs/backends.md` |
@@ -83,9 +83,9 @@ nothing.
   RouterOS 7.25.3 CHR and a Network 10.6 lab controller; **no physical MikroTik has run it**. Link speeds, SFP ports, the
   switch chip's hardware offload, temperature and PoE (off by default) are written but unproven, and port isolation and
   storm control are not done. Try it on a switch you can afford to lose, in dry run first (`docs/routeros.md`).
-- **Beside the controller (Juniper EX and QFX): a starting point, tested on a virtual Juniper only.** Its configuration
-  side ran against a vQFX on Junos 19.4 and a Network 10.6 lab controller; that vQFX had no working ports, so **reading
-  live ports, clients and neighbours is unproven**, and no physical Juniper has run it (`docs/junos.md`).
+- **Beside the controller (Juniper EX and QFX): a starting point, tested on a virtual Juniper only.** It ran
+  against a vQFX on Junos 19.4, its configuration side also with a Network 10.6 lab controller; **no physical Juniper has
+  run it** (`docs/junos.md`).
 - **Beside the controller (MikroTik SwOS Lite): a starting point, on one CSS610-8G-2S+.** Behind a UDM Pro SE everything it
   sets, and the undo, ran on an unused port (`docs/swos.md`).
 - **Beside the controller (TP-Link Easy Smart): a starting point, on one TL-SG108PE v2.** Behind a UDM Pro SE everything

@@ -327,6 +327,7 @@ SPEC = [
             "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
     Setting("JUNOS_ROLLBACK", "2", "junos", integer(1, 60),
             "Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, \"Applying\")."),
+    Setting("JUNOS_ALLOW_REBOOT", "0", "junos", flag, "`1` lets the controller's Restart restart the switch."),
     Setting("JUNOS_REPIN", "0", "junos", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),

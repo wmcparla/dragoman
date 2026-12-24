@@ -3,7 +3,7 @@
 
   read     operational RPCs in one SSH session: interfaces, MAC table, LLDP, spanning tree, uptime, routing engine
   write    each port's description, disable, access or trunk mode, native VLAN and VLAN members, its RSTP state and
-           edge setting, the VLANs that are missing, and the RSTP bridge priority
+           edge setting, BPDU guard, the VLANs that are missing, and the RSTP bridge priority
   safety   Junos's own transaction: the changes are loaded into a locked candidate and committed with `commit
            confirmed`. Unless the agent reads its config back over a new connection and confirms, Junos goes back to
            the old configuration by itself (JUNOS_ROLLBACK minutes)
@@ -116,6 +116,12 @@ def rstp_ports(cfg):
     return {re.sub(r"\.0$", "", text(i, "name")): i for i in cfg.iterfind("protocols/rstp/interface")}
 
 
+def guarded(cfg):
+    """The interfaces BPDU guard closes. One that only drops BPDUs is not guarded in UniFi's sense."""
+    return {re.sub(r"\.0$", "", text(i, "name")) for i in cfg.iterfind("protocols/layer2-control/bpdu-block/interface")
+            if i.find("drop") is None and i.find("disable") is None}
+
+
 def other_stp(cfg):
     return next((p for p in ("mstp", "vstp") if cfg.find(f"protocols/{p}") is not None), None)
 
@@ -126,7 +132,7 @@ def config(root, ports):
     if cfg is None:
         raise ValueError("no configuration in the answer (does the login's class allow `view-configuration`?)")
     names, found = vlan_table(cfg), {text(i, "name"): i for i in cfg.iterfind("interfaces/interface")}
-    rstp, other = rstp_ports(cfg), other_stp(cfg)
+    rstp, other, guard = rstp_ports(cfg), other_stp(cfg), guarded(cfg)
     out = {}
     for idx, name in enumerate(ports, start=1):
         i = found.get(name)
@@ -149,7 +155,7 @@ def config(root, ports):
         out[idx] = portcfg.Port(
             enabled=i is None or i.find("disable") is None, name=text(i, "description") or None if i is not None else None,
             native=native, tagged=tagged, edge="enabled" if s is not None and s.find("edge") is not None else "disabled",
-            stp=s is not None and s.find("disable") is None, odd=odd)
+            guard=name in guard, stp=s is not None and s.find("disable") is None, odd=odd)
     prio = re.fullmatch(r"(\d+)(k?)", text(cfg, "protocols/rstp/bridge-priority", "32k"))
     priority = int(prio[1]) * (1024 if prio[2] and int(prio[1]) < 64 else 1) if prio else None
     return portcfg.Config(out, frozenset(v for n, v in names.items() if n != BLOCKED), True, None if other else priority)
@@ -200,6 +206,12 @@ def commands(want, live, root, ports):
                 out.append(f"{'delete' if w.stp else 'set'} {line} disable")
             if (w.edge == "enabled") != (s is not None and s.find("edge") is not None):
                 out.append(f"{'set' if w.edge == 'enabled' else 'delete'} {line} edge")
+        if w.guard != old.guard:
+            line = f"protocols layer2-control bpdu-block interface {name}"
+            out += [f"delete {line}", f"set {line}"] if w.guard and any(
+                re.sub(r"\.0$", "", text(i, "name")) == name
+                for i in cfg.iterfind("protocols/layer2-control/bpdu-block/interface")) else [
+                f"{'set' if w.guard else 'delete'} {line}"]
     if want.stp and managed and want.priority is not None and want.priority != live.priority:
         out.append(f"set protocols rstp bridge-priority {want.priority // 1024}k" if want.priority else
                    "set protocols rstp bridge-priority 0")
@@ -211,6 +223,11 @@ def commands(want, live, root, ports):
 def mbps(raw):
     m = re.fullmatch(r"([0-9.]+)\s*([mg])bps", (raw or "").strip().lower())
     return int(float(m[1]) * (1000 if m[2] == "g" else 1)) if m else 0
+
+
+def either(e, *paths):
+    """The first of several fields that is there: their names differ with the platform and the Junos release."""
+    return next((v for v in (text(e, p) for p in paths) if v), "")
 
 
 def bare(e, path):
@@ -228,7 +245,7 @@ def by_port(interfaces, macs, stp, vlans):
             learned.setdefault(bare(e, "l2ng-l2-mac-logical-interface"), []).append(
                 (text(e, "l2ng-l2-mac-address").lower(), vid))
     return ({text(i, "name"): i for i in interfaces.iter("physical-interface")},
-            {bare(e, "interface-name"): e for e in stp.iter() if e.find("interface-state") is not None}, learned)
+            {bare(e, "interface-name"): e for e in stp.iter() if either(e, "port-state", "interface-state")}, learned)
 
 
 def rows(ports, interfaces, macs, stp, vlans):
@@ -258,11 +275,14 @@ def rows(ports, interfaces, macs, stp, vlans):
             if v is not None}
         speed = mbps(text(i, "speed")) or (10000 if sfp else 1000)
         out.append(polled.row(
-            idx, name, up, speed, sfp, "half" not in text(i, "link-mode").lower(), text(i, "admin-status") != "down",
+            idx, name, up, speed, sfp, "half" not in either(i, "duplex", "link-mode").lower(), text(i, "admin-status") != "down",
             found, counters, **(polled.stp_fields(
-                ROLES.get(text(t, "interface-role")), STATES.get(text(t, "interface-state"), "discarding"),
-                number(t, "interface-cost") or 0, False, up) if t is not None
+                ROLES.get(either(t, "port-role", "interface-role")),
+                STATES.get(either(t, "port-state", "interface-state"), "discarding"),
+                number(t, "port-cost") or number(t, "interface-cost") or 0, False, up) if t is not None
                 else polled.stp_fields(None, None, 0, False, up))))
+        if text(i, "bpdu-error", "none").lower() != "none":   # BPDU guard shut it: UniFi's reason 2 (docs/protocol.md)
+            out[-1].update(error_disabled=True, error_disabled_reason=2)
     return out
 
 
@@ -274,7 +294,7 @@ def neighbours(root, ports):
         if name in ports and re.fullmatch(r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}", mac):
             idx = ports.index(name) + 1
             out.append({"chassis_id": mac.upper(), "is_wired": True, "local_port_idx": idx,
-                        "local_port_name": f"Port {idx}", "port_id": text(n, "lldp-remote-port-id"),
+                        "local_port_name": f"Port {idx}", "port_id": either(n, "lldp-remote-port-id", "lldp-remote-port-description"),
                         "port_descr": text(n, "lldp-remote-port-description")})
     return out
 
@@ -338,7 +358,7 @@ class Session:
 class JunosBackend(PolledBackend):
     label, docs = "junos", "docs/junos.md"
     # Each undone when it is set back to default in the controller (docs/junos.md).
-    features = frozenset({"device-ssh", "stp", "stp-auto-edge", "vlan-access", "vlan-tagging"})
+    features = frozenset({"device-ssh", "stp", "stp-auto-edge", "stp-bpdu-guard", "vlan-access", "vlan-tagging"})
     read_every = READ_EVERY
 
     def __init__(self, state_dir, mac=None):
@@ -348,6 +368,7 @@ class JunosBackend(PolledBackend):
         self.port = int(os.environ.get("JUNOS_PORT", "22"))
         self.user, self.password = os.environ["JUNOS_USER"], os.environ["JUNOS_PW"]
         self.rollback = int(os.environ.get("JUNOS_ROLLBACK", "2"))
+        self.allow_reboot = os.environ.get("JUNOS_ALLOW_REBOOT", "0") == "1"
         self._model = self._root = None
         self._vlans = {"default": 1}
         self._pending = 0   # until then an unconfirmed commit may still be waiting for Junos to undo it
@@ -398,9 +419,6 @@ class JunosBackend(PolledBackend):
         return live
 
     def fit(self, want, notes):
-        guard = [i for i, p in want.ports.items() if p.guard]
-        if guard:
-            notes.append(f"ports {guard}: BPDU guard is not translated")
         if not want.stp:
             notes.append("spanning tree is off in UniFi; left as it is on the switch")
         ports = {}
@@ -408,8 +426,38 @@ class JunosBackend(PolledBackend):
             # "auto" as the Catalyst backend has it: an access port is an edge (and stops being one when it hears a
             # BPDU), a trunk is not.
             edge = p.edge if p.edge != "auto" else "disabled" if p.tagged or p.native is None else "enabled"
-            ports[i] = p._replace(guard=False, edge=edge if p.stp else "disabled")
+            ports[i] = p._replace(edge=edge if p.stp else "disabled")
         return want._replace(ports=ports)
+
+    # --- commands -----------------------------------------------------------------------------------------------
+    async def _clear(self, names):
+        async with self._session() as s:
+            for n in names:
+                try:
+                    await s.rpc(f"<clear-interfaces-statistics><interface-name>{n}</interface-name>"
+                                "</clear-interfaces-statistics>")
+                except RpcError as exc:   # a cage without a module has no interface
+                    log.debug("junos: clear-counters %s: %s", n, exc)
+
+    def clear_counters(self, port):
+        if not self.apply_enabled or (port is not None and not 1 <= port <= len(self.ports)):
+            log.info("clear-counters port %s: not done (dry run, or no such port)", port)
+            return
+        names = self.ports if port is None else [self.ports[port - 1]]
+        self._run(self._clear(names))
+        log.info("clear-counters: %s", ", ".join(names))
+
+    async def _restart(self):
+        async with self._session() as s:
+            await s.rpc("<request-reboot/>")
+
+    def reboot(self, reply):
+        if not self.allow_reboot:
+            log.info("restart requested: not done (JUNOS_ALLOW_REBOOT=0)")
+            return False
+        self._run(self._restart())
+        log.info("restart requested: %s is restarting", self.host)
+        return True
 
     # --- write --------------------------------------------------------------------------------------------------
     def push(self, want, live):

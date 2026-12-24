@@ -1,6 +1,6 @@
 """The Juniper backend (agent/junos.py, docs/junos.md): reading a Junos configuration into port settings, the lines
 that change it, and the commit it leaves to Junos to undo. Configurations and errors have the shape a vQFX on 19.4R1
-gave; the interface, MAC, LLDP and spanning-tree answers follow other projects' parsers, not a capture."""
+gave, and so have the answers in test_live_ports; the other reads follow other projects' parsers, for other releases."""
 import asyncio
 import os
 import tempfile
@@ -106,6 +106,16 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("set vlans unifi-blocked vlan-id 4093", got)
         self.assertIn("set interfaces ge-0/0/0 unit 0 family ethernet-switching vlan members unifi-blocked", got)
 
+    def test_bpdu_guard(self):
+        line = "protocols layer2-control bpdu-block interface xe-0/0/1"
+        block = "<layer2-control><bpdu-block><interface><name>xe-0/0/1</name>{}</interface></bpdu-block></layer2-control>"
+        on = {1: {"stp.bpdu_guard": "enabled"}}
+        for ports, protocols, want in (
+                (on, "", [f"set {line}"]), (on, block.format(""), []), ({}, block.format(""), [f"delete {line}"]),
+                (on, block.format("<drop/>"), [f"delete {line}", f"set {line}"])):
+            got = self.lines(ports, conf(switched("xe-0/0/1"), protocols=protocols), ("xe-0/0/1",))
+            self.assertEqual([x for x in got if "bpdu" in x], want)
+
     def test_a_routed_port_is_refused(self):
         routed = "<unit><name>0</name><family><inet><address><name>192.0.2.1/24</name></address></inet></family></unit>"
         with self.assertRaisesRegex(ValueError, "routed port"):
@@ -196,6 +206,25 @@ class PushTest(unittest.TestCase):
                           "<rstp><interface><name>ge-0/0/0</name></interface></rstp>")
         self.assertIs(self.b.apply(cfg()), True)
 
+    def test_reset_stats(self):
+        self.b.clear_counters(1)
+        self.b.clear_counters(None)
+        self.b.clear_counters(9)
+        clear = "<clear-interfaces-statistics><interface-name>ge-0/0/0</interface-name></clear-interfaces-statistics>"
+        self.assertEqual(self.sent, [clear, clear])
+        self.answers["clear-interfaces"] = junos.RpcError("device ge-0/0/0 not found")
+        self.b.clear_counters(None)
+
+    def test_restart_only_when_allowed(self):
+        self.assertIs(self.b.reboot({}), False)
+        self.assertEqual(self.sent, [])
+        self.b.allow_reboot = True
+        self.assertIs(self.b.reboot({}), True)
+        self.assertEqual(self.sent, ["<request-reboot/>"])
+        self.answers["request-reboot"] = junos.RpcError("permission denied")
+        with self.assertRaises(junos.RpcError):
+            self.b.reboot({})
+
     def test_an_old_switch_is_refused(self):
         self.answers["get-software"] = reply("<product-model>ex2200-24t-4g</product-model>")
         with self.assertRaisesRegex(ValueError, "non-ELS"):
@@ -239,6 +268,35 @@ ge-0/0/0
              "</lldp-neighbor-information>")
         self.assertEqual([(x["chassis_id"], x["local_port_idx"], x["port_id"]) for x in
                           junos.neighbours(reply(n), ["ge-0/0/0"])], [("02:00:00:00:00:CC", 1, "Port 5")])
+
+    def test_live_ports(self):
+        """The fields as a vQFX with working ports sent them: a loop between two ports, BPDU guard on one."""
+        def port(name, bpdu, duplex):
+            return (f"<physical-interface><name>\n{name}\n</name><admin-status>\nup\n</admin-status><oper-status>\nup\n"
+                    f"</oper-status><speed>\n10Gbps\n</speed><duplex>\n{duplex}\n</duplex><bpdu-error>\n{bpdu}\n</bpdu-error>"
+                    "</physical-interface>")
+
+        def tree(name, state, role):
+            return (f"<stp-interface-entry><interface-name>{name}</interface-name><port-cost>2000</port-cost><port-state>"
+                    f"{state}</port-state><port-role>{role}</port-role></stp-interface-entry>")
+        mac = ("<l2ng-l2ald-mac-entry-vlan><l2ng-l2-vlan-id>1</l2ng-l2-vlan-id><l2ng-mac-entry><l2ng-l2-mac-vlan-name>default"
+               "</l2ng-l2-mac-vlan-name><l2ng-l2-mac-address>02:00:00:00:00:ab</l2ng-l2-mac-address>"
+               "<l2ng-l2-mac-logical-interface>xe-0/0/1.0</l2ng-l2-mac-logical-interface></l2ng-mac-entry>"
+               "</l2ng-l2ald-mac-entry-vlan>")
+        a, b = junos.rows(["xe-0/0/1", "xe-0/0/2"], reply(port("xe-0/0/1", "none", "Full-Duplex") +
+                                                          port("xe-0/0/2", "Detected", "Half-Duplex")),
+                          reply(mac), reply(tree("xe-0/0/1", "FWD", "DESG") + tree("xe-0/0/2", "BLK", "BKUP")), {})
+        self.assertEqual([(r["speed"], r["full_duplex"], r["stp_role"], r["stp_state"], r["stp_pathcost"],
+                           r.get("error_disabled_reason")) for r in (a, b)],
+                         [(10000, True, "designated", "forwarding", 2000, None),
+                          (10000, False, "backup", "discarding", 2000, 2)])
+        self.assertEqual([(m["mac"], m["vlan"]) for m in a["mac_table"]], [("02:00:00:00:00:ab", 1)])
+
+    def test_a_neighbour_with_only_a_port_description(self):
+        n = ("<lldp-neighbor-information><lldp-local-port-id>xe-0/0/1</lldp-local-port-id><lldp-remote-chassis-id>"
+             "02:00:00:00:00:cc</lldp-remote-chassis-id><lldp-remote-port-description>Camera</lldp-remote-port-description>"
+             "</lldp-neighbor-information>")
+        self.assertEqual(junos.neighbours(reply(n), ["xe-0/0/1"])[0]["port_id"], "Camera")
 
     def test_uptime_of_a_member(self):
         up = ('<multi-routing-engine-results><multi-routing-engine-item><system-uptime-information>'

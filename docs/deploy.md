@@ -219,6 +219,7 @@ the two differ or when the code reads a variable that is not in it.
 | `JUNOS_APPLY` | `0` | junos | `1` applies the translated config; `0` only logs what differs. |
 | `JUNOS_UPLINK` | unset | junos | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
 | `JUNOS_ROLLBACK` | `2` | junos | Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, "Applying"). |
+| `JUNOS_ALLOW_REBOOT` | `0` | junos | `1` lets the controller's Restart restart the switch. |
 | `JUNOS_REPIN` | `0` | junos | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `FASTIRON_HOST` | required | fastiron | The switch's management address. |
 | `FASTIRON_PORT` | `22` | fastiron | Its SSH port. |
