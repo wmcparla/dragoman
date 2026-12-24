@@ -92,8 +92,8 @@ at the top. These exist and need somebody with the hardware:
   comes first.
 - **Brocade and Ruckus ICX** are shown read-only over SSH (`docs/fastiron.md`) and have run on one ICX7250: PoE readings
   and reports from other models come first, then a way to undo a change that cuts the agent off, which writing needs.
-- **Ubiquiti EdgeSwitch** is shown read-only over SSH (`docs/edgeswitch.md`) and has run on one ES-16-XG: reports from other
-  models come first, then PoE readings.
+- **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): showing has run on one ES-16-XG, changing on a simulated switch only. A report of a
+  change on a port that does not matter comes first, then reports from other models, then PoE readings.
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`). Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,

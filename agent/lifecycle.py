@@ -116,6 +116,12 @@ def ip_literal(url):
     return out
 
 
+def outdated(text, features):
+    """Whether a saved system_cfg is from before the backend offered VLANs, as after an upgrade from a read-only version: the
+    controller wrote nothing about them, and sends a config that does only for a cfgversion it does not know."""
+    return "vlan-access" in features and not any(line.strip().startswith("switch.vlan.") for line in text.splitlines())
+
+
 class ConfigApply:
     """Which pushed config is applied and which is still owed.
 

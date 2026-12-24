@@ -753,7 +753,13 @@ def main():
             with open(saved) as fh:
                 text = fh.read()
             AUTH.configure(text)
-            ok, error = lifecycle.apply_result(ports.apply(text))
+            if lifecycle.outdated(text, ports.features):
+                log.info("the saved config is from before this backend offered VLANs; asking the controller for a new one")
+                state["cfgversion"] = "?"
+                state.pop("pending_cfg", None)
+                save_state(state)
+            else:
+                ok, error = lifecycle.apply_result(ports.apply(text))
         except Exception as exc:
             log.info("backend apply at start failed: %s", exc)
             ok, error = False, f"backend error: {exc}"

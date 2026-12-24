@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import contextlib
 import logging
 import re
 
@@ -104,7 +105,7 @@ class Cli:
 
     def _send(self, command):
         if not self.allowed.fullmatch(command):
-            raise CliError(f"not sent, as this backend only reads: {command[:60]!r}")
+            raise CliError(f"not sent, not a command of this backend: {command[:60]!r}")
         self.proc.stdin.write(command + "\n")
 
     async def run(self, command):
@@ -138,34 +139,40 @@ def expand(spec):
 
 
 class CliBackend(PolledBackend):
-    """A read-only backend that logs in, runs `show` commands and logs out. `login` is the SSH port, the user, the password
-    and the `enable` password."""
+    """A backend that logs in, runs `show` commands and logs out; read-only unless a subclass says otherwise and has a push().
+    `login` is the SSH port, the user, the password and the `enable` password."""
     cli = Cli
     read_only, read_every = True, 10    # seconds: below the 15 between informs, or the rates read 0 (agent/rates.py)
     features = frozenset({"device-ssh"})
 
-    def __init__(self, state_dir, mac, host, ports, uplink, repin, repin_var, login):
-        super().__init__(state_dir, mac, host, ports, int(uplink or 0), False, repin == "1", repin_var)
+    def __init__(self, state_dir, mac, host, ports, uplink, repin, repin_var, login, apply=False):
+        super().__init__(state_dir, mac, host, ports, int(uplink or 0), apply, repin == "1", repin_var)
         self.port, self.user, self.password, self.enable_password = login
         self._missing = set()
 
-    async def _ask(self, commands, needed):
-        out = {}
+    @contextlib.asynccontextmanager
+    async def _login(self, cli):
+        """A session of the class `cli`, logged in and at the privileged level."""
         async with self.pins.ssh(self.host, self.port, username=self.user, password=self.password, client_keys=[],
                                  agent_path=None, connect_timeout=SSH_TIMEOUT, login_timeout=SSH_TIMEOUT, **LEGACY) as conn:
             async with conn.create_process(term_type="vt100", term_size=(200, 0), errors="replace") as proc:
-                cli = self.cli(proc, self.enable_password)
-                await cli.start()
-                for c in commands:
-                    try:
-                        out[c] = await cli.run(c)
-                    except CliError as exc:
-                        if c in needed:
-                            raise
-                        out[c] = ""
-                        if c not in self._missing:   # LLDP not running, say
-                            self._missing.add(c)
-                            log.info("%s: %s: %s; left out", self.label, self.host, exc)
+                session = cli(proc, self.enable_password)
+                await session.start()
+                yield session
+
+    async def _ask(self, commands, needed):
+        out = {}
+        async with self._login(self.cli) as cli:
+            for c in commands:
+                try:
+                    out[c] = await cli.run(c)
+                except CliError as exc:
+                    if c in needed:
+                        raise
+                    out[c] = ""
+                    if c not in self._missing:   # LLDP not running, say
+                        self._missing.add(c)
+                        log.info("%s: %s: %s; left out", self.label, self.host, exc)
         return out
 
     def _get(self, commands, needed):

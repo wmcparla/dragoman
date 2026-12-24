@@ -1,4 +1,4 @@
-"""The read-only EdgeSwitch backend (agent/edgeswitch.py, docs/edgeswitch.md). The fixtures keep the layout of output
+"""Reading with the EdgeSwitch backend (agent/edgeswitch.py, docs/edgeswitch.md; test_edgeswitch_write.py has the rest). The fixtures keep the layout of output
 recorded on EdgeSwitches with firmware 1.7, 1.8 and 1.12 and on a Broadcom ICOS switch, whose command line it shares, and of
 Ubiquiti's command reference (docs/edgeswitch.md, "Proven, and not"), with made-up values. The switch is a small SSH server."""
 import asyncio
@@ -296,7 +296,7 @@ class Reading(unittest.TestCase):
 
     def test_nothing_but_reading_is_ever_sent(self):
         s = Switch()
-        b = self.backend(s)
+        b = self.backend(s, EDGESWITCH_READ_ONLY="1")
         with self.assertLogs("dragoman", "INFO") as logs:
             self.assertTrue(b.apply(cfg({1: {"status": "disabled", "name": "changed"}})))
         said = "\n".join(logs.output)

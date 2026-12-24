@@ -1,11 +1,12 @@
 # Ubiquiti EdgeSwitch backend
 
-> **Read-only, and a starting point: it has run on one real switch**, an ES-16-XG on firmware 1.12.2 (issue #83). Its parsers
-> were written from recorded output of other people's switches and from Ubiquiti's command reference. It never changes the
-> switch. Reports from other models are what this backend needs next.
+> **A starting point. Showing has run on one real switch**, an ES-16-XG on firmware 1.12.2 (issue #83). **Changing has never run on
+> a real one**, only on a simulated switch. Its commands are from Ubiquiti's command reference. Read "Trying it safely" first, and
+> use a switch whose loss would not hurt.
 
 `DEVICE_BACKEND=edgeswitch` logs in to an EdgeSwitch over SSH, reads it with `show` commands, and shows it in the UniFi
-controller. The switch keeps its EdgeSwitch firmware. It is meant for the models with the full command line: ES-8-150W,
+controller. With `EDGESWITCH_APPLY=1` it also sets VLANs, port names, and ports on or off. The switch keeps its EdgeSwitch
+firmware. It is meant for the models with the full command line: ES-8-150W,
 ES-12F, ES-16-150W, ES-16-XG, and the ES-24 and ES-48 families. The EdgeSwitch X models (ES-5XP, ES-8XP, ES-10XP) run other
 software and are not supported.
 
@@ -56,7 +57,7 @@ point: the controller then draws the switch behind that.
 | In the controller | From |
 |---|---|
 | ports: link, speed, duplex, disabled | `show port all` |
-| port names, only with `CONTROLLER_URL` set (below) | `show interfaces description`, else `show interfaces status all` (cut at 28 characters) |
+| port names, only with `CONTROLLER_URL` set | `show interfaces description`, else `show interfaces status all` (cut at 28 characters) |
 | which ports are SFP cages | the model in `show version`; for an unknown model, the module in `show interfaces status all` |
 | traffic | `show interface counters` |
 | clients per port and VLAN | `show mac-addr-table` |
@@ -70,14 +71,68 @@ refuses leaves its part empty and is logged once; only `show port all` is requir
 memory and aggregations as such are not read, and an SFP cage is shown as SFP+ even if it only does 1 Gbit/s. The agent reads
 the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time.
 
-## The controller's settings
+## Where the agent may run
 
-Nothing the controller sends reaches the switch: the code sends no command but `show ...`, `enable` and `terminal length 0`
-(which turns paging off for that login only). The agent compares the controller's config with the switch's port names and
-disabled ports, and logs the differences. VLANs (`show interfaces switchport`) and whether a port takes part in spanning tree
-are compared only if the config mentions them: this backend does not claim them. With `CONTROLLER_URL` set it writes the
-switch's own settings into the controller (`docs/seed.md`), so that the controller shows the ports as they are. The controller
-still offers settings such as VLANs, and shows them as applied: remember that they are not.
+> **After a lockout, only turning the switch off and on brings it back.** By itself the agent protects **only the uplink**: its
+> link, its untagged VLAN and the VLAN the switch is managed in. Every other port is the controller's to change.
+
+So the machine that runs the agent, the UniFi controller, and everything between them and the switch must reach the switch through
+the uplink (`EDGESWITCH_UPLINK`), in a VLAN that stays on it. If one of them has to be on another port, name that port in
+`EDGESWITCH_PROTECT`, e.g. `EDGESWITCH_PROTECT=3,5-7`. A config that would change anything on it (VLANs, name, off or on) is then
+refused whole, with the reason in the log. A new network in UniFi is a change too: it is tagged on every port that allows all VLANs.
+
+## Trying it safely
+
+1. Run it with `EDGESWITCH_READ_ONLY=1` and compare what it shows with the switch.
+2. Take a backup of the switch's configuration, save it on the switch (`write memory`), and make sure that you can get to the
+   switch to turn it off and on: that brings back what was saved last.
+3. Take `EDGESWITCH_READ_ONLY` out: a dry run. The log must say `nothing to change`, or `the controller's config matches`. If it
+   says `HOLDING`, set the ports it names in UniFi as they are on the switch.
+4. In UniFi, change the VLAN of **a port that does not matter, with nothing plugged in**. Read the `would send` lines in the log.
+5. Set `EDGESWITCH_APPLY=1` and `EDGESWITCH_SAVE=0`. Every change is then gone after the switch is turned off and on.
+6. After the change compare `show interfaces switchport` with UniFi. When you trust it, take `EDGESWITCH_SAVE` out.
+
+## What it sets
+
+| UniFi | On the switch |
+|---|---|
+| native VLAN | `vlan pvid`, `vlan participation include`, `no vlan tagging`; the VLANs it replaces are set to `vlan participation exclude` |
+| tagged VLANs | `vlan participation include`, `vlan tagging` |
+| no native VLAN, only tagged ones | the same, with `vlan acceptframe vlanonly` |
+| a new network | `vlan <id>` in `vlan database`, up to 255 of them, 2 to 4093 |
+| port name | `description`, up to 64 characters, without `'`, `!` and `|`. A port with UniFi's default name keeps the switch's |
+| port disabled | `shutdown` |
+
+Not translated, and not offered to the controller: spanning tree, link aggregation, forced speeds, PoE, Restart, Reset Stats. VLANs
+that UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
+
+A config is refused whole, with the reason in the log, when
+
+- the agent does not know the uplink for sure: `EDGESWITCH_UPLINK` is not set, or that port has no link;
+- it would switch the uplink off, change its untagged VLAN or take the management VLAN (`show network`) from it, or change a port in
+  `EDGESWITCH_PROTECT`;
+- it would change the VLANs of a port in access or trunk mode. The agent sets them in general mode, the factory setting: set
+  `switchport mode general` on the port, and its VLANs in that mode, first;
+- a mapped port is in a link aggregation or is a mirror port (map the others with `EDGESWITCH_PORTS`), or UniFi puts one in an
+  aggregation;
+- a port would have no VLAN at all, or there would be a VLAN the switch cannot have;
+- the same config failed on the switch before.
+
+## Applying
+
+- Before the first command the settings are read again. If they are not the ones that were compared, nothing is sent.
+- VLANs are made first. A port joins its new untagged VLAN before it leaves the old one; one that is disabled goes off first.
+- After the last command everything is read back over a new login. Only when it is right is it saved (`write memory confirm`),
+  unless `EDGESWITCH_SAVE=0`. Saving stores everything the switch runs, including changes made by hand and not saved.
+- When it is not right, or the switch refused a command, the ports are put back as they were, the VLANs just made are deleted, and
+  nothing is saved. Only a port name stays. The same config is not sent again until it is changed in UniFi.
+- When the switch cannot be reached, nothing is saved and the log says that turning it off and on brings its saved settings back. The
+  agent remembers the change, also when it is restarted, and finishes or undoes it before anything else.
+- Every minute the settings are compared again. What was changed by hand is set back to UniFi's, at most every 10 minutes.
+
+In a dry run, and with `EDGESWITCH_READ_ONLY=1`, the code sends no command but `show ...`, `enable` and `terminal length 0`. The
+read-only mode offers the controller no VLANs, compares its config with the switch (spanning tree too) and logs the differences.
+With `CONTROLLER_URL` set the agent writes the switch's own settings into the controller (`docs/seed.md`).
 
 ## Proven, and not
 
@@ -103,5 +158,9 @@ That stand-in, posing as an ES-16-XG with moving counters, was also adopted by a
 a `USXG`: it drew the twelve SFP+ and four copper ports, and showed the links, speeds, clients, neighbours, a blocked port and
 steady traffic rates as the stand-in had them.
 
-Not proven: any other real model, a port-channel with members, ports in access and trunk mode, seeding with
+Changing has run only on a simulated ES-16-XG (`tests/edgeswitch_sim.py`), whose commands do what Ubiquiti's reference says. From
+Network 11.1.65 (UniFi OS Server) it was adopted on dragoman 0.17.1 and upgraded in place. A new network, a port in it with a name, and
+a disabled port were then logged in a dry run, applied, read back, saved, and set back again.
+
+Not proven: any change on a real switch, any other real model, a port-channel with members, ports in access and trunk mode, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.

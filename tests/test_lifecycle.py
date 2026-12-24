@@ -27,6 +27,13 @@ CFG = "switch.port.1.name=a\n"
 
 
 class AgentCase(unittest.TestCase):
+    def test_a_config_from_before_the_backend_offered_vlans_is_outdated(self):
+        writes, reads = {"device-ssh", "vlan-access"}, {"device-ssh"}
+        for text, features, want in (("switch.port.1.name=a\n", writes, True), ("switch.port.1.name=a\n", reads, False),
+                                     ("switch.vlan.1.id=1\n", writes, False)):
+            with self.subTest(text, features=features):
+                self.assertIs(lifecycle.outdated(text, features), want)
+
     """dragoman with its state in a temporary directory and fresh module-level trackers."""
 
     def setUp(self):

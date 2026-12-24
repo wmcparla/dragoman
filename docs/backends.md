@@ -6,7 +6,7 @@ capability claims, the heartbeat) is the same for every switch. Ten exist: the s
 `agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`),
 MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`; on SwOS Lite `agent/swos.py`, `swos`, `docs/swos.md`),
 TP-Link Easy Smart (`agent/tplink.py`, `tplink`, `docs/tplink.md`), Horaco (`agent/horaco.py`, `horaco`, `docs/horaco.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`),
-the read-only Brocade and Ruckus ICX (`agent/fastiron.py`, `fastiron`, `docs/fastiron.md`), the read-only Ubiquiti EdgeSwitch (`agent/edgeswitch.py`, `edgeswitch`, `docs/edgeswitch.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
+the read-only Brocade and Ruckus ICX (`agent/fastiron.py`, `fastiron`, `docs/fastiron.md`), Ubiquiti EdgeSwitch (`agent/edgeswitch.py` and `agent/edgeswitch_plan.py`, `edgeswitch`, `docs/edgeswitch.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
 another.
 
 ## The interface
@@ -52,8 +52,8 @@ controller, repairs drift and handles a switch that stops answering. The backend
 what it would send.
 Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
-`clishell.CliBackend` (`agent/clishell.py`) adds a read-only login over SSH for a switch with a command line: the prompt,
-paging, `enable`, and a list of the only commands that may be sent. ICX and EdgeSwitch use it.
+`clishell.CliBackend` (`agent/clishell.py`) adds a login over SSH for a switch with a command line: the prompt, paging, `enable`,
+and a list of the only commands that may be sent. ICX and EdgeSwitch use it; EdgeSwitch has a second list for changes.
 
 A backend that cannot change its switch sets `read_only`: every config is then only compared and logged. `fit(want,
 notes)` is for where the switch cannot do everything `portcfg.Port` can say: it returns what the switch gets instead.

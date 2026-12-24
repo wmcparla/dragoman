@@ -252,7 +252,11 @@ the two differ or when the code reads a variable that is not in it.
 | `EDGESWITCH_PW` | required | edgeswitch | Its password. Keep it in an env file. |
 | `EDGESWITCH_ENABLE_PW` | unset | edgeswitch | The `enable` password, if the switch asks for one. Keep it in an env file. |
 | `EDGESWITCH_PORTS` | `auto` | edgeswitch | `auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `0/1-16`. The agent logs the map it uses. |
-| `EDGESWITCH_UPLINK` | unset | edgeswitch | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `EDGESWITCH_UPLINK` | unset | edgeswitch | UniFi port number of the uplink, required with `EDGESWITCH_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `EDGESWITCH_PROTECT` | unset | edgeswitch | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/edgeswitch.md`, "Where the agent may run"). |
+| `EDGESWITCH_APPLY` | `0` | edgeswitch | `1` applies the translated config; `0` only logs what it would send. |
+| `EDGESWITCH_SAVE` | `1` | edgeswitch | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
+| `EDGESWITCH_READ_ONLY` | `0` | edgeswitch | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `EDGESWITCH_REPIN` | `0` | edgeswitch | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `SNMP_HOST` | required | snmp | The switch's management address. |
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |

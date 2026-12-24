@@ -392,7 +392,7 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
-    # Ubiquiti EdgeSwitch backend (read-only)
+    # Ubiquiti EdgeSwitch backend
     Setting("EDGESWITCH_HOST", None, "edgeswitch", host, "The switch's management address.", required=True),
     Setting("EDGESWITCH_PORT", "22", "edgeswitch", integer(1, 65535), "Its SSH port."),
     Setting("EDGESWITCH_USER", None, "edgeswitch", None, "Its login (`docs/edgeswitch.md`).", required=True),
@@ -403,7 +403,17 @@ SPEC = [
             "`auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `0/1-16`. The agent logs the map "
             "it uses."),
     Setting("EDGESWITCH_UPLINK", None, "edgeswitch", integer(0),
-            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "UniFi port number of the uplink, required with `EDGESWITCH_APPLY=1`: its untagged VLAN and link are never changed. "
+            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+    Setting("EDGESWITCH_PROTECT", None, "edgeswitch", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/edgeswitch.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("EDGESWITCH_APPLY", "0", "edgeswitch", flag,
+            "`1` applies the translated config; `0` only logs what it would send."),
+    Setting("EDGESWITCH_SAVE", "1", "edgeswitch", flag,
+            "`0` never saves a change on the switch: turning it off and on undoes everything the agent did."),
+    Setting("EDGESWITCH_READ_ONLY", "0", "edgeswitch", flag,
+            "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
     Setting("EDGESWITCH_REPIN", "0", "edgeswitch", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
@@ -517,6 +527,12 @@ def validate(env):
             errors.append("HORACO_UPLINK: required with HORACO_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("HORACO_READ_ONLY") == "1":
             errors.append("HORACO_APPLY=1: not possible with HORACO_READ_ONLY=1")
+    if backend == "edgeswitch" and env.get("EDGESWITCH_APPLY") == "1":
+        if not int(env.get("EDGESWITCH_UPLINK") or 0):
+            errors.append("EDGESWITCH_UPLINK: required with EDGESWITCH_APPLY=1 (nothing on the switch undoes a change that cuts "
+                          "the agent off)")
+        if env.get("EDGESWITCH_READ_ONLY") == "1":
+            errors.append("EDGESWITCH_APPLY=1: not possible with EDGESWITCH_READ_ONLY=1")
     if backend in ("routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
                      - ({"igmp-snooping"} if backend == "routeros" else set()))
