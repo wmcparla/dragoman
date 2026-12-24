@@ -913,7 +913,7 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
 - Storm limits of 10 a second, 2000 frames of a kind sent, all of which passed without a limit. Broadcast alone: 15 passed, the other kinds untouched.
   Multicast alone: 14, with all 2000 broadcasts untouched. Unknown unicast alone: limited, broadcast and multicast untouched. All three together: each limited.
   With the unicast limit on, 2000 of 2000 frames to a known station passed; with the multicast limit on, 29 of 2000 to a group the switch knows.
-- QoS, on an uplink held to 50 Mbit/s with one stream of 13 000 packets against one twice as fast. Without a profile 7421 of the first arrived; with a policy that
+- QoS, on a port held to 50 Mbit/s with one stream of 13 000 packets against one twice as fast. Without a profile 7421 of the first arrived; with a policy that
   puts it in queue 7, all 13 003. A stream that marks itself CS7 did not get ahead of the policy's. A match on DSCP 46 did the same, and with the match on the other
   stream the result turned round. What an ACL rule drops stayed dropped when a QoS filter matched it too, also
   behind 400 other rules. Without a profile the queues were as before.
