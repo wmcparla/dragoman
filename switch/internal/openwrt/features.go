@@ -27,6 +27,7 @@ type Features struct {
 	LoopProtection bool
 	PortSecurity   bool // locked ports
 	ACL            bool // IPv4 ACL rules (ACLRules)
+	MACACL         bool // MAC ACL rules (MACACLRules), which need a driver patch
 	LAG            bool // link aggregation
 	FlowControl    bool // pause frames as the controller says (flowOptions)
 	Routing        bool // networks routed on the switch
@@ -70,6 +71,12 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 			note("NO ACL RULE IS APPLIED: not available on this switch")
 		}
 		c.ACL = nil
+	}
+	if !f.MACACL {
+		if len(c.MACACL) > 0 {
+			note("NO MAC ACL RULE IS APPLIED: not available on this switch")
+		}
+		c.MACACL = nil
 	}
 	c.FlowControl, c.LAG = f.FlowControl, f.LAG
 	c.StormMcast, c.StormUcast = f.StormMulticast, f.StormUnicast

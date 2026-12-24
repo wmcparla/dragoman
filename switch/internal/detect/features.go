@@ -35,6 +35,7 @@ const (
 	DHCPGuarding   = "dhcp_guarding"
 	IGMPAdvanced   = "igmp_advanced"
 	ACL            = "acl"
+	MACACL         = "mac_acl"
 	FlowControl    = "flow_control"
 	LAG            = "lag"
 	Routing        = "l3_routing"
@@ -42,7 +43,7 @@ const (
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, StormMulticast, StormUnicast, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing, PortSTP, DHCPGuarding, IGMPAdvanced, QoS}
+var Names = []string{Isolation, StormControl, StormMulticast, StormUnicast, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, Dot1X, ACL, MACACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing, PortSTP, DHCPGuarding, IGMPAdvanced, QoS}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -190,6 +191,8 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.IGMPAdvanced = r.On
 		case ACL:
 			f.ACL = r.On
+		case MACACL:
+			f.MACACL = r.On
 		case FlowControl:
 			f.FlowControl = r.On
 		case LAG:
@@ -411,6 +414,14 @@ func (q Request) test(known []string) map[string]Result {
 		if need(r.name, 1) {
 			rule(r.name, free[0], []string{"ingress"}, nil, r.args...)
 		}
+	}
+	// Both kinds of filter such a rule needs on a port with a native and tagged VLANs; OpenWrt's own driver does not take the second.
+	if need(MACACL, 1) {
+		dev := free[0]
+		first := []string{"filter", "add", "dev", dev, "ingress", "pref", prefTestFirst, "protocol", "802.1Q", "flower", "skip_sw",
+			"vlan_id", "0", "src_mac", "02:00:00:00:00:01", "action", "drop"}
+		rule(MACACL, dev, []string{"ingress"}, first, "flower", "skip_sw", "num_of_vlans", "0", "src_mac", "02:00:00:00:00:01",
+			"action", "drop")
 	}
 	if !slices.Contains(known, PortSecurity) || !slices.Contains(known, Dot1X) {
 		r := q.testLock(free)

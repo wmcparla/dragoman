@@ -7,21 +7,24 @@ import (
 )
 
 const (
-	prefLoop   = 48001
-	prefBlock  = 48002
-	prefSnoop  = 48003
-	prefACL    = 48004
-	prefLACP   = 48005
-	ectpType   = "0x9000"            // loopguard.EtherType
-	ectpGroup  = "cf:00:00:00:00:00" // loopguard.Group
-	notGroup   = "00:00:00:00:00:00/01:00:00:00:00:00"
-	anyGroup   = "01:00:00:00:00:00/01:00:00:00:00:00"
-	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the 1024 there is room for (chipFilters)
+	prefLoop  = 48001
+	prefBlock = 48002
+	prefSnoop = 48003
+	prefACL   = 48004
+	prefLACP  = 48005
+	// tc wants one protocol for a preference, and MAC ACL rules have two (vlanForms).
+	prefMACACL    = 48006
+	prefMACACLTag = 48007
+	ectpType      = "0x9000"            // loopguard.EtherType
+	ectpGroup     = "cf:00:00:00:00:00" // loopguard.Group
+	notGroup      = "00:00:00:00:00:00/01:00:00:00:00:00"
+	anyGroup      = "01:00:00:00:00:00/01:00:00:00:00:00"
+	maxBlocked    = 32 // blocked clients: each takes a rule on every port but the uplink, of the 1024 there is room for (chipFilters)
 )
 
-// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules, QoSRules).
+// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules, MACACLRules, QoSRules).
 func OwnPref(pref int) bool {
-	return pref >= prefLoop && pref <= prefLACP || pref >= prefQoS && pref <= prefQoSLast || pref >= prefMirrorIn && pref <= prefStormUcast
+	return pref >= prefLoop && pref <= prefMACACLTag || pref >= prefQoS && pref <= prefQoSLast || pref >= prefMirrorIn && pref <= prefStormUcast
 }
 
 // GuardRules is the tc rules of blocked clients, DHCP snooping, loop protection and LACP (lagRules) (docs/switch.md). The uplinks get

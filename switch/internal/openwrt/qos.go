@@ -346,11 +346,12 @@ var StrictQueues = []string{"root", "handle", QoSHandle, "ets", "bands", "8", "s
 // chipFilters is the filters the RTL930x driver takes on what the ports receive: 8 blocks of 128 of the chip's 2048.
 const chipFilters = 1024
 
-// FitChip takes the ACL off if all rules together do not fit in the chip: part of a list blocks or passes something else than
+// FitChip takes an ACL off if all rules together do not fit in the chip: part of a list blocks or passes something else than
 // was asked for, and the other rules are guards. QoS filters count whole blocks: they share none with other rules, and the driver
-// starts a new one for each port while it has one.
+// starts a new one for each port while it has one. The MAC list goes first: its filters have room in the first four blocks only,
+// which QoS filters do not use and all others may.
 func FitChip(rules []TCRule, notes *[]string) []TCRule {
-	other, acl, qos := 0, 0, map[string]bool{}
+	other, acl, mac, qos := 0, 0, 0, map[string]bool{}
 	for _, r := range rules {
 		switch {
 		case r.Hook != "ingress" || r.Pref() >= prefMirrorIn: // the port's own limiters, not the table's
@@ -358,15 +359,23 @@ func FitChip(rules []TCRule, notes *[]string) []TCRule {
 			qos[r.Dev] = true
 		case r.Pref() == prefACL:
 			acl++
+		case r.isMACACL():
+			mac++
 		default:
 			other++
 		}
 	}
-	room := chipFilters - other - min(len(qos)*maxQoSPortRows, maxQoSFilters)
-	if acl == 0 || acl <= room {
-		return rules
+	if room := max(macFilters-other-acl, 0); mac > room {
+		*notes = append(*notes, fmt.Sprintf("NO MAC ACL RULE IS APPLIED: the list comes to %d filters on the ports, and the chip has "+
+			"room for %d beside the blocked clients, guards and IPv4 ACL rules", mac, room))
+		rules, mac = slices.DeleteFunc(slices.Clone(rules), TCRule.isMACACL), 0
 	}
-	*notes = append(*notes, fmt.Sprintf("NO ACL RULE IS APPLIED: the list comes to %d filters on the ports, and the chip has room for %d "+
-		"beside the blocked clients, guards and QoS profiles", acl, max(room, 0)))
-	return slices.DeleteFunc(slices.Clone(rules), func(r TCRule) bool { return r.Pref() == prefACL })
+	if room := max(chipFilters-other-mac-min(len(qos)*maxQoSPortRows, maxQoSFilters), 0); acl > room {
+		*notes = append(*notes, fmt.Sprintf("NO ACL RULE IS APPLIED: the list comes to %d filters on the ports, and the chip has room for %d "+
+			"beside the blocked clients, guards and QoS profiles", acl, room))
+		rules = slices.DeleteFunc(slices.Clone(rules), func(r TCRule) bool { return r.Pref() == prefACL })
+	}
+	return rules
 }
+
+func (r TCRule) isMACACL() bool { return r.Pref() == prefMACACL || r.Pref() == prefMACACLTag }

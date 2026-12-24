@@ -27,6 +27,7 @@ func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	if len(cfg.ACL) > 0 {
 		rules = append(rules, openwrt.ACLRules(cfg, a.layout, a.cfg.Uplinks(), a.controllerPath(), &notes)...)
 	}
+	rules = append(rules, openwrt.MACACLRules(cfg, a.layout, &notes)...)
 	rules = append(rules, openwrt.QoSRules(cfg, a.layout, &notes)...)
 	rules = openwrt.FitChip(rules, &notes)
 	for _, n := range notes {

@@ -50,6 +50,8 @@ type Cfg struct {
 	QoS map[string]QoSProfile
 	// ACL is the switch.acl.ip.N groups in order.
 	ACL []ACLRule
+	// MACACL is the switch.acl.mac.N groups in order.
+	MACACL []ACLRule
 	// FlowControl: the ports' pause frames follow the config (Features.FlowControl). The controller sends
 	// switch.port.N.flowctrl=enabled where it is on and nothing where it is off.
 	FlowControl bool
@@ -69,7 +71,7 @@ var (
 	reVLANIGMP = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(igmp_\w+|forward_unknown_multicast)$`)
 	reGuard    = regexp.MustCompile(`^switch\.dhcp_guard\.(\d+)\.(server|vlan|status)$`)
 	reMroute   = regexp.MustCompile(`^switch\.vlan\.(\d+)\.igmp_mroute_(port|lag)\.\d+$`)
-	reACL      = regexp.MustCompile(`^switch\.acl\.ip\.(\d+)\.([\w.]+)$`)
+	reACL      = regexp.MustCompile(`^switch\.acl\.(ip|mac)\.(\d+)\.([\w.]+)$`)
 	reMcast    = regexp.MustCompile(`^switch\.multicast\.(\w+)$`)
 )
 
@@ -92,7 +94,7 @@ func ParseCfg(text string) Cfg {
 	cfg := Cfg{Ports: map[int]*Port{}, STP: map[string]string{}, Multicast: map[string]string{}}
 	igmp := map[int]map[string]string{}
 	vlans := map[int]map[string]string{}
-	acl := map[int]map[string]string{}
+	acl := map[string]map[int]map[string]string{"ip": {}, "mac": {}}
 	guard := map[int]map[string]string{}
 	routers := map[int][]string{}
 	var vlanOrder []int
@@ -135,11 +137,11 @@ func ParseCfg(text string) Cfg {
 			routers[i] = append(routers[i], m[2]+" "+v)
 		}
 		if m := reACL.FindStringSubmatch(k); m != nil {
-			i, _ := strconv.Atoi(m[1])
-			if acl[i] == nil {
-				acl[i] = map[string]string{}
+			i, _ := strconv.Atoi(m[2])
+			if acl[m[1]][i] == nil {
+				acl[m[1]][i] = map[string]string{}
 			}
-			acl[i][m[2]] = v
+			acl[m[1]][i][m[3]] = v
 		}
 		if m := reMcast.FindStringSubmatch(k); m != nil {
 			cfg.Multicast[m[1]] = v
@@ -166,10 +168,12 @@ func ParseCfg(text string) Cfg {
 	for _, i := range slices.Sorted(maps.Keys(guard)) {
 		cfg.DHCPGuard = append(cfg.DHCPGuard, guard[i])
 	}
-	for i, keys := range acl {
-		cfg.ACL = append(cfg.ACL, ACLRule{Index: i, Keys: keys})
+	for _, i := range slices.Sorted(maps.Keys(acl["ip"])) {
+		cfg.ACL = append(cfg.ACL, ACLRule{Index: i, Keys: acl["ip"][i]})
 	}
-	slices.SortFunc(cfg.ACL, func(a, b ACLRule) int { return a.Index - b.Index })
+	for _, i := range slices.Sorted(maps.Keys(acl["mac"])) {
+		cfg.MACACL = append(cfg.MACACL, ACLRule{Index: i, Keys: acl["mac"][i]})
+	}
 	cfg.L3 = parseL3(kv)
 	cfg.QoS = parseQoS(kv)
 	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]

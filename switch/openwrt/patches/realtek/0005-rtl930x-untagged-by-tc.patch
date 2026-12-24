@@ -1,0 +1,48 @@
+Subject: realtek: tc: match frames without a VLAN tag
+
+Offload "num_of_vlans 0" of flower. The driver could only match a frame
+that has a tag (protocol 802.1Q), so a filter for a port's native VLAN beside
+tagged ones was not possible. A PIE rule has a bit for "a tag is there", for
+the inner and the outer tag; a priority tag counts as one, as in flower.
+Other counts are refused, as is the key together with a match on the tag.
+
+A frame with an 802.1ad tag on a port that does not look for it is one
+without a tag to the chip, while flower counts one VLAN.
+
+For OpenWrt main 7f6df9c, applied after 0004 with patch -p1.
+Tested on RTL9302D: a drop with it took untagged frames only, not those with
+a priority tag or a VLAN tag.
+---
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
+@@ -92,6 +92,7 @@
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_BASIC) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_ETH_ADDRS) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_VLAN) |
++			 BIT_ULL(FLOW_DISSECTOR_KEY_NUM_OF_VLANS) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_IPV4_ADDRS) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_IPV6_ADDRS) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_PORTS);
+@@ -212,6 +213,22 @@
+ 		flow->rule.tos_proto_m = match.mask->tos << 8;
+ 	}
+ 
++	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_NUM_OF_VLANS)) {
++		struct flow_dissector_key_num_of_vlans *key;
++
++		dev_dbg(priv->dev, "match NUM_OF_VLANS\n");
++		key = skb_flow_dissector_target(dissector, FLOW_DISSECTOR_KEY_NUM_OF_VLANS,
++						rule->match.key);
++		/* The PIE knows whether a frame has a tag, not how many */
++		if (key->num_of_vlans ||
++		    flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_VLAN))
++			return -EOPNOTSUPP;
++
++		/* Neither an inner tag nor an outer one, a priority tag included */
++		flow->rule.itag_exist_m = true;
++		flow->rule.otag_exist_m = true;
++	}
++
+ 	/* cls_flower keeps IPv4 and IPv6 addresses in one union, so an IPv4
+ 	 * rule shows the IPv6 key in use too: the address type tells which
+ 	 * one the rule holds, the key whether it matches on it at all.

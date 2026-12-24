@@ -61,7 +61,7 @@ const (
 // (switch.vlan.N.igmp_*, the basic claim, not IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu),
 // egress rate limits (switch.port.N.egress_rate_limit_kbps), DHCP snooping (switch.dhcp_snoop.status), loop protection
 // (switch.port.N.keepalive, and the port-recovery command), port security (switch.port.N.port-security), 802.1X (switch.dot1x.*) and one mirror session (max_mirror_sessions,
-// switch.port.N.opmode=mirror), and IPv4 ACL rules (max_custom_ip_acls, switch.acl.ip.N.*). Blocked clients, flow control, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
+// switch.port.N.opmode=mirror), and IPv4 and MAC ACL rules (max_custom_ip_acls, max_custom_mac_acls, switch.acl.*). Blocked clients, flow control, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
 // placeholder bit, which nothing reads. Routing (switch.routing_interface.N.*) comes with its two limits.
 func switchCaps(f openwrt.Features) map[string]any {
 	caps, mirrors := capbits.SwitchCapSTP|capbits.SwitchCapLLDPMED, 0
@@ -102,6 +102,9 @@ func switchCaps(f openwrt.Features) map[string]any {
 	}
 	if f.ACL {
 		out["max_custom_ip_acls"] = openwrt.MaxACLRules // the count is the claim: there is no bit
+	}
+	if f.MACACL {
+		out["max_custom_mac_acls"] = openwrt.MaxMACACLRules
 	}
 	if f.Routing {
 		out["feature_caps"] = caps | capbits.SwitchCapL3Routing

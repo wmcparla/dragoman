@@ -12,7 +12,7 @@ import (
 // rule matches passes. The realtek driver only takes drops, so the list is turned into the set of packets it blocks: each
 // block rule less every allow rule before it. The result needs no order.
 
-// ACLRule is one switch.acl.ip.N group, keys without the prefix.
+// ACLRule is one switch.acl.ip.N or switch.acl.mac.N group, keys without the prefix.
 type ACLRule struct {
 	Index int
 	Keys  map[string]string

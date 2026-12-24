@@ -71,7 +71,7 @@ agent claims to the controller, and translates, only what it finds. The start lo
 
 | Setting | How it is found out |
 |---|---|
-| `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
+| `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `mac_acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
 | `port_security`, `dot1x` | the locked flag of a bridge port without a link is set and cleared again. `dot1x` found once stays on after an OpenWrt upgrade that leaves no port to test on: off would open every port it closes |
 | `isolation` | a bridge port's isolated flag is set and cleared again. On a kernel before 6.18 it counts as not available: there the bridge may keep the flag without telling the driver |
 | `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
@@ -102,7 +102,7 @@ What OpenWrt's Realtek driver holds, read from its source (`target/linux/realtek
 | Port mirroring | yes | yes | yes | yes |
 | Egress rate limit | no | no | yes | yes |
 | Broadcast storm control (since 2026-12-14) | no | no | yes | no |
-| Multicast and unknown-unicast storm control; QoS profiles | no | no | with our patches | no |
+| Multicast and unknown-unicast storm control; QoS profiles; MAC ACL rules | no | no | with our patches | no |
 | Drop and trap filters (blocked clients, DHCP snooping, loop protection, ACL rules) | yes | yes | yes | no |
 | Multicast groups in the chip (IGMP snooping) | yes | yes | since 2026-12-22 | since 2026-12-22 |
 | Link aggregation: trunks | 8 | 16 | 16 | 16 |
@@ -131,7 +131,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
-| `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `mac_acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
 | `qos` | `0` | `1`: QoS profiles, if the driver takes them ("QoS profiles") |
 | `l3_offload` | `1` | `0` keeps routing out of the switch chip ("Routing in the chip") |
@@ -284,7 +284,7 @@ device section, the bridge's isolated port, which reaches only ports that are no
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
 written, and netifd clears the flag. IPv4 ACL rules are claimed by their count (`max_custom_ip_acls` 64), link aggregation
 (LACP, 8192, with `max_aggregate_sessions` 8) only when set. Routing (L3_ROUTING, 1) comes
-with its two limits, also only when set. No MAC ACLs. 802.1X (DOT1X, 2): below.
+with its two limits, also only when set. MAC ACL rules are claimed by their count too (`max_custom_mac_acls` 16), if the driver takes them. 802.1X (DOT1X, 2): below.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -551,8 +551,26 @@ filters that needs no order, the same on every port, on what the port takes in.
   protocols (GRE, ESP) pass there, as the chip cannot match them. The log says so.
 - A rule with a port does not see the later fragments of a fragmented packet: they carry no ports.
 - On a port with storm control, broadcast and multicast pass the rules (the chip's limit, as for blocked clients).
-- IPv4 only, as UniFi's rules are. MAC rules are not claimed: the chip can match a frame's VLAN only on a tagged frame, and
-  every MAC rule names a VLAN.
+
+**MAC rules** (`switch.acl.mac.N.*`, option `mac_acl`) are a list of their own, done in the same way (`openwrt.MACACLRules`): a frame
+passes if neither list blocks it. Every MAC rule names a network, and a tc filter sees a frame's tag, not the VLAN the bridge puts it in. So the
+filters depend on how the port carries the network:
+
+| The port has the network | Filters for one rule |
+|---|---|
+| native, and no other | one, without a VLAN: the bridge lets no other network's frames in |
+| tagged | one, `vlan_id N` |
+| native, beside tagged ones | three: no tag (`num_of_vlans 0`), a priority tag only (`vlan_id 0`), the network's own tag |
+
+- **That needs a patched driver**, `switch/openwrt/patches/realtek/0005-*.patch`: OpenWrt's own takes no filter for frames without a tag. Without it the
+  rules are not claimed at all. The chip itself has no such limit: it also knows the VLAN of an untagged frame, but tc has no way to ask for it.
+- 16 rules are claimed. The driver has room for a source address in 512 filters on all ports together, shared with the other rules, and a
+  rule takes one to three on every port of its network. An address allowed ahead of a block of everybody costs 48 each time.
+- A list that does not fit, or cannot be done whole, is not done: `NO MAC ACL RULE IS APPLIED` in the log. So is any list while 802.1X can put a
+  port into another network than its own.
+- DHCP guarding hands a DHCP server's answers to the processor before this list is asked, so a server you name there is heard even if its
+  address is blocked here.
+- A list that blocks the gateway's own address cuts the switch off its controller, and is rolled back as any config is.
 
 ## QoS profiles
 
@@ -864,6 +882,15 @@ that was in both by VLAN on one 1G port):
 - 802.1X by address: a known one let in, a second one on the same port refused by the server and given no answer to pings, also after it
   had sent LLDP, EAPOL and LACP frames; with 802.1X off it got its answers. A port waiting for a password sent its prompts and heard no broadcast.
   Taking 802.1X off a port and pulling its cable left it working, which it did not before the `auth '0'` above.
+
+On 2026-12-24, MAC ACL rules (the driver with patches 0001 to 0005, the same stand-in, lists of an address allowed ahead of its block, 2000 frames a
+case into a trunk port, counted by the filters and where they leave on another port):
+
+- **Every block took 2000 of 2000 and every allowed case 0**: the port's native network without a tag, with a priority tag and with its own tag,
+  and a tagged network. An address blocked in one network passed in the other, both ways round. The driver took all filters for the chip.
+- Beside an IPv4 rule, DHCP snooping, a QoS filter that matches the same frame, and a broadcast limit, each did its own part.
+- A list of 812 filters was refused whole, with the line in the log, and the frames in its range passed. Changing lists interrupted no port.
+- Not tried: a rule on a port with one untagged network only, whose filter is the kind a blocked client has; a rule made in UniFi itself.
 
 ## Checked in a virtual machine
 
