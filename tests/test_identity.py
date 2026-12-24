@@ -27,12 +27,27 @@ class Identity(unittest.TestCase):
                           "required_version": "4.0.37", "required_versions": ["4.0.37"], "kernel_version": "3.6.5",
                           "architecture": "armv7l"})
 
-    def test_unread_fields_are_left_out(self):
+    def test_guessed_board_and_maker_come_from_the_relative(self):
         msg = self.payload("USL8LP")
         self.assertEqual(msg["bootrom_version"], "usw-US_v1.0.38.92-gea489685")
-        self.assertEqual(msg["architecture"], "mips")
-        for key in ("board_rev", "manufacturer_id", "required_version", "required_versions"):
+        self.assertEqual((msg["board_rev"], msg["manufacturer_id"]), (14, 86))
+        for key in ("required_version", "required_versions"):   # not guessed
             self.assertNotIn(key, msg)
+
+    def test_a_reading_beats_a_guess(self):
+        got = identity.fields("US24P250")   # board read, maker not
+        self.assertEqual((got["board_rev"], got["manufacturer_id"]), (7, 71))
+
+    def test_firmware_not_read(self):
+        self.assertEqual(identity.fields("USWPXG24P"),
+                         {"bootrom_version": "unknown", "board_rev": 10, "manufacturer_id": 52})
+
+    def test_every_listed_model_has_a_board_and_a_maker(self):
+        for model in identity._FAMILY_OF:
+            with self.subTest(model=model):
+                self.assertLessEqual({"board_rev", "manufacturer_id"}, set(identity.fields(model)))
+        for read in identity._GUESSED:
+            self.assertNotIn(None, identity._UNITS[read])
 
     def test_model_not_listed(self):
         msg = self.payload("NOSUCH")

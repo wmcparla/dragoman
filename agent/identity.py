@@ -1,7 +1,8 @@
 """The hardware identity a real switch of each UniFi model reports: bootloader, board revision, manufacturer and so on.
 
-payload() reports fields(DEVICE_MODEL). A value is here only if it was read from a real device or from Ubiquiti's
-firmware; a field nobody has read is left out of the inform, never guessed (docs/protocol.md, "Hardware identity").
+payload() reports fields(DEVICE_MODEL). Bootloader, kernel, CPU and required version were read from a real device or
+from Ubiquiti's firmware, or are left out. Board revision and manufacturer are read (_UNITS) or, for the models in _GUESSED,
+a guess: those of the closest relative that was read (docs/protocol.md, "Hardware identity").
 
 board_rev and manufacturer_id belong to one unit, not to the model: two real USW Flex Minis report 12 and 13, and
 makers 2, 61 and 86. Those below are one real unit's.
@@ -58,21 +59,38 @@ _UNITS = {
     "USXG": (4, 2, "3.7.19"),
 }
 
+# GUESSES, not readings: these models report the board revision and manufacturer of the read model on the left, the
+# closest in hardware and age. Replace one by an entry in _UNITS when somebody reads the real thing.
+_GUESSED = {
+    "US8P60": "US8 US8P150 S28150",
+    "US16P150": "US24 US24P250 US24P500 US48 US48P500 US48P750 US24PL2 US48PL2 S216150 S224250 S224500 S248500 S248750",
+    "US24PRO": "US48PRO",
+    "US24PRO2": "US48PRO2",
+    "US68P": "US624P US648P US6XG150 USXG24 USAGGPRO",
+    "USC8": "USC8P450",
+    "USL8A": "USL8LP USL16LP USL16P USL24 USL24P USL48 USL48P USL8LPB USL8MP USL16LPB USL16PB USL24B USL24PB USL48B "
+             "USL48PB",
+    "USPM16P": "USPM16 USPM24 USPM24P USPM48 USPM48P USWED72 USPH24P USWED73 USPH24 USWED74 WRS3F USWED75 WRS3 "
+               "USWED76 USPXG8P USWED77 USPXG10P USWPXG24P",
+}
+
+_RELATIVE_OF = {model: read for read, models in _GUESSED.items() for model in models.split()}
 _FAMILY_OF = {model: family for family, models in _MODELS.items() for model in models.split()}
 
 
 def fields(model):
-    """The identity fields of the inform for a model code; only what is known. A model not listed here reports its
-    bootloader as "unknown", as some real UniFi switches do."""
-    if model not in _FAMILY_OF:
-        return {"bootrom_version": "unknown"}
-    bootrom, kernel, machine = _FAMILIES[_FAMILY_OF[model]]
-    out = {"bootrom_version": bootrom, "kernel_version": kernel, "architecture": machine}
+    """The identity fields of the inform for a model code. A model whose firmware was not read reports its bootloader as
+    "unknown", as some real UniFi switches do."""
+    out = {"bootrom_version": "unknown"}
+    if model in _FAMILY_OF:
+        bootrom, kernel, machine = _FAMILIES[_FAMILY_OF[model]]
+        out = {"bootrom_version": bootrom, "kernel_version": kernel, "architecture": machine}
     board, maker, required = _UNITS.get(model, (None, None, None))
-    if board is not None:
-        out["board_rev"] = board
-    if maker is not None:
-        out["manufacturer_id"] = maker
+    guess_board, guess_maker, _ = _UNITS.get(_RELATIVE_OF.get(model), (None, None, None))
+    for key, value in (("board_rev", guess_board if board is None else board),
+                       ("manufacturer_id", guess_maker if maker is None else maker)):
+        if value is not None:
+            out[key] = value
     if required is not None:
         out.update(required_version=required, required_versions=[required])
     return out

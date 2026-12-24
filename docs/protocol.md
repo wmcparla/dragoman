@@ -80,8 +80,12 @@ out for a device that sends none. No captured switch sends `rx_rate` / `tx_rate`
   public to read.
 - **Board revision, manufacturer, required version:** one real unit each, from informs and `stat/device` answers
   (public captures, and a USW-Pro-24-PoE of our own), for 12 models. They differ between units of one model: USW Flex
-  Minis report board 12 and 13 and makers 2, 61 and 86. For the other models they are left out.
-- **A model not in the list** reports the bootloader `unknown`, as a real ECS Aggregation does, and none of the others.
+  Minis report board 12 and 13 and makers 2, 61 and 86. For the other models the board revision and manufacturer are
+  **guesses**: those of the closest relative that was read (`_GUESSED` in `agent/identity.py`), e.g. a USW-Lite-8-PoE
+  reports a USW-Aggregation's 14 and 86. The required version is not guessed but left out. A reading from a real switch
+  is welcome: `mca-dump | grep -E "board_rev|manufacturer_id"`.
+- **A model not in the list** reports the bootloader `unknown`, as a real ECS Aggregation does, and none of the others. A
+  USW-Pro-XG-24-PoE reports `unknown` too (its firmware does not show the name), with a guessed board and manufacturer.
 
 ## Adoption
 
