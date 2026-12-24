@@ -187,6 +187,26 @@ func TestAnAggregationMovesOnlyItsPorts(t *testing.T) {
 	}
 }
 
+// Options of the bond's own are no change of its members: one reload, and no port moves.
+func TestMulticastOptionsOfABondMoveNoPort(t *testing.T) {
+	r := bondRig(t, lag(1, 9, 10)...)
+	if strings.Contains(r.host.committed, "unifi_bond1.multicast_router") {
+		t.Fatal("there already")
+	}
+	r.a.features.IGMPAdvanced = true
+	r.change(t, "c2", lag(1, 9, 10)...)
+	if !strings.Contains(r.host.committed, "unifi_bond1.multicast_router") {
+		t.Fatalf("the bond has no multicast options:\n%s", r.logs)
+	}
+	if r.host.restarts != 0 || r.host.reloads != 1 {
+		t.Fatalf("%d restarts, %d reloads", r.host.restarts, r.host.reloads)
+	}
+	r.in(t, map[string]string{"lan9": "bond1", "lan10": "bond1", "bond1": "switch"})
+	if len(r.host.netifd.taken) != 0 {
+		t.Fatalf("moved: %v", r.host.netifd.taken)
+	}
+}
+
 // The control for the model: with one reload a new bond stays empty, as on the switch.
 func TestTheModelLeavesABondEmpty(t *testing.T) {
 	r := bondRig(t)
