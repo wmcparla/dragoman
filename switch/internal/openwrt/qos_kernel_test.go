@@ -85,7 +85,14 @@ func TestQoSInAKernel(t *testing.T) {
 			if r.IsQoS() { // and out of the other port, where its queue shows
 				args = append(args, "pipe", "action", "mirred", "egress", "redirect", "dev", "out1")
 			}
-			run("tc", append([]string{"tc", "filter", "add", "dev", r.Dev, r.Hook}, args...)...)
+			full := append([]string{"tc", "filter", "add", "dev", r.Dev, r.Hook}, args...)
+			if out, err := exec.Command(full[0], full[1:]...).CombinedOutput(); err != nil {
+				if strings.Contains(string(out), `What is "l2_miss"`) { // an iproute2 older than 6.5, as on Ubuntu 24.04
+					t.Logf("this tc has no l2_miss: that rule is left out")
+					continue
+				}
+				t.Fatalf("tc: %s: %v %s", strings.Join(full, " "), err, out)
+			}
 		}
 	}
 
