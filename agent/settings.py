@@ -158,7 +158,8 @@ SPEC = [
             "serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one "
             "device to the controller, so there is no default.", required=True),
     Setting("DEVICE_MODEL", "US24PRO", "all", None,
-            "The UniFi model code it poses as (`docs/testing.md` has tested choices)."),
+            "The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board "
+            "revision and manufacturer reported (`docs/protocol.md`, \"Hardware identity\")."),
     Setting("DEVICE_MODEL_DISPLAY", "USW-Pro-24-PoE", "all", None, "The model's display name."),
     Setting("DEVICE_SYSID", "0", "all", integer(0),
             "The catalog's `systemIdHexadecimal` for the model, as a decimal number; `0` leaves it out."),

@@ -68,6 +68,21 @@ worked out from the counters between two informs (`agent/rates.py`; 0.0 on the f
 The lab controller ignores them: it showed its own figures when the device sent a fixed 12345, and it works them
 out for a device that sends none. No captured switch sends `rx_rate` / `tx_rate`, so the agent does not.
 
+## Hardware identity
+
+`bootrom_version`, `board_rev`, `manufacturer_id`, `required_version`, `architecture` and `kernel_version` follow
+`DEVICE_MODEL` (`agent/identity.py`, 67 model codes). What each comes from:
+
+- **Bootloader, kernel, CPU:** Ubiquiti's switch firmware (7.6.11, one family 7.3.109), December 2026. One image serves a family of models,
+  and the U-Boot in it names itself (`U-Boot usw-USHR3_v1.0.14.66-g3d8dea0d`). A real USW-XG-16 reports exactly the
+  string in its image. A real USW-Pro-24 on 4.0.64 reported an older build of the same name
+  (`usw-USHR3_v1.0.11.60-ga2f339b1`), so the build a unit reports depends on the firmware it has run. No 8.x image was
+  public to read.
+- **Board revision, manufacturer, required version:** one real unit each, from informs and `stat/device` answers
+  (public captures, and a USW-Pro-24-PoE of our own), for 12 models. They differ between units of one model: USW Flex
+  Minis report board 12 and 13 and makers 2, 61 and 86. For the other models they are left out.
+- **A model not in the list** reports the bootloader `unknown`, as a real ECS Aggregation does, and none of the others.
+
 ## Adoption
 
 An unadopted device informs with the default key `ba86f2bbe107c7c57eb5f2690775c712`; the controller answers HTTP

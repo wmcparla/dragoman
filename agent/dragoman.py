@@ -36,6 +36,7 @@ if __name__ == "__main__":
 
 from backend import Backend, poe_fields
 import cisco_lagmirror as lagmirror
+import identity
 import inform
 import lifecycle
 import mactimes
@@ -308,8 +309,7 @@ def payload(state, ports, ip):
         # State 2 once adopted, as in every real inform we have (docs/protocol.md, "Adoption").
         "default": not adopted, "state": 2 if adopted else 1, "discovery_response": False,
         **lifecycle.ConfigApply(state).report(),   # cfgversion (only what was applied), commit_errors
-        "architecture": "armv7l", "kernel_version": "3.6.5", "board_rev": 20, "bootrom_version": "usw-lab",
-        "manufacturer_id": 61, "required_version": "4.3.22", "required_versions": ["4.3.22"],
+        **identity.fields(MODEL),   # bootloader, board revision, manufacturer: a real one's, or left out
         **({"sysid": SYSID} if SYSID else {}),
         "uptime": uptime, "time": int(now), "time_ms": int((now % 1) * 1000),
         "inform_min_interval": 15, "uplink": "eth0", "isolated": False, "internet": True,
