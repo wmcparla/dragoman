@@ -890,7 +890,9 @@ case into a trunk port, counted by the filters and where they leave on another p
   and a tagged network. An address blocked in one network passed in the other, both ways round. The driver took all filters for the chip.
 - Beside an IPv4 rule, DHCP snooping, a QoS filter that matches the same frame, and a broadcast limit, each did its own part.
 - A list of 812 filters was refused whole, with the line in the log, and the frames in its range passed. Changing lists interrupted no port.
-- Not tried: a rule on a port with one untagged network only, whose filter is the kind a blocked client has; a rule made in UniFi itself.
+- A rule made in UniFi Network on a UDM Pro, for this switch only, was in the chip within 25 seconds and did the same; deleted there, it was gone
+  within 18.
+- Not tried: a rule on a port with one untagged network only, whose filter is the kind a blocked client has.
 
 ## Checked in a virtual machine
 
