@@ -140,4 +140,14 @@ Copyright 2015 Jason Edelman, Network to Code, LLC. Licensed under the Apache Li
 
 The fixtures in tests/fixtures/fastiron/ are excerpts of its recorded Brocade and Ruckus FastIron command output, shortened
 and changed: made-up addresses and names, and lines put together from several recordings. agent/fastiron.py was written from
-the same recordings; none of its templates are used.
+the same recordings; none of its templates are used. The fixtures in tests/fixtures/edgeswitch/ follow the layout of its
+recorded Ubiquiti EdgeSwitch and Broadcom ICOS output, with made-up values.
+
+community.network (https://github.com/ansible-collections/community.network)
+----------------------------------------------------------------------------
+Copyright Ansible project and contributors. Licensed under the GNU General Public License, version 3 or later, as dragoman is
+(LICENSE).
+
+The fixtures in tests/fixtures/edgeswitch/ follow the layout of its recorded EdgeSwitch output, and some of their lines are
+the same; ports, names, VLANs and addresses are made up. agent/edgeswitch.py was written from the same recordings; none of
+its code is used.

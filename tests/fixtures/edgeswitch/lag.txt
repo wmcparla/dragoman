@@ -1,0 +1,10 @@
+
+Log.    Channel                     Adm.      Mbr    Device/       Port      Port
+Intf    Name            Min  Link   Mode Type Ports  Timeout       Speed     Active
+------- --------------- ---- ------ ---- ---- ------ ------------- --------- -------
+3/1     core            1    Up     En.  Dyn. 0/3    actor/long    Auto      True
+                                                     partner/long
+                                              0/4    actor/long    Auto      True
+                                                     partner/long
+3/2                     1    Down   En.  Dyn.
+3/3                     1    Down   En.  Dyn.

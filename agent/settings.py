@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "JUNOS_", "FASTIRON_", "SNMP_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -131,6 +131,12 @@ def icx_list(v):
         fastiron.expand(v)
 
 
+def edgeswitch_list(v):
+    if v != "auto":
+        import edgeswitch
+        edgeswitch.expand(v)
+
+
 def readable_file(v):
     if not os.path.isfile(v) or not os.access(v, os.R_OK):
         raise ValueError("is not a readable file in the container (mount it)")
@@ -145,12 +151,13 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "junos", "fastiron", "snmp"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
             "read-only, `docs/horaco.md`), "
-            "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`) or `snmp` (TP-Link Omada, Netgear "
+            "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), "
+            "`edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear "
             "and others, read-only, `docs/snmp.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
@@ -373,6 +380,21 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Ubiquiti EdgeSwitch backend (read-only)
+    Setting("EDGESWITCH_HOST", None, "edgeswitch", host, "The switch's management address.", required=True),
+    Setting("EDGESWITCH_PORT", "22", "edgeswitch", integer(1, 65535), "Its SSH port."),
+    Setting("EDGESWITCH_USER", None, "edgeswitch", None, "Its login (`docs/edgeswitch.md`).", required=True),
+    Setting("EDGESWITCH_PW", None, "edgeswitch", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("EDGESWITCH_ENABLE_PW", None, "edgeswitch", None,
+            "The `enable` password, if the switch asks for one. Keep it in an env file.", secret=True, empty_ok=True),
+    Setting("EDGESWITCH_PORTS", "auto", "edgeswitch", edgeswitch_list,
+            "`auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `0/1-16`. The agent logs the map "
+            "it uses."),
+    Setting("EDGESWITCH_UPLINK", None, "edgeswitch", integer(0),
+            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("EDGESWITCH_REPIN", "0", "edgeswitch", flag,
+            "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
+            "afterwards."),
     # SNMP backend (read-only)
     Setting("SNMP_HOST", None, "snmp", host, "The switch's management address.", required=True),
     Setting("SNMP_PORT", "161", "snmp", integer(1, 65535), "Its SNMP port."),
@@ -388,7 +410,8 @@ SPEC = [
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "junos": "junos", "fastiron": "fastiron", "snmp": "snmp", "image": "health check"}
+          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
+          "snmp": "snmp", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -477,7 +500,7 @@ def validate(env):
             errors.append(f"ROUTEROS_POE={env['ROUTEROS_POE']}: not possible with ROUTEROS_READ_ONLY=1")
     if backend == "swos" and env.get("SWOS_APPLY") == "1" and not int(env.get("SWOS_UPLINK") or 0):
         errors.append("SWOS_UPLINK: required with SWOS_APPLY=1 (nothing on SwOS undoes a change that cuts the agent off)")
-    if backend in ("routeros", "swos", "tplink", "horaco", "junos", "fastiron", "snmp"):
+    if backend in ("routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
                      - ({"igmp-snooping"} if backend == "routeros" else set()))
         if off:

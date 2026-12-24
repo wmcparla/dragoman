@@ -1,0 +1,178 @@
+"""A switch read over its SSH command line: the session, and a polled backend on it, for FastIron and EdgeSwitch
+(docs/backends.md). It sends nothing but the commands a backend's Cli allows.
+"""
+
+import asyncio
+import logging
+import re
+
+import asyncssh
+
+from polled import PolledBackend
+
+log = logging.getLogger("dragoman.clishell")
+
+SSH_TIMEOUT, TIMEOUT = 30, 60       # seconds; an ICX6450 takes several for the key exchange alone
+MAX_OUTPUT = 8 * 1024 * 1024        # characters of one command
+# What old firmware offers and nothing newer (FastIron 08.0.30, say). Behind the current ones, so a newer release never
+# uses them.
+LEGACY = {"kex_algs": "+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
+          "encryption_algs": "+aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc",
+          "server_host_key_algs": "+ssh-rsa,ssh-dss"}
+CONTROL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x07\x0b\x0c\x0e-\x1f]")
+
+
+class CliError(ValueError):
+    """The switch refused a command or answered something that is not its output."""
+
+
+# --- the session ----------------------------------------------------------------------------------------------------
+
+def clean(text, pager):
+    """Output as a terminal would show it: pager lines wiped, no control characters or padding at line ends."""
+    out = []
+    for line in CONTROL.sub("", pager.sub("\r", text)).replace("\r\n", "\n").split("\n"):
+        while "\b" in line:
+            line = re.sub(r"[^\b]\b|^\b", "", line)
+        out.append(line.rpartition("\r")[2].rstrip() if line.strip("\r ") else "")
+    return "\n".join(out)
+
+
+class Cli:
+    """One login on an asyncssh process (anything with stdin.write and an async stdout.read). A subclass says how its
+    switch talks; `prompt` has the host as its first group and ">" or "#" as its second."""
+    allowed = prompt = pager = refused = None   # patterns; `allowed` must match a whole command, or it is not sent
+    no_pager = ""                               # the command that turns paging off for this session
+    enable_setting = docs = ""                  # for the message about an `enable` that asks for a password
+
+    def __init__(self, proc, enable_password="", timeout=TIMEOUT):
+        self.proc, self.enable_password, self.timeout = proc, enable_password, timeout
+        self.buf, self.host = "", None
+
+    async def _until(self, found):
+        """Read until found(clean text) is true; its value and the text."""
+        paged = 0
+        while True:
+            text = clean(self.buf, self.pager)
+            if (hit := found(text)):
+                self.buf = ""
+                return hit, text
+            pages = len(self.pager.findall(self.buf))
+            if pages > paged:            # no_pager was not taken
+                paged = pages
+                self.proc.stdin.write(" ")
+            try:
+                chunk = await asyncio.wait_for(self.proc.stdout.read(65536), self.timeout)
+            except asyncio.TimeoutError:
+                raise ConnectionError("the switch stopped answering") from None
+            if not chunk:
+                raise ConnectionError("the switch closed the session")
+            self.buf += chunk
+            if len(self.buf) > MAX_OUTPUT:
+                raise CliError("endless output")
+
+    def _prompt(self, text):
+        m = self.prompt.search(text)
+        return m if m and (self.host is None or m[1].strip() == self.host) else None
+
+    async def start(self):
+        m, _ = await self._until(self._prompt)
+        self.host = m[1].strip()
+        if m[2] == ">":                  # user level: the running config needs the privileged one
+            await self._enable()
+        try:
+            await self.run(self.no_pager)
+        except CliError:
+            log.debug("%s refused; paging through the output", self.no_pager)
+
+    async def _enable(self):
+        self._send("enable")
+        sent = False
+        while True:
+            hit, text = await self._until(lambda t: self._prompt(t) or re.search(r"(user ?name|password):[ \t]*$", t, re.I))
+            if hit.re is self.prompt:
+                if hit[2] == "#":
+                    return
+                raise CliError(f"enable refused ({self.enable_setting})")
+            if hit[1].lower() != "password" or not self.enable_password:
+                raise CliError("the login is not privileged, and `enable` asks for a "
+                               f"{hit[1].lower()} ({self.enable_setting}, {self.docs})")
+            if sent:                     # asked again: wrong, and a repeat could lock the login
+                raise CliError(f"enable refused ({self.enable_setting})")
+            sent = True
+            self.proc.stdin.write(self.enable_password + "\n")
+
+    def _send(self, command):
+        if not self.allowed.fullmatch(command):
+            raise CliError(f"not sent, as this backend only reads: {command[:60]!r}")
+        self.proc.stdin.write(command + "\n")
+
+    async def run(self, command):
+        """The command's output, without its echo and the prompt after it. Raises CliError when it is refused."""
+        self._send(command)
+
+        def done(text):
+            at = text.find(command)
+            return self._prompt(text[at + len(command):]) if at >= 0 else None
+        m, text = await self._until(done)
+        out = text[text.find(command) + len(command):]
+        out = out[:self.prompt.search(out).start()].strip("\n")
+        if (no := self.refused.search(out[:400])):
+            raise CliError(f"{command}: {out[no.start():].strip().splitlines()[0][:100]}")
+        return out
+
+
+# --- the backend ----------------------------------------------------------------------------------------------------
+
+def expand(spec):
+    """Ports of a list like "1/1/1-48,1/2/1-4" or "1-24", UniFi port 1 first. Raises ValueError."""
+    out = []
+    for part in spec.split(","):
+        m = re.fullmatch(r"((?:\d{1,2}/){0,2})(\d{1,3})(?:-(\d{1,3}))?", part.strip())
+        if not m or not int(m[2]) <= int(m[3] or m[2]):
+            raise ValueError(f"{part.strip()!r} is not a port or a rising range such as 1/1/1-48")
+        out += [f"{m[1]}{n}" for n in range(int(m[2]), int(m[3] or m[2]) + 1)]
+    if len(set(out)) != len(out):
+        raise ValueError("a port is named twice")
+    return out
+
+
+class CliBackend(PolledBackend):
+    """A read-only backend that logs in, runs `show` commands and logs out. `login` is the SSH port, the user, the password
+    and the `enable` password."""
+    cli = Cli
+    read_only, read_every = True, 10    # seconds: below the 15 between informs, or the rates read 0 (agent/rates.py)
+    features = frozenset({"device-ssh"})
+
+    def __init__(self, state_dir, mac, host, ports, uplink, repin, repin_var, login):
+        super().__init__(state_dir, mac, host, ports, int(uplink or 0), False, repin == "1", repin_var)
+        self.port, self.user, self.password, self.enable_password = login
+        self._missing = set()
+
+    async def _ask(self, commands, needed):
+        out = {}
+        async with self.pins.ssh(self.host, self.port, username=self.user, password=self.password, client_keys=[],
+                                 agent_path=None, connect_timeout=SSH_TIMEOUT, login_timeout=SSH_TIMEOUT, **LEGACY) as conn:
+            async with conn.create_process(term_type="vt100", term_size=(200, 0), errors="replace") as proc:
+                cli = self.cli(proc, self.enable_password)
+                await cli.start()
+                for c in commands:
+                    try:
+                        out[c] = await cli.run(c)
+                    except CliError as exc:
+                        if c in needed:
+                            raise
+                        out[c] = ""
+                        if c not in self._missing:   # LLDP not running, say
+                            self._missing.add(c)
+                            log.info("%s: %s: %s; left out", self.label, self.host, exc)
+        return out
+
+    def _get(self, commands, needed):
+        try:
+            return asyncio.run(self._ask(commands, needed))
+        except asyncssh.Error as exc:
+            raise ConnectionError(str(exc) or type(exc).__name__) from None
+
+    def push(self, want, live):
+        raise NotImplementedError("read-only")   # never called: apply_enabled is False

@@ -1,0 +1,9 @@
+
+Switch: 1
+
+System Description............................. EdgeSwitch 16-Port 10G, 1.7.4.5075842, Linux 3.6.5, 1.0.0.4872137
+Machine Type................................... EdgeSwitch 16-Port 10G
+Machine Model.................................. ES-16-XG
+Serial Number.................................. 020000000AFF
+Burned In MAC Address.......................... 02:00:00:00:0A:FF
+Software Version............................... 1.7.4.5075842

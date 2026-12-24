@@ -7,6 +7,7 @@ from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
 import cisco
+import edgeswitch
 import fastiron
 import horaco
 import junos
@@ -24,6 +25,7 @@ WRITING = {
     "JUNOS": (junos.JunosBackend, {**LOGIN, "PORTS": "ge-0/0/0"}),
 }
 READING = {
+    "EDGESWITCH": (edgeswitch.EdgeSwitchBackend, LOGIN),
     "FASTIRON": (fastiron.FastIronBackend, LOGIN),
     "HORACO": (horaco.HoracoBackend, LOGIN),
     "SNMP": (snmp.SnmpBackend, {"HOST": "192.0.2.9", "COMMUNITY": "c"}),

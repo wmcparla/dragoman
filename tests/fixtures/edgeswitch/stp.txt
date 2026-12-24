@@ -1,0 +1,20 @@
+
+            STP                  STP            Port
+Interface   Mode   Type         State           Role       Desc
+--------- -------- ------- ----------------- ---------- ----------
+0/1       Enabled          Forwarding        Designated
+0/2       Enabled          Discarding        Alternate
+0/3       Enabled          Forwarding        Designated
+0/4       Enabled          Forwarding        Designated
+0/5       Enabled          Disabled          Disabled
+0/6       Enabled          Disabled          Disabled
+0/7       Enabled          Disabled          Disabled
+0/8       Enabled          Disabled          Disabled
+0/9       Enabled          Disabled          Disabled
+0/10      Enabled          Disabled          Disabled
+0/11      Enabled          Disabled          Disabled
+0/12      Enabled          Disabled          Disabled
+0/13      Disabled         Manual forwarding Disabled
+0/14      Enabled          Forwarding        Designated
+0/15      Enabled          Disabled          Disabled
+0/16      Enabled          Forwarding        Root

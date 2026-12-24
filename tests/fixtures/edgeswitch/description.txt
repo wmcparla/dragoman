@@ -1,0 +1,21 @@
+
+Interface  Admin      Link    Description
+---------  ---------  ------  ----------------------------------------------------------------
+0/1        Enable     Up      nas
+0/2        Enable     Up
+0/3        Enable     Up      core a
+0/4        Enable     Up      core b
+0/5        Enable     Down
+0/6        Enable     Down
+0/7        Enable     Down
+0/8        Enable     Down
+0/9        Enable     Down
+0/10       Enable     Down
+0/11       Enable     Down
+0/12       Disable    Down
+0/13       Enable     Up
+0/14       Enable     Up      printer in the hall with a very long description
+0/15       Enable     Down
+0/16       Enable     Up      uplink
+3/1        Enable     Up
+4/1        Enable     Up

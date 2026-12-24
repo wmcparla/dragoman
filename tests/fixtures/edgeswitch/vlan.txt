@@ -1,0 +1,6 @@
+
+VLAN ID VLAN Name                        VLAN Type
+------- -------------------------------- -------------------
+1       default                          Default
+10      servers                          Static
+20      voice                            Static

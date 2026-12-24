@@ -28,6 +28,7 @@ your UniFi gear.
 | **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
 | **Brocade, Ruckus** ICX | Show only: starting point | One real ICX7250 | [fastiron](docs/fastiron.md) |
+| **Ubiquiti EdgeSwitch** | Show only: starting point | Recorded output only; no switch yet | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show only: starting point | The makers' firmware in an emulator | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Other makers' virtual switches; no TP-Link or Netgear | [snmp](docs/snmp.md) |
 
@@ -70,7 +71,7 @@ and take a backup. This example is for MikroTik RouterOS.
    ```
 
    For another switch, copy its file instead: `switch-a.env` (Catalyst), `mikrotik-swos.env`, `tplink.env`, `juniper.env`,
-   `icx.env`, `horaco.env` or `snmp.env`.
+   `icx.env`, `edgeswitch.env`, `horaco.env` or `snmp.env`.
 
 2. Edit the files:
    - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
@@ -161,7 +162,7 @@ didn't. That is how a starting point becomes a working switch.
 
 - **Finish a starting point.** Each guide lists what is missing. MikroTik's PoE is written and needs somebody to try it;
   Juniper has neither PoE nor link aggregation.
-- **Add a switch**: Aruba, Arista, EdgeSwitch, Zyxel, Dell, or anything with an API, a command line or SNMP. The UniFi side is
+- **Add a switch**: Aruba, Arista, Zyxel, Dell, or anything with an API, a command line or SNMP. The UniFi side is
   done, so most of the work is translating ports and VLANs. Start with [`docs/backends.md`](docs/backends.md).
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the setup and what a pull request needs. Report security problems privately, as
