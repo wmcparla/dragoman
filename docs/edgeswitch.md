@@ -87,7 +87,9 @@ refused whole, with the reason in the log. A new network in UniFi is a change to
 2. Take a backup of the switch's configuration, save it on the switch (`write memory`), and make sure that you can get to the
    switch to turn it off and on: that brings back what was saved last.
 3. Take `EDGESWITCH_READ_ONLY` out: a dry run. The log must say `nothing to change`, or `the controller's config matches`. If it
-   says `HOLDING`, set the ports it names in UniFi as they are on the switch.
+   says `HOLDING`, set the ports it names in UniFi as they are on the switch. On a switch that was just reset and has nothing to
+   keep, set `FIRST_PUSH=apply` instead: with more networks in UniFi, which it tags on every port, the two would never match.
+   Leave the uplink's native VLAN in UniFi as it is on the switch (VLAN 1 after a reset); its other VLANs can be tagged.
 4. In UniFi, change the VLAN of **a port that does not matter, with nothing plugged in**. Read the `would send` lines in the log.
 5. Set `EDGESWITCH_APPLY=1` and `EDGESWITCH_SAVE=0`. Every change is then gone after the switch is turned off and on.
 6. After the change compare `show interfaces switchport` with UniFi. When you trust it, take `EDGESWITCH_SAVE` out.
