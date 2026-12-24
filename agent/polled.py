@@ -179,9 +179,8 @@ class PolledBackend(Backend, abc.ABC):
         want = self.fit(portcfg.limit(want, self.features, notes), notes)
         found = portcfg.diff(want, live)
         shown = found
-        if self.read_only and not want.vlans:   # it claims no VLANs, so the controller names none
-            notes.append("the controller's config names no VLANs, so the switch's are not compared")
-            shown = portcfg.diff(portcfg.same_vlans(want, live), live)
+        if self.read_only:   # it claims neither VLANs nor spanning tree, so the controller may say nothing about them
+            shown = portcfg.diff(portcfg.as_said(want, live, self._cfg, notes), live)
         words = [f"{'port ' + str(w) if isinstance(w, int) else w}: {t}" for w, t, _ in shown]
         news = (words, notes) != self._said
         self._said = (words, notes)
@@ -190,7 +189,7 @@ class PolledBackend(Backend, abc.ABC):
                 log.info("translator: %s", n)
         if self.first.held:
             if self.read_only:
-                # `found`, not `shown`: the switch's VLANs are still written into the controller
+                # `found`, not `shown`: the switch's settings are still written into the controller
                 self._hold([f for f in found if not f[2]], live, words if news else [])
                 return True   # nothing will ever be sent: holding would show the switch as Provisioning for good
             if any(not harmless for *_, harmless in found):

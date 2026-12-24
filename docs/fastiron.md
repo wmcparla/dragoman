@@ -67,9 +67,9 @@ reads the switch every 30 seconds, over a new login each time.
 ## The controller's settings
 
 Nothing the controller sends reaches the switch: the code sends no command but `show ...`, `enable` and
-`skip-page-display`. The agent compares the controller's config with the switch's port names, disabled ports and BPDU guard,
-and logs the differences. VLANs (`show running-config vlan`) are compared only if the config names any: this backend does
-not claim them, and Network 10.6.109 then sends none. With `CONTROLLER_URL` set it writes the switch's
+`skip-page-display`. The agent compares the controller's config with the switch's port names and disabled ports, and logs the
+differences. VLANs (`show running-config vlan`), BPDU guard and spanning tree are compared only if the config mentions them: this
+backend does not claim them, and Network 10.6.109 then sends nothing about them. With `CONTROLLER_URL` set it writes the switch's
 own settings into the controller (`docs/seed.md`), so that the controller shows the ports as they are. The controller
 still offers settings such as VLANs, and shows them as applied: remember that they are not.
 

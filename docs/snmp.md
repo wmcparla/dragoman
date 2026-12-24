@@ -49,8 +49,8 @@ SFP+ when it runs at 10G or its name says so.
 ## The controller's settings
 
 Nothing the controller sends reaches the switch. The agent compares it with the switch's port names and disabled ports, and
-logs the differences. VLANs are compared only if the config names any: this backend does not claim them, and Network 10.6.109
-then sends none. With `CONTROLLER_URL` set it writes the switch's own settings into the controller
+logs the differences. VLANs and spanning tree are compared only if the config mentions them: this backend does not claim
+them, and Network 10.6.109 then sends nothing about them. With `CONTROLLER_URL` set it writes the switch's own settings into the controller
 (`docs/seed.md`), so that the controller shows the ports as they are; a change made there has no effect on the switch.
 The controller still offers settings such as VLANs, and shows them as applied: remember that they are not.
 

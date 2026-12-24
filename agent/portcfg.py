@@ -122,10 +122,18 @@ def limit(want, features, notes):
     return want if "igmp-snooping" in features else want._replace(igmp=None)
 
 
-def same_vlans(want, live):
-    """`want` with the VLANs `live` has on each port, for a config that says nothing about VLANs."""
-    return want._replace(ports={i: p._replace(native=live.ports[i].native, tagged=live.ports[i].tagged) if i in live.ports
-                                else p for i, p in want.ports.items()})
+def as_said(want, live, text, notes):
+    """`want` with the switch's own VLANs or spanning-tree settings on each port where the system_cfg `text` says
+    nothing about them, each noted: silence is no difference."""
+    fields = []
+    if not want.vlans:
+        fields += ["native", "tagged"]
+        notes.append("the controller's config names no VLANs, so the switch's are not compared")
+    if not re.search(r"^\s*switch\.(port\.[0-9]+\.)?stp\.", text, re.M):
+        fields += ["edge", "guard", "stp"]
+        notes.append("the controller's config says nothing about spanning tree, so it is not compared")
+    return want._replace(ports={i: p._replace(**{f: getattr(live.ports[i], f) for f in fields}) if i in live.ports else p
+                                for i, p in want.ports.items()})
 
 
 def _vlans(value):

@@ -240,20 +240,30 @@ class Reading(unittest.TestCase):
             b.read_state()
         self.assertEqual(other.typed, [])
 
-    def test_a_config_without_vlans_is_no_difference_in_vlans(self):
-        # What a controller sends a device that claims none (#57).
+    def test_what_the_config_does_not_mention_is_no_difference(self):
+        # What a controller sends a device that claims neither VLANs nor spanning tree (#57).
         b = self.backend(Switch())
         b.seeder = mock.Mock()
         b.seeder.seed.return_value = ([], [])
         with self.assertLogs("dragoman", "INFO") as logs:
-            self.assertTrue(b.apply(cfg({2: {"name": "changed"}}, nets=())))
+            self.assertTrue(b.apply("switch.port.1.name=Port 1\nswitch.port.2.name=changed\nswitch.port.2.opmode=switch"))
         said = "\n".join(logs.output)
         self.assertIn("names no VLANs", said)
         self.assertIn("port 2: name None, wanted changed", said)
-        for wrong in ("native", "tagged VLANs"):
+        self.assertIn("port 1: enabled False, wanted True", said)
+        for wrong in ("native", "tagged VLANs", "guard", "stp "):
             self.assertNotIn(wrong, said)
         ports = b.seeder.seed.call_args[0][0]   # the switch's own VLANs still go to the controller
-        self.assertEqual((ports[2]["native"], ports[2]["tagged"]), (10, {20}))
+        self.assertEqual((ports[2]["native"], ports[2]["tagged"], ports[2]["stp"]), (10, {20}, False))
+        self.assertTrue(ports[1]["bpdu_guard"])
+
+    def test_what_the_config_mentions_is_compared(self):
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.backend(Switch()).apply(cfg())
+        said = "\n".join(logs.output)
+        self.assertIn("port 1: guard True, wanted False", said)
+        self.assertIn("port 2: native 10, wanted 1", said)
+        self.assertNotIn("not compared", said)
 
     def test_nothing_but_reading_is_ever_sent(self):
         s = Switch()
