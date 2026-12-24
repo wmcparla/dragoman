@@ -7,6 +7,7 @@ config dragoman 'main'
 	# The MAC the switch presents to the controller (its identity there).
 	option mac 'SWITCH_MAC'
 	# 0: log the uci batch each new config would run and change nothing. 1: apply it, with rollback.
+	# Adopt the switch with 0: while this is 1 an adoption is refused.
 	option apply '0'
 	# Seconds an applied config has to let the agent reach the controller again before it is rolled back.
 	option rollback '90'

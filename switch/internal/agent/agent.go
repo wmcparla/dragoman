@@ -207,6 +207,9 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 	}
 	a.log.Printf("device %s (%s) informing %s, adopted=%v; %s", cfg.MAC, cfg.Model, a.session.InformURL(),
 		a.session.Adopted(), mode)
+	if cfg.Apply && !a.session.Adopted() {
+		a.log.Printf("not adopted, and apply is 1: an adoption is refused until apply is 0")
+	}
 	return a, nil
 }
 
@@ -331,6 +334,13 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 		a.log.Printf("inform: answer ignored: it gives a key that is none (%s)", text)
 		return true, pendingWait
 	}
+	// What is left on the default key gives the device a key: an adoption. Whoever adopts a switch that applies runs it, so
+	// it is adopted in a dry run (docs/switch.md, "Adoption").
+	if key == inform.DefaultKey && a.cfg.Apply && isSetparam(plain) {
+		a.logOnce("adoption", "ADOPTION REFUSED: apply is 1, and anyone who can answer in the controller's place could adopt "+
+			"this switch. If it was you: set apply to 0, restart the agent, adopt it, then set apply to 1 again")
+		return true, pendingWait
+	}
 	a.resetCounters(plain)
 	return true, a.handle(a.session.Apply(now, plain))
 }
@@ -358,6 +368,9 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			wait = time.Second // applied at the start of the next cycle
 		case inform.EffectFactoryReset:
 			a.log.Printf("the controller forgot this device: back on the default key; the switch's network config is left as it is")
+			if a.cfg.Apply {
+				a.log.Printf("apply is 1: set it to 0 and restart the agent before adopting this switch again")
+			}
 			a.held = ""
 			a.forgetProtection()
 			wait = soonWait

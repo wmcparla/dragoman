@@ -55,3 +55,52 @@ func TestUnadoptedDoesNotApplyAKeptPush(t *testing.T) {
 		t.Fatal("the switch was changed")
 	}
 }
+
+// While the agent applies, nobody can adopt it: not at its first start, nor after a Forget. In a dry run it is adopted.
+func TestAdoptionIsRefusedWhileApplying(t *testing.T) {
+	adoption := func(r *rig) map[string]any {
+		a := push("evil", fixture(t, "system_cfg_us24pro2_udm.txt"))
+		a["mgmt_cfg"] = "authkey=" + siteKey + "\nmgmt.servers.1.url=http://198.51.100.7:8080/inform\ncfgversion=evil\n"
+		a["blocked_sta"] = "02:00:00:00:00:99"
+		return a
+	}
+	refused := func(t *testing.T, r *rig) {
+		t.Helper()
+		before, batches, reloads := r.a.session.State(), len(r.host.batches), r.host.reloads
+		r.ctl.queue(adoption(r))
+		if wait := r.cycle(t); wait != pendingWait {
+			t.Fatalf("next inform in %s", wait)
+		}
+		r.cycle(t)
+		st := r.a.session.State()
+		if st.Adopted || st.Key != before.Key || st.InformURL != before.InformURL || st.PendingSystemCfg != "" ||
+			st.CfgVersion != before.CfgVersion || len(st.BlockedSTA) != 0 {
+			t.Fatalf("state changed: %+v", st)
+		}
+		if len(r.host.batches) != batches || r.host.reloads != reloads {
+			t.Fatal("the switch was changed")
+		}
+		r.logged(t, "ADOPTION REFUSED: apply is 1")
+	}
+	t.Run("first start", func(t *testing.T) { refused(t, newRig(t, true, false)) })
+	t.Run("after a Forget", func(t *testing.T) {
+		r := newRig(t, true, true)
+		r.ctl.queue(map[string]any{"_type": "setdefault", "_key": inform.DefaultKey})
+		r.cycle(t)
+		if r.a.session.Adopted() {
+			t.Fatal("not forgotten: the test tests nothing")
+		}
+		r.logged(t, "apply is 1: set it to 0")
+		refused(t, r)
+	})
+	t.Run("dry run", func(t *testing.T) {
+		r := newRig(t, false, false)
+		a := adoption(r)
+		a["_key"] = siteKey
+		r.ctl.queue(a)
+		r.cycle(t)
+		if !r.a.session.Adopted() {
+			t.Fatal("refused in a dry run")
+		}
+	})
+}

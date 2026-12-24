@@ -176,7 +176,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `dhcp_guarding` | `0` | `1`: a network's DHCP servers by name; an RTL93xx needs a patched driver ("Blocked clients, DHCP snooping and loop protection") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
 | `l3_routing` | `0` | `1`: networks are routed on the switch ("Routing") |
-| `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
+| `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback; no adoption is taken ("Adoption") |
 | `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
 | `allow_reboot` | `0` | `1` lets the controller's Restart reboot the switch |
 | `lldp_transmit` | `1` | `0` stops the switch sending LLDP frames; neighbours are still heard and reported |
@@ -189,6 +189,11 @@ On Adopt, the controller's next answer is a `setparam` with the new key in `mgmt
 it still holds the default key: unifi-emu's rule, as `docs/protocol.md`, "Lifecycle") and informs with it from then
 on. Forget in the controller sends `setdefault`: the agent goes back to the default key and pending, and leaves the
 switch's network config as it is.
+
+**Adopt it with `apply '0'`.** While `apply` is `1` and the switch is not adopted, the agent refuses every adoption and logs
+`ADOPTION REFUSED`: the default key is public, so whoever answers in the controller's place could otherwise adopt the switch
+and change it at once. An adopted switch is not affected, and keeps its adoption over a restart or a change of `apply`. After a
+Forget, or if `state.json` is lost: set `apply '0'`, restart the service, adopt, look at the dry run's log, then set `apply '1'`.
 
 The controller adopts over SSH instead when the address a device reports is the one its informs come from
 (`docs/protocol.md`, "Adoption"), and this agent has no SSH server to answer it: the switch's own SSH login refuses

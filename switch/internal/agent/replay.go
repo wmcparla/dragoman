@@ -152,6 +152,14 @@ func unproven(plain []byte, key string) string {
 	return fmt.Sprintf("%q", r.Type)
 }
 
+// isSetparam says whether an answer is a setparam. On the default key, past unproven, that is an adoption.
+func isSetparam(plain []byte) bool {
+	var r struct {
+		Type string `json:"_type"`
+	}
+	return json.Unmarshal(plain, &r) == nil && r.Type == "setparam"
+}
+
 // badKey says what is wrong with the key an answer gives the device, or "": one that cannot be used would be saved, and
 // the agent could neither inform nor start again.
 func badKey(plain []byte, key string) string {
