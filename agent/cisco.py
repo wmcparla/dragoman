@@ -22,9 +22,7 @@ import json
 import logging
 import os
 import re
-import socket
 import time
-import urllib.parse
 import urllib.request
 
 import asyncssh
@@ -382,19 +380,6 @@ HELD_RELOG = 3600   # an unchanged HOLDING block is logged again after this many
 # RESTCONF reads failing for this long: the last port table is still reported, but its byte rates no longer repeat
 # (they read as idle, so the controller's graphs show the gap) and a warning is logged (CISCO_STALE_MAX).
 STALE_MAX = int(os.environ.get("CISCO_STALE_MAX", "600"))
-
-
-def same_controller(url, inform_url):
-    """True when two inform URLs reach the same controller: same port, and host names that resolve to a common
-    address ("controller" and the controller's own address both name it)."""
-    try:
-        a, b = urllib.parse.urlsplit(url or ""), urllib.parse.urlsplit(inform_url or "")
-        if not a.hostname or not b.hostname or (a.port or 8080) != (b.port or 8080):
-            return False
-        addrs = [{i[4][0] for i in socket.getaddrinfo(u.hostname, None)} for u in (a, b)]
-    except (OSError, ValueError):
-        return False
-    return bool(addrs[0] & addrs[1])
 
 
 class Restconf:
@@ -1101,20 +1086,7 @@ class CiscoBackend(Backend):
             return results, failed, saved
 
     def adopt_guard(self, login, url=None):
-        """Why an adoption is refused, or None. `login` is how it came: "factory" or "site" (SSH set-adopt) or
-        "inform" (the key in mgmt_cfg); `url` is the inform URL the adoption leaves the agent on. With applying on,
-        an adoption with the public factory login would hand the Catalyst to whichever controller ran it, and any
-        new adoption brings the controller's default port settings. Either is let through only when it keeps the
-        agent on its own controller (the same address and port as INFORM_URL) and the first push is held: that
-        controller's config then reaches the switch only once it matches the switch (seed.py)."""
-        if login not in ("factory", "inform") or not self.apply_enabled:
-            return None
-        if self.first.policy == "hold" and same_controller(url, os.environ.get("INFORM_URL", "")):
-            return None
-        how = "factory login" if login == "factory" else "adoption over inform"
-        return (f"{how} while CISCO_APPLY=1 for another controller than INFORM_URL, or with FIRST_PUSH=apply; set "
-                "CISCO_APPLY=0 to adopt this switch, restore its port settings in the controller, then turn "
-                "applying back on")
+        return self.first.refusal(login, url, "CISCO_APPLY") if self.apply_enabled else None
 
     def command(self, reply):
         # Client blocking is the backend's own; the other commands are cisco_cmd's (same hooks, backend.dispatch).

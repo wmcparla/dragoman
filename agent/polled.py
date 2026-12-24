@@ -148,6 +148,9 @@ class PolledBackend(Backend, abc.ABC):
     def forgotten(self):
         self._cfg, self._said = None, None
 
+    def adopt_guard(self, login, url=None):
+        return self.first.refusal(login, url, f"{self.label.upper()}_APPLY") if self.apply_enabled else None
+
     def adopted(self):
         self._cfg, self._said = None, None
         self.first.adopted()

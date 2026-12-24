@@ -19,6 +19,8 @@ for a disabled port) follow disunified's internal/unifiapi/seed.go (MIT; see NOT
 import json
 import logging
 import os
+import socket
+import urllib.parse
 
 log = logging.getLogger("dragoman.seed")
 
@@ -44,6 +46,19 @@ def policy():
     if value not in ("hold", "apply"):
         raise ValueError(f"FIRST_PUSH must be hold or apply, not {value!r}")
     return value
+
+
+def same_controller(url, inform_url):
+    """True when two inform URLs reach the same controller: same port, and host names that resolve to a common
+    address ("controller" and the controller's own address both name it)."""
+    try:
+        a, b = urllib.parse.urlsplit(url or ""), urllib.parse.urlsplit(inform_url or "")
+        if not a.hostname or not b.hostname or (a.port or 8080) != (b.port or 8080):
+            return False
+        addrs = [{i[4][0] for i in socket.getaddrinfo(u.hostname, None)} for u in (a, b)]
+    except (OSError, ValueError):
+        return False
+    return bool(addrs[0] & addrs[1])
 
 
 class FirstPush:
@@ -77,6 +92,22 @@ class FirstPush:
         self._save()
         if self._held:
             log.info("first push: adopted; the controller's config is applied once it matches the switch")
+
+    def refusal(self, login, url, variable):
+        """Why a backend that is applying (`variable`, its *_APPLY setting, is 1) refuses an adoption, or None.
+        `login` is how it came: "factory" or "site" (SSH set-adopt) or "inform" (the key in mgmt_cfg); `url` is the
+        inform URL the adoption leaves the agent on. An adoption with the public factory login would hand the switch
+        to whichever controller ran it, and any new adoption brings the controller's default port settings. Either is
+        let through only when it keeps the agent on its own controller (the same address and port as INFORM_URL) and
+        the first push is held: that controller's config then reaches the switch only once it matches the switch."""
+        if login not in ("factory", "inform"):
+            return None
+        if self.policy == "hold" and same_controller(url, os.environ.get("INFORM_URL", "")):
+            return None
+        how = "factory login" if login == "factory" else "adoption over inform"
+        return (f"{how} while {variable}=1 for another controller than INFORM_URL, or with FIRST_PUSH=apply; set "
+                f"{variable}=0 to adopt this switch, restore its port settings in the controller, then turn "
+                "applying back on")
 
     def release(self):
         self._held = False

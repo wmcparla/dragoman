@@ -142,8 +142,8 @@ Without `CONTROLLER_URL` the log names every difference and says to set those po
 
 ## Adoption with applying on
 
-The first version refused an adoption with the factory login while `CISCO_APPLY=1`: that login is public, and whoever adopts
-the agent runs the switch. It is now let through when both hold: the first push is held (`FIRST_PUSH=hold`), and
+While a backend applies (`CISCO_APPLY=1`, `ROUTEROS_APPLY=1`, `SWOS_APPLY=1`, `TPLINK_APPLY=1` or `JUNOS_APPLY=1`), an adoption with the
+factory login is refused: that login is public, and whoever adopts the agent runs the switch. It is let through when both hold: the first push is held (`FIRST_PUSH=hold`), and
 the new inform URL reaches the same controller as `INFORM_URL` (same port, host names resolving to a common
 address). An adoption into any other controller is still refused. An adoption over the inform alone (below) needs
 no SSH at all and comes from the controller the agent informs; it is let through on the same two conditions, so

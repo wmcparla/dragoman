@@ -224,9 +224,9 @@ off its own access (`docs/cisco.md`, "Management").
 Changing `DEVICE_MAC` makes a new device: the controller must adopt it again and starts it from default port
 settings. The agent holds that first config until it matches the switch, and with `CONTROLLER_URL` set it writes
 the switch's port settings into the controller so that it does (`docs/seed.md`); without it, set the ports in the
-controller by hand and the hold ends by itself. While applying, the Catalyst backend refuses an adoption with
-the factory login (it is public) or over inform unless the first push is held and the adoption keeps it on the controller
-in `INFORM_URL`. The other backends do not check this: adopt in dry run, and turn applying on afterwards.
+controller by hand and the hold ends by itself. While applying, the agent refuses an adoption with the factory
+login (it is public) or over inform unless the first push is held and the adoption keeps it on the controller in
+`INFORM_URL`.
 
 ## Contributing
 

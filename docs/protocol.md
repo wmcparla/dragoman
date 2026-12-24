@@ -104,7 +104,7 @@ The payload needs nothing extra for this: adoption over inform worked with and w
 `_default_key` and `default` fields. It does need an IP-literal host in the reported `inform_url`: with
 `http://controller:8080/inform` the controller logged `invalid inform_ip controller` and answered HTTP 400 (empty
 body) until the device reported an address; the agent always reports the URL with its host resolved
-(`agent/lifecycle.py`). While `CISCO_APPLY=1` a Catalyst agent refuses an adoption over inform, as it refuses the
+(`agent/lifecycle.py`). While it applies (`CISCO_APPLY=1`, `ROUTEROS_APPLY=1` and so on) the agent refuses an adoption over inform, as it refuses the
 factory login over SSH (below), unless its first push is held (`FIRST_PUSH=hold`, `docs/seed.md`) and it stays on
 the controller in `INFORM_URL`: a new adoption brings the controller's default port settings.
 
@@ -464,11 +464,11 @@ the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digit
 only from a login with the site's credentials: the factory login, which stays valid until a `system_cfg` with a
 `users.` section arrives, cannot move it to another controller or key (a controller that forgot the device without
 telling it gets it back as described under "Lifecycle"). Commands over 4096 characters are refused;
-a refused password is answered after 2 s and a client has 30 s to log in. The Catalyst backend also refuses an adoption
-made with the factory login while `CISCO_APPLY=1` (exit 1, logged), since before adoption, or after a Forget, that
+a refused password is answered after 2 s and a client has 30 s to log in. Every backend that can change its switch also refuses an
+adoption made with the factory login while it applies (`CISCO_APPLY=1` and so on; exit 1, logged), since before adoption, or after a Forget, that
 login is public and whoever adopts the agent would run the switch. It lets one through only when the first push is
 held and the new inform URL reaches the controller in `INFORM_URL` (`docs/seed.md`); otherwise adopt with applying
-paused, then turn it on. The other backends have no such check: adopt them with applying off. With `DEVICE_CONSOLE=1`, an interactive session (an admin's `ssh`) gets the backend's
+paused, then turn it on. With `DEVICE_CONSOLE=1`, an interactive session (an admin's `ssh`) gets the backend's
 console, and only after a login with the site's credentials; the factory login gets a one-line refusal. It is off
 by default: the controller's debug console does not use SSH (the UI's terminal is a WebRTC session the controller
 asks the device to build, `cmd build-ssh-session`), the agent does not offer that, and it does not claim the
