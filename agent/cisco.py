@@ -970,6 +970,9 @@ class CiscoBackend(Backend):
                             record["global"] = list(record.get("global", [])) + [line]
         return record
 
+    def forgotten(self):
+        self._cfg = None
+
     def adopted(self):
         """The agent was just adopted (dragoman.py): hold the controller's first config (seed.py). The config
         kept from an earlier adoption is dropped: the switch usually runs it, so checked against the switch it

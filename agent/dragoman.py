@@ -588,6 +588,7 @@ def handle(reply, state, backend):
         state.pop("last_answer", None)
         save_state(state)
         AUTH.reset()
+        backend.forgotten()
         DEVICE.note_restart()
         return 5
     if kind == "upgrade":

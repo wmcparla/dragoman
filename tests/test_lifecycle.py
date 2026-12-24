@@ -131,7 +131,9 @@ class CfgversionTest(AgentCase):
 
     def test_setdefault_drops_what_is_owed(self):
         self.push("v2", Backend(False))
-        dragoman.handle({"_type": "setdefault"}, self.state, self.ports)
+        with mock.patch.object(self.ports, "forgotten") as forgotten:
+            dragoman.handle({"_type": "setdefault"}, self.state, self.ports)
+        forgotten.assert_called_once_with()
         self.assertNotIn("pending_cfg", self.state)
         self.assertNotIn("commit_errors", self.inform())
 

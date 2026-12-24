@@ -52,7 +52,7 @@ agent writes the switch's port settings into the controller so that it does (`do
 |---|---|
 | native VLAN | the bridge port's `pvid`; none: `frame-types=admit-only-vlan-tagged` |
 | tagged VLANs | the port in `tagged` of each VLAN's entry in `/interface/bridge/vlan`; new entries have the comment `dragoman` |
-| port name | the interface's `comment` |
+| port name | the interface's `comment`; one that differs only by signs UniFi's name cannot have here (`"`, `;`, accents) is left |
 | port disabled | the interface's `disabled` |
 | edge port | `edge` `yes`, `no` or `auto` |
 | BPDU guard | `bpdu-guard`; a port it closed shows as blocked, and Re-enable disables and enables the bridge port |
@@ -93,7 +93,7 @@ A bond made by hand is never changed. To manage one, put its name in `ROUTEROS_P
 > **Written from MikroTik's manual and never run on a switch**, not even a virtual one: a CHR has no PoE. Off by default.
 
 `ROUTEROS_POE=<watts>`, the switch's PoE budget, turns it on: the controller then shows each port's power, and can turn
-PoE on (`auto-on`) or off and power-cycle a port, though never the one in `ROUTEROS_UPLINK`. Without it the agent neither
+PoE on (`auto-on`) or off and power-cycle a port, though never the one in `ROUTEROS_UPLINK`, where Off is logged and not done. Without it the agent neither
 reads nor changes PoE. Before turning it on:
 
 - **A port whose PoE you turned off by hand is turned on** once the first config is through, unless you set it to Off in
@@ -106,8 +106,12 @@ reads nor changes PoE. Before turning it on:
 RouterOS has no transaction and saves every change at once. So before the first change the agent puts an entry named
 `dragoman-rollback` in `/system/scheduler`, holding a script that restores the settings from before. The agent then makes
 the changes, reads the configuration back over a new connection and, if it is right, removes the entry. If the agent
-is cut off, the switch runs the script after `ROUTEROS_ROLLBACK` seconds (60). A change RouterOS refuses is undone at once. Where
+is cut off, the switch runs the script after `ROUTEROS_ROLLBACK` seconds (60). A change RouterOS refuses is undone at once, and so is one
+that goes so slowly that the last ten seconds would not be left to read it back: raise `ROUTEROS_ROLLBACK` then. Where
 an aggregation is involved, undoing it builds the bonds and their bridge ports again as they were.
+
+A change is right only if the whole VLAN table is as written, ports outside `ROUTEROS_PORTS` included. While the entry is
+there, after a restart of the agent too, nothing is compared or reported as applied.
 
 The rollback proves that the agent still reaches the switch, not that everything behind it still works.
 

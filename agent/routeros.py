@@ -34,6 +34,7 @@ log = logging.getLogger("dragoman.routeros")
 TIMEOUT = 20
 ROLLBACK = "dragoman-rollback"   # the scheduler entry's name
 OURS = "dragoman"                # the comment of a VLAN table entry the agent made
+READ_BACK = 10                   # seconds kept at the end of ROUTEROS_ROLLBACK to read the change back
 LAG = "dragoman-lag"             # the start of the name of a bond the agent made
 ONLY_TAGGED = "admit-only-vlan-tagged"
 ROLES = {"root-port": "root", "designated-port": "designated", "alternate-port": "alternate",
@@ -48,6 +49,7 @@ class Rest:
     def __init__(self, host, port, user, password, pins):
         self.base = f"https://{host}:{port}/rest"
         self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+        self.timeout = TIMEOUT
         self.opener = urllib.request.build_opener(pins.https_handler(), webread.NoRedirect)
 
     def __call__(self, method, path, body=None):
@@ -56,7 +58,7 @@ class Rest:
                                      data=None if body is None else json.dumps(body).encode(),
                                      headers={"Authorization": self.auth, "Content-Type": "application/json"})
         try:
-            with self.opener.open(req, timeout=TIMEOUT) as r:
+            with self.opener.open(req, timeout=self.timeout) as r:
                 raw = webread.read(r)
         except urllib.error.HTTPError as exc:
             try:
@@ -148,7 +150,7 @@ def config(raw, ports):
         also = sorted(v for v, m in untagged.items() if carrier in m and v != pvid)
         edge = b.get("edge", "auto")
         out[idx] = portcfg.Port(
-            enabled=not yes(i.get("disabled")), name=i.get("comment") or None, native=native,
+            enabled=not yes(i.get("disabled")), name=portcfg.clean_name(i.get("comment")), native=native,
             tagged=frozenset(v for v, m in tagged.items() if carrier in m and v != native),
             edge={"yes": "enabled", "no": "disabled"}.get(edge, "auto" if edge == "auto" else f"set to {edge}"),
             guard=yes(b.get("bpdu-guard")), lag=int(bond[len(LAG):]) if bond else None,
@@ -256,6 +258,24 @@ def operations(want, live, raw, ports):
     if body:
         ops.append(("PATCH", f"/interface/bridge/{raw.bridge['.id']}", body))
     return ops
+
+
+def vlans_after(raw, ops):
+    """The static VLAN table once every one of `ops` is done, as (tagged, untagged) of Raw.members(). The comparison with
+    `want` covers the mapped ports only; this one covers every other port in the table too."""
+    menu, table = "/interface/bridge/vlan", {v[".id"]: dict(v) for v in raw.vlans}
+    for n, (method, path, body) in enumerate(ops):
+        if path == menu:
+            table[f"new {n}"] = body
+        elif path.startswith(menu + "/"):
+            key = path.rpartition("/")[2]
+            table.pop(key) if method == "DELETE" else table[key].update(body)
+    return vlan_table(Raw(raw.bridge, {}, {}, table.values(), ()))
+
+
+def vlan_table(raw):
+    """{VLAN id: its interfaces}, tagged and untagged; a VLAN without any is as good as none."""
+    return [{v: m for v, m in raw.members(kind).items() if m} for kind in ("tagged", "untagged")]
 
 
 def restore(raw, ports, new=()):
@@ -452,6 +472,9 @@ class RouterOSBackend(PolledBackend):
     def _armed(self):
         return [s for s in self.rest("GET", "/system/scheduler") if s.get("name") == ROLLBACK]
 
+    def unsettled(self):
+        return bool(self._armed())
+
     def push(self, want, live):
         raw = self._raw
         ops = operations(want, live, raw, self.ports)
@@ -460,17 +483,25 @@ class RouterOSBackend(PolledBackend):
             if self._armed():
                 log.info("translator: an earlier change on %s is still waiting to be undone; later", self.host)
                 return None
+            end = time.monotonic() + self.rollback   # from before the entry is made: never later than the switch's own
             self.rest("PUT", "/system/scheduler", {"name": ROLLBACK, "interval": f"{self.rollback}s",
                                                    "policy": "read,write,test", "on-event": script})
         except polled.ERRORS as exc:
             log.info("translator: cannot arm the rollback on %s (%s); nothing changed", self.host, exc)
             return None
-        end = time.monotonic() + self.rollback
         log.info("translator: %d changes for %s, undone by the switch in %d s unless confirmed", len(ops), self.host,
                  self.rollback)
-        for method, path, body in ops:
+        slowest = 0
+        for n, (method, path, body) in enumerate(ops):
+            began = time.monotonic()
+            left = end - READ_BACK - began
+            if left <= slowest:   # nothing may still be written when the switch puts its old settings back
+                log.info("translator: %s is too slow: %d of %d changes in %d s; putting the old settings back. Raise "
+                         "ROUTEROS_ROLLBACK (%s)", self.host, n, len(ops), began - end + self.rollback, self.docs)
+                return self._undo(script, end)
             log.info("  %s %s %s", method, path, json.dumps(body) if body else "")
             try:
+                self.rest.timeout = min(TIMEOUT, left)
                 self.rest(method, path, body)
             except Refused as exc:
                 log.info("translator: %s refused a change (%s); putting the old settings back", self.host, exc)
@@ -478,10 +509,14 @@ class RouterOSBackend(PolledBackend):
             except OSError as exc:   # perhaps this change cut the agent off: the checks below, or the switch, decide
                 log.info("translator: no answer from %s (%s)", self.host, exc)
                 break
-        left = ["never read back"]
+            finally:
+                self.rest.timeout, slowest = TIMEOUT, max(slowest, time.monotonic() - began)
+        left, vlans = ["never read back"], vlans_after(raw, ops)
         while time.monotonic() < end - 5:
             try:
                 left = [t for _, t, _ in portcfg.diff(want, self.read_config())]
+                if vlan_table(self._raw) != vlans:
+                    left.append("the VLAN table is not what was written")
                 if not left:
                     for s in self._armed():
                         self.rest("DELETE", f"/system/scheduler/{s['.id']}")
@@ -589,6 +624,9 @@ class RouterOSBackend(PolledBackend):
         return next(e[".id"] for e in self.rest("GET", "/interface/ethernet/poe") if e["name"] == self.ports[port - 1])
 
     def set_poe_mode(self, port, mode):
+        if mode == "off" and port == self.uplink:
+            log.info("PoE port %d: stays on, as it is the uplink (ROUTEROS_UPLINK)", port)
+            return True
         self.rest("PATCH", f"/interface/ethernet/poe/{self._poe_entry(port)}",
                   {"poe-out": "off" if mode == "off" else "auto-on"})
         self._poe[port]["poe-out"] = "off" if mode == "off" else "auto-on"

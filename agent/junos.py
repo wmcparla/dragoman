@@ -12,6 +12,7 @@ Everything else in the configuration stays as it is. The SSH host key is pinned 
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -23,6 +24,7 @@ import asyncssh
 
 import polled
 import portcfg
+import webread
 from polled import PolledBackend
 
 log = logging.getLogger("dragoman.junos")
@@ -153,9 +155,11 @@ def config(root, ports):
                 native = min(vids) if vids else 1
         s = rstp.get(name, rstp.get("all"))
         out[idx] = portcfg.Port(
-            enabled=i is None or i.find("disable") is None, name=text(i, "description") or None if i is not None else None,
-            native=native, tagged=tagged, edge="enabled" if s is not None and s.find("edge") is not None else "disabled",
-            guard=name in guard, stp=s is not None and s.find("disable") is None, odd=odd)
+            enabled=i is None or i.find("disable") is None, name=portcfg.clean_name(text(i, "description")) if i is not None else None,
+            native=native, tagged=tagged, guard=name in guard, odd=odd,
+            # Under MSTP or VSTP spanning tree is not the agent's: both sides then say UniFi's default (fit()).
+            edge="auto" if other else "enabled" if s is not None and s.find("edge") is not None else "disabled",
+            stp=other is not None or (s is not None and s.find("disable") is None))
     prio = re.fullmatch(r"(\d+)(k?)", text(cfg, "protocols/rstp/bridge-priority", "32k"))
     priority = int(prio[1]) * (1024 if prio[2] and int(prio[1]) < 64 else 1) if prio else None
     return portcfg.Config(out, frozenset(v for n, v in names.items() if n != BLOCKED), True, None if other else priority)
@@ -326,13 +330,13 @@ class Session:
     """One NETCONF session on an SSH connection of its own."""
 
     def __init__(self, connect):
-        self.connect = connect
+        self.connect, self.buf = connect, ""
 
     async def __aenter__(self):
         self.ssh = self.connect()
         conn = await self.ssh.__aenter__()
         try:
-            self.w, self.r, _ = await conn.open_session(subsystem="netconf")
+            self.w, self.r, _ = await asyncio.wait_for(conn.open_session(subsystem="netconf"), SSH_TIMEOUT)
             await self._answer(SSH_TIMEOUT)
             self.w.write("<hello xmlns='urn:ietf:params:xml:ns:netconf:base:1.0'><capabilities><capability>"
                          f"urn:ietf:params:netconf:base:1.0</capability></capabilities></hello>{END}")
@@ -345,10 +349,27 @@ class Session:
         await self.ssh.__aexit__(*exc)
 
     async def _answer(self, timeout):
-        try:
-            return (await asyncio.wait_for(self.r.readuntil(END), timeout))[:-len(END)]
-        except asyncio.IncompleteReadError:
-            raise ConnectionError("the NETCONF session ended") from None
+        return await asyncio.wait_for(self._until_end(), timeout)
+
+    async def _until_end(self):
+        # Not readuntil(): it gives up on an answer larger than the SSH window, 2 MB, as a big MAC table is.
+        parts, size, tail = [], 0, ""
+        chunk = self.buf
+        while True:
+            at = (tail + chunk).find(END)
+            if at >= 0:
+                text = "".join(parts) + chunk
+                at += len(text) - len(chunk) - len(tail)
+                self.buf = text[at + len(END):]
+                return text[:at]
+            parts.append(chunk)
+            size += len(chunk)
+            if size > webread.MAX_ANSWER:
+                raise webread.AnswerTooBig(f"answer over {webread.MAX_ANSWER} bytes")
+            tail = (tail + chunk)[1 - len(END):]
+            chunk = await self.r.read(1 << 16)
+            if not chunk:
+                raise ConnectionError("the NETCONF session ended")
 
     async def rpc(self, body, timeout=RPC_TIMEOUT):
         self.w.write(f"<rpc>{body}</rpc>{END}")
@@ -372,6 +393,13 @@ class JunosBackend(PolledBackend):
         self._model = self._root = None
         self._vlans = {"default": 1}
         self._pending = 0   # until then an unconfirmed commit may still be waiting for Junos to undo it
+        self._pending_file = os.path.join(state_dir, "junos-pending.json")   # the same over a restart, by the wall clock
+        try:
+            with open(self._pending_file) as fh:
+                left = json.load(fh)["until"] - time.time()
+            self._pending = time.monotonic() + min(left, COMMIT_TIMEOUT + 60 * self.rollback + UNDO_TIME)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
 
     def _session(self):
         return Session(lambda: self.pins.ssh(self.host, self.port, username=self.user, password=self.password,
@@ -421,6 +449,10 @@ class JunosBackend(PolledBackend):
     def fit(self, want, notes):
         if not want.stp:
             notes.append("spanning tree is off in UniFi; left as it is on the switch")
+        other = other_stp(self._root.find(".//configuration")) if self._root is not None else None
+        if other:
+            notes.append(f"the switch runs {other.upper()}: its spanning tree is left alone")
+            return want._replace(ports={i: p._replace(edge="auto", stp=True) for i, p in want.ports.items()})
         ports = {}
         for i, p in want.ports.items():
             # "auto" as the Catalyst backend has it: an access port is an edge (and stops being one when it hears a
@@ -460,10 +492,19 @@ class JunosBackend(PolledBackend):
         return True
 
     # --- write --------------------------------------------------------------------------------------------------
+    def unsettled(self):
+        return time.monotonic() < self._pending
+
+    def _wait(self, seconds):
+        """Compare and send nothing for so long; 0: nothing is waiting any more."""
+        self._pending = time.monotonic() + seconds if seconds else 0
+        if seconds:
+            with open(os.open(self._pending_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+                json.dump({"until": int(time.time() + seconds)}, fh)
+        elif os.path.exists(self._pending_file):
+            os.remove(self._pending_file)
+
     def push(self, want, live):
-        if time.monotonic() < self._pending:
-            log.info("translator: Junos on %s has a change to undo first; later", self.host)
-            return None
         try:
             lines = commands(want, live, self._root, self.ports)
         except ValueError as exc:
@@ -476,26 +517,29 @@ class JunosBackend(PolledBackend):
                  self.rollback)
         for line in lines:
             log.info("  %s", line)
-        end = time.monotonic() + 60 * self.rollback
+        self._wait(COMMIT_TIMEOUT + 60 * self.rollback + UNDO_TIME)   # should the agent stop before it is settled
         try:
             self._run(self._load(lines))
         except RpcError as exc:
+            self._wait(0)
             log.info("translator: %s refused the change (%s); nothing was committed", self.host, exc)
             return False
         except (OSError, ValueError, TimeoutError) as exc:   # perhaps it was committed: the check below finds out
             log.info("translator: the session with %s broke off (%s)", self.host, exc or type(exc).__name__)
+        end = time.monotonic() + 60 * self.rollback   # Junos counts from the end of the commit, which can take minutes
         why = "never read back"
         while time.monotonic() < end - MARGIN:
             try:
                 why = self._run(self._confirm(want))
                 if why is None:
+                    self._wait(0)
                     return True
             except polled.ERRORS as exc:
                 why = str(exc) or type(exc).__name__
             time.sleep(5)
         # Never undone from here: `rollback 1` after Junos has undone the change itself would bring it back. Until
         # Junos has, any further commit would confirm it, so nothing is sent (_pending).
-        self._pending = end + UNDO_TIME
+        self._wait(max(end - time.monotonic(), 0) + UNDO_TIME)
         log.info("translator: NOT CONFIRMED on %s (%s); Junos goes back to the configuration before it", self.host, why)
         return False
 
@@ -510,7 +554,10 @@ class JunosBackend(PolledBackend):
             except RpcError:
                 await s.rpc("<discard-changes/>")
                 raise
-            await s.rpc("<unlock><target><candidate/></target></unlock>")
+            try:
+                await s.rpc("<unlock><target><candidate/></target></unlock>")
+            except RpcError as exc:   # it is committed all the same, and the lock goes with the session
+                log.debug("junos: unlock: %s", exc)
 
     async def _confirm(self, want):
         """Read the committed config over a new connection and confirm it when it is what was wanted: None, or what

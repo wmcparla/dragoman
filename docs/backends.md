@@ -29,6 +29,8 @@ when its keys do not arrive), `system()`, `lldp()`,
 `command()` dispatches to (`locate`, `power_cycle`, `port_recovery`, `clear_counters`, `block_client`),
 `blocked_sta()`, and the PoE hooks (`poe_ports`, `poe_budget`, `poe_status`, `set_poe_mode`, `apply_poe`).
 
+`forgotten()` is called when the controller forgets the device: stop keeping the switch on its config.
+
 Raise from `__init__` for a configuration the backend cannot run with; anything `apply()` raises is caught, logged
 and reported to the controller as a failed config.
 
@@ -44,6 +46,9 @@ controller, repairs drift and handles a switch that stops answering. The backend
 | `read_state()` | the port table, `system()`, `lldp()` and `environment()`, read now |
 | `read_config()` | the switch's configuration as a `portcfg.Config` |
 | `push(want, live)` | `True` once the switch runs `want`, read back over a new connection; it must undo a change that cuts the agent off |
+
+`unsettled()` says that the switch may still undo an earlier change by itself: nothing is compared or reported until then.
+Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
 A backend that cannot change its switch sets `read_only`: every config is then only compared and logged. `fit(want,
 notes)` is for where the switch cannot do everything `portcfg.Port` can say: it returns what the switch gets instead.

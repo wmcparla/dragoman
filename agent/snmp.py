@@ -162,7 +162,10 @@ class Client:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(self.address)   # answers from any other address are dropped by the kernel
             while True:
-                for oid, v in self._ask(sock, at):
+                got = self._ask(sock, at)
+                if not got:
+                    raise SnmpError(f"{column}: an answer with nothing in it")
+                for oid, v in got:
                     if v is None or not oid.startswith(column + ".") or oid[len(column) + 1:] in out:
                         return out
                     out[oid[len(column) + 1:]] = v

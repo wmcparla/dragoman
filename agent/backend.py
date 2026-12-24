@@ -169,6 +169,10 @@ class Backend(abc.ABC):
     def adopted(self):
         """A new adoption: forget anything tied to the previous controller's config."""
 
+    def forgotten(self):
+        """The controller forgot the device: its config is no longer kept on the switch (drift repair), which stays
+        as it is."""
+
     def problem(self):
         """Why the agent cannot do its job for this switch right now (unreachable, identity refused), or None. The
         heartbeat carries it and the image's health check fails on it (healthcheck.py)."""

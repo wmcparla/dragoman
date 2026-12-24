@@ -48,7 +48,7 @@ VLAN has no equivalent in UniFi and must be set by hand on one side.
 | native VLAN alone | `interface-mode access` and that VLAN |
 | native and tagged VLANs | `interface-mode trunk`, `native-vlan-id`, and every VLAN as a member |
 | no VLAN at all | a trunk of the VLAN `unifi-blocked` alone (the highest free id), since Junos refuses a trunk without one |
-| port name, port disabled | the interface's `description` and `disable` |
+| port name, port disabled | the interface's `description` and `disable`; a description that differs only by signs a name cannot have here (`"`, `;`, accents) is left |
 | spanning tree | `protocols rstp interface`, with `disable` where it is off |
 | edge port | `edge`; "auto" means an access port is an edge and a trunk is not |
 | bridge priority | `protocols rstp bridge-priority` |
@@ -74,9 +74,10 @@ snooping, egress limits, 802.1X, routing, ACLs.
 
 The agent locks the candidate configuration (it refuses to start while somebody else is editing), loads its changes and
 commits them with `commit confirmed`. It then reads the configuration back over a new connection and confirms the
-commit if it is right. If it cannot, Junos goes back to the old configuration after `JUNOS_ROLLBACK` minutes (2; the vQFX
+commit if it is right. The time for that starts when the commit is done, which can take a switch minutes. If it cannot, Junos goes back to the old configuration after `JUNOS_ROLLBACK` minutes (2; the vQFX
 took one minute longer than asked). Until then the agent sends nothing more, because any commit would confirm the bad
-one: do not commit by hand either in that time. A change Junos refuses is discarded and never committed.
+one, and reports nothing as applied, after a restart of the agent too (`junos-pending.json` in the state directory): do
+not commit by hand either in that time. A change Junos refuses is discarded and never committed.
 
 ## Drift
 

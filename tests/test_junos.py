@@ -79,7 +79,7 @@ class ConfigTest(unittest.TestCase):
 class CommandsTest(unittest.TestCase):
     def lines(self, ports, root, names=("ge-0/0/0",), **kw):
         want = portcfg.parse(cfg(ports, **kw), len(names))[0]
-        b = mock.Mock(spec=junos.JunosBackend)
+        b = mock.Mock(spec=junos.JunosBackend, _root=root)
         want = junos.JunosBackend.fit(b, want, [])
         return junos.commands(want, junos.config(root, list(names)), root, list(names))
 
@@ -158,6 +158,7 @@ class PushTest(unittest.TestCase):
             "JUNOS_APPLY": "1", "FIRST_PUSH": "apply", "JUNOS_ROLLBACK": "1"})
         env.start()
         self.addCleanup(env.stop)
+        self.dir = tmp.name
         self.b, self.sent, self.clock = junos.JunosBackend(tmp.name), [], 1000.0
         self.before = conf(switched("ge-0/0/0"), "<vlan><name>v30</name><vlan-id>30</vlan-id></vlan>",
                            "<rstp><interface><name>ge-0/0/0</name></interface></rstp>")
@@ -231,14 +232,68 @@ class PushTest(unittest.TestCase):
             self.b.read_config()
 
     def test_the_session_ending_is_an_error_a_backend_expects(self):
-        s = junos.Session(None)
-        s.r = mock.Mock()
-
-        async def ended(_):
-            raise asyncio.IncompleteReadError(b"", None)
-        s.r.readuntil = ended
         with self.assertRaises(ConnectionError):
-            asyncio.run(s._answer(1))
+            self.answers_of(["<hello/>", ""], 1)
+
+    @staticmethod
+    def answers_of(chunks, count):
+        s, chunks = junos.Session(None), iter(chunks)
+        s.r = mock.Mock(read=mock.AsyncMock(side_effect=lambda _: next(chunks)))
+
+        async def go():
+            return [await s._answer(5) for _ in range(count)]
+        return asyncio.run(go())
+
+    def test_answers_are_split_at_their_end(self):
+        self.assertEqual(self.answers_of(["<a/>]]>", "]]>", "<b/>]]", ">]]><c/>", "]]>]]>"], 3), ["<a/>", "<b/>", "<c/>"])
+        self.assertEqual(self.answers_of(["<a/>]]>]]><b/>]]>]]>"], 2), ["<a/>", "<b/>"])
+        big = "x" * 65536
+        self.assertEqual(len(self.answers_of([big] * 64 + ["]]>]]>"], 1)[0]), 64 * 65536)   # over the SSH window
+        with mock.patch.object(junos.webread, "MAX_ANSWER", 1000), self.assertRaises(OSError):
+            self.answers_of([big] * 2, 1)
+
+    def test_a_commit_waiting_to_be_undone_is_not_taken_for_applied(self):
+        self.answers["<commit-configuration/>"] = junos.RpcError("busy")   # it is there, but cannot be confirmed
+        self.assertIs(self.b.apply(cfg()), False)
+        self.assertIsNone(self.b.apply(cfg()))
+        self.assertFalse(os.path.exists(self.b.record))
+        again = junos.JunosBackend(self.dir)   # the agent restarted
+        again._session = self.b._session
+        self.assertIsNone(again.apply(cfg()))
+        self.clock += 60 + junos.UNDO_TIME
+        self.now = self.before                 # Junos undid it
+        del self.answers["<commit-configuration/>"]
+        self.assertIs(again.apply(cfg()), True)
+        self.assertIsNone(junos.JunosBackend(self.dir)._pending or None)
+
+    def test_the_time_to_confirm_starts_after_a_slow_commit(self):
+        def slow():
+            self.clock += 110
+            return self.commit()
+        self.answers["<confirmed/>"] = slow
+        self.assertIs(self.b.apply(cfg()), True)
+
+    def test_a_commit_whose_unlock_fails_is_still_confirmed(self):
+        self.answers["<unlock>"] = junos.RpcError("no")
+        self.assertIs(self.b.apply(cfg()), True)
+
+    def test_a_vlan_change_on_a_switch_with_mstp(self):
+        vlan, mstp = "<vlan><name>v30</name><vlan-id>30</vlan-id></vlan>", "<mstp><interface><name>all</name></interface></mstp>"
+        self.now = conf(switched("ge-0/0/0"), vlan, mstp)
+        self.after = conf(switched("ge-0/0/0", "1 20 30", "trunk", "<native-vlan-id>1</native-vlan-id>"), vlan, mstp)
+        self.assertIs(self.b.apply(cfg()), True)
+        self.assertFalse([x for x in self.sent if "stp" in x and "load" in x])
+        self.now, self.after = self.after, conf(
+            switched("ge-0/0/0", "1 20 30", "trunk", "<native-vlan-id>1</native-vlan-id>"), vlan, mstp
+            + "<layer2-control><bpdu-block><interface><name>ge-0/0/0</name></interface></bpdu-block></layer2-control>")
+        self.assertIs(self.b.apply(cfg({1: {"stp.bpdu_guard": "enabled"}})), True)   # that one is not spanning tree's
+
+    def test_a_description_unifi_cannot_hold_is_left_alone(self):
+        for text in ("uplink; core", "B\u00fcro", "Port 1"):
+            xml = conf(switched("ge-0/0/0", top=f"<description>{text}</description>"))
+            name = junos.config(xml, ["ge-0/0/0"]).ports[1].name
+            self.assertEqual(name, portcfg.clean_name(text))
+            self.assertEqual(portcfg.clean_name(name), name)   # what comes back from the controller
 
 
 class ReadTest(unittest.TestCase):
@@ -247,6 +302,21 @@ ge-0/0/0
 </name><admin-status junos:format="Enabled">up</admin-status><oper-status>up</oper-status><speed>1000mbps</speed>
 <link-mode>Full-duplex</link-mode><traffic-statistics><input-bytes>10</input-bytes><output-bytes>20</output-bytes>
 </traffic-statistics><input-error-list><input-errors>3</input-errors></input-error-list></physical-interface></interface-information>"""
+
+    def test_a_switch_that_never_opens_the_session(self):
+        class Conn:
+            async def open_session(self, **_):
+                await asyncio.sleep(60)
+        ssh = mock.MagicMock()
+        ssh.__aenter__ = mock.AsyncMock(return_value=Conn())
+        ssh.__aexit__ = mock.AsyncMock()
+
+        async def go():
+            async with junos.Session(lambda: ssh):
+                pass
+        with mock.patch.object(junos, "SSH_TIMEOUT", 0.05), self.assertRaises(TimeoutError):
+            asyncio.run(go())
+        ssh.__aexit__.assert_awaited()
 
     def test_rows(self):
         mac = ("<l2ng-l2-mac-address>02:00:00:00:00:AA</l2ng-l2-mac-address>"

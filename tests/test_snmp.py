@@ -160,6 +160,11 @@ class SnmpTest(unittest.TestCase):
             with mock.patch.object(b.client, "_ask", side_effect=lambda *_: [(f"{IF}.2.{next(n)}", 1)]):
                 b.client.walk(f"{IF}.2")
 
+    def test_an_empty_answer_ends_the_walk(self):
+        b = self.backend(mib())
+        with mock.patch.object(b.client, "_ask", return_value=[]), self.assertRaises(snmp.SnmpError):
+            b.client.walk(snmp.UPTIME)
+
     def test_oid_and_numbers(self):
         for oid in ("1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1", "1.3.6.1.4.1.4294967295"):
             self.assertEqual(snmp.text_oid(snmp.read_tlv(snmp.ber_oid(oid), 0)[1]), oid)

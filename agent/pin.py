@@ -14,6 +14,7 @@ before the HTTP request (and its Authorization header) is written. The certifica
 a CA: the Catalyst's is self-signed, so its SHA-256 fingerprint is the identity.
 """
 
+import asyncio
 import datetime
 import hashlib
 import http.client
@@ -29,6 +30,7 @@ import asyncssh
 
 log = logging.getLogger("dragoman.pin")
 LOUD_EVERY = 300   # seconds between repeats of the same mismatch error (each read would log it otherwise)
+CLOSE_TIMEOUT = 5  # seconds an SSH connection gets to close
 
 
 class PinMismatch(ConnectionError):
@@ -177,9 +179,9 @@ class _PinnedSSH:
     async def __aexit__(self, *exc):
         self.conn.close()
         try:
-            await self.conn.wait_closed()
-        except (OSError, asyncssh.Error):
-            pass
+            await asyncio.wait_for(self.conn.wait_closed(), CLOSE_TIMEOUT)
+        except (OSError, asyncssh.Error):   # a timeout is an OSError
+            self.conn.abort()
 
 
 class _Handler(urllib.request.HTTPSHandler):

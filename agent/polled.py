@@ -69,6 +69,11 @@ class PolledBackend(Backend, abc.ABC):
         over a new connection and runs it; False when it refused or went back to its old config; None when the push
         broke off."""
 
+    def unsettled(self):
+        """Whether the switch may still undo an earlier change by itself. Until it has, or has not, its config says
+        nothing: compared now, a change about to be undone would be reported as applied."""
+        return False
+
     def fit(self, want, notes):
         """`want` with what this switch cannot do replaced by what it does instead, each with a note."""
         return want
@@ -136,6 +141,9 @@ class PolledBackend(Backend, abc.ABC):
         return None
 
     # --- write side ---------------------------------------------------------------------------------------------
+    def forgotten(self):
+        self._cfg, self._said = None, None
+
     def adopted(self):
         self._cfg, self._said = None, None
         self.first.adopted()
@@ -149,6 +157,11 @@ class PolledBackend(Backend, abc.ABC):
     def _reconcile(self, drift=False):
         self._check_t = time.time()
         try:
+            if self.apply_enabled and self.unsettled():
+                if self._said != "unsettled":
+                    log.info("translator: %s has an earlier change to undo first; later", self.host)
+                self._said = "unsettled"
+                return None
             live = self.read_config()   # first: a backend may learn its ports from the switch (SNMP_PORTS=auto)
         except ERRORS as exc:
             if str(exc) != self._said:   # once, not every minute
