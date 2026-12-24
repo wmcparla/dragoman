@@ -87,6 +87,8 @@ type Agent struct {
 	edgesAt      time.Time
 	aliases      map[string]string // the port names as the agent last set them
 	aliasesKnown bool
+	routing      bool                          // networks are routed
+	fenceTried   time.Time                     // when the firewall was last asked to load its rules again
 	counterBase  map[string]telemetry.Counters // per port, the counters at its last Reset Stats
 }
 
@@ -116,11 +118,12 @@ type MEDSender interface {
 
 // probation is an applied config waiting for proof that the controller can still be reached.
 type probation struct {
-	cfgversion string           // "" for a re-apply after drift
-	network    []byte           // /etc/config/network from before it
-	tc         []openwrt.TCRule // the tc rules from before it
-	tcOnly     bool             // the network config did not change
-	resumed    bool             // from before the agent was restarted
+	cfgversion string            // "" for a re-apply after drift
+	network    []byte            // /etc/config/network from before it
+	others     map[string]string // the other configs it changed, from before it
+	tc         []openwrt.TCRule  // the tc rules from before it
+	tcOnly     bool              // the network config did not change
+	resumed    bool              // from before the agent was restarted
 	settleAt   time.Time
 	deadline   time.Time
 }
@@ -167,9 +170,14 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 		if err := host.Revert(); err != nil {
 			a.log.Printf("uci revert failed: %v", err)
 		}
+		for _, c := range configNames(j.Others) {
+			if err := host.RevertConfig(c); err != nil {
+				a.log.Printf("uci revert failed: %v", err)
+			}
+		}
 		a.log.Printf("config %q was on probation when the agent stopped: confirmed by the controller's next answer "+
 			"or rolled back in %d s", j.CfgVersion, cfg.Rollback)
-		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network), resumed: true} // times set by the first cycle
+		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network), others: j.Others, resumed: true} // times set by the first cycle
 	}
 	mode := "dry run: configs are logged, nothing is changed"
 	if cfg.Apply {
@@ -211,6 +219,7 @@ func (a *Agent) cycle(ctx context.Context) time.Duration {
 		a.applyDue()
 	}
 	a.syncSecurity()
+	a.syncRouting()
 	started := a.now()
 	answered, wait := a.inform(ctx)
 	if p := a.probation; p != nil {

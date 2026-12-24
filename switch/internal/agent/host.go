@@ -31,6 +31,7 @@ type Host interface {
 	Locked() (map[string]bool, error)
 	AddStatic(netdev, mac string, vlan int) error
 	DelStatic(netdev, mac string, vlan int) error
+	ConfigHost
 }
 
 // OpenWrt runs uci and the init scripts.
@@ -119,12 +120,15 @@ const reloadWait = 60 * time.Second
 // networkScript runs the network reload or restart in a session of its own, so whatever the reload does to the agent's
 // process group cannot stop it, and waits for it at most reloadWait. netifd applies the change after the script has
 // returned; the agent's probation (rollback) covers that.
-func (OpenWrt) ReloadNetwork() error { return networkScript("reload") }
+func (OpenWrt) ReloadNetwork() error {
+	return startAlone(exec.Command("/etc/init.d/network", "reload"), "network reload")
+}
 
-func (OpenWrt) RestartNetwork() error { return networkScript("restart") }
+func (OpenWrt) RestartNetwork() error {
+	return startAlone(exec.Command("/etc/init.d/network", "restart"), "network restart")
+}
 
-func networkScript(action string) error {
-	cmd := exec.Command("/etc/init.d/network", action)
+func startAlone(cmd *exec.Cmd, name string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -135,7 +139,7 @@ func networkScript(action string) error {
 	case err := <-done:
 		return err
 	case <-time.After(reloadWait):
-		return fmt.Errorf("network %s still running after %s; not waiting for it", action, reloadWait)
+		return fmt.Errorf("%s still running after %s; not waiting for it", name, reloadWait)
 	}
 }
 

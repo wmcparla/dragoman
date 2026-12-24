@@ -74,6 +74,7 @@ agent claims to the controller, and translates, only what it finds. The start lo
 | `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
 | `isolation` | a bridge port's isolated flag is set and cleared again. On a kernel before 6.18 it counts as not available: there the bridge may keep the flag without telling the driver |
 | `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
+| `l3_routing` | not found out: off unless set to `1`, and then only with firewall4 installed and enabled ("Routing") |
 | `igmp_snooping` | by age, since the driver gives no sign of it: a Realtek switch on an OpenWrt snapshot from 2026-12-22 (8cf07bd664) or later, or a release from 2027 on |
 | `lag`, `flow_control` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control") |
 
@@ -129,6 +130,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
+| `l3_routing` | `0` | `1`: networks are routed on the switch ("Routing") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
 | `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
 | `allow_reboot` | `0` | `1` lets the controller's Restart reboot the switch |
@@ -174,7 +176,8 @@ config is logged again (or applied, if `apply` is now `1`).
    never writes `network.lan` or any section outside its own and the takeover list.
 2. Wait while somebody's own changes to the network config are not committed (`uci changes network`): the agent's commit
    would take them along. It looks again before every inform.
-3. Copy `/etc/config/network` into `state_dir/rollback.json`.
+3. Copy `/etc/config/network` into `state_dir/rollback.json`, with `firewall` and `dhcp` if routing changes them: they are
+   committed, reloaded and rolled back together with it.
 4. `uci batch` with the batch on stdin, then `uci commit network`. If either fails: `uci revert network` (and the
    copy written back after a failed commit), and the config is refused.
 5. `/etc/init.d/network reload`, run in a session of its own (`setsid`) so it cannot take the agent with it; the agent
@@ -272,12 +275,14 @@ isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` 
 device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
 written, and netifd clears the flag. IPv4 ACL rules are claimed by their count (`max_custom_ip_acls` 64), link aggregation
-(LACP, 8192, with `max_aggregate_sessions` 8) only when set. No 802.1X, MAC ACLs or layer 3.
+(LACP, 8192, with `max_aggregate_sessions` 8) only when set. Routing (L3_ROUTING, 1) comes
+with its two limits, also only when set. No 802.1X or MAC ACLs.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
 second), egress rate limits (EGRESS_RATE_LIMIT, 32) and one mirror session (`max_mirror_sessions` 1): see Storm
-control, mirroring and egress rate limits, below.
+control, mirroring and egress rate limits, below. Routing (L3_ROUTING, 1, with `max_l3_intf` 64 and `max_static_routes`
+256), only where it is turned on: see Routing, below.
 
 ## Storm control, mirroring and egress rate limits
 
@@ -359,6 +364,55 @@ way fails. Spanning tree does the switching; `option backup_uplink` names the po
 **Before plugging it in**, give the port the same networks as the uplink and spanning tree edge off, with spanning tree on in
 the controller, and check that the path passes spanning tree's frames. A gateway in it may not take part itself: a UDM Pro
 (UniFi OS 6.1) runs no spanning tree and does pass them on. `apply '0'` watches nothing.
+
+## Routing
+
+Networks whose router in UniFi is this switch, the switch's static routes, their DHCP, and Isolate Network. **Off until
+`option l3_routing '1'`**, for two reasons:
+
+- **It runs on the switch's processor.** Read from the Realtek driver (`otto_l3.c`): the RTL930x routes in the chip only what goes
+  by a static route's next hop, never between two networks on the switch, and the RTL931x nothing. A managed switch's processor carries
+  a small part of what its ports do, and runs spanning tree and the agent too. Nothing in the controller would say why it is slow.
+- What the chip does route looks at no firewall rule, and takes a frame of any VLAN that is addressed to the switch. So the
+  agent keeps all of it out of the chip (below), and next-hop routes are slower than the driver could make them.
+
+It needs `firewall4`, installed and enabled, as nothing else would keep the networks apart. DHCP needs `dnsmasq`, installed
+and enabled; without it the networks are routed and the missing DHCP is logged. **Before enabling dnsmasq** run
+`uci set dhcp.lan.ignore=1; uci commit dhcp`: OpenWrt's own config has it serve DHCP on the management network.
+
+| UniFi | OpenWrt |
+|---|---|
+| each `switch.routing_interface.N` | `network.unifi_l3_<vlan>`, a static interface on `switch.<vlan>`, and `network.unifi_l3dev_<vlan>`, which turns IPv6 off on it |
+| `route.K` with `gateway=<ip>` / `Null0` / `interface=<id>` | `network.unifi_route_<N>_<K>`: by the next hop, `type blackhole`, or out of that network |
+| the transit's default route | the same, as 0.0.0.0/1 and 128.0.0.0/1 |
+| `opmode=dhcp_server` | `dhcp.unifi_dhcp_<vlan>`: range, lease time (at least 2 minutes), gateway and DNS servers |
+| `opmode=dhcp_relay` | `dhcp.unifi_relay_<vlan>_<n>`, one per server |
+| `purpose=guest` (Isolate Network) | a firewall zone of its own |
+
+- **The firewall**, all in `firewall.unifi_*`: ordinary networks reach each other and the transit, an isolated one only the
+  transit, where the gateway decides. Of the switch itself they reach ping, and DHCP where it is served: no SSH. A firewall whose
+  defaults forward (`forward ACCEPT`) is refused: nothing is routed.
+- **The management network is not routed to or from.** It has its own gateway, and going round that would go round its rules. A
+  host there reaches a routed network by way of the gateway. The other way round does not work, since the switch is in the
+  management network itself and cannot send such a packet to the gateway: **give the switch a management network without
+  clients** before routing on it. The answers go straight from the switch to the host, not back through the gateway; a gateway that drops
+  what it saw only half of breaks TCP there. Not tried with a UniFi gateway.
+- **The agent's way to the controller.** `network.lan` is never written. The transit's default route would replace one that the
+  management interface has (same metric), or be replaced by it, so it is written as two halves, which win without touching it.
+  A controller behind a gateway gets a host route by the management interface's gateway (`network.unifi_l3_controller`); if that gateway is
+  not known, the default route is left out. Everything else the switch itself asks for (DNS, time) goes by the transit, which works once
+  the uplink carries its VLAN (4040).
+- **Left out, with a line in the log:** a network on the management VLAN or overlapping its addresses, or on a VLAN or addresses
+  that an interface or device made by hand has; a route into the management network, or by a next hop in no routed network.
+- **Order.** The firewall is loaded before the network. firewall4 lets nothing through for a device in none of its zones, so a new
+  network is closed until its zone is there. If the zones are not in the kernel after the reload, the config is refused and
+  put back before the network is touched.
+- **While networks are routed**, also after Forget, the agent sees to two things before every inform. Forwarding from the management device is off
+  (`net.ipv4.conf.switch.<vid>.forwarding`), which also makes the Realtek driver keep IPv4 routing out of the chip. And if the firewall
+  no longer has the zones (stopped, say), forwarding goes off on every routed network until it has. Between a firewall that is stopped and
+  the next inform everything is routed, so do not stop it; after a boot the first of the two holds only from the agent's start. A switch that routes for `network.lan` by hand cannot do both.
+- With DHCP snooping on, a DHCP server that is relayed to must be behind the uplink.
+- Not done: IPv6, route distances (the controller does not send them), OSPF, VRRP.
 
 ## ACL rules
 
@@ -651,6 +705,17 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
   again 2 s after. Undone in UniFi, the ports went back to the bridge. With the controller cut off right after, the agent undid it by
   itself after the rollback time. Management was away about 10 s each time. The trap for LACP frames was refused, as there is no chip,
   and is not needed there.
+- Routing, with firewall4 and dnsmasq added, configs from a stand-in for the controller, and hosts in network namespaces on the bridge:
+  - reached: two routed networks each other, a network behind a next hop, and what is behind the transit, both ways; a management host a routed
+    network by way of the gateway;
+  - not reached: an isolated network from or to the others and what is behind them; a routed network from or to the management network through the switch;
+    the switch's SSH from a routed network; a black hole; an IPv6 host by way of the switch's MAC;
+  - DHCP leases in an ordinary and an isolated network with the gateway and DNS server set, one relayed to a server behind the transit,
+    and none for a host asking on the management or transit network;
+  - a config cut off from the controller was undone in all three files, also when the agent was killed and the switch rebooted
+    meanwhile; a controller behind the management interface's gateway stayed reachable with the transit's default route in place;
+  - the firewall stopped: routing went off at the next inform, and came back with it; a zone deleted by hand came back; routing turned
+    off left no section behind.
 
 The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
 
@@ -668,6 +733,8 @@ The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
   first-match on random lists, and tc's reading of the filters with packets through a Linux kernel.
 - Link aggregation through a switch chip: its trunk, and that LACP frames reach the CPU. Flow control on any switch.
 - An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.
+- Routing on a switch chip: its speed, that the driver keeps it out of the chip as read, and that a frame routed by the processor leaves on the
+  right port. With a real controller and gateway: only the keys were captured from one (`docs/protocol.md`).
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
 - Jumbo frames through the chip end to end (only the ports' MTU was checked).
 - What the controller does with the pretended upgrade.

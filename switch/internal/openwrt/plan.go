@@ -34,10 +34,41 @@ type Plan struct {
 	Stale     []string  // agent sections deleted that the config no longer has
 	Changed   []string  // agent sections written whose content differs from the switch's
 	Batch     string    // `uci batch` text; empty when nothing changes
+
+	Others []ConfigPlan // the other configs that change (routing)
 }
 
 // Empty says the switch already has the controller's config.
-func (p Plan) Empty() bool { return p.Batch == "" }
+func (p Plan) Empty() bool { return p.Batch == "" && len(p.Others) == 0 }
+
+// AllBatches is the `uci batch` text of every config that changes.
+func (p Plan) AllBatches() string {
+	out := p.Batch
+	for _, o := range p.Others {
+		out += o.Batch
+	}
+	return out
+}
+
+// AllChanged is the sections written, those of other configs than network with the config's name.
+func (p Plan) AllChanged() []string {
+	out := slices.Clone(p.Changed)
+	for _, o := range p.Others {
+		out = append(out, o.Changed...)
+	}
+	return out
+}
+
+// Routed is the netdevs of the networks the switch will route.
+func (p Plan) Routed() []string {
+	var out []string
+	for _, s := range p.Sections {
+		if strings.HasPrefix(s.Name, RoutedDevicePrefix) {
+			out = append(out, s.Get("name")...)
+		}
+	}
+	return out
+}
 
 // MakePlan compares the rendered sections with the switch's config. It refuses (error, nothing to apply) when a
 // section that is not the agent's would clash with one of the agent's (a device of the same name, a VLAN on the

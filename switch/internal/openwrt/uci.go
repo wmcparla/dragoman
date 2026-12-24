@@ -64,8 +64,11 @@ func Quote(value string) (string, error) {
 }
 
 // Lines is the batch lines that replace the section: a delete, the section, then each option in order.
-func (s Section) Lines() ([]string, error) {
-	full := Config + "." + s.Name
+func (s Section) Lines() ([]string, error) { return s.linesIn(Config) }
+
+// linesIn is Lines for a section of another config.
+func (s Section) linesIn(config string) ([]string, error) {
+	full := config + "." + s.Name
 	out := []string{"delete " + full, "set " + full + "=" + s.Type}
 	for _, o := range s.Options {
 		for _, v := range o.Values {

@@ -49,6 +49,7 @@ type fakeHost struct {
 	security            []string        // calls
 	refuseStatic        bool
 	edges               []string
+	configsHost
 }
 
 func (h *fakeHost) SetAlias(dev, alias string) error {
@@ -66,6 +67,10 @@ func (h *fakeHost) Batch(batch string) error {
 	h.batches = append(h.batches, batch)
 	if h.failBatch {
 		return fmt.Errorf("uci: Parse error")
+	}
+	batch, err := h.batchOthers(batch)
+	if err != nil {
+		return err
 	}
 	n, err := ucisim.Parse(h.committed)
 	if err != nil {
@@ -457,7 +462,7 @@ func TestDriftIsReappliedAtMostEveryTenMinutes(t *testing.T) {
 	if len(r.host.batches) != 2 {
 		t.Fatal("re-applied twice within ten minutes")
 	}
-	r.logged(t, "drift: the switch's network config differs from the applied config c8 (unifi_lan3)")
+	r.logged(t, "drift: the switch's config differs from the applied config c8 (unifi_lan3)")
 	r.now = r.now.Add(driftEvery)
 	r.cycle(t)
 	if len(r.host.batches) != 3 {

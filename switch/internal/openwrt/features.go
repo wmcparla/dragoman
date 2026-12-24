@@ -23,6 +23,7 @@ type Features struct {
 	ACL            bool // IPv4 ACL rules (ACLRules)
 	LAG            bool // link aggregation
 	FlowControl    bool // pause frames as the controller says (flowOptions)
+	Routing        bool // networks routed on the switch
 	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
 }
 
@@ -63,6 +64,12 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		c.ACL = nil
 	}
 	c.FlowControl, c.LAG = f.FlowControl, f.LAG
+	if !f.Routing {
+		if c.L3.Enabled {
+			note("routing not available on this switch")
+		}
+		c.L3 = L3{}
+	}
 	ports := map[int]*Port{}
 	for _, idx := range c.portIndexes() {
 		p := *c.Ports[idx]

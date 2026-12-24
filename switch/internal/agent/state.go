@@ -76,10 +76,12 @@ func writeFile(path string, b []byte, mode fs.FileMode) error {
 }
 
 // journal is a config on probation: the version applied ("" for a re-apply after drift) and the network config
-// from before it, restored if the controller cannot be reached in time.
+// (and the others it changed) from before it, restored if the controller cannot be reached in time.
 type journal struct {
 	CfgVersion string `json:"cfgversion"`
 	Network    string `json:"network"`
+	// Others is the other configs the apply changed (routing), by name.
+	Others map[string]string `json:"others,omitempty"`
 }
 
 func loadJournal(dir string) (*journal, error) {

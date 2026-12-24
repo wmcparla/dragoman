@@ -43,6 +43,8 @@ type Cfg struct {
 	FlowControl bool
 	// LAG: aggregations are made (Features.LAG).
 	LAG bool
+	// L3 is what the switch routes.
+	L3 L3
 }
 
 var (
@@ -136,6 +138,7 @@ func ParseCfg(text string) Cfg {
 		cfg.ACL = append(cfg.ACL, ACLRule{Index: i, Keys: keys})
 	}
 	slices.SortFunc(cfg.ACL, func(a, b ACLRule) int { return a.Index - b.Index })
+	cfg.L3 = parseL3(kv)
 	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]
 	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]
 	for _, name := range []string{"status", "version", "priority"} {

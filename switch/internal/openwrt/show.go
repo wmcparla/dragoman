@@ -29,7 +29,10 @@ type Show struct {
 // ParseShow reads `uci show network` output: "network.<section>=<type>" and "network.<section>.<option>=<value>",
 // where a value is one or more single-quoted words: a list prints as several, and a quote inside a value closes
 // the quoting, is escaped with a backslash and opens it again.
-func ParseShow(text string) (Show, error) {
+func ParseShow(text string) (Show, error) { return ParseShowOf(Config, text) }
+
+// ParseShowOf is ParseShow for another config.
+func ParseShowOf(config, text string) (Show, error) {
 	out := Show{Sections: map[string]*ShowSection{}}
 	for n, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -37,9 +40,9 @@ func ParseShow(text string) (Show, error) {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
-		rest, isNet := strings.CutPrefix(key, Config+".")
+		rest, isNet := strings.CutPrefix(key, config+".")
 		if !ok || !isNet || rest == "" {
-			return Show{}, fmt.Errorf("uci show line %d: not network.<section>[.<option>]=<value>: %q", n+1, line)
+			return Show{}, fmt.Errorf("uci show line %d: not %s.<section>[.<option>]=<value>: %q", n+1, config, line)
 		}
 		name, option, isOption := strings.Cut(rest, ".")
 		if !isOption {

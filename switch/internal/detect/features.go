@@ -31,10 +31,11 @@ const (
 	ACL            = "acl"
 	FlowControl    = "flow_control"
 	LAG            = "lag"
+	Routing        = "l3_routing"
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG}
+var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG, Routing}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -81,6 +82,10 @@ func Features(q Request) (openwrt.Features, []Result) {
 	for _, name := range Names {
 		if name == LAG {
 			results = append(results, q.lag())
+			continue
+		}
+		if name == Routing { // a setting alone does not decide it
+			results = append(results, q.routing())
 			continue
 		}
 		if on, ok := q.Set[name]; ok {
@@ -153,6 +158,8 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.FlowControl = r.On
 		case LAG:
 			f.LAG = r.On
+		case Routing:
+			f.Routing = r.On
 		}
 		if r.On && r.Tested {
 			found = append(found, r.Name)
