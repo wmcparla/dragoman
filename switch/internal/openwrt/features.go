@@ -87,7 +87,7 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 	}
 	c.DHCPGuarding = f.DHCPGuarding
 	if !f.DHCPGuarding && len(c.DHCPGuard) > 0 {
-		note("DHCP guarding not available on this switch")
+		note("DHCP guarding is not on (option dhcp_guarding)")
 		c.DHCPGuard = nil
 	}
 	c.IGMPAdvanced = f.IGMPAdvanced

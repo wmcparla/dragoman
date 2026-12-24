@@ -224,7 +224,6 @@ type driver struct {
 	filters map[string]string // "lan2 ingress": what tc shows
 	now     []string          // rules and flags in place
 	calls   int
-	nft     int
 	used    map[string]bool // devices touched
 	secured map[string]bool // ports that are locked already
 	ets     map[string]bool // ports whose queues are served in order
@@ -324,13 +323,6 @@ func (d *driver) Locked() (map[string]bool, error) { return d.secured, nil }
 
 func (d *driver) TakesEdge() bool    { return !d.refuse["edge"] }
 func (d *driver) TakesPortSTP() bool { return !d.refuse["port-stp"] }
-func (d *driver) NFT(script string) error {
-	if d.refuse["nft"] {
-		return fmt.Errorf("nft: Could not process rule")
-	}
-	d.nft++
-	return nil
-}
 
 func newDriver(refuse ...string) *driver {
 	d := &driver{refuse: map[string]bool{}, qdiscs: map[string]string{}, used: map[string]bool{}}
@@ -354,7 +346,7 @@ func request(t *testing.T, chip string, ports []fakePort, d *driver) Request {
 	return q
 }
 
-var all = openwrt.Features{Isolation: true, StormControl: true, StormMulticast: true, StormUnicast: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true, DHCPGuarding: true}
+var all = openwrt.Features{Isolation: true, StormControl: true, StormMulticast: true, StormUnicast: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true}
 
 func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	d := newDriver()
@@ -369,7 +361,7 @@ func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	// RTL838x with the same driver: mirroring and drops, no policing.
 	d = newDriver("police-in", "police-out")
 	f, res := Features(request(t, "realtek,rtl8380-switch", board(8, modes1G, 2, 9970), d))
-	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true, DHCPGuarding: true}) {
+	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true, Dot1X: true, PortSTP: true}) {
 		t.Errorf("RTL838x: %+v", f)
 	}
 	if !strings.Contains(res[1].Why, "refused:") || strings.Contains(res[1].Why, "\n") || len(d.now) != 0 {
@@ -453,6 +445,18 @@ func TestSettingsDecide(t *testing.T) {
 		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false, ACL: false, Dot1X: false, PortSTP: false, DHCPGuarding: false, StormMulticast: false, StormUnicast: false}
 	if f, _ := Features(q); f != (openwrt.Features{Jumbo: true}) || d.calls != 0 {
 		t.Errorf("%+v after %d calls", f, d.calls)
+	}
+}
+
+// The driver's yes is no proof that the frames it hands over are sent on, and without that no named server is heard.
+func TestDHCPGuardingIsOnlyWhenSet(t *testing.T) {
+	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 9216), newDriver())
+	if f, _ := Features(q); f.DHCPGuarding {
+		t.Error("on by itself")
+	}
+	q.Set = map[string]bool{DHCPGuarding: true}
+	if f, _ := Features(q); !f.DHCPGuarding {
+		t.Error("off though set")
 	}
 }
 

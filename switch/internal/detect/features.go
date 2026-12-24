@@ -53,7 +53,6 @@ type Host interface {
 	Locked() (map[string]bool, error)
 	TakesEdge() bool // ustpd has the port_config method
 	TakesPortSTP() bool
-	NFT(script string) error
 }
 
 // Result is what was found about one feature.
@@ -126,6 +125,8 @@ func Features(q Request) (openwrt.Features, []Result) {
 			results = append(results, r)
 		case IGMPAdvanced:
 			results = append(results, Result{Name: name, Why: "only when set: UniFi then offers more than fast leave, and not all of it is done"})
+		case DHCPGuarding:
+			results = append(results, Result{Name: name, Why: "only when set: a driver that takes the rule may still lose the frames it hands over"})
 		case Jumbo:
 			results = append(results, q.jumbo())
 		case FlowControl:
@@ -221,10 +222,10 @@ func (q Request) lag() Result {
 	return r
 }
 
-// qos is on only when set, and then only if the driver takes such rules: that a rule for a queue hides no rule that drops has
-// not been seen on a switch yet, so it is not turned on by itself.
+// qos is on only when set, and then only if the driver takes such rules: one profile changes how every port serves its queues, so it
+// is not turned on by itself.
 func (q Request) qos() Result {
-	r := Result{Name: QoS, Why: "only when set: not proven on a switch chip yet"}
+	r := Result{Name: QoS, Why: "only when set: a profile on one port changes the queues of all"}
 	switch {
 	case !q.Set[QoS]:
 	case !q.Switch.DSA:
@@ -405,20 +406,10 @@ func (q Request) test(known []string) map[string]Result {
 		// Every key a rule can have; the port mask leaves one port, 0, which nobody uses.
 		{ACL, []string{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "src_ip", "192.0.2.0/25", "dst_ip",
 			"198.51.100.0/25", "src_port", "0/0xffff", "dst_port", "0/0xffff", "action", "drop"}},
-		{DHCPGuarding, []string{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "src_port", "67", "action", "trap"}},
 		{LoopProtection, []string{"protocol", "0x9000", "flower", "skip_sw", "dst_mac", "cf:00:00:00:00:00", "action", "trap"}},
 	} {
 		if need(r.name, 1) {
 			rule(r.name, free[0], []string{"ingress"}, nil, r.args...)
-		}
-	}
-	if r := out[DHCPGuarding]; r.On {
-		const name = "table netdev dragoman_test"
-		err := q.Host.NFT(name + " {\n\tchain t {\n\t\ttype filter hook ingress device \"" + free[0] + "\" priority 0; policy accept;\n" +
-			"\t\tvlan id 1 udp sport 67 ip saddr { 192.0.2.1 } accept\n\t}\n}\ndelete " + name + "\n")
-		if err != nil {
-			r.On, r.Why = false, "nftables does not take the rules: "+reason(err)
-			out[DHCPGuarding] = r
 		}
 	}
 	if !slices.Contains(known, PortSecurity) || !slices.Contains(known, Dot1X) {

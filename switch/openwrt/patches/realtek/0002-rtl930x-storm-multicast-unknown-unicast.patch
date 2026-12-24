@@ -6,13 +6,15 @@ packets a second on dst_mac 01:00:00:00:00:00/01:00:00:00:00:00, and on
 dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 with l2_miss 1.
 
 Their TYPE bit chooses between unknown destinations only and all of them.
-The register list has no description of it; the vendor SDK names the values
-0 unknown, 1 unknown and known. Multicast takes 1, unicast 0.
+The register list has no description of it. Measured on RTL9302D: with 1 the
+multicast limiter also holds a group the switch knows, and with 0 the unicast
+one leaves a known address alone. Multicast takes 1, unicast 0.
 
 The multicast limiter is taken to leave broadcast to its own, so it needs a
 broadcast limit ahead of it: only then does the filter say the same.
 
-For OpenWrt main 7f6df9c, applied after 0001 with patch -p1. Compiled only.
+For OpenWrt main 7f6df9c, applied after 0001 with patch -p1.
+Tested on RTL9302D.
 ---
 diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
 index f6976ca..01834fe 100644

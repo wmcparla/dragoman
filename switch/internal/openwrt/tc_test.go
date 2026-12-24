@@ -55,7 +55,7 @@ func TestStormControl(t *testing.T) {
 		"switch.port.14.stormctrl.bcast=100000", "switch.port.14.stormctrl.mcast=50")
 	want := []string{
 		"lan13 ingress pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff action police pkts_rate 100 pkts_burst 100 conform-exceed drop",
-		"lan14 ingress pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff action police pkts_rate 100000 pkts_burst 65535 conform-exceed drop",
+		"lan14 ingress pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff action police pkts_rate 100000 pkts_burst 60000 conform-exceed drop",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q", got)
@@ -110,8 +110,8 @@ func TestStormControlOfEveryKind(t *testing.T) {
 			"pref 49005 flower skip_sw dst_mac 01:00:00:00:00:00/01:00:00:00:00:00" + limit("50 pkts_burst 50"),
 			"pref 49006 flower skip_sw dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 l2_miss 1" + limit("20 pkts_burst 20")}},
 		{"mcast=70000", []string{
-			"pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff" + limit("16000000 pkts_burst 65535"),
-			"pref 49005 flower skip_sw dst_mac 01:00:00:00:00:00/01:00:00:00:00:00" + limit("70000 pkts_burst 65535")}},
+			"pref 49003 flower skip_sw dst_mac ff:ff:ff:ff:ff:ff" + limit("16000000 pkts_burst 60000"),
+			"pref 49005 flower skip_sw dst_mac 01:00:00:00:00:00/01:00:00:00:00:00" + limit("70000 pkts_burst 60000")}},
 		{"ucast=20", []string{
 			"pref 49006 flower skip_sw dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 l2_miss 1" + limit("20 pkts_burst 20")}},
 		{"type=level mcast=5 ucast=5", nil},

@@ -18,8 +18,9 @@ type TCRule struct {
 const (
 	// MaxMirrorSessions is the mirror sessions claimed: one destination port, as a USW claims.
 	MaxMirrorSessions = 1
-	// stormMaxBurst is the largest burst the RTL930x's limiters take, in packets.
-	stormMaxBurst = 65535
+	// stormMaxBurst is the largest burst asked for, in packets. The RTL930x takes 65535, and the kernel hands the driver a little more
+	// than it was given when the rate is high.
+	stormMaxBurst = 60000
 	prefMirrorIn  = 49001
 	prefMirrorOut = 49002
 	prefStorm     = 49003

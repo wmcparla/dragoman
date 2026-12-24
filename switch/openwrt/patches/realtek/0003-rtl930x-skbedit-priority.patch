@@ -11,7 +11,8 @@ and those of a port share one block in tc's order.
 A rule's priority also needs a weight in PRI_SEL_TBL_CTRL, above those of
 the port, DSCP and tag. It had none, so the port's default would have won.
 
-For OpenWrt main 7f6df9c, applied after 0002 with patch -p1. Compiled only.
+For OpenWrt main 7f6df9c, applied after 0002 with patch -p1.
+Tested on RTL9302D, but for the match on the 802.1p priority.
 ---
 diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
 index 01834fe..9f9d106 100644
