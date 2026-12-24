@@ -4,8 +4,8 @@ It shows the switch in the controller (ports, traffic, clients, spanning tree, L
 names and disabled ports with the controller's config. It never changes the switch: Cli sends nothing but `show` commands,
 `enable` and `terminal length 0`, which lasts for the session.
 
-The parsers are pure functions of the command output, written from recorded output of firmware 1.7 and 1.8 and from
-Ubiquiti's command reference.
+The parsers are pure functions of the command output, written from recorded output of firmware 1.7, 1.8 and 1.12
+and from Ubiquiti's command reference.
 """
 
 import logging
@@ -28,8 +28,9 @@ PORTS, DESCRIPTIONS, STATUS, LAGS, SWITCHPORT = ("show port all", "show interfac
                                                  "show port-channel all", "show interfaces switchport")
 COUNTERS, MACS, STP, LLDP = ("show interface counters", "show mac-addr-table", "show spanning-tree mst port summary 0 all",
                              "show lldp remote-device all")
-STATE = (PORTS, DESCRIPTIONS, STATUS, LAGS, COUNTERS, MACS, STP, LLDP, "show sysinfo", "show version")
-CONFIG = (PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, STP, "show vlan brief")
+STP_ACTIVE, ENVIRONMENT = "show spanning-tree", "show environment"     # 1.12.2 refuses STP, but answers STP_ACTIVE
+STATE = (PORTS, DESCRIPTIONS, STATUS, LAGS, COUNTERS, MACS, STP, STP_ACTIVE, LLDP, ENVIRONMENT, "show sysinfo", "show version")
+CONFIG = (PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, STP, STP_ACTIVE, "show vlan brief")
 
 
 class Cli(clishell.Cli):
@@ -57,7 +58,7 @@ def expand(spec):
 def table(text):
     """The rows of a table as {heading: cell}, the heading in lower case. The line of dashes under the headings says where
     each column starts; headings of two lines are joined ("physical status"). A heading may be wider than its dashes, so a
-    word belongs to the column it starts in."""
+    word belongs to the column it starts in. A "Name..... value" line above the headings is not one of them."""
     out, spans, heads, above = [], [], [], []
     for line in text.splitlines():
         if re.fullmatch(r"-{3,}(?: +-{3,})+ *", line):
@@ -67,6 +68,8 @@ def table(text):
             heads = [" ".join(w for at, w in words if a <= at and (b is None or at < b)) for a, b in spans]
         elif not line.strip():
             spans, above = [], []
+        elif not spans and re.search(r"\.{4,} ", line):
+            above = []
         elif spans:
             out.append(dict(zip(heads, (line[a:b].strip() for a, b in spans))))
         else:
@@ -153,11 +156,28 @@ def macs(text, shown):
     return out
 
 
-def spanning(text):
-    """{port: (takes part, role or None, state or None)} from `show spanning-tree mst port summary 0 all`."""
-    return {r["interface"]: (r.get("stp mode", "").lower() != "disabled", ROLES.get(r.get("port role", "").lower()),
-                             STATES.get(r.get("stp state", "").lower()))
-            for r in table(text) if "interface" in r}
+def spanning(summary, active):
+    """{port: (takes part, role or None, state or None)} from `show spanning-tree mst port summary 0 all`, and for the ports
+    it does not have from `show spanning-tree`, which lists only the active ones, instance 0 first."""
+    out = {}
+    for r in table(summary) + table(active):
+        if "interface" in r:
+            role, state = r.get("port role", r.get("role", "")), r.get("stp state", r.get("state", ""))
+            out.setdefault(r["interface"], (r.get("stp mode", "").lower() != "disabled", ROLES.get(role.lower()),
+                                            STATES.get(state.lower())))
+    return out
+
+
+def environment(text):
+    """The inform's temperature (the hottest sensor's) and fan fields from `show environment`; only what it has."""
+    out, temps = {}, [int(r["temp (c)"]) for r in table(text) if r.get("temp (c)", "").isdigit()]
+    if temps:
+        out.update(has_temperature=True, general_temperature=max(temps))
+    if any("duty level" in r for r in table(text)):
+        out["has_fan"] = True
+        if m := re.search(r"^Fan Duty Level: *(\d+)%", text, re.M):
+            out["fan_level"] = int(m[1])
+    return out
 
 
 def neighbours(text, mapped):
@@ -297,15 +317,16 @@ class EdgeSwitchBackend(CliBackend):
                 shown[lag] = next((p for p in here if found[p]["up"]), here[0])
         up = uptime(a["show sysinfo"])
         return rows(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), cages(found, a["show version"], a[STATUS]),
-                    counters(a[COUNTERS]), macs(a[MACS], shown), spanning(a[STP]), a["show version"].upper()), \
-            {} if up is None else {"uptime": up}, neighbours(a[LLDP], self.ports), {}
+                    counters(a[COUNTERS]), macs(a[MACS], shown), spanning(a[STP], a[STP_ACTIVE]),
+                    a["show version"].upper()), \
+            {} if up is None else {"uptime": up}, neighbours(a[LLDP], self.ports), environment(a[ENVIRONMENT])
 
     def read_config(self):
         a = self._get(CONFIG, CONFIG[:2])
         found = ports(a[PORTS])
         self._map(found)
-        return config(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), lags(a[LAGS]), spanning(a[STP]),
-                      switchport(a[SWITCHPORT]), vlans(a["show vlan brief"]))
+        return config(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), lags(a[LAGS]),
+                      spanning(a[STP], a[STP_ACTIVE]), switchport(a[SWITCHPORT]), vlans(a["show vlan brief"]))
 
     def fit(self, want, notes):
         """Edge ports, BPDU guard and the bridge priority are not read, so not compared."""

@@ -1,5 +1,5 @@
 """The read-only EdgeSwitch backend (agent/edgeswitch.py, docs/edgeswitch.md). The fixtures keep the layout of output
-recorded on EdgeSwitches with firmware 1.7 and 1.8 and on a Broadcom ICOS switch, whose command line it shares, and of
+recorded on EdgeSwitches with firmware 1.7, 1.8 and 1.12 and on a Broadcom ICOS switch, whose command line it shares, and of
 Ubiquiti's command reference (docs/edgeswitch.md, "Proven, and not"), with made-up values. The switch is a small SSH server."""
 import asyncio
 import os
@@ -21,7 +21,7 @@ ANSWERS = {"show port all": "port", "show interfaces description": "description"
            "show port-channel all": "lag", "show interfaces switchport": "switchport", "show interface counters": "counters",
            "show mac-addr-table": "mac", "show spanning-tree mst port summary 0 all": "stp",
            "show lldp remote-device all": "lldp", "show sysinfo": "sysinfo", "show version": "version",
-           "show vlan brief": "vlan"}
+           "show vlan brief": "vlan", "show spanning-tree": "spanning", "show environment": "environment"}
 
 
 def text(name):
@@ -70,7 +70,7 @@ class Parsing(unittest.TestCase):
                           "0/3": [("02:00:00:00:0a:02", 10, False), ("02:00:00:00:0a:03", 20, False)]})
 
     def test_spanning_tree_neighbours_aggregations_uptime(self):
-        got = edgeswitch.spanning(text("stp"))
+        got = edgeswitch.spanning(text("stp"), text("spanning"))
         self.assertEqual((got["0/1"], got["0/2"], got["0/13"], got["0/16"]),
                          ((True, "designated", "forwarding"), (True, "alternate", "discarding"), (False, None, None),
                           (True, "root", "forwarding")))
@@ -87,6 +87,21 @@ Interface RemID    Chassis ID                            Port ID                
         self.assertEqual(edgeswitch.lags(text("lag")), {"3/1": ["0/3", "0/4"]})
         self.assertEqual(edgeswitch.uptime(text("sysinfo")), 174 * 86400 + 19 * 3600 + 51)
         self.assertIsNone(edgeswitch.uptime(""))
+
+    def test_spanning_tree_of_a_switch_without_the_port_summary(self):
+        got = edgeswitch.spanning("", text("spanning"))
+        self.assertEqual(got, {"0/1": (True, "designated", "forwarding"), "0/2": (True, "alternate", "discarding"),
+                               "0/3": (True, "designated", "forwarding"), "0/4": (True, "designated", "forwarding"),
+                               "0/14": (True, "designated", "forwarding"), "0/16": (True, "root", "forwarding")})
+        second = text("spanning") + text("spanning").replace("MST0", "MST1").replace("Discarding", "Forwarding")
+        self.assertEqual(edgeswitch.spanning("", second), got)      # instance 0 counts
+
+    def test_temperature_and_fans(self):
+        self.assertEqual(edgeswitch.environment(text("environment")),
+                         {"has_temperature": True, "general_temperature": 42, "has_fan": True, "fan_level": 48})
+        self.assertEqual(edgeswitch.environment(text("environment").partition("Fan Duty")[0]),
+                         {"has_temperature": True, "general_temperature": 42})
+        self.assertEqual(edgeswitch.environment(""), {})
 
     def test_vlans_of_every_mode(self):
         got = edgeswitch.switchport(text("switchport"))
@@ -109,7 +124,7 @@ Interface RemID    Chassis ID                            Port ID                
     def test_config(self):
         got = edgeswitch.config(PORTS + ["0/99"], edgeswitch.ports(text("port")),
                                 edgeswitch.names(text("description"), text("status")), edgeswitch.lags(text("lag")),
-                                edgeswitch.spanning(text("stp")), edgeswitch.switchport(text("switchport")), None)
+                                edgeswitch.spanning(text("stp"), ""), edgeswitch.switchport(text("switchport")), None)
         p = got.ports
         self.assertEqual((p[1].name, p[1].native, p[1].tagged, p[1].stp, p[1].odd), ("nas", 1, {10, 20}, True, ""))
         self.assertEqual((p[12].enabled, p[13].stp, p[3].odd, p[17].odd),
@@ -224,7 +239,7 @@ class Reading(unittest.TestCase):
 
     def test_what_the_controller_gets(self):
         b = self.backend(Switch())
-        rows, system, lldp, _ = b.read_state()
+        rows, system, lldp, env = b.read_state()
         self.assertEqual(b.ports, PORTS)
         self.assertEqual([(rows[i]["up"], rows[i]["speed"], rows[i]["enable"], rows[i]["media"], rows[i]["stp_state"])
                           for i in (0, 1, 11, 12, 13, 15)],
@@ -234,7 +249,14 @@ class Reading(unittest.TestCase):
         self.assertEqual([r["mac_table_count"] for r in rows[:5]], [1, 0, 2, 0, 0])   # the aggregation's on its first port
         self.assertEqual((rows[0]["name"], rows[1]["name"], rows[0]["rx_bytes"]), ("nas", "0/2", 765022677409544))
         self.assertNotIn("rx_errors", rows[0])
-        self.assertEqual((len(lldp), system["uptime"]), (2, 15102051))
+        self.assertEqual((len(lldp), system["uptime"], env["general_temperature"]), (2, 15102051, 42))
+
+    def test_firmware_that_refuses_the_spanning_tree_summary(self):
+        b = self.backend(Switch(refuse=("show spanning-tree mst port summary 0 all",)))
+        rows = b.read_state()[0]
+        self.assertEqual([(rows[i]["stp_role"], rows[i]["stp_state"]) for i in (0, 1, 11, 15)],
+                         [("designated", "forwarding"), ("alternate", "discarding"), ("disabled", "disabled"),
+                          ("root", "forwarding")])
 
     def test_an_aggregation_is_shown_on_a_port_that_is_up(self):
         b = self.backend(Switch())

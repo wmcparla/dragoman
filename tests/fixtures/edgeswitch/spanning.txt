@@ -1,0 +1,34 @@
+
+Spanning Tree Protocol......................... mstp
+Bridge Max Age................................. 20
+Bridge Max Hops................................ 20
+Bridge Tx Hold Count........................... 6
+Bridge Forwarding Delay........................ 15
+Hello Time..................................... 2
+Bridge Hold Time............................... 6
+CST Regional Root.............................. 80:00:02:00:00:00:0A:FF
+Regional Root Path Cost........................ 0
+
+MST0
+Bridge Priority................................ 32768
+Bridge Identifier.............................. 80:00:02:00:00:00:0A:FF
+Time Since Topology Change..................... 0 day 1 hr 11 min 17 sec
+Topology Change Count.......................... 1
+Topology Change in progress.................... False
+Designated Root................................ 80:00:02:00:00:00:0B:00
+Root Port Identifier........................... 0/16
+Root Path Cost................................. 20000
+Interface   State           Role
+--------- ----------------- ----------
+0/1       Forwarding        Designated
+0/2       Discarding        Alternate
+0/3       Forwarding        Designated
+0/4       Forwarding        Designated
+0/14      Forwarding        Designated
+0/16      Forwarding        Root
+
+
+     Associated FIDs           Associated VLANs
+     ---------------           ----------------
+     1                         1
+

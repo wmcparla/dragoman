@@ -1,0 +1,17 @@
+
+Temperature Sensors:
+Unit     Sensor  Description       Temp (C)    State           Max_Temp (C)
+----     ------  ----------------  ----------  --------------  --------------
+1        1       PHY               41          Normal          45
+1        2       REAR              37          Normal          38
+1        3       CPU               42          Normal          46
+
+Temperature Status: Normal
+
+Fan Duty Level: 48%
+
+Fans:
+Unit Fan Description    Type      Speed         Duty level    State
+---- --- -------------- --------- ------------- ------------- --------------
+1    1   FAN-1          Fixed     4800          48%           Operational
+1    2   FAN-2          Fixed     5000          48%           Operational

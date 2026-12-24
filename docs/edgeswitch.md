@@ -1,8 +1,8 @@
 # Ubiquiti EdgeSwitch backend
 
-> **Read-only, and a starting point: no EdgeSwitch has run it yet.** Its parsers were written from recorded output of other
-> people's switches (firmware 1.7 and 1.8) and from Ubiquiti's command reference. It never changes the switch. If you have
-> an EdgeSwitch, a report of what it shows is what this backend needs next.
+> **Read-only, and a starting point: it has run on one real switch**, an ES-16-XG on firmware 1.12.2 (issue #83). Its parsers
+> were written from recorded output of other people's switches and from Ubiquiti's command reference. It never changes the
+> switch. Reports from other models are what this backend needs next.
 
 `DEVICE_BACKEND=edgeswitch` logs in to an EdgeSwitch over SSH, reads it with `show` commands, and shows it in the UniFi
 controller. The switch keeps its EdgeSwitch firmware. It is meant for the models with the full command line: ES-8-150W,
@@ -40,6 +40,9 @@ switch's management on a network you trust.
 | ES-48-500W | `US48P500` | US-48-500W |
 | ES-48-750W | `US48P750` | US-48-750W |
 
+With the container on a Docker bridge network, the controller shows the container's own address (172.18.0.2, say). That is
+harmless: adoption works without it. To show an address the controller can reach, set `DEVICE_IP` (`docs/deploy.md`).
+
 The agent logs its port map, every port from `0/1` up:
 
     edgeswitch: UniFi ports 1 to 16 are 0/1, 0/2, ... 0/16
@@ -57,12 +60,13 @@ point: the controller then draws the switch behind that.
 | which ports are SFP cages | the model in `show version`; for an unknown model, the module in `show interfaces status all` |
 | traffic | `show interface counters` |
 | clients per port and VLAN | `show mac-addr-table` |
-| spanning tree: role, forwarding or blocked | `show spanning-tree mst port summary 0 all` |
+| spanning tree: role, forwarding or blocked | `show spanning-tree mst port summary 0 all`; where the firmware refuses it (1.12.2 does), `show spanning-tree`, which lists only the active ports |
 | neighbours in the topology | `show lldp remote-device all` |
 | uptime | `show sysinfo` |
+| temperature (the hottest sensor's) and fan level | `show environment` |
 
 The clients of a link aggregation (`show port-channel all`) are shown on its first port with a link. A command the switch
-refuses leaves its part empty and is logged once; only `show port all` is required. PoE, errors, drops, temperature, CPU,
+refuses leaves its part empty and is logged once; only `show port all` is required. PoE, errors, drops, CPU,
 memory and aggregations as such are not read, and an SFP cage is shown as SFP+ even if it only does 1 Gbit/s. The agent reads
 the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time.
 
@@ -76,6 +80,11 @@ switch's own settings into the controller (`docs/seed.md`), so that the controll
 still offers settings such as VLANs, and shows them as applied: remember that they are not.
 
 ## Proven, and not
+
+On a real ES-16-XG with firmware 1.12.2, dragoman 0.17.0 was adopted by a UniFi OS console as a `USXG` (issue #83). It showed the
+ports, the links and speeds of an SFP+ and a copper port, a client, traffic and uptime. Spanning tree stayed empty, as the
+switch refuses the port summary. Reading it from `show spanning-tree`, and the temperature and fans, came after that: both
+read that switch's output correctly, but have not run on it yet.
 
 The parsers read whole recordings correctly:
 
@@ -92,5 +101,5 @@ That stand-in, posing as an ES-16-XG with moving counters, was also adopted by a
 a `USXG`: it drew the twelve SFP+ and four copper ports, and showed the links, speeds, clients, neighbours, a blocked port and
 steady traffic rates as the stand-in had them.
 
-Not proven: any real switch, firmware after 1.8, a port-channel with members, ports in access and trunk mode, seeding with
+Not proven: any other real model, a port-channel with members, ports in access and trunk mode, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.
