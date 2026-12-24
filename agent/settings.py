@@ -155,7 +155,7 @@ SPEC = [
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
-            "read-only, `docs/horaco.md`), "
+            "`docs/horaco.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), "
             "`edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear "
             "and others, read-only, `docs/snmp.md`)."),
@@ -340,14 +340,23 @@ SPEC = [
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/tplink.md`, \"Where the agent may run\").", empty_ok=True),
     Setting("TPLINK_APPLY", "0", "tplink", flag, "`1` applies the translated config; `0` only logs what differs."),
-    # Horaco backend (read-only)
+    # Horaco backend
     Setting("HORACO_HOST", None, "horaco", host, "The switch's management address.", required=True),
     Setting("HORACO_PORT", "80", "horaco", integer(1, 65535), "The port of its web page (HTTP only)."),
     Setting("HORACO_USER", None, "horaco", None, "Its login, usually `admin`.", required=True),
     Setting("HORACO_PW", None, "horaco", None,
             "Its password. It travels in clear text; keep it in an env file.", secret=True, required=True),
     Setting("HORACO_UPLINK", None, "horaco", integer(0, 48),
-            "Port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "Port number of the uplink: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most "
+            "learned MACs is shown as the uplink and nothing is ever written.", empty_ok=True),
+    Setting("HORACO_PROTECT", None, "horaco", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/horaco.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("HORACO_APPLY", "0", "horaco", flag,
+            "`1` applies the translated config, on the switches it was tested on (`docs/horaco.md`); `0` only logs what it "
+            "would send."),
+    Setting("HORACO_READ_ONLY", "0", "horaco", flag,
+            "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
     # Juniper backend
     Setting("JUNOS_HOST", None, "junos", host, "The switch's management address.", required=True),
     Setting("JUNOS_PORT", "22", "junos", integer(1, 65535), "The SSH port that answers NETCONF (22, or 830)."),
@@ -500,6 +509,11 @@ def validate(env):
             errors.append(f"ROUTEROS_POE={env['ROUTEROS_POE']}: not possible with ROUTEROS_READ_ONLY=1")
     if backend == "swos" and env.get("SWOS_APPLY") == "1" and not int(env.get("SWOS_UPLINK") or 0):
         errors.append("SWOS_UPLINK: required with SWOS_APPLY=1 (nothing on SwOS undoes a change that cuts the agent off)")
+    if backend == "horaco" and env.get("HORACO_APPLY") == "1":
+        if not int(env.get("HORACO_UPLINK") or 0):
+            errors.append("HORACO_UPLINK: required with HORACO_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
+        if env.get("HORACO_READ_ONLY") == "1":
+            errors.append("HORACO_APPLY=1: not possible with HORACO_READ_ONLY=1")
     if backend in ("routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
                      - ({"igmp-snooping"} if backend == "routeros" else set()))

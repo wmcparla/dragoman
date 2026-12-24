@@ -136,7 +136,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, read-only, `docs/horaco.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only, `docs/snmp.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only, `docs/snmp.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -223,7 +223,10 @@ the two differ or when the code reads a variable that is not in it.
 | `HORACO_PORT` | `80` | horaco | The port of its web page (HTTP only). |
 | `HORACO_USER` | required | horaco | Its login, usually `admin`. |
 | `HORACO_PW` | required | horaco | Its password. It travels in clear text; keep it in an env file. |
-| `HORACO_UPLINK` | unset | horaco | Port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `HORACO_UPLINK` | unset | horaco | Port number of the uplink: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink and nothing is ever written. |
+| `HORACO_PROTECT` | unset | horaco | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/horaco.md`, "Where the agent may run"). |
+| `HORACO_APPLY` | `0` | horaco | `1` applies the translated config, on the switches it was tested on (`docs/horaco.md`); `0` only logs what it would send. |
+| `HORACO_READ_ONLY` | `0` | horaco | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `JUNOS_HOST` | required | junos | The switch's management address. |
 | `JUNOS_PORT` | `22` | junos | The SSH port that answers NETCONF (22, or 830). |
 | `JUNOS_USER` | required | junos | Its login (`docs/junos.md` has the class it needs). |

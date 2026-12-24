@@ -7,7 +7,7 @@ import unittest
 import tests.util
 import settings
 
-COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "TP-Link": "tplink", "Juniper": "junos"}
+COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "TP-Link": "tplink", "Horaco": "horaco", "Juniper": "junos"}
 # README row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
 ROWS = {
     "VLANs, tagged and untagged": {"vlan-access", "vlan-tagging"},

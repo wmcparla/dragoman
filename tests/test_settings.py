@@ -48,7 +48,8 @@ def read_names():
 
 class OtherBackends(unittest.TestCase):
     def test_good(self):
-        for env in (ROUTEROS, JUNOS, HORACO, dict(HORACO, HORACO_UPLINK="9"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), EDGESWITCH, dict(EDGESWITCH, EDGESWITCH_PORTS="0/1-16"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold")):
+        for env in (ROUTEROS, JUNOS, HORACO, dict(HORACO, HORACO_UPLINK="9"),
+                    dict(HORACO, HORACO_UPLINK="9", HORACO_APPLY="1", HORACO_PROTECT="3,5-7"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), EDGESWITCH, dict(EDGESWITCH, EDGESWITCH_PORTS="0/1-16"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold")):
             self.assertEqual(settings.validate(env), ([], []))
 
     def test_bad(self):
@@ -62,7 +63,9 @@ class OtherBackends(unittest.TestCase):
                           (dict(FASTIRON, FASTIRON_PORTS="ge1"), "FASTIRON_PORTS"),
                           (dict(EDGESWITCH, EDGESWITCH_PORTS="1-16"), "EDGESWITCH_PORTS"),
                           (dict(JUNOS, DEVICE_FEATURES_OFF="stp"), "withhold"),
-                          (dict(HORACO, DEVICE_FEATURES_OFF="stp"), "withhold"), (dict(HORACO, HORACO_APPLY="1"), "HORACO_APPLY"),
+                          (dict(HORACO, DEVICE_FEATURES_OFF="stp"), "withhold"), (dict(HORACO, HORACO_APPLY="1"), "HORACO_UPLINK"),
+                          (dict(HORACO, HORACO_APPLY="1", HORACO_UPLINK="9", HORACO_READ_ONLY="1"), "HORACO_READ_ONLY"),
+                          (dict(HORACO, HORACO_PROTECT="0"), "HORACO_PROTECT"),
                           (dict(ROUTEROS, ROUTEROS_PASWORD="x"), "ROUTEROS_PASWORD")):
             errors = settings.validate(env)[0]
             self.assertEqual(len(errors), 1, errors)

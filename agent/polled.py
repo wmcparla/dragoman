@@ -74,6 +74,9 @@ class PolledBackend(Backend, abc.ABC):
         """Why push() would not send `want`, in words; empty when it would. A dry run logs it."""
         return []
 
+    def rehearse(self, want, live):
+        """Log what push() would send. Called in a dry run for a config it would not refuse."""
+
     def unsettled(self):
         """Whether the switch may still undo an earlier change by itself. Until it has, or has not, its config says
         nothing: compared now, a change about to be undone would be reported as applied."""
@@ -210,9 +213,11 @@ class PolledBackend(Backend, abc.ABC):
         if not self.apply_enabled:
             if news:
                 log.info("translator: dry run, nothing sent to %s", self.host)
-                no = self.refused(want, live)
+                no = [] if self.read_only else self.refused(want, live)
                 if no:
                     log.info("translator: dry run: this config would be REFUSED: %s", "; ".join(no))
+                elif not self.read_only:
+                    self.rehearse(want, live)
             return True
         if drift and time.time() - self._repair_t < REPAIR_EVERY:
             return True

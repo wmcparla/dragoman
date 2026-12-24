@@ -5,7 +5,7 @@ controller's `system_cfg` into the switch's own configuration. The agent around 
 capability claims, the heartbeat) is the same for every switch. Ten exist: the simulated switch (`Ports` in
 `agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`),
 MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`; on SwOS Lite `agent/swos.py`, `swos`, `docs/swos.md`),
-TP-Link Easy Smart (`agent/tplink.py`, `tplink`, `docs/tplink.md`), the read-only Horaco (`agent/horaco.py`, `horaco`, `docs/horaco.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`),
+TP-Link Easy Smart (`agent/tplink.py`, `tplink`, `docs/tplink.md`), Horaco (`agent/horaco.py`, `horaco`, `docs/horaco.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`),
 the read-only Brocade and Ruckus ICX (`agent/fastiron.py`, `fastiron`, `docs/fastiron.md`), the read-only Ubiquiti EdgeSwitch (`agent/edgeswitch.py`, `edgeswitch`, `docs/edgeswitch.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
 another.
 
@@ -48,7 +48,8 @@ controller, repairs drift and handles a switch that stops answering. The backend
 | `push(want, live)` | `True` once the switch runs `want`, read back over a new connection; it must undo a change that cuts the agent off |
 
 `unsettled()` says that the switch may still undo an earlier change by itself: nothing is compared or reported until then.
-`refused(want, live)` gives the reasons why `push()` would not send a config, which a dry run then logs.
+`refused(want, live)` gives the reasons why `push()` would not send a config, which a dry run then logs; `rehearse(want, live)` may log
+what it would send.
 Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
 `clishell.CliBackend` (`agent/clishell.py`) adds a read-only login over SSH for a switch with a command line: the prompt,

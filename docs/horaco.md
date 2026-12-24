@@ -1,9 +1,10 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Read-only, and a starting point: no physical switch has run it.** It ran against six of the vendors' own firmwares in an
-> emulator ("Proven, and not"). It never changes the switch. A report of what it shows on a real one is what it needs next.
+> **Warning: writing has never run on a physical switch.** Reading and writing ran against six of the vendors' own firmwares in an
+> emulator ("Proven, and not"). It changes nothing until you set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own
+> one of these switches, a report of what the agent shows on it, read-only, is what it needs next.
 
-`DEVICE_BACKEND=horaco` shows one of the small web-managed 2.5G switches in the UniFi controller, through its web pages: most have
+`DEVICE_BACKEND=horaco` puts one of the small web-managed 2.5G switches behind the UniFi controller, through its web pages: most have
 no API, SNMP or command line. Horaco, Sodola, keepLINK, Hasivo, AMPCOM and others sell them with much the same pages. There are two
 generations, and the agent sees by itself which one it has:
 
@@ -19,18 +20,105 @@ open-source RTLPlayground firmware have other pages and do not work.
     HORACO_HOST=192.0.2.10
     HORACO_USER=admin
     HORACO_UPLINK=9
+    HORACO_APPLY=0
 
-`HORACO_PW` goes in the secrets file (`examples/horaco.env` has the rest). Set `HORACO_UPLINK` to the port that leads to your router;
-without it the agent takes the port with the most clients. The agent logs what it found:
+`HORACO_PW` goes in the secrets file (`examples/horaco.env` has the rest). `HORACO_UPLINK` is the port that leads to your router;
+without it the agent shows the port with the most clients as the uplink, and never writes. The agent logs what it found:
 
     horaco: 192.0.2.10 is a HC-SWTGW218AS on firmware V200.1.16 with 9 ports, SFP+: [9]
 
-The controller draws the ports of the model in `DEVICE_MODEL`. A USW Lite 8 PoE has eight, so it does not draw a ninth.
+**Pose as a model with at least as many ports as the switch.** The example is a USW Pro 8 PoE, which has ten. With fewer, the
+controller does not draw the last port and refuses the settings the agent writes into it (`docs/seed.md`) with "api.err.Invalid".
+
+| Setting | What the agent does |
+|---|---|
+| `HORACO_READ_ONLY=1` | shows the switch. The controller is offered no VLANs; its config is compared and the differences are logged |
+| neither (the default) | a dry run: the controller is offered VLANs, and the log has every form the agent would send |
+| `HORACO_APPLY=1` | changes the switch, if it is one of those below |
 
 - **The password crosses the network in clear text** at a login, and the cookie the switch knows a login by is the MD5 of user name
   and password, sent with every page. Use a password that is used nowhere else, and keep the switch on a management network.
 - The agent logs in with the language set to English, which it needs to read the pages.
 - After a refused login the agent waits ten minutes before it tries again.
+
+## Which switches it writes to
+
+Only what was tested, by the model, firmware and number of ports the switch itself reports. On any other one `HORACO_APPLY=1` turns
+into read-only, and the log says so.
+
+| Device Model | Firmware | Ports |
+|---|---|---|
+| ZX-SWTGW218AS | V1.9, V1.9.1 | 9 |
+| ZX-SWTG124AS | V1.9 | 6 |
+| RTL8373 (what V1.9.1 shows when no model name is stored; also the Hasivo PoE firmware) | V1.9.1 | 9 |
+| HC-SWTGW218AS | V200.1.16 | 9 |
+| ZX310S-4T2XH, RTL8372 (the same firmware without a stored name) | V200.2.5 | 6 |
+
+## Where the agent may run
+
+> **After a lockout, only turning the switch off and on brings it back.** By itself the agent protects **only the uplink's
+> untagged VLAN and link**. Every other port, and every tagged VLAN, is the controller's to change.
+
+So the machine that runs the agent, and everything between it and the switch, must reach the switch through the uplink's
+**untagged** VLAN: not on another port of this switch, and not behind a tagged VLAN. The same goes for the UniFi controller, and for
+anything else you cannot afford to lose. If one of them has to be on another port, name that port in `HORACO_PROTECT`, e.g.
+`HORACO_PROTECT=3,5-7`. A config that would change anything on it (VLANs, off or on) is then refused whole, with the reason in
+the log. The uplink can be in the list too, which also keeps its tagged VLANs.
+
+## Trying it safely
+
+1. Run it with `HORACO_READ_ONLY=1` and compare what it shows with the switch's own pages. Send a report ("What to report").
+2. Take a backup on the switch's own page (Configuration Backup), and make sure that you can get to the switch to turn it off and on.
+3. Save the switch's settings on its own page: turning it off and on brings back what was saved last.
+4. Take `HORACO_READ_ONLY` out: a dry run. Change the VLAN of **a port that does not matter, with nothing plugged in**, in UniFi. Read
+   the `would send` lines in the log.
+5. Set `HORACO_PROTECT` to every port but that one, the uplink included, then `HORACO_APPLY=1`.
+6. Look at the switch's own pages after the change. The agent saves only what read back right; until its log says `saved on`, turning
+   the switch off and on undoes the change.
+
+## What it sets
+
+| UniFi | V1.x | V200.x |
+|---|---|---|
+| native VLAN | the port's PVID, and its untagged membership in that VLAN | Access VLAN, or Native VLAN of a Trunk |
+| tagged VLANs | tagged membership in the VLANs | the VLANs of a Trunk |
+| no native VLAN, only tagged ones | Accepted Frame Type "Tag-only" | Hybrid, "Tag Only"; refused by firmware without Hybrid ports (V200.1.x) |
+| port disabled | State on the Port Setting page. Speed and flow control are sent along unchanged | the same |
+
+VLANs are made as `VLAN<id>`; one that exists keeps its name. A VLAN that UniFi does not have is deleted when its last port leaves it.
+Not translated, and not offered to the controller: link aggregation, spanning tree, port names, forced speeds, PoE, Restart,
+Reset Stats.
+
+A config is refused whole, with the reason in the log, when
+
+- the agent does not know the uplink for sure: `HORACO_UPLINK` is not set, or that port has no link;
+- it would switch the uplink off or change its untagged VLAN, or change a port in `HORACO_PROTECT`;
+- a port is in a link aggregation, on the switch or in UniFi;
+- there would be more than 32 VLANs, with those on the switch and VLAN 1;
+- a port would have no VLAN at all, or a kind of port the firmware does not have;
+- a VLAN on the switch has a name the agent cannot read, which V1.x would store damaged;
+- it would switch a port with a speed setting the agent does not know, which the form would change.
+
+## Applying
+
+A change runs at once, but the switch forgets it at a restart until it is saved. So:
+
+- before the first form, the settings are read again. If they are not the ones that were compared, nothing is sent and they are
+  compared again;
+- ports go off first. Then VLANs are made and widened, ports move, VLANs are narrowed and deleted, and ports go on. No port
+  is without its untagged VLAN on the way;
+- after every form the settings are read back, before the next one is sent. The Port Setting page shows a change late, so
+  the agent waits up to 20 seconds;
+- when everything reads back right it is saved. Otherwise the old settings are written back, and nothing is saved;
+- if somebody else changes a setting meanwhile, the agent stops and undoes its own changes, not theirs. Nothing is saved, and the
+  next comparison starts from what the switch then runs. If theirs differ from UniFi, that one changes them, as after any change by hand;
+- if the switch cannot be reached, nothing is saved and the log says that turning it off and on brings the old settings back. If
+  it comes back by itself, the agent undoes the half-made change before anything else. If it comes back with its old settings, the
+  agent does not send the same config again: change it in UniFi, or restart the agent.
+
+Saving stores everything the switch runs, including changes made by hand and not saved. If the agent itself is stopped between a
+change and its save, it does not know afterwards that the save is missing: the switch goes back at its next restart, and the agent
+applies the change again.
 
 ## What it shows
 
@@ -44,43 +132,68 @@ The controller draws the ports of the model in `DEVICE_MODEL`. A USW Lite 8 PoE 
 V1.x counts no bytes, so the controller shows no traffic rates for it. The switch lists a link aggregation in place of its
 ports: each port then gets the link of the aggregation, and the lowest one its counters and clients. The agent reads at most ten pages of
 the MAC table, which on V200.x is 100 clients. It reads every 30 seconds. PoE, spanning tree, port names and neighbours are not
-read.
-
-## The controller's settings
-
-Nothing the controller sends reaches the switch: apart from the login, the only form the agent sends is the one that turns to the next
-page of the MAC table. It compares the controller's config with the switch's disabled ports, and logs the differences.
-VLANs are read too, but compared only if the config names any, as in `docs/fastiron.md`. With `CONTROLLER_URL` set it writes the
-switch's own settings into the controller (`docs/seed.md`). The controller still offers settings, and shows them as applied:
-remember that they are not.
-
-## Why it does not write yet
-
-V1.x takes a whole VLAN at once and V200.x a whole port, so each needs writes of its own, and a wrong one can cut the agent off. A change
-that was not saved is gone after a restart, by what others report, which would be the way back. That has to be seen on a real
-switch first. PoE has pages of its own on some models; they differ between vendors.
+read. With `CONTROLLER_URL` set the agent writes the switch's own settings into the controller (`docs/seed.md`).
 
 ## Proven, and not
 
-Read with the agent's own code in [rtl51](https://github.com/brennoo/rtl51), which runs the vendors' firmware on an emulated RTL8372
-or RTL8373 (2026-12-24):
+In [rtl51](https://github.com/brennoo/rtl51) (04b7bc6), which runs the vendors' firmware on an emulated RTL8372 or RTL8373 (2026-12-24):
 
-| Firmware | Ports (2.5G, SFP+) |
-|---|---|
-| ZX-SWTGW218AS V1.9 and V1.9.1 | 8 + 1 |
-| ZX-SWTG124AS V1.9 | 4 + 2 |
-| Hasivo PoE V1.9.1 | 8 + 1 |
-| HC-SWTGW218AS V200.1.16 | 8 + 1 |
-| ZX310S-4T2XH V200.2.5 | 4, a 10G copper port, 1 |
+| Firmware | Ports (2.5G, SFP+) | Read | Written |
+|---|---|---|---|
+| ZX-SWTGW218AS V1.9 | 8 + 1 | yes | yes |
+| ZX-SWTGW218AS V1.9.1 | 8 + 1 | yes | yes |
+| ZX-SWTG124AS V1.9 | 4 + 2 | yes | yes |
+| Hasivo PoE V1.9.1 | 8 + 1 | yes | yes, without PoE |
+| HC-SWTGW218AS V200.1.16 | 8 + 1 | yes | yes; it has no port with tagged VLANs only |
+| ZX310S-4T2XH V200.2.5 | 4, a 10G copper port, 1 | yes | yes |
 
-On each: the login and a wrong password, links and counters, 260 clients on one port (V200.x: the first 100), tagged and untagged VLANs and a disabled port,
-and that the settings were the same after a config from the controller as before. A link aggregation was read on all but the last,
-where the emulated switch did not take one.
+What the firmware itself does, on all six:
+
+- a change that was not saved is gone after a restart, both from the web page and by cutting the power. A saved one stays;
+- no form but Save writes to the flash memory;
+- a VLAN that does not exist is accepted as a port's untagged VLAN without a word, so an answer proves nothing and only reading back does;
+- other wrong values get a page with a message: a wrong VLAN id, a 33rd VLAN, deleting a VLAN in use (V1.9.1: one with any port in it).
+
+What the agent did, on all six: VLANs added, changed and removed, tagged and untagged, a port switched off and on, each time saved,
+restarted and read again; every other settings page, port speeds and a static MAC address were the same before and after;
+each refusal above. At every form of a change in turn, the save included: the connection cut before and after the form arrived, cut for good,
+a wrong page as the answer to the form and to everything after it, a restart, and a second login that changed a VLAN.
+
+| What went wrong | The switch right after | At the next check |
+|---|---|---|
+| a form had no effect | its old settings | applied and saved |
+| a wrong answer to a form that worked | the new settings, saved | nothing to do |
+| the connection cut, or only wrong pages | half the change, **not saved**, and the warning in the log | undone, then applied and saved |
+| the same, and the switch turned off and on | its old settings | the config is refused until it changes |
+| the switch restarted | its old settings | applied and saved |
+| somebody else changed a VLAN | its old settings and theirs, not saved | applied and saved, as UniFi has it |
+
+When it is the save that fails, the switch already runs all the new settings, and the agent saves them at the next check. When it is
+the first form that never arrives, the switch still runs its old settings, which looks like a restart: that config is refused too
+until it changes. In all, 400 cases.
+
+On a UniFi Network 10.6.109 lab controller, V1.9.1 and V200.1.16: adopted over inform, the first push held, the switch's settings written into the
+controller, then ports moved to other VLANs, tagged and untagged, one disabled and enabled, and a change of the uplink's VLAN refused.
 
 What the pages mean was first read from [terraform-provider-hrui](https://github.com/brennoo/terraform-provider-hrui) (no code taken).
 
-Not seen: a physical switch, an adoption by a controller, a link on an SFP+ port, a 10G or 5G link, an aggregation with LACP,
-counters above 32 bits, and what the switch does when somebody uses its web page at the same time.
+Not proven:
+
+- **anything on a physical switch**: the restart that undoes a change, how long each form takes, a page that differs in a detail;
+- that traffic is separated: the emulator shows the switch's settings, and no frames were sent through its ports to check them;
+- a link on an SFP+ port, a 10G or 5G link, an aggregation with LACP, counters above 32 bits, other controller versions.
+
+## What PoE would need
+
+PoE is not read or set. Of the six firmwares only the Hasivo one has PoE pages, and other vendors' differ. Its `pse_port.cgi` shows per
+port on or off, class, watts, volts and milliamps, and its form (`port_id`) restarts the port's power. `pse_system.cgi` sets the
+total power (`pse_sys_pwr`) and per port `portid`, `state`, `pse_type` and `watchdog_state`. It would take:
+
+- those pages from each vendor's switch, and which model has which;
+- to know whether the form for one port resets the total power or the settings it does not show, and whether an unsaved change is gone
+  after a restart as VLANs are;
+- a real switch with a powered device: the emulator makes the readings up;
+- never cutting the power of the uplink or of a port in `HORACO_PROTECT`.
 
 ## What to report
 

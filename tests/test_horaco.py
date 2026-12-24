@@ -1,4 +1,4 @@
-"""The read-only Horaco backend (agent/horaco.py, docs/horaco.md). The fixtures are pages of the vendors' own firmware (V1.9.1,
+"""Reading with the Horaco backend (agent/horaco.py, docs/horaco.md); writing is in test_horaco_write.py. The fixtures are pages of the vendors' own firmware (V1.9.1,
 V200.1.16 and, for hybrid ports, V200.2.5) run in the rtl51 emulator, without their scripts and styles and with made-up
 addresses. The switch is a small web server that serves them and asks for a login as each generation does."""
 import http.server
@@ -210,10 +210,10 @@ class Backend(unittest.TestCase):
             b._macs()
         self.assertIn("more than 2 pages", logs.output[0])
 
-    def test_nothing_is_ever_written(self):
+    def test_read_only_writes_nothing(self):
         for name in ("v1", "v200"):
             with self.subTest(name):
-                switch, b = self.make(name)
+                switch, b = self.make(name, HORACO_READ_ONLY="1")
                 b.tick()
                 switch.posts.clear()
                 with self.assertLogs("dragoman", "INFO") as logs:

@@ -29,7 +29,7 @@ your UniFi gear.
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
 | **Brocade, Ruckus** ICX | Show only: starting point | One real ICX7250 | [fastiron](docs/fastiron.md) |
 | **Ubiquiti EdgeSwitch** | Show only: starting point | A stand-in built from recorded output; no real switch yet | [edgeswitch](docs/edgeswitch.md) |
-| **Horaco**, Sodola, keepLINK and similar 2.5G | Show only: starting point | The makers' firmware in an emulator | [horaco](docs/horaco.md) |
+| **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | The makers' firmware in an emulator; no real switch | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Other makers' virtual switches; no TP-Link or Netgear | [snmp](docs/snmp.md) |
 
 - **Working** means used on a real network. Each guide says what was proven and what was not.
@@ -47,8 +47,8 @@ Not listed? See [Help wanted](#help-wanted).
   host only you can reach.
 - **It starts in dry run.** It logs what it would change and changes nothing until you turn that on.
 - **Have another way into the switch**, such as its serial console, before you let it make changes. OpenWrt, RouterOS and
-  Juniper undo a change that cuts dragoman off. SwOS Lite and TP-Link Easy Smart can't, so read "Where the agent may run" in
-  their guides. Manage a Catalyst through its management port.
+  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart and Horaco can't, so read "Where the agent may run"
+  in their guides. Manage a Catalyst through its management port.
 
 It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some switches with other versions, as their guides say.
 
@@ -116,34 +116,34 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 What you can set from UniFi. The show-only switches are left out.
 
-| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Juniper |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port names | ✅ | ✅ | ✅ | ✅ | – | ✅ |
-| Port speed | ✅ | ✅ | – | – | – | – |
-| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | ✅ |
-| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | ✅ |
-| Loop protection | ✅ | ✅ | ✅ | – | – | – |
-| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | – |
-| IGMP snooping | ✅ | ✅ | ✅ | – | – | – |
-| Port isolation | ✅ | ✅ | – | – | – | – |
-| Port mirroring | ✅ | ✅ | – | – | – | – |
-| Storm control | ✅ | ✅ | – | – | – | – |
-| Egress rate limits | ✅ | ✅ | – | – | – | – |
-| Jumbo frames | ✅ | ✅ | – | – | – | – |
-| DHCP snooping | ✅ | ✅ | – | – | – | – |
-| Port security | ✅ | ✅ | – | – | – | – |
-| Blocked clients | ✅ | ✅ | – | – | – | – |
-| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – |
-| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – |
-| ACL rules by IP address | ✅ | ✅ | – | – | – | – |
-| ACL rules by MAC address | ✅ | – | – | – | – | – |
-| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – |
-| QoS profiles | opt-in | – | – | – | – | – |
-| PoE | untested | – | untested | – | – | – |
-| Reset port counters | ✅ | ✅ | ✅ | – | – | ✅ |
-| Restart the switch | opt-in | opt-in | opt-in | – | – | opt-in |
+| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ |
+| Port speed | ✅ | ✅ | – | – | – | – | – |
+| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | – | ✅ |
+| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ |
+| Loop protection | ✅ | ✅ | ✅ | – | – | – | – |
+| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | – | – |
+| IGMP snooping | ✅ | ✅ | ✅ | – | – | – | – |
+| Port isolation | ✅ | ✅ | – | – | – | – | – |
+| Port mirroring | ✅ | ✅ | – | – | – | – | – |
+| Storm control | ✅ | ✅ | – | – | – | – | – |
+| Egress rate limits | ✅ | ✅ | – | – | – | – | – |
+| Jumbo frames | ✅ | ✅ | – | – | – | – | – |
+| DHCP snooping | ✅ | ✅ | – | – | – | – | – |
+| Port security | ✅ | ✅ | – | – | – | – | – |
+| Blocked clients | ✅ | ✅ | – | – | – | – | – |
+| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – |
+| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – |
+| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – |
+| ACL rules by MAC address | ✅ | – | – | – | – | – | – |
+| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – |
+| QoS profiles | opt-in | – | – | – | – | – | – |
+| PoE | untested | – | untested | – | – | – | – |
+| Reset port counters | ✅ | ✅ | ✅ | – | – | – | ✅ |
+| Restart the switch | opt-in | opt-in | opt-in | – | – | – | opt-in |
 
 ✅ built in · **opt-in** off until you turn it on in the settings · **untested** written, never run on a switch · – not
 available
