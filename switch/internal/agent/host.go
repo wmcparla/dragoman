@@ -14,12 +14,14 @@ import (
 
 // Host is what the agent changes on the switch. OpenWrt is the real one; tests use a model.
 type Host interface {
-	ShowNetwork() (string, error) // uci -q show network
-	Batch(batch string) error     // uci batch, the lines on stdin (changes are staged, not yet committed)
-	Commit() error                // uci commit network
-	Revert() error                // uci revert network: drops what is staged
-	Staged() (bool, error)        // whether uci has network changes that are not committed
-	ReloadNetwork() error         // /etc/init.d/network reload, in a session of its own
+	ShowNetwork() (string, error)                   // uci -q show network
+	Batch(batch string) error                       // uci batch, the lines on stdin (changes are staged, not yet committed)
+	Commit() error                                  // uci commit network
+	Revert() error                                  // uci revert network: drops what is staged
+	Staged() (bool, error)                          // whether uci has network changes that are not committed
+	ReloadNetwork() error                           // /etc/init.d/network reload, in a session of its own
+	HostRoutes() (map[bridge.HostRoute]bool, error) // the agent's own, and whether the chip has them
+	SetHostRoute(r bridge.HostRoute, on bool) error
 	RestartNetwork() error        // the same with restart: a reload leaves a new bonding device without its members
 	ReadNetwork() ([]byte, error) // /etc/config/network
 	WriteNetwork(text []byte) error

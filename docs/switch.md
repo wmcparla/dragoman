@@ -129,6 +129,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
 | `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
 | `lag` | `0` | `1`: link aggregation ("Link aggregation") |
+| `l3_offload` | `1` | `0` keeps routing out of the switch chip ("Routing in the chip") |
 | `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
 | `l3_routing` | `0` | `1`: networks are routed on the switch ("Routing") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
@@ -370,11 +371,9 @@ the controller, and check that the path passes spanning tree's frames. A gateway
 Networks whose router in UniFi is this switch, the switch's static routes, their DHCP, and Isolate Network. **Off until
 `option l3_routing '1'`**, for two reasons:
 
-- **It runs on the switch's processor.** Read from the Realtek driver (`otto_l3.c`): the RTL930x routes in the chip only what goes
-  by a static route's next hop, never between two networks on the switch, and the RTL931x nothing. A managed switch's processor carries
-  a small part of what its ports do, and runs spanning tree and the agent too. Nothing in the controller would say why it is slow.
-- What the chip does route looks at no firewall rule, and takes a frame of any VLAN that is addressed to the switch. So the
-  agent keeps all of it out of the chip (below), and next-hop routes are slower than the driver could make them.
+- **What the chip does not take goes through the switch's processor**, which carries a small part of what the ports do and runs spanning
+  tree and the agent too. Nothing in the controller says so; the agent's log does ("Routing in the chip", below).
+- It takes over a job the gateway may be doing, and what the switch routes the gateway's firewall and threat detection do not see.
 
 It needs `firewall4`, installed and enabled, as nothing else would keep the networks apart. DHCP needs `dnsmasq`, installed
 and enabled; without it the networks are routed and the missing DHCP is logged. **Before enabling dnsmasq** run
@@ -408,11 +407,29 @@ and enabled; without it the networks are routed and the missing DHCP is logged. 
   network is closed until its zone is there. If the zones are not in the kernel after the reload, the config is refused and
   put back before the network is touched.
 - **While networks are routed**, also after Forget, the agent sees to two things before every inform. Forwarding from the management device is off
-  (`net.ipv4.conf.switch.<vid>.forwarding`), which also makes the Realtek driver keep IPv4 routing out of the chip. And if the firewall
+  (`net.ipv4.conf.switch.<vid>.forwarding`), which also keeps its frames from being routed in the chip. And if the firewall
   no longer has the zones (stopped, say), forwarding goes off on every routed network until it has. Between a firewall that is stopped and
   the next inform everything is routed, so do not stop it; after a boot the first of the two holds only from the agent's start. A switch that routes for `network.lan` by hand cannot do both.
 - With DHCP snooping on, a DHCP server that is relayed to must be behind the uplink.
 - Not done: IPv6, route distances (the controller does not send them), OSPF, VRRP.
+
+### Routing in the chip
+
+There is one setting for routing and no choice between chip and processor: what can go in the chip safely does, and the rest goes
+through the processor. The log says which (`routing: between hosts in the chip`). `option l3_offload '0'` keeps everything
+in the processor, for finding a fault, or if every packet has to pass the firewall.
+
+- The RTL930x can route between two networks of its own, but the driver gives it only routes that have a gateway, and hands what
+  is on the switch's own networks to the processor. So the agent gives each host it sees on a routed network a route of its
+  own **by way of itself** (`<host>/32 via <host>`, protocol 210), and the driver puts that in the chip's table of hosts. The first packets to a
+  host go through the processor, until it has answered and the agent's next round.
+- **What the chip routes passes no firewall.** So it gets only what the firewall lets through anyway: hosts of ordinary networks. An isolated
+  network's hosts get no route, and its own packets are kept out by `rpfilter strict` on its device, a check of the source that the chip
+  cannot make. Management is kept out by its forwarding being off. If the firewall's rules are gone, the host routes go first.
+- **That needs a patched driver**, `switch/openwrt/patches/realtek/`. OpenWrt's own takes a frame of any VLAN for routing, and turns its
+  routing off while any device has forwarding off, as management has here: with it everything goes through the processor, safely.
+- At most 1400 hosts (the chip has room for 1536 routes); more go through the processor. IPv4 only, frames of 1500 bytes. The RTL838x and
+  RTL839x take routes in another way and the RTL931x takes none: neither was tried.
 
 ## ACL rules
 

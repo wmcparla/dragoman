@@ -44,6 +44,9 @@ add it there too if not.
 For the controller's per-port edge setting, copy `patches/ustp/` here to `package/network/services/ustp/patches/` in the
 OpenWrt tree before building; without it the agent does not offer that setting.
 
+To route in the chip of an RTL930x, apply `patches/realtek/` here in the OpenWrt tree (`patch -p1`) before building; without it the
+switch routes with its processor (`docs/switch.md`, "Routing in the chip").
+
 Add `ustp` to the image's packages too: with it the switch runs RSTP (OpenWrt's ustpd), without it the kernel's
 slower STP. Storm control, port mirroring and egress rate limits need tc and its modules in the image: add `tc-tiny kmod-sched-core kmod-sched-flower
 kmod-sched-act-police` to the image's packages (`DEVICE_PACKAGES`, or the Image Builder's `PACKAGES`). Without them

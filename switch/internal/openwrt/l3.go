@@ -182,7 +182,7 @@ func RenderL3(cfg Cfg, env L3Env) (L3Sections, []string) {
 		n := &nets[i]
 		out.Network = append(out.Network,
 			// No IPv6 on it: the controller routes IPv4 only, and an IPv6 packet a host sends to the switch's MAC goes nowhere.
-			*newSection(fmt.Sprintf("l3dev_%d", n.vid), "device").set("name", n.device()).set("ipv6", 0),
+			*n.deviceSection(cfg.L3Processor),
 			*newSection(fmt.Sprintf("l3_%d", n.vid), "interface").set("device", n.device()).set("proto", "static").
 				set("ipaddr", n.addr).set("delegate", 0))
 		var dhcp []Section
@@ -192,6 +192,20 @@ func RenderL3(cfg Cfg, env L3Env) (L3Sections, []string) {
 	out.Network = append(out.Network, env.routes(nets, note)...)
 	out.Firewall = firewallSections(nets)
 	return out, notes
+}
+
+// deviceSection is a routed network's device. An isolated one checks the way back to a packet's source: nothing in the chip
+// can, so the driver leaves its packets to the kernel, and with them the firewall that isolates it. processor is that for
+// every network, loosely, as the transit may bring packets from anywhere.
+func (r routed) deviceSection(processor bool) *Section {
+	s := newSection(fmt.Sprintf("l3dev_%d", r.vid), "device").set("name", r.device()).set("ipv6", 0)
+	switch {
+	case r.guest:
+		s.set("rpfilter", "strict")
+	case processor:
+		s.set("rpfilter", "loose")
+	}
+	return s
 }
 
 // networks is the routed networks that can be made.
@@ -478,6 +492,14 @@ func (sh Show) RoutedDevices() []string {
 		}
 	}
 	return out
+}
+
+// Isolated says whether a routed network's device is an isolated network's (deviceSection).
+func (sh Show) Isolated(device string) bool {
+	return slices.ContainsFunc(sh.Order, func(name string) bool {
+		s := sh.Sections[name]
+		return strings.HasPrefix(name, RoutedDevicePrefix) && s.Get("name") == device && s.Get("rpfilter") == "strict"
+	})
 }
 
 // handMadeOn is a section that is not the agent's and uses a VLAN of the bridge as a layer 3 device, or "".

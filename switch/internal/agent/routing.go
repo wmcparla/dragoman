@@ -301,9 +301,11 @@ func (a *Agent) setForwarding(dev string, on bool) {
 
 // syncRouting keeps the routed networks fenced, each cycle and also once the controller has forgotten the switch, whose
 // config stays. Nothing is routed from the management network, which has its own gateway: past that, a host there would
-// get around the gateway's rules. It has a second use: the realtek driver routes in the chip, where no firewall rule is
-// looked at and a frame of any VLAN is taken, only while the kernel forwards from every one of the switch's devices. So
-// this keeps routing in the kernel, where the rules hold. And if the firewall's rules are gone, nothing is routed at all.
+// get around the gateway's rules. It has a second use: the realtek driver as OpenWrt has it takes a frame of any VLAN for
+// routing in the chip, where no firewall rule is looked at, and does so only while the kernel forwards from every one of the
+// switch's devices. So this keeps routing in the kernel there. The patched one (switch/openwrt/patches) takes frames only of
+// the VLANs that forward without a source check, which leaves the management network and the isolated ones out. And if the
+// firewall's rules are gone, nothing is routed at all.
 func (a *Agent) syncRouting() {
 	if !a.cfg.Apply {
 		return
@@ -315,16 +317,21 @@ func (a *Agent) syncRouting() {
 			if dev := a.show.ManagementDevice(); dev != "" {
 				a.setForwarding(dev, a.tel.File("proc/sys/net/ipv4/conf/default/forwarding") == "1")
 			}
+			a.syncHosts(nil)
 		}
 		return
 	}
 	a.routing = true
 	a.closeManagement()
 	ok := a.fenced(devices)
+	if !ok {
+		a.syncHosts(nil) // before forwarding goes off: the chip looks at no firewall
+	}
 	for _, dev := range devices {
 		a.setForwarding(dev, ok)
 	}
 	if ok {
+		a.syncHosts(devices)
 		a.logOnce("fence", "")
 		return
 	}

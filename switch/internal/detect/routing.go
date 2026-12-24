@@ -22,9 +22,9 @@ func (q Request) routing() Result {
 	case !ServiceEnabled(q.Reader, "firewall"):
 		r.Why = "needs the firewall service, which is not enabled"
 	case !set:
-		r.Why = "left off: it would run on the switch's processor; option l3_routing '1' turns it on"
+		r.Why = "left off: option l3_routing '1' turns it on"
 	default:
-		r.On, r.Why = true, "set in the settings file; it runs on the switch's processor"
+		r.On, r.Why = true, "set in the settings file"
 	}
 	return r
 }

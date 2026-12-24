@@ -205,7 +205,7 @@ func newRig(t *testing.T, apply, adopted bool) *rig {
 	r := &rig{host: &fakeHost{committed: handmadeShow(t)}, ctl: ctl, logs: &bytes.Buffer{}, lldp: &fakeLLDP{},
 		now: time.Unix(1797866073, 0), dir: t.TempDir()}
 	cfg := config.Config{InformURL: srv.URL + "/inform", MAC: testMAC, Model: "US24PRO", ModelDisplay: "USW-Pro-24-PoE",
-		Version: "8.0.8.17876", Hostname: "sw", Uplink: "lan24", Apply: apply, Rollback: 90, StateDir: r.dir}
+		Version: "8.0.8.17876", Hostname: "sw", Uplink: "lan24", Apply: apply, Rollback: 90, L3Offload: true, StateDir: r.dir}
 	var st *inform.SessionState
 	if adopted {
 		ctl.key = siteKey

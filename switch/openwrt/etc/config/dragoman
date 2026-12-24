@@ -51,5 +51,7 @@ config dragoman 'main'
 	# Only on when set to 1; read about them in docs/switch.md first.
 	#option lag '0'
 	#option flow_control '0'
-	# Networks routed on the switch run on its own processor, so this is off until you set 1. It needs firewall4.
+	# Networks routed on the switch, in the chip where it can and else on its processor; off until you set 1. It needs firewall4.
 	#option l3_routing '0'
+	# 0 keeps routing out of the chip.
+	#option l3_offload '1'

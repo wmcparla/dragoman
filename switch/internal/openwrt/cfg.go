@@ -43,8 +43,9 @@ type Cfg struct {
 	FlowControl bool
 	// LAG: aggregations are made (Features.LAG).
 	LAG bool
-	// L3 is what the switch routes.
-	L3 L3
+	// L3 is what the switch routes, and L3Processor keeps all of it out of the chip (the setting l3_offload).
+	L3          L3
+	L3Processor bool
 }
 
 var (

@@ -35,6 +35,7 @@ type Config struct {
 	Rollback     int // seconds
 	StateDir     string
 	AllowReboot  bool
+	L3Offload    bool // routed networks may be routed in the chip
 	PoE          bool // look for PoE
 	PoEBudget    int  // watts; 0: as the PoE daemon says
 	LLDPTransmit bool // send LLDP frames; neighbours are heard either way
@@ -51,6 +52,7 @@ var defaults = map[string]string{
 	"rollback":      "90",
 	"state_dir":     "/etc/dragoman",
 	"allow_reboot":  "0",
+	"l3_offload":    "1",
 	"lldp_transmit": "1",
 	"poe":           "1",
 	"poe_budget":    "0",
@@ -58,7 +60,7 @@ var defaults = map[string]string{
 
 var known = map[string]bool{"inform_url": true, "mac": true, "model": true, "model_display": true, "sysid": true,
 	"version": true, "hostname": true, "ip": true, "uplink": true, "backup_uplink": true, "apply": true, "rollback": true,
-	"state_dir": true, "allow_reboot": true, "lldp_transmit": true, "poe": true,
+	"state_dir": true, "allow_reboot": true, "l3_offload": true, "lldp_transmit": true, "poe": true,
 	"poe_budget": true, "ports": true, detect.Isolation: true,
 	detect.StormControl: true, detect.EgressLimit: true, detect.Mirroring: true, detect.IGMPSnooping: true,
 	detect.Jumbo: true, detect.BlockedClients: true, detect.DHCPSnooping: true, detect.LoopProtection: true, detect.PortSecurity: true, detect.EdgePorts: true,
@@ -244,6 +246,9 @@ func check(opts map[string]string, ports []string) (Config, error) {
 	}
 	if c.Apply, err = flag(get("apply")); err != nil {
 		bad("apply: %v", err)
+	}
+	if c.L3Offload, err = flag(get("l3_offload")); err != nil {
+		bad("l3_offload: %v", err)
 	}
 	if c.AllowReboot, err = flag(get("allow_reboot")); err != nil {
 		bad("allow_reboot: %v", err)

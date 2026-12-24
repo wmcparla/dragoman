@@ -4,12 +4,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wmcparla/dragoman/switch/internal/bridge"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/ucisim"
 )
@@ -22,6 +24,8 @@ type configsHost struct {
 	deafFirewall          bool     // its reload changes nothing
 	failCommit            string
 	othersStaged          string
+	hosts                 map[bridge.HostRoute]bool
+	chip                  bool // the driver takes host routes
 }
 
 // batchOthers runs the lines of the other configs and returns the rest.
@@ -263,4 +267,124 @@ func TestRoutingIsClaimedWithItsLimits(t *testing.T) {
 	if c := switchCaps(openwrt.Features{}); c["feature_caps"].(int)&1 != 0 || c["max_l3_intf"] != nil {
 		t.Errorf("%v", c)
 	}
+}
+
+func (h *configsHost) HostRoutes() (map[bridge.HostRoute]bool, error) {
+	return maps.Clone(h.hosts), nil
+}
+func (h *configsHost) SetHostRoute(r bridge.HostRoute, on bool) error {
+	h.calls = append(h.calls, fmt.Sprintf("host %s %s %v", r.Dev, r.IP, on))
+	if h.hosts == nil {
+		h.hosts = map[bridge.HostRoute]bool{}
+	}
+	if on {
+		h.hosts[r] = h.chip
+	} else {
+		delete(h.hosts, r)
+	}
+	return nil
+}
+
+// routed applies the config with a routed network.
+func routed(t *testing.T, r *rig, version string) {
+	t.Helper()
+	r.ctl.queue(push(version, fixture(t, routedCfg)))
+	r.cycle(t)
+	r.cycle(t)
+	r.now = r.now.Add(settle)
+	r.cycle(t)
+	r.logged(t, "config "+version+" applied")
+}
+
+func hostsOf(r *rig) []string {
+	var out []string
+	for h := range r.host.hosts {
+		out = append(out, h.Dev+" "+h.IP.String())
+	}
+	slices.Sort(out)
+	return out
+}
+
+const arpHead = "IP address       HW type     Flags       HW address            Mask     Device\n"
+
+// Hosts of an ordinary network get routes the chip can take. An isolated network's never do, from the cycle it becomes one.
+func TestHostRoutes(t *testing.T) {
+	r := routingRig(t)
+	r.host.chip = true
+	applied(t, r, "c1")
+	r.ctl.queue(push("c2", fixture(t, routedCfg)))
+	arp := arpHead +
+		"198.18.13.20     0x1         0x2         02:00:00:00:00:20     *        switch.3913\n" +
+		"198.18.13.21     0x1         0x0         00:00:00:00:00:00     *        switch.3913\n" + // no answer
+		"192.0.2.20       0x1         0x2         02:00:00:00:00:21     *        switch.1\n" // management
+	writeTree(t, r.a.tel.Root, map[string]string{"proc/net/arp": arp})
+	r.cycle(t)
+	r.cycle(t)
+	r.now = r.now.Add(settle)
+	r.cycle(t)
+	if got := hostsOf(r); !slices.Equal(got, []string{"switch.3913 198.18.13.20"}) {
+		t.Fatalf("hosts %q", got)
+	}
+	r.logged(t, "routing: between hosts in the chip")
+	calls := len(r.host.calls)
+	r.cycle(t)
+	for _, c := range r.host.calls[calls:] {
+		if strings.HasPrefix(c, "host ") {
+			t.Errorf("set again: %s", c)
+		}
+	}
+	// The firewall loses its rules: out of the chip before forwarding goes off.
+	loaded := r.host.loaded
+	r.host.loaded, r.host.deafFirewall = "", true
+	calls = len(r.host.calls)
+	r.cycle(t)
+	if first := r.host.calls[calls]; first != "host switch.3913 198.18.13.20 false" && !strings.HasPrefix(first, "forwarding switch.1 ") {
+		t.Errorf("first %q", first)
+	}
+	if len(r.host.hosts) != 0 {
+		t.Errorf("still in the chip: %q", hostsOf(r))
+	}
+	r.host.loaded, r.host.deafFirewall = loaded, false
+	r.cycle(t)
+	if len(r.host.hosts) != 1 {
+		t.Error("not back with the firewall")
+	}
+	// Made isolated: gone in the cycle that applies it, before the controller confirms anything.
+	r.ctl.queue(push("c3", fixture(t, routedCfg, "switch.routing_interface.2.purpose=guest")))
+	r.cycle(t)
+	r.cycle(t)
+	if !strings.Contains(r.host.committed, "network.unifi_l3dev_3913.rpfilter='strict'") || len(r.host.hosts) != 0 {
+		t.Errorf("isolated, with %q", hostsOf(r))
+	}
+}
+
+func TestHostRoutesOff(t *testing.T) {
+	r := routingRig(t)
+	r.a.cfg.L3Offload = false
+	writeTree(t, r.a.tel.Root, map[string]string{"proc/net/arp": arpHead +
+		"198.18.13.20     0x1         0x2         02:00:00:00:00:20     *        switch.3913\n"})
+	applied(t, r, "c1")
+	routed(t, r, "c2")
+	if len(r.host.hosts) != 0 || !strings.Contains(r.host.committed, "network.unifi_l3dev_3913.rpfilter='loose'") ||
+		!strings.Contains(r.host.committed, "network.unifi_l3dev_4040.rpfilter='loose'") {
+		t.Errorf("hosts %q\n%s", hostsOf(r), r.host.committed)
+	}
+}
+
+func TestHostRoutesHaveALimit(t *testing.T) {
+	r := routingRig(t)
+	applied(t, r, "c1")
+	routed(t, r, "c2")
+	arp := arpHead
+	for i := range maxHostRoutes + 5 {
+		arp += fmt.Sprintf("198.18.%d.%d 0x1 0x2 02:00:00:00:00:20 * switch.3913\n", 100+i/250, 1+i%250)
+	}
+	writeTree(t, r.a.tel.Root, map[string]string{"proc/net/arp": arp})
+	r.cycle(t)
+	r.cycle(t)
+	if len(r.host.hosts) != maxHostRoutes {
+		t.Errorf("%d host routes", len(r.host.hosts))
+	}
+	r.logged(t, "more than 1400 hosts")
+	r.logged(t, "routing: by the processor: the switch driver has taken none")
 }

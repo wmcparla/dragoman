@@ -74,7 +74,9 @@ func (a *Agent) blocked() []string {
 
 // parse reads a system_cfg without what this switch does not do (openwrt.Cfg.Limit).
 func (a *Agent) parse(systemCfg string, notes *[]string) openwrt.Cfg {
-	return openwrt.ParseCfg(systemCfg).Limit(a.features, notes)
+	cfg := openwrt.ParseCfg(systemCfg)
+	cfg.L3Processor = !a.cfg.L3Offload
+	return cfg.Limit(a.features, notes)
 }
 
 // plan renders a system_cfg and compares it with the switch's network config.

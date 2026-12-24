@@ -1,0 +1,347 @@
+Subject: realtek: rtl930x: route only frames of VLANs Linux forwards from
+
+The router MAC entries took a frame of any VID, so a frame in a VLAN that
+is only bridged, or whose device has forwarding off, was routed in the
+switch where Linux would not. To make up for the latter, offload was off as
+a whole while any device had forwarding 0.
+
+Give each entry the VID of a device Linux forwards IPv4 from. Leave out one
+with rp_filter, which the switch cannot check. Only the devices that have
+an entry then count for the forwarding sysctls. Clear what the bootloader
+left in the table.
+
+For OpenWrt main 7f6df9c, applied in the OpenWrt tree with patch -p1.
+---
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c
+index a5a160e..ef55c10 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c
+@@ -22,7 +22,8 @@
+  *   router MAC entry is routed. The entry it matches either traps it to the
+  *   CPU or points at a next hop entry, which names the gateway's entry in the
+  *   L2 table, for its MAC and port, and an egress interface with the VLAN,
+- *   source MAC and MTU to route with.
++ *   source MAC and MTU to route with. A router MAC entry holds a VID too, one
++ *   for each VLAN Linux forwards IPv4 from without checking the source.
+  * - RTL838x and RTL839x hold no destination in their route table, only the
+  *   gateway's MAC. A PIE rule matches the destination prefix and points at
+  *   the gateway's L2 entry, or redirects to the CPU port. Of the rules that
+@@ -1476,8 +1477,9 @@ static int otto_l3_port_dev_find(struct net_device *dev, struct otto_l3_ctrl *ct
+ /* On the RTL93xx, an L3 termination endpoint MAC address on which the router waits
+  * for packets to be routed needs to be allocated.
+  */
+-static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
++static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac, u16 vid)
+ {
++	u16 vid_mask = vid ? VLAN_VID_MASK : 0;
+ 	struct otto_l3_router_mac m;
+ 	int free_mac = -1;
+ 
+@@ -1488,7 +1490,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
+ 			free_mac = i;
+ 			continue;
+ 		}
+-		if (m.valid && m.mac == mac) {
++		if (m.valid && m.mac == mac && m.vid_mask == vid_mask &&
++		    (m.vid & vid_mask) == vid) {
+ 			free_mac = i;
+ 			break;
+ 		}
+@@ -1515,8 +1518,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
+ 		.p_mask = false,	/* ... and do not match on that at all */
+ 		.p_id = 0x3f,		/* Listen on any port */
+ 		.p_id_mask = 0,
+-		.vid = 0,		/* Listen on any VLAN... */
+-		.vid_mask = 0,		/* ... so mask needs to be 0 */
++		.vid = vid,		/* Listen on this VLAN, or on any... */
++		.vid_mask = vid_mask,	/* ... where the mask is 0 */
+ 		.mac_mask = 0xffffffffffffULL,	/* Exact match of the interface MAC */
+ 		.action = ROUTE_ACT_FORWARD,	/* Route the packet */
+ 	};
+@@ -1528,6 +1531,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
+ 	return 0;
+ }
+ 
++static bool otto_l3_fwd_ingress(struct otto_l3_ctrl *ctrl, struct net_device *dev);
++
+ /* A device a router MAC follows, see otto_l3_router_mac_sync() */
+ struct otto_l3_rmac_dev {
+ 	struct list_head list;
+@@ -1584,35 +1589,71 @@ static int otto_l3_router_mac_track(struct otto_l3_ctrl *ctrl, u64 mac)
+ 	return 0;
+ }
+ 
+-/* Called under RTNL, from the FIB work */
+-static int otto_l3_router_mac_get(struct otto_l3_ctrl *ctrl, struct net_device *ndev)
++/* The VID a device's frames to its own MAC are routed in: 0 stands for any, on
++ * a device whose frames carry none of their own. Negative where the switch
++ * must not route them, and the CPU gets them as frames to a host: a device
++ * that is down or that Linux does not forward IPv4 from, one whose packets
++ * Linux checks for the way back to their source (rp_filter), which the switch
++ * cannot, a VLAN upper of a bridge that filters none, and a filtering bridge
++ * itself without a PVID.
++ */
++static int otto_l3_router_mac_vid(struct otto_l3_ctrl *ctrl, struct net_device *dev)
+ {
+-	u64 mac = ether_addr_to_u64(ndev->dev_addr);
++	struct in_device *in_dev = __in_dev_get_rtnl(dev);
++	struct bridge_vlan_info info;
++	u16 pvid;
+ 
+-	if (otto_l3_alloc_router_mac(ctrl, mac))
+-		return -ENOSPC;
++	if (!(dev->flags & IFF_UP) || !in_dev || !IN_DEV_FORWARD(in_dev) ||
++	    IN_DEV_RPFILTER(in_dev))
++		return -EOPNOTSUPP;
+ 
+-	return otto_l3_router_mac_track(ctrl, mac);
++	if (netif_is_bridge_master(dev) && br_vlan_enabled(dev)) {
++		if (br_vlan_get_pvid(dev, &pvid) || !pvid ||
++		    br_vlan_get_info(dev, pvid, &info) ||
++		    !(info.flags & BRIDGE_VLAN_INFO_BRENTRY) ||
++		    !(info.flags & BRIDGE_VLAN_INFO_UNTAGGED))
++			return -EOPNOTSUPP;
++		return pvid;
++	}
++
++	return otto_vlan_l3_vid(ctrl->priv, dev);
+ }
+ 
++/* What the router MAC table should hold for one MAC and VID */
++struct otto_l3_rmac_want {
++	u64 mac;
++	u16 vid;
++	bool have;
++};
++
+ /* A router MAC is what makes the switch route what arrives on that MAC, so it
+  * follows the devices that have the MAC rather than the routes out of them.
+  * Every device found with the MAC of an entry this driver wrote, the one a
+  * route gave it to or any other receiving on it, is remembered: as long as it
+  * exists, its current MAC keeps an entry, whatever routes or ports it has
+  * left, and an entry none of them has the MAC of is written back invalid.
++ *
++ * The devices of a bridge share its MAC, so an entry matches the VID as well:
++ * only frames of the VLANs that Linux forwards from are routed, and those of
++ * its other VLANs, bridged only or with forwarding off, go to the CPU or
++ * their station as they would without a route. A device without VIDs of its
++ * own takes an entry for any VID, which covers all others with its MAC.
+  * Called under RTNL, as the FIB work that gives them is.
+  */
+-static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
++static int otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+ {
++	struct otto_l3_rmac_want *want;
+ 	struct otto_l3_rmac_dev *d, *tmp;
+-	bool have[MAX_ROUTER_MACS] = {};
+-	u64 macs[MAX_ROUTER_MACS];
+ 	struct otto_l3_router_mac m;
+ 	struct net_device *dev;
+-	int n = 0, i, k;
++	int n = 0, i, k, err = 0;
++	int vid;
+ 	u64 mac;
+ 
++	want = kcalloc(MAX_ROUTER_MACS, sizeof(*want), GFP_KERNEL);
++	if (!want)
++		return -ENOMEM;
++
+ 	/* Remember whatever has the MAC of an entry now. One that could not be
+ 	 * remembered may still receive on it, so nothing is freed then.
+ 	 */
+@@ -1621,7 +1662,8 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+ 		ctrl->cfg->get_router_mac(ctrl, i, &m);
+ 		if (m.valid && otto_l3_router_mac_track(ctrl, m.mac)) {
+ 			mutex_unlock(ctrl->lock);
+-			return;
++			err = -ENOMEM;
++			goto out;
+ 		}
+ 	}
+ 	mutex_unlock(ctrl->lock);
+@@ -1637,29 +1679,39 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+ 		/* A bridge with no port left may have no MAC: it gets one back
+ 		 * with its first port, and the entry with it
+ 		 */
+-		if (!is_valid_ether_addr(dev->dev_addr) || !otto_l3_router_mac_receiver(dev))
++		if (!is_valid_ether_addr(dev->dev_addr) || !otto_l3_router_mac_receiver(dev) ||
++		    !otto_l3_fwd_ingress(ctrl, dev))
++			continue;
++
++		vid = otto_l3_router_mac_vid(ctrl, dev);
++		if (vid < 0)
+ 			continue;
+ 
+ 		mac = ether_addr_to_u64(dev->dev_addr);
+-		for (k = 0; k < n && macs[k] != mac; k++)
++		for (k = 0; k < n && (want[k].mac != mac || want[k].vid != vid); k++)
+ 			;
+ 		if (k < n)
+ 			continue;
+ 
++		/* What finds no entry is routed by the CPU */
+ 		if (n == MAX_ROUTER_MACS) {
+-			dev_warn_once(ctrl->dev, "more MACs in use than router MACs, table left as is\n");
+-			return;
++			dev_warn_once(ctrl->dev,
++				      "router MAC table full, more VLANs are routed by the CPU\n");
++			err = -ENOSPC;
++			break;
+ 		}
+-		macs[n++] = mac;
++		want[n].mac = mac;
++		want[n++].vid = vid;
+ 	}
+ 
+ 	mutex_lock(ctrl->lock);
+ 	for_each_set_bit(i, ctrl->router_mac_bm, MAX_ROUTER_MACS) {
+ 		ctrl->cfg->get_router_mac(ctrl, i, &m);
+-		for (k = 0; m.valid && k < n && macs[k] != m.mac; k++)
+-			;
++		for (k = 0; m.valid && k < n; k++)
++			if (want[k].mac == m.mac && want[k].vid == (m.vid & m.vid_mask))
++				break;
+ 		if (m.valid && k < n) {
+-			have[k] = true;
++			want[k].have = true;
+ 			continue;
+ 		}
+ 		if (!may_free)
+@@ -1672,10 +1724,27 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+ 	}
+ 	mutex_unlock(ctrl->lock);
+ 
+-	/* A device that changed its MAC gets an entry for the new one */
+-	for (k = 0; k < n; k++)
+-		if (!have[k])
+-			otto_l3_alloc_router_mac(ctrl, macs[k]);
++	/* A device that changed its MAC or VID gets an entry for the new one */
++	ctrl->rmac_any_vid = false;
++	for (k = 0; k < n; k++) {
++		if (!want[k].vid)
++			ctrl->rmac_any_vid = true;
++		if (!want[k].have && otto_l3_alloc_router_mac(ctrl, want[k].mac, want[k].vid))
++			err = -ENOSPC;
++	}
++out:
++	kfree(want);
++	return err;
++}
++
++/* Called under RTNL, from the FIB work. A device that is not up or does not
++ * forward yet gets its entry when it does.
++ */
++static int otto_l3_router_mac_get(struct otto_l3_ctrl *ctrl, struct net_device *ndev)
++{
++	int err = otto_l3_router_mac_track(ctrl, ether_addr_to_u64(ndev->dev_addr));
++
++	return err ?: otto_l3_router_mac_sync(ctrl, false);
+ }
+ 
+ /* Read back an egress interface descriptor, the layout written below. */
+@@ -1797,6 +1866,15 @@ static int otto_l3_930x_setup(struct otto_l3_ctrl *ctrl)
+ 	if (uncleared)
+ 		dev_err(ctrl->dev, "%d source MACs not cleared\n", uncleared);
+ 
++	/* Nor may the bootloader leave a router MAC: its frames would be routed
++	 * from any VLAN
++	 */
++	for (int i = 0; i < MAX_ROUTER_MACS; i++) {
++		struct otto_l3_router_mac none = {};
++
++		otto_l3_930x_set_router_mac(ctrl, i, &none);
++	}
++
+ 	/* Configure the default L3 hash algorithm: selection 0 = 0, selection 1 = 1 */
+ 	err = regmap_write_bits(priv->map, RTL930X_L3_HOST_TBL_CTRL, BIT(2), 0);
+ 	if (err)
+@@ -3915,9 +3993,17 @@ static void otto_l3_egress_sync_request(struct otto_l3_ctrl *ctrl, struct net_de
+ 	queue_work(ctrl->priv->wq, &ew->work);
+ }
+ 
++static void otto_l3_vlans_changed(struct otto_l3_ctrl *ctrl)
++{
++	otto_l3_isolation_changed(ctrl->priv);
++	if (ctrl->cfg->set_router_mac)
++		queue_work(ctrl->priv->wq, &ctrl->fwd_work);
++}
++
+ /* The VLANs of a bridge itself decide, with its uppers, which VLANs the tag
+- * gate lets through. DSA passes on none of their flag changes, such as a new
+- * PVID. The notifier comes before the change is complete, the work after.
++ * gate lets through, and the router MACs on RTL930x. DSA passes on none of
++ * their flag changes, such as a new PVID. The notifier comes before the change
++ * is complete, the work after.
+  */
+ static int otto_l3_switchdev_blocking_notifier(struct notifier_block *nb, unsigned long event,
+ 					       void *ptr)
+@@ -3928,7 +4014,7 @@ static int otto_l3_switchdev_blocking_notifier(struct notifier_block *nb, unsign
+ 	if ((event == SWITCHDEV_PORT_OBJ_ADD || event == SWITCHDEV_PORT_OBJ_DEL) &&
+ 	    info->obj->id == SWITCHDEV_OBJ_ID_PORT_VLAN &&
+ 	    netif_is_bridge_master(switchdev_notifier_info_to_dev(&info->info)))
+-		otto_l3_isolation_changed(ctrl->priv);
++		otto_l3_vlans_changed(ctrl);
+ 
+ 	return NOTIFY_DONE;
+ }
+@@ -3954,6 +4040,7 @@ static int otto_l3_netdev_notifier(struct notifier_block *nb, unsigned long even
+ 	case NETDEV_CHANGEUPPER:
+ 	case NETDEV_CHANGE:
+ 	case NETDEV_UP:
++	case NETDEV_DOWN:
+ 	case NETDEV_REGISTER:
+ 	case NETDEV_UNREGISTER:
+ 	case NETDEV_CHANGEMTU:
+@@ -5427,7 +5514,9 @@ static void otto_l3_sysctl_set(struct otto_l3_ctrl *ctrl, int family, struct net
+  * disabled, and forwards one only if net.ipv6.conf.all.forwarding is on, or
+  * force_forwarding on the device it came in on. The switch's rules cannot
+  * tell those devices apart, so it forwards a family only while the kernel
+- * would forward from every device the switch may route from. Called with
++ * would forward from every device the switch may route from. On RTL930x the
++ * router MACs leave out the devices without IPv4 forwarding or with rp_filter,
++ * so those do not count there unless a router MAC takes any VID. Called with
+  * rtnl and resource_lock held.
+  */
+ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
+@@ -5445,6 +5534,10 @@ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
+ 			break;
+ 		if (!otto_l3_fwd_ingress(ctrl, dev))
+ 			continue;
++		/* Its frames match no router MAC, unless one takes any VID */
++		if (ctrl->cfg->set_router_mac && !ctrl->rmac_any_vid &&
++		    otto_l3_router_mac_vid(ctrl, dev) < 0)
++			continue;
+ 
+ 		in_dev = __in_dev_get_rtnl(dev);
+ 		if (!v4_dev && !in_dev) {
+@@ -5453,6 +5546,9 @@ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
+ 		} else if (!v4_dev && !IN_DEV_FORWARD(in_dev)) {
+ 			v4_dev = dev;
+ 			v4_why = "has forwarding 0";
++		} else if (!v4_dev && ctrl->cfg->set_router_mac && IN_DEV_RPFILTER(in_dev)) {
++			v4_dev = dev;
++			v4_why = "has rp_filter set";
+ 		}
+ #if IS_REACHABLE(CONFIG_IPV6)
+ 		if (!v6_dev) {
+@@ -5505,6 +5601,8 @@ static void otto_l3_fwd_work_do(struct work_struct *work)
+ 
+ 	rtnl_lock();
+ 	mutex_lock(&ctrl->resource_lock);
++	if (ctrl->cfg->set_router_mac)
++		otto_l3_router_mac_sync(ctrl, true);
+ 	otto_l3_sysctl_check(ctrl);
+ 	mutex_unlock(&ctrl->resource_lock);
+ 	rtnl_unlock();
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.h
+index cc0c143..54b0557 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.h
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.h
+@@ -241,6 +241,7 @@ struct otto_l3_ctrl {
+ 	u64 gate_any_ports;	/* ports it traps the other frames of */
+ 	struct list_head routes_list;
+ 	struct list_head rmac_devs;	/* devices router MACs follow */
++	bool rmac_any_vid;		/* a router MAC takes frames of any VID */
+ 	DECLARE_BITMAP(route_use_bm, MAX_ROUTES);
+ 	DECLARE_BITMAP(host_route_use_bm, MAX_HOST_ROUTES);
+ 	struct otto_l3_intf interfaces[MAX_SMACS];
