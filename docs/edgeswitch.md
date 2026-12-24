@@ -88,13 +88,15 @@ read that switch's output correctly, but have not run on it yet.
 
 The parsers read whole recordings correctly:
 
+- from that ES-16-XG on 1.12.2: `show interfaces switchport` (every port in general mode, VLAN 1 only), `show interface
+  counters`, `show mac-addr-table` and `show lldp remote-device all`;
 - from an ES-16-XG on 1.7.4, published by the Ansible project (`NOTICE`): `show interfaces status all`, `show interfaces
   description`, `show version`, `show sysinfo`, and `show interfaces switchport` with ports in general mode;
 - from a Broadcom ICOS switch, which has the same command line, published by ntc-templates (`NOTICE`): the MAC table and the
   LLDP neighbours.
 
-The layouts of `show port all` and `show port-channel all` are from switches on 1.8.0 and 1.7.1 in Ubiquiti's forum; those of
-the counters and of spanning tree are from the command reference alone. The SSH login, `enable`, the pager and refused
+The layouts of `show port all` and `show port-channel all` are from switches on 1.8.0 and 1.7.1 in Ubiquiti's forum; that of
+the spanning tree port summary is from the command reference alone. The SSH login, `enable`, the pager and refused
 commands ran against a small SSH server (`tests/test_edgeswitch.py`).
 
 That stand-in, posing as an ES-16-XG with moving counters, was also adopted by a self-hosted controller (Network 10.6.109) as
