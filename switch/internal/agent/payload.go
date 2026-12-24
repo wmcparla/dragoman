@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -60,7 +61,7 @@ const (
 // (switch.vlan.N.igmp_*, the basic claim, not IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu),
 // egress rate limits (switch.port.N.egress_rate_limit_kbps), DHCP snooping (switch.dhcp_snoop.status), loop protection
 // (switch.port.N.keepalive, and the port-recovery command), port security (switch.port.N.port-security) and one mirror session (max_mirror_sessions,
-// switch.port.N.opmode=mirror). Blocked clients, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
+// switch.port.N.opmode=mirror), and IPv4 ACL rules (max_custom_ip_acls, switch.acl.ip.N.*). Blocked clients, flow control, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
 // placeholder bit, which nothing reads.
 func switchCaps(f openwrt.Features) map[string]any {
 	caps, mirrors := capbits.SwitchCapSTP|capbits.SwitchCapLLDPMED, 0
@@ -82,7 +83,7 @@ func switchCaps(f openwrt.Features) map[string]any {
 	if f.Mirroring {
 		mirrors = openwrt.MaxMirrorSessions
 	}
-	return map[string]any{
+	out := map[string]any{
 		"feature_caps":        caps,
 		"feature_caps2":       0,
 		"stp_caps":            stp,
@@ -91,6 +92,10 @@ func switchCaps(f openwrt.Features) map[string]any {
 		"igmp_snoop_caps":     0,
 		"max_mirror_sessions": mirrors,
 	}
+	if f.ACL {
+		out["max_custom_ip_acls"] = openwrt.MaxACLRules // the count is the claim: there is no bit
+	}
+	return out
 }
 
 // descriptor is the identity the Session reports, and the port layout behind its ethernet_table.
@@ -256,6 +261,10 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 				if mod.Compliance != "" {
 					row["sfp_compliance"] = mod.Compliance
 				}
+				if d := mod.Diag; d != nil {
+					row["sfp_temperature"], row["sfp_current"] = round(d.Celsius, 1), round(d.BiasMA, 2)
+					row["sfp_txpower"], row["sfp_rxpower"] = round(d.TxDBm, 2), round(d.RxDBm, 2)
+				}
 			}
 		}
 		rows = append(rows, row)
@@ -263,7 +272,13 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	return rows, uplinkSpeed, nil
 }
 
-// readModules reads the ID page of the module in each SFP+ cage (an I2C read of 256 bytes, so seldom: with the MAC
+// round is v to n decimals.
+func round(v float64, n int) float64 {
+	p := math.Pow10(n)
+	return math.Round(v*p) / p
+}
+
+// readModules reads the module in each SFP+ cage (an I2C read of up to 512 bytes, so seldom: with the MAC
 // tables). A cage whose module cannot be read is reported empty, and the error logged once.
 func (a *Agent) readModules() {
 	a.modules = map[string]telemetry.SFPModule{}

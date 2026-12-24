@@ -20,6 +20,8 @@ type Features struct {
 	DHCPSnooping   bool
 	LoopProtection bool
 	PortSecurity   bool // locked ports
+	ACL            bool // IPv4 ACL rules (ACLRules)
+	FlowControl    bool // pause frames as the controller says (flowOptions)
 	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
 }
 
@@ -53,6 +55,13 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		c.DHCPSnoop = ""
 	}
+	if !f.ACL {
+		if len(c.ACL) > 0 {
+			note("NO ACL RULE IS APPLIED: not available on this switch")
+		}
+		c.ACL = nil
+	}
+	c.FlowControl = f.FlowControl
 	ports := map[int]*Port{}
 	for _, idx := range c.portIndexes() {
 		p := *c.Ports[idx]
@@ -76,6 +85,9 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		if !f.LoopProtection {
 			drop(p.Keys["keepalive"] == "enabled", "loop protection", "keepalive")
+		}
+		if !f.FlowControl {
+			drop(p.Keys["flowctrl"] == "enabled", "flow control (set feature flow_control)", "flowctrl")
 		}
 		if !f.PortSecurity {
 			drop(p.Keys["port-security"] == "enabled" && p.Keys["status"] != "disabled", "port security", "port-security")

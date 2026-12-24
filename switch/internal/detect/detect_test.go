@@ -328,7 +328,7 @@ func request(t *testing.T, chip string, ports []fakePort, d *driver) Request {
 	return q
 }
 
-var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true}
+var all = openwrt.Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true}
 
 func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	d := newDriver()
@@ -343,7 +343,7 @@ func TestFeaturesAreWhatTheDriverTakes(t *testing.T) {
 	// RTL838x with the same driver: mirroring and drops, no policing.
 	d = newDriver("police-in", "police-out")
 	f, res := Features(request(t, "realtek,rtl8380-switch", board(8, modes1G, 2, 9970), d))
-	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true}) {
+	if f != (openwrt.Features{Isolation: true, Mirroring: true, IGMPSnooping: true, Jumbo: true, BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true, EdgePorts: true, ACL: true}) {
 		t.Errorf("RTL838x: %+v", f)
 	}
 	if !strings.Contains(res[1].Why, "refused:") || strings.Contains(res[1].Why, "\n") || len(d.now) != 0 {
@@ -424,7 +424,7 @@ func TestSettingsDecide(t *testing.T) {
 	d := newDriver()
 	q := request(t, "realtek,rtl9301-switch", board(8, modes1G, 0, 1500), d)
 	q.Set = map[string]bool{Isolation: false, StormControl: false, EgressLimit: false, Mirroring: false, IGMPSnooping: false, Jumbo: true,
-		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false}
+		BlockedClients: false, DHCPSnooping: false, LoopProtection: false, PortSecurity: false, EdgePorts: false, ACL: false}
 	if f, _ := Features(q); f != (openwrt.Features{Jumbo: true}) || d.calls != 0 {
 		t.Errorf("%+v after %d calls", f, d.calls)
 	}

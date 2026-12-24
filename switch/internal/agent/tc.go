@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/wmcparla/dragoman/switch/internal/config"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
@@ -16,10 +19,28 @@ func (a *Agent) tcRules(version, systemCfg string) []openwrt.TCRule {
 	cfg := a.parse(systemCfg, nil)
 	rules := openwrt.TCRules(cfg, a.layout, &notes)
 	rules = append(rules, openwrt.GuardRules(cfg, a.layout, a.cfg.Uplinks(), a.blocked(), &notes)...)
+	if len(cfg.ACL) > 0 {
+		rules = append(rules, openwrt.ACLRules(cfg, a.layout, a.cfg.Uplinks(), a.controllerPath(), &notes)...)
+	}
 	for _, n := range notes {
 		a.logOnce("tc "+n, "config %s: not translated: %s", version, n)
 	}
 	return rules
+}
+
+// controllerPath is the addresses the agent and its controller use, for openwrt.ACLRules.
+func (a *Agent) controllerPath() openwrt.Path {
+	var p openwrt.Path
+	u, err := url.Parse(a.session.InformURL())
+	if err != nil || config.URLProblem(a.session.InformURL()) != "" {
+		if u, err = url.Parse(a.cfg.InformURL); err != nil {
+			return p
+		}
+	}
+	p.Controller, _ = netip.ParseAddr(u.Hostname())
+	ip, _ := a.localAddress(u.String())
+	p.Switch, _ = netip.ParseAddr(ip)
+	return p
 }
 
 // syncTC makes the ports' tc filters the given rules. The agent owns each port's clsact qdisc: it deletes it (and

@@ -28,10 +28,12 @@ const (
 	LoopProtection = "loop_protection"
 	PortSecurity   = "port_security"
 	EdgePorts      = "edge_ports"
+	ACL            = "acl"
+	FlowControl    = "flow_control"
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, EdgePorts, IGMPSnooping, Jumbo}
+var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -93,6 +95,8 @@ func Features(q Request) (openwrt.Features, []Result) {
 			results = append(results, r)
 		case Jumbo:
 			results = append(results, q.jumbo())
+		case FlowControl:
+			results = append(results, Result{Name: name, Why: "only when set: off in UniFi then takes pause frames away from every port"})
 		default:
 			if !q.Switch.DSA {
 				results = append(results, Result{Name: name, Why: "no switch chip"})
@@ -138,6 +142,10 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.PortSecurity = r.On
 		case EdgePorts:
 			f.EdgePorts = r.On
+		case ACL:
+			f.ACL = r.On
+		case FlowControl:
+			f.FlowControl = r.On
 		}
 		if r.On && r.Tested {
 			found = append(found, r.Name)
@@ -255,6 +263,9 @@ func (q Request) test(known []string) map[string]Result {
 		{BlockedClients, []string{"flower", "skip_sw", "src_mac", "02:00:00:00:00:01", "action", "drop"}},
 		{DHCPSnooping, []string{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "src_port", "67",
 			"action", "drop"}},
+		// Every key a rule can have; the port mask leaves one port, 0, which nobody uses.
+		{ACL, []string{"protocol", "ip", "flower", "skip_sw", "ip_proto", "udp", "src_ip", "192.0.2.0/25", "dst_ip",
+			"198.51.100.0/25", "src_port", "0/0xffff", "dst_port", "0/0xffff", "action", "drop"}},
 		{LoopProtection, []string{"protocol", "0x9000", "flower", "skip_sw", "dst_mac", "cf:00:00:00:00:00", "action", "trap"}},
 	} {
 		if need(r.name, 1) {

@@ -36,6 +36,11 @@ type Cfg struct {
 	Jumbo, MTU string
 	// DHCPSnoop is switch.dhcp_snoop.status, as sent.
 	DHCPSnoop string
+	// ACL is the switch.acl.ip.N groups in order.
+	ACL []ACLRule
+	// FlowControl: the ports' pause frames follow the config (Features.FlowControl). The controller sends
+	// switch.port.N.flowctrl=enabled where it is on and nothing where it is off.
+	FlowControl bool
 }
 
 var (
@@ -44,6 +49,7 @@ var (
 	reVLANPort = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.mode$`)
 	reVoice    = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.voice$`)
 	reVLANIGMP = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(igmp_\w+|forward_unknown_multicast)$`)
+	reACL      = regexp.MustCompile(`^switch\.acl\.ip\.(\d+)\.([\w.]+)$`)
 	reMcast    = regexp.MustCompile(`^switch\.multicast\.(\w+)$`)
 )
 
@@ -66,6 +72,7 @@ func ParseCfg(text string) Cfg {
 	cfg := Cfg{Ports: map[int]*Port{}, STP: map[string]string{}, Multicast: map[string]string{}}
 	igmp := map[int]map[string]string{}
 	vlans := map[int]map[string]string{}
+	acl := map[int]map[string]string{}
 	var vlanOrder []int
 	port := func(idx int) *Port {
 		if cfg.Ports[idx] == nil {
@@ -94,6 +101,13 @@ func ParseCfg(text string) Cfg {
 			}
 			igmp[i][m[2]] = v
 		}
+		if m := reACL.FindStringSubmatch(k); m != nil {
+			i, _ := strconv.Atoi(m[1])
+			if acl[i] == nil {
+				acl[i] = map[string]string{}
+			}
+			acl[i][m[2]] = v
+		}
 		if m := reMcast.FindStringSubmatch(k); m != nil {
 			cfg.Multicast[m[1]] = v
 		}
@@ -116,6 +130,10 @@ func ParseCfg(text string) Cfg {
 		}
 		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"], IGMP: igmp[i]})
 	}
+	for i, keys := range acl {
+		cfg.ACL = append(cfg.ACL, ACLRule{Index: i, Keys: keys})
+	}
+	slices.SortFunc(cfg.ACL, func(a, b ACLRule) int { return a.Index - b.Index })
 	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]
 	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]
 	for _, name := range []string{"status", "version", "priority"} {

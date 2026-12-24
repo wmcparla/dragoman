@@ -31,6 +31,18 @@ func speedOptions(s *Section, p *Port, l Layout, idx int, notes *[]string) {
 	s.set("autoneg", b2i(!forced)).set("speed", speed).set("duplex", b2i(full))
 }
 
+// flowOptions sets a port's pause frames both ways (switch.port.N.flowctrl=enabled) or not at all. Left alone, a port uses
+// them whenever the other end offers to, so off has to be written too. A copper port offers them to the other end; a cage
+// and a forced speed negotiate nothing that can be relied on, so there they are simply on or off.
+func flowOptions(s *Section, p *Port, l Layout, idx int) {
+	on := b2i(p.Keys["flowctrl"] == "enabled")
+	if l.Kind(idx) == Copper && slices.Equal(s.Get("autoneg"), []string{"1"}) {
+		s.set("pause", on).set("asym_pause", 0)
+		return
+	}
+	s.set("rxpause", on).set("txpause", on)
+}
+
 // PortEnabled says whether the controller has a port enabled.
 func PortEnabled(cfg Cfg, l Layout, netdev string) bool {
 	idx := l.PortIndex(netdev)
@@ -57,6 +69,9 @@ func portSections(cfg Cfg, l Layout, notes *[]string) []Section {
 		p := cfg.port(idx)
 		s := newSection(l.Netdev(idx), "device").set("name", l.Netdev(idx)).set("enabled", b2i(p.Keys["status"] != "disabled"))
 		speedOptions(s, p, l, idx, notes)
+		if cfg.FlowControl {
+			flowOptions(s, p, l, idx)
+		}
 		if v, ok := p.Keys["isolation"]; ok {
 			s.set("isolate", b2i(v == "enabled"))
 		}

@@ -10,15 +10,16 @@ const (
 	prefLoop   = 48001
 	prefBlock  = 48002
 	prefSnoop  = 48003
+	prefACL    = 48004
 	ectpType   = "0x9000"            // loopguard.EtherType
 	ectpGroup  = "cf:00:00:00:00:00" // loopguard.Group
 	notGroup   = "00:00:00:00:00:00/01:00:00:00:00:00"
 	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the chip's 2048
 )
 
-// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules).
+// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules).
 func OwnPref(pref int) bool {
-	return pref >= prefLoop && pref <= prefSnoop || pref >= prefMirrorIn && pref <= prefEgress
+	return pref >= prefLoop && pref <= prefACL || pref >= prefMirrorIn && pref <= prefEgress
 }
 
 // GuardRules is the tc rules of blocked clients, DHCP snooping and loop protection (docs/switch.md). The uplinks get
@@ -44,12 +45,7 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 	for _, dev := range LoopPorts(cfg, l, uplinks, notes) {
 		loop[dev] = true
 	}
-	limited := map[string]bool{}
-	for _, r := range TCRules(cfg, l, new([]string)) {
-		if r.Args[1] == strconv.Itoa(prefStorm) {
-			limited[r.Dev] = true
-		}
-	}
+	limited := stormPorts(cfg, l)
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		dev := l.Netdev(idx)
 		if slices.Contains(uplinks, dev) {
@@ -75,6 +71,17 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 		if snoop {
 			add([]string{"protocol", "ip", "pref", strconv.Itoa(prefSnoop), "flower", "skip_sw", "ip_proto", "udp",
 				"src_port", "67"}, []string{"action", "drop"})
+		}
+	}
+	return out
+}
+
+// stormPorts is the ports whose broadcasts the chip limits.
+func stormPorts(cfg Cfg, l Layout) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range TCRules(cfg, l, new([]string)) {
+		if r.Args[1] == strconv.Itoa(prefStorm) {
+			out[r.Dev] = true
 		}
 	}
 	return out
