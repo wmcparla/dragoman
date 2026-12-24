@@ -60,12 +60,14 @@ they are what the protocol docs record.
 
 `docs/backends.md` is the checklist. The agent around the backend (inform, adoption, capability claims) stays the
 same, so a backend is mostly translators plus a way to read the switch's state. **Any other switch is welcome** (Aruba,
-Arista, Zyxel, Ruckus, Dell and so on). A backend may start on a virtual switch, or read-only, as long as its doc says so
+Arista, Zyxel, Dell and so on). A backend may start on a virtual switch, or read-only, as long as its doc says so
 at the top. These exist and need somebody with the hardware:
 
 - **MikroTik RouterOS 7** exists and has run on a virtual MikroTik only (`docs/routeros.md`): reports from real
   switches, trying its PoE (`ROUTEROS_POE`), and isolation and storm control, are what it needs next.
 - **Juniper EX and QFX** likewise (`docs/junos.md`): a report of what it reads from live ports comes first.
+- **Brocade and Ruckus ICX** are shown read-only over SSH (`docs/fastiron.md`), from recorded output only: a report from a real
+  switch comes first, then a way to undo a change that cuts the agent off, which writing needs.
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`). Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,

@@ -1,0 +1,16 @@
+vlan 1 name DEFAULT-VLAN by port
+ no spanning-tree
+!
+vlan 10 name LAN by port
+ tagged ethe 1/1/2 to 1/1/4 ethe 1/2/1 
+ untagged ethe 1/1/7 to 1/1/8 
+ no spanning-tree
+ metro-ring 10
+  ring-interfaces  ethernet 1/1/9  ethernet 2/1/1
+!
+vlan 20 by port
+ tagged ethe 1/1/2 ethe 1/2/1 
+!
+vlan 30 name newer-release by port
+ tagged lag 1 to 2
+!

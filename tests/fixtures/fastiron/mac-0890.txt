@@ -1,0 +1,6 @@
+
+Total active entries from all ports = 3
+MAC-Address     Port                 Type         VLAN 
+0200.0000.0a01  1/1/2                Dynamic      10   
+0200.0000.0a02  lg1                  Dynamic      20   
+0200.0000.0a03  1/2/1                Static       1    

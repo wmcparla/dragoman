@@ -1,0 +1,5 @@
+Total active entries from all ports = 2
+MAC Address     Port      Age      VLAN    Type
+
+0200.0000.0a01   1/1/2      0      10
+0200.0000.0a02   1/1/3      0      20

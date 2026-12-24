@@ -2,10 +2,10 @@
 
 A backend is the part of the agent that knows one kind of switch: it reads the switch for the inform and turns the
 controller's `system_cfg` into the switch's own configuration. The agent around it (inform, adoption, lifecycle,
-capability claims, the heartbeat) is the same for every switch. Five exist: the simulated switch (`Ports` in
+capability claims, the heartbeat) is the same for every switch. Six exist: the simulated switch (`Ports` in
 `agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`),
-MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`) and
-read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
+MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`),
+the read-only Brocade and Ruckus ICX (`agent/fastiron.py`, `fastiron`, `docs/fastiron.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
 another.
 
 ## The interface

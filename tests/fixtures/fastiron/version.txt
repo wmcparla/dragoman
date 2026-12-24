@@ -1,0 +1,4 @@
+    UNIT 1: compiled on May 19 2016 at 01:15:45 labeled as ICX64S08030h
+        SW: Version 08.0.30hT311
+  HW: Stackable ICX6450-24
+STACKID 1  system uptime is 24 day(s) 4 hour(s) 11 minute(s) 1 second(s)

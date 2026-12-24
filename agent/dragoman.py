@@ -4,7 +4,7 @@
 It speaks the inform protocol (inform.py) like a real switch: it reports in with the default key until the
 controller adopts it, takes the authkey and config the controller sends (setparam), then keeps reporting what its
 backend reads: made-up but plausible port counters from the simulated switch here, a real switch's from
-cisco.py, routeros.py, junos.py or snmp.py (DEVICE_BACKEND). This module itself touches no hardware.
+cisco.py, routeros.py, junos.py, fastiron.py or snmp.py (DEVICE_BACKEND). This module itself touches no hardware.
 
 The payload copies the fields a real USW-Pro-24-PoE sends (captured from a live switch and decoded with
 tools/decode-pcap.py); every identifying value is invented. State (key, cfgversion, the controller's
@@ -662,6 +662,9 @@ def main():
     elif kind == "junos":
         from junos import JunosBackend
         ports = JunosBackend(STATE_DIR, mac=MAC)
+    elif kind == "fastiron":
+        from fastiron import FastIronBackend
+        ports = FastIronBackend(STATE_DIR, mac=MAC)
     elif kind == "snmp":
         from snmp import SnmpBackend
         ports = SnmpBackend(STATE_DIR, mac=MAC)

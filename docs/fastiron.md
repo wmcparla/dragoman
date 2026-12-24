@@ -1,0 +1,83 @@
+# Brocade and Ruckus ICX backend (FastIron)
+
+> **Read-only, and a starting point. No Brocade or Ruckus switch has run it.** There is no virtual ICX to test on, so its
+> parsers were written from recorded output of real switches (FastIron 08.0.30 to 08.0.90) and its login was tried
+> against a stand-in. It never changes the switch. If you have an ICX, a report of what it shows is what it needs next.
+
+`DEVICE_BACKEND=fastiron` logs in to a Brocade or Ruckus ICX over SSH, reads it with `show` commands, and shows it in
+the UniFi controller. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the
+ICX7000 series. A switch without SSH set up can be shown over SNMP instead (`docs/snmp.md`).
+
+## Setting up the switch
+
+Turn SSH on and make a login for the agent:
+
+    configure terminal
+    crypto key generate rsa modulus 2048
+    username dragoman password <password>
+    aaa authentication login default local
+    write memory
+
+The backend needs `show running-config vlan`. If the login starts at the user level (the prompt ends in `>`), the agent
+types `enable`; give it that password as `FASTIRON_ENABLE_PW` if the switch asks for one. An `enable` that asks for a
+user name is not supported: let the login start privileged (`aaa authentication login privilege-mode`). Whether a login with
+fewer rights can read everything the agent needs was not tried.
+
+08.0.30 only speaks SSH algorithms that are switched off elsewhere for their age (SHA-1 key exchange, CBC ciphers). The
+agent accepts them for this backend, after the current ones, so a newer release does not use them. Keep the switch's
+management on a network you trust.
+
+## Running it
+
+    DEVICE_BACKEND=fastiron
+    DEVICE_MODEL=US24PRO2
+    DEVICE_MODEL_DISPLAY=USW-Pro-24
+    DEVICE_SYSID=60215
+    FASTIRON_HOST=192.0.2.10
+    FASTIRON_USER=dragoman
+    FASTIRON_UPLINK=25
+
+`FASTIRON_PW` and `FASTIRON_ENABLE_PW` go in the secrets file (`examples/icx.env`). The agent logs its port map:
+
+    fastiron: UniFi ports 1 to 28 are 1/1/1, 1/1/2, ... 1/2/4
+
+It holds every port but the stacking ones. If that is not what you want, name them: `FASTIRON_PORTS=1/1/1-24,1/2/1-4`. The
+other settings are in `docs/deploy.md`.
+
+## What it shows
+
+| In the controller | From |
+|---|---|
+| ports: link, speed, duplex, disabled, name, traffic, errors | `show interfaces` |
+| spanning tree: forwarding or blocked | `show interfaces` |
+| clients per port and VLAN | `show mac-address` |
+| neighbours in the topology | `show lldp neighbors detail` (needs `lldp run` on the switch) |
+| uptime | `show version` |
+
+The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
+empty and is logged once. PoE, temperature, CPU, the spanning-tree root port and aggregations as such are not read. It
+reads the switch every 30 seconds, over a new login each time.
+
+## The controller's settings
+
+Nothing the controller sends reaches the switch: the code sends no command but `show ...`, `enable` and
+`skip-page-display`. The agent compares the controller's config with the switch's VLANs (`show running-config vlan`), native
+VLANs, port names, disabled ports and BPDU guard, and logs the differences. With `CONTROLLER_URL` set it writes the switch's
+own settings into the controller (`docs/seed.md`), so that the controller shows the ports as they are. The controller
+still offers settings such as VLANs, and shows them as applied: remember that they are not.
+
+## Why it does not write yet
+
+FastIron has no `commit confirmed`. A change that cuts the agent off would have to be undone by something on the
+switch, such as a scheduled `reload` without `write memory`, and that needs somebody with the switch to work out and
+to test.
+
+## Proven, and not
+
+The parsers read whole recordings published by the ntc-templates project (`NOTICE`): `show interfaces` of a 24-port
+switch and of a stack, `show interfaces brief` of five switches, MAC tables in both layouts, LLDP neighbours, VLANs and
+versions. Every port, address and neighbour in them is found, and where two commands of one stack show the same 84
+ports, they agree on link, state and speed. The SSH login, with 08.0.30's algorithms, `enable`, the pager and a changed host key,
+ran against a small SSH server (`tests/test_fastiron.py`).
+
+Not proven: any switch. FastIron 09 and 10 are not in the recordings.

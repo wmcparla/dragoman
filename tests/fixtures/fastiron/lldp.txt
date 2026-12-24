@@ -1,0 +1,13 @@
+Local port: 1/1/2
+  Neighbor: 0200.0000.0b31, TTL 101 seconds
+    + Chassis ID (MAC address): 0200.0000.0b00
+    + Port ID (MAC address): 0200.0000.0b31
+    + System name         : "one"
+
+Local port: 1/2/1
+  Neighbor: 0200.0000.0c01, TTL 118 seconds
+    + Chassis ID (MAC address): 0200.0000.0c00
+    + Port ID (locally assigned): "Port 24"
+  Neighbor: 0200.0000.0d01, TTL 118 seconds
+    + Chassis ID (network address): 192.0.2.7
+    + Port ID (MAC address): 0200.0000.0d01

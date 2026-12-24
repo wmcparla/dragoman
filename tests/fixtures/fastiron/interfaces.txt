@@ -1,0 +1,61 @@
+GigabitEthernet1/1/1 is disabled, line protocol is down 
+  Port down for 71 days 2 hours 18 minutes 33 seconds 
+  Hardware is GigabitEthernet, address is 0200.0000.0101 (bia 0200.0000.0101)
+  Configured speed auto, actual unknown, configured duplex fdx, actual unknown
+  Configured mdi mode AUTO, actual unknown
+  Member of L2 VLAN ID 1, port is untagged, port state is DISABLED
+  BPDU guard is Enabled, ROOT protect is Disabled, Designated protect is Disabled
+  STP configured to ON, priority is level0, mac-learning is enabled
+  Not member of any active trunks
+  Port name is old printer
+  MTU 10200 bytes
+  0 packets input, 0 bytes, 0 no buffer
+  Received 0 broadcasts, 0 multicasts, 0 unicasts
+  0 input errors, 0 CRC, 0 frame, 0 ignored
+  0 packets output, 0 bytes, 0 underruns                          
+  Transmitted 0 broadcasts, 0 multicasts, 0 unicasts
+  0 output errors, 0 collisions
+GigabitEthernet1/1/2 is up, line protocol is up 
+  Port up for 306 days 14 hours 38 minutes 4 seconds 
+  Hardware is GigabitEthernet, address is 0200.0000.0102 (bia 0200.0000.0102)
+  Configured speed auto, actual 100Mbit, configured duplex fdx, actual hdx
+  Member of 3 L2 VLANs, port is dual mode in Vlan 10, port state is FORWARDING
+  BPDU guard is Disabled, ROOT protect is Disabled, Designated protect is Disabled
+  STP configured to OFF, priority is level0, mac-learning is enabled
+  Not member of any active trunks
+  No port name
+  300 second input rate: 36132912 bits/sec, 7764 packets/sec, 3.73% utilization
+  1062555728308 packets input, 765022677409544 bytes, 0 no buffer
+  Received 2859573621 broadcasts, 859758753 multicasts, 1058836395934 unicasts
+  8 input errors, 1 CRC, 0 frame, 0 ignored
+  1011812222301 packets output, 722190810166867 bytes, 0 underruns
+  Transmitted 8889886882 broadcasts, 3251477712 multicasts, 999670857707 unicasts
+  3 output errors, 0 collisions                                   
+GigabitEthernet1/1/3 is up, line protocol is up                  
+  Configured speed auto, actual 1Gbit, configured duplex fdx, actual fdx
+  Member of 3 L2 VLANs, port is tagged, port state is FORWARDING
+  Member of active trunk ports 1/1/3,1/1/4, primary port is 1/1/3
+  STP configured to ON, priority is level0, mac-learning is enabled
+  No port name
+  5 packets input, 600 bytes, 0 no buffer
+GigabitEthernet1/1/4 is down, line protocol is down 
+  Configured speed auto, actual unknown, configured duplex fdx, actual unknown
+  Member of 3 L2 VLANs, port is tagged, port state is BLOCKING
+  STP configured to ON, priority is level0, mac-learning is enabled
+  No port name
+10GigabitEthernet1/2/1 is up, line protocol is up 
+  Configured speed 10Gbit, actual 10Gbit, configured duplex fdx, actual fdx
+  Member of 3 L2 VLANs, port is tagged, port state is BLOCKING
+  STP configured to ON, priority is level0, mac-learning is enabled
+  No port name
+  10GigabitEthernet 1/2/2 is up, line protocol is up 
+  Configured speed 10Gbit, actual 10Gbit, configured duplex fdx, actual fdx
+  Stacking Port, port state is FORWARDING
+  STP configured to OFF, priority is level0, mac-learning is enabled
+  No port name
+Lag lg1 is up, line protocol is up
+  Configured speed 20G, actual 20G, configured duplex fdx, actual fdx
+  Port name is not the port above
+GigEthernetmgmt1 is up, line protocol is up
+  Configured speed auto, actual 1Gbit, configured duplex fdx, actual fdx
+  Port name is nor this one

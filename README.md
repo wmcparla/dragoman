@@ -16,6 +16,7 @@ configures it like any of its own switches.
 | OpenWrt on other Realtek switches (RTL838x, RTL839x, RTL930x, RTL931x) | Starting point | **a virtual machine without a switch chip only** | `docs/switch.md`, "Using it on another switch" below |
 | MikroTik, RouterOS 7 | Starting point | **a virtual switch only** | `docs/routeros.md` |
 | Juniper EX and QFX (ELS) | Starting point | **a virtual switch only, and only in part** | `docs/junos.md` |
+| Brocade and Ruckus ICX (FastIron) | Starting point, read-only | **recorded output of real switches; no switch** | `docs/fastiron.md` |
 | TP-Link Omada, Netgear, others with SNMP | Starting point, read-only | **other vendors' virtual switches; no TP-Link or Netgear** | `docs/snmp.md` |
 | Anything else | **Your pull request** | | `docs/backends.md` |
 
@@ -31,12 +32,12 @@ to help:
 
 - **Have a switch that runs OpenWrt?** Run `dragoman-switch -probe` on it (it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with the output.
-- **Have a MikroTik, Juniper, Omada or Netgear?** Run it in dry run (the default: it changes nothing) and open a
+- **Have a MikroTik, Juniper, Brocade or Ruckus ICX, Omada or Netgear?** Run it in dry run (the default: it changes nothing) and open a
   [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
   did not. That turns "virtual only" into "works on this model".
 - **Can code, or work with an AI tool?** Pick something that switch's doc lists as not translated or not claimed (MikroTik's
   PoE is written and needs somebody to try it; Juniper has neither PoE nor link aggregation) and open a pull request.
-- **Have a different switch?** Aruba, Arista, Ubiquiti EdgeSwitch, Zyxel, Ruckus, Dell, anything with an API, a command
+- **Have a different switch?** Aruba, Arista, Ubiquiti EdgeSwitch, Zyxel, Dell, anything with an API, a command
   line or SNMP: `docs/backends.md` is the checklist, and `agent/routeros.py` is an example to copy. Most of the work
   is translating VLANs and ports; the UniFi side is done.
 
@@ -51,7 +52,7 @@ to help:
 | Written in | Go, one static binary, a service on the switch (`switch/`) | Python, one container per switch (`agent/`) |
 | Changes the switch through | OpenWrt's own network config, locally | SSH and RESTCONF (Catalyst), REST (MikroTik), NETCONF (Juniper); nothing over SNMP |
 | Features | VLANs, port disable and speed, RSTP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, mirroring, egress rate limits, blocked clients, DHCP snooping, port security, loop protection, BPDU guard, edge ports (patched ustpd), voice VLAN (LLDP-MED), port names, Reset Stats, PoE (untested on hardware); reports MAC tables, LLDP neighbours, temperature and SFP+ modules | Catalyst: VLANs, port names, disable and speed, spanning tree (RSTP or MST), link aggregation, mirroring, storm control, isolation, port security, DHCP snooping, IGMP snooping with querier and router ports, blocked clients, voice VLAN and LLDP-MED, egress rate limits, loop protection, 802.1X with RADIUS, routing between VLANs with static routes and DHCP, switch ACL rules. MikroTik and Juniper: VLANs, port names, disable, RSTP with edge ports; MikroTik also link aggregation, BPDU guard, loop protection, IGMP snooping and Reset Stats, and PoE that nobody has run yet. SNMP: shows the switch, changes nothing |
-| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/junos.md`, `docs/snmp.md` |
+| Docs | `docs/switch.md` | `docs/deploy.md`, `docs/cisco.md`, `docs/routeros.md`, `docs/junos.md`, `docs/fastiron.md`, `docs/snmp.md` |
 
 Each claims only what it really does on its hardware, so the controller offers nothing that would silently do
 nothing.
@@ -83,6 +84,9 @@ nothing.
 - **Beside the controller (Juniper EX and QFX): a starting point, tested on a virtual Juniper only.** Its configuration
   side ran against a vQFX on Junos 19.4 and a Network 10.6 lab controller; that vQFX had no working ports, so **reading
   live ports, clients and neighbours is unproven**, and no physical Juniper has run it (`docs/junos.md`).
+- **Beside the controller (Brocade and Ruckus ICX): read-only, a starting point.** It shows the switch in the controller
+  and never changes it. It was written from recorded output of real switches, on FastIron 08.0.30 to 08.0.90; **no ICX has
+  run it** (`docs/fastiron.md`).
 - **Beside the controller (TP-Link Omada, Netgear and other switches with SNMP): read-only, a starting point.** It shows
   the switch in the controller and never changes it. It ran against a virtual MikroTik's and a virtual Juniper's SNMP;
   **no TP-Link or Netgear switch has run it** (`docs/snmp.md`).
@@ -132,12 +136,12 @@ before you let it send it.
 
 | Path | What |
 |---|---|
-| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `routeros.py` (MikroTik, `docs/routeros.md`) and `junos.py` (Juniper, `docs/junos.md`) and `snmp.py` (read-only, `docs/snmp.md`) on `polled.py` and `portcfg.py` (a base for further backends: `docs/backends.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `webread.py` (size limit and no redirects for the APIs it asks), `redact.py` |
+| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class both backends subclass, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `routeros.py` (MikroTik, `docs/routeros.md`) `junos.py` (Juniper, `docs/junos.md`), `fastiron.py` (Brocade and Ruckus ICX, read-only, `docs/fastiron.md`) and `snmp.py` (read-only, `docs/snmp.md`) on `polled.py` and `portcfg.py` (a base for further backends: `docs/backends.md`), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `webread.py` (size limit and no redirects for the APIs it asks), `redact.py` |
 | `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators (a port of `agent/openwrt_*.py`), the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file |
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
-| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `junos.md`, `snmp.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
+| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `junos.md`, `fastiron.md`, `snmp.md`, `openwrt.md`, `switch.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend) |
 | `examples/` | a compose stack for two switches, with settings files |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `NOTICE` | material taken from other projects, with their licences |

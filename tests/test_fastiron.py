@@ -1,0 +1,235 @@
+"""The read-only Brocade and Ruckus ICX backend (agent/fastiron.py, docs/fastiron.md). The fixtures keep the layout of
+output recorded on switches with FastIron 08.0.30 and 08.0.90 (NOTICE, ntc-templates), with made-up addresses and names. The
+switch is a small SSH server that offers what 08.0.30 offers."""
+import asyncio
+import os
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+import tests.util  # noqa: F401  (puts agent/ on the path)
+import asyncssh
+
+import fastiron
+import polled
+from tests.test_portcfg import cfg
+
+HERE = os.path.join(os.path.dirname(__file__), "fixtures", "fastiron")
+PORTS = ["1/1/1", "1/1/2", "1/1/3", "1/1/4", "1/2/1"]
+
+
+def text(name):
+    with open(os.path.join(HERE, f"{name}.txt")) as fh:
+        return fastiron.clean(fh.read())
+
+
+class Parsing(unittest.TestCase):
+    def test_interfaces(self):
+        got = fastiron.interfaces(text("interfaces"))
+        self.assertEqual(list(got), PORTS + ["1/2/2"])   # neither the LAG nor the management port
+        one, two, last = got["1/1/1"], got["1/1/2"], got["1/2/2"]
+        self.assertEqual((one["enabled"], one["up"], one["speed"], one["name"], one["guard"]),
+                         (False, False, 0, "old printer", True))
+        self.assertEqual((two["up"], two["speed"], two["full"], two["name"], two["stp"]), (True, 100, False, "", False))
+        self.assertEqual(two["counters"], {
+            "rx_packets": 1062555728308, "rx_bytes": 765022677409544, "tx_packets": 1011812222301,
+            "tx_bytes": 722190810166867, "rx_broadcast": 2859573621, "rx_multicast": 859758753,
+            "tx_broadcast": 8889886882, "tx_multicast": 3251477712, "rx_errors": 8, "tx_errors": 3})
+        self.assertEqual(got["1/1/3"]["counters"], {"rx_packets": 5, "rx_bytes": 600})
+        self.assertEqual((last["fast"], last["stacking"], last["name"], last["speed"]), (True, True, "", 10000))
+        with self.assertRaises(fastiron.CliError):
+            fastiron.interfaces("nothing here")
+
+    def test_mac_tables_of_both_layouts(self):
+        old = fastiron.macs(text("mac-0830"), {})
+        self.assertEqual({p: (m[0]["mac"], m[0]["vlan"]) for p, m in old.items()},
+                         {"1/1/2": ("02:00:00:00:0a:01", 10), "1/1/3": ("02:00:00:00:0a:02", 20)})
+        new = fastiron.macs(text("mac-0890"), {1: "1/1/3"})
+        self.assertEqual({p: (m[0]["vlan"], m[0]["static"]) for p, m in new.items()},
+                         {"1/1/2": (10, False), "1/1/3": (20, False), "1/2/1": (1, True)})
+
+    def test_neighbours(self):
+        got = fastiron.neighbours(text("lldp"), PORTS)
+        self.assertEqual([(n["chassis_id"], n["local_port_idx"], n["port_id"]) for n in got],
+                         [("02:00:00:00:0B:00", 2, "02:00:00:00:0b:31"), ("02:00:00:00:0C:00", 5, "Port 24")])
+
+    def test_config(self):
+        got = fastiron.config(PORTS + ["9/9/9"], fastiron.interfaces(text("interfaces")), fastiron.brief(text("brief")),
+                              *fastiron.vlans(text("vlan")))
+        p = got.ports
+        self.assertEqual(got.vlans, {1, 10, 20, 30})
+        self.assertEqual((p[1].enabled, p[1].name, p[1].native, p[1].tagged, p[1].guard), (False, "old printer", 1, set(), True))
+        self.assertEqual((p[2].native, p[2].tagged), (10, {20}))        # dual mode: untagged in one, tagged in others
+        self.assertEqual((p[3].native, p[3].tagged, p[3].odd), (None, {10, 30}, "in link aggregation 1"))
+        self.assertEqual((p[5].native, p[5].tagged, p[5].odd), (None, {10, 20}, ""))
+        self.assertEqual(p[6].odd, "not found on the switch")
+
+    def test_uptime(self):
+        self.assertEqual(fastiron.uptime(text("version")), 24 * 86400 + 4 * 3600 + 11 * 60 + 1)
+        self.assertIsNone(fastiron.uptime(""))
+
+    def test_port_lists(self):
+        self.assertEqual(fastiron.expand("1/1/1-3,1/2/1"), ["1/1/1", "1/1/2", "1/1/3", "1/2/1"])
+        self.assertEqual(fastiron.expand("1-2"), ["1", "2"])
+        for bad in ("", "1/1/3-1", "e1/1/1", "1/1/1,1/1/1", "1/1/1/1", "mgmt1"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                fastiron.expand(bad)
+
+    def test_pager_leaves_nothing_behind(self):
+        self.assertEqual(fastiron.clean("one\r\n--More--, next page: Space, quit: Control-c\r          \rtwo  \r\n"), "one\ntwo\n")
+
+
+class Switch:
+    """An SSH server that answers as an ICX does, in a thread with an event loop of its own."""
+
+    def __init__(self, privileged=True, enable=None, pages=False, refuse=(), algorithms=None):
+        self.privileged, self.enable, self.pages, self.refuse, self.typed = privileged, enable, pages, refuse, []
+        self.algorithms = algorithms or {}
+        self.answers = {"show interfaces": "interfaces", "show interfaces brief": "brief", "show version": "version",
+                        "show running-config vlan": "vlan", "show mac-address": "mac-0830",
+                        "show lldp neighbors detail": "lldp"}
+        self.loop, ready = asyncio.new_event_loop(), threading.Event()
+
+        async def serve():
+            switch = self
+
+            class Server(asyncssh.SSHServer):
+                def begin_auth(self, username):
+                    return True
+
+                def password_auth_supported(self):
+                    return True
+
+                def validate_password(self, username, password):
+                    return (username, password) == ("reader", "secret")
+            self.server = await asyncssh.create_server(
+                Server, "127.0.0.1", 0, server_host_keys=[asyncssh.generate_private_key("ssh-rsa", key_size=2048)],
+                process_factory=switch._shell, line_editor=False, **self.algorithms)
+            self.port = self.server.sockets[0].getsockname()[1]
+            ready.set()
+        self.loop.create_task(serve())
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        ready.wait(10)
+
+    async def _shell(self, p):
+        sign, asking, held = "#" if self.privileged else ">", False, []
+        p.stdout.write(f"SSH@lab ICX{sign}")
+        line = ""
+        try:
+            while (ch := await p.stdin.read(1)):
+                if held and ch == " ":
+                    p.stdout.write("\r" + " " * 60 + "\r" + held.pop(0) + (
+                        "--More--, next page: Space, next line: Return key, quit: Control-c" if held else f"SSH@lab ICX{sign}"))
+                    continue
+                if ch != "\n":
+                    line += ch
+                    continue
+                cmd, line = line, ""
+                if asking:
+                    asking, sign = False, "#" if cmd == self.enable else ">"
+                    p.stdout.write(("\r\n" if sign == "#" else "\r\nError - incorrect username or password.\r\n") + f"SSH@lab ICX{sign}")
+                    continue
+                self.typed.append(cmd)
+                p.stdout.write(cmd + "\r\n")
+                if cmd == "enable" and self.enable:
+                    asking = True
+                    p.stdout.write("Password:")
+                    continue
+                if cmd == "enable":
+                    sign = "#"
+                if cmd in self.refuse or cmd not in self.answers and cmd not in ("enable", "skip-page-display"):
+                    p.stdout.write(f"Invalid input -> {cmd}\r\nType ? for a list\r\n")
+                elif cmd in self.answers:
+                    with open(os.path.join(HERE, f"{self.answers[cmd]}.txt")) as fh:
+                        out = fh.read().replace("\n", "\r\n")
+                    if self.pages:
+                        rows = out.splitlines(True)
+                        held = ["".join(rows[i:i + 20]) for i in range(0, len(rows), 20)]
+                        first = held.pop(0)
+                        p.stdout.write(first + ("--More--, next page: Space, next line: Return key, quit: Control-c" if held else ""))
+                        if held:
+                            continue
+                    else:
+                        p.stdout.write(out)
+                p.stdout.write(f"SSH@lab ICX{sign}")
+        except (asyncssh.Error, OSError):
+            pass
+        p.exit(0)
+
+    def close(self):
+        self.loop.call_soon_threadsafe(self.server.close)
+
+
+OLD = {"kex_algs": ["diffie-hellman-group1-sha1"], "encryption_algs": ["aes128-cbc"], "mac_algs": ["hmac-sha1"],
+       "signature_algs": ["ssh-rsa"]}
+
+
+class Reading(unittest.TestCase):
+    def backend(self, switch, **env):
+        self.addCleanup(switch.close)
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        env = {"FASTIRON_HOST": "127.0.0.1", "FASTIRON_PORT": str(switch.port), "FASTIRON_USER": "reader",
+               "FASTIRON_PW": "secret", **env}
+        with mock.patch.dict(os.environ, env):
+            return fastiron.FastIronBackend(d.name)
+
+    def test_a_switch_with_only_the_old_algorithms(self):
+        s = Switch(algorithms=OLD)
+        b = self.backend(s)
+        rows, system, lldp, _ = b.read_state()
+        self.assertEqual(b.ports, PORTS)   # the stacking port is not mapped
+        self.assertEqual([(r["up"], r["speed"], r["enable"], r["stp_state"]) for r in rows],
+                         [(False, 0, False, "disabled"), (True, 100, True, "forwarding"), (True, 1000, True, "forwarding"),
+                          (False, 0, True, "disabled"), (True, 10000, True, "discarding")])
+        self.assertEqual([r["mac_table_count"] for r in rows], [0, 1, 1, 0, 0])
+        self.assertEqual((rows[0]["name"], rows[1]["name"], rows[4]["media"]), ("old printer", "1/1/2", "SFP+"))
+        self.assertEqual((len(lldp), system["uptime"]), (2, 2088661))
+
+    def test_enable_with_a_password_and_a_pager(self):
+        s = Switch(privileged=False, enable="topsecret", pages=True, refuse=("skip-page-display",))
+        b = self.backend(s, FASTIRON_ENABLE_PW="topsecret")
+        self.assertEqual(len(b.read_state()[0]), 5)
+        self.assertEqual(b.read_config().ports[2].tagged, {20})
+        for word, env in (("refused", {"FASTIRON_ENABLE_PW": "wrong"}), ("asks for a password", {})):
+            with self.subTest(word), self.assertRaisesRegex(ValueError, word):
+                self.backend(s, **env).read_state()
+
+    def test_a_command_the_switch_does_not_have(self):
+        s = Switch(refuse=("show lldp neighbors detail", "show mac-address"))
+        rows, _, lldp, _ = self.backend(s).read_state()
+        self.assertEqual((lldp, rows[1]["mac_table_count"], rows[1]["up"]), ([], 0, True))
+        s = Switch(refuse=("show interfaces",))
+        with self.assertRaisesRegex(ValueError, "show interfaces: Invalid input"):
+            self.backend(s).read_state()
+
+    def test_a_wrong_password_and_another_host_key(self):
+        s = Switch()
+        with self.assertRaises(ConnectionError):
+            self.backend(s, FASTIRON_PW="wrong").read_state()
+        b = self.backend(s)
+        b.read_state()
+        other = Switch()
+        self.addCleanup(other.close)
+        b.pins.pins[f"ssh 127.0.0.1:{other.port}"] = b.pins.pins.pop(f"ssh 127.0.0.1:{s.port}")
+        b.port = other.port
+        with self.assertRaises(polled.ERRORS):
+            b.read_state()
+        self.assertEqual(other.typed, [])
+
+    def test_nothing_but_reading_is_ever_sent(self):
+        s = Switch()
+        b = self.backend(s)
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(cfg({2: {"status": "disabled", "name": "changed"}})))
+        # Compared at once, though the ports were not known before: a saved config is applied before the first read.
+        said = "\n".join(logs.output)
+        self.assertIn("NOT SENDING (read-only)", said)
+        self.assertIn("port 2: name None, wanted changed", said)
+        self.assertTrue(s.typed)
+        for typed in s.typed:
+            self.assertRegex(typed, r"^(show .*|enable|skip-page-display)$")
+        for bad in ("configure terminal", "show version\nreload", "reload", "show run | begin x", "write memory", "boot system"):
+            with self.subTest(bad), self.assertRaises(fastiron.CliError):
+                fastiron.Cli(mock.Mock())._send(bad)

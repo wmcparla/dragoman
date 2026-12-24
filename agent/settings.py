@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "JUNOS_", "SNMP_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "JUNOS_", "FASTIRON_", "SNMP_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -121,6 +121,12 @@ def index_list(v):
             raise ValueError(f"{part} is not a rising range of at most 128 interfaces")
 
 
+def icx_list(v):
+    if v != "auto":
+        import fastiron
+        fastiron.expand(v)
+
+
 def readable_file(v):
     if not os.path.isfile(v) or not os.access(v, os.R_OK):
         raise ValueError("is not a readable file in the container (mount it)")
@@ -135,9 +141,9 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "junos", "snmp"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "junos", "fastiron", "snmp"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
-            "MikroTik, `docs/routeros.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`) or `snmp` (TP-Link Omada, Netgear "
+            "MikroTik, `docs/routeros.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`) or `snmp` (TP-Link Omada, Netgear "
             "and others, read-only, `docs/snmp.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
@@ -304,6 +310,22 @@ SPEC = [
     Setting("JUNOS_REPIN", "0", "junos", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Brocade and Ruckus ICX backend (read-only)
+    Setting("FASTIRON_HOST", None, "fastiron", host, "The switch's management address.", required=True),
+    Setting("FASTIRON_PORT", "22", "fastiron", integer(1, 65535), "Its SSH port."),
+    Setting("FASTIRON_USER", None, "fastiron", None, "Its login (`docs/fastiron.md`).", required=True),
+    Setting("FASTIRON_PW", None, "fastiron", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("FASTIRON_ENABLE_PW", None, "fastiron", None,
+            "The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file.", secret=True,
+            empty_ok=True),
+    Setting("FASTIRON_PORTS", "auto", "fastiron", icx_list,
+            "`auto` (every port but the stacking ones, in the switch's order) or ports, UniFi port 1 first, e.g. "
+            "`1/1/1-48,1/2/1-4`. The agent logs the map it uses."),
+    Setting("FASTIRON_UPLINK", None, "fastiron", integer(0),
+            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("FASTIRON_REPIN", "0", "fastiron", flag,
+            "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
+            "afterwards."),
     # SNMP backend (read-only)
     Setting("SNMP_HOST", None, "snmp", host, "The switch's management address.", required=True),
     Setting("SNMP_PORT", "161", "snmp", integer(1, 65535), "Its SNMP port."),
@@ -319,7 +341,7 @@ SPEC = [
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "junos": "junos", "snmp": "snmp", "image": "health check"}
+          "junos": "junos", "fastiron": "fastiron", "snmp": "snmp", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -400,7 +422,7 @@ def validate(env):
         count = len(portcfg.expand_ports(env[ports]))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
-    if backend in ("routeros", "junos", "snmp"):
+    if backend in ("routeros", "junos", "fastiron", "snmp"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
                      - ({"igmp-snooping"} if backend == "routeros" else set()))
         if off:

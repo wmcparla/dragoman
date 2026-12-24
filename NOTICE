@@ -132,3 +132,12 @@ uses it to read a snappy-compressed answer from the controller.
     THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
     OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+ntc-templates (https://github.com/networktocode/ntc-templates)
+--------------------------------------------------------------
+Copyright 2015 Jason Edelman, Network to Code, LLC. Licensed under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
+
+The fixtures in tests/fixtures/fastiron/ are excerpts of its recorded Brocade and Ruckus FastIron command output, shortened
+and changed: made-up addresses and names, and lines put together from several recordings. agent/fastiron.py was written from
+the same recordings; none of its templates are used.
