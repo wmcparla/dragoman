@@ -172,7 +172,8 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
         lost = (l.tagged - w.tagged) & (addressed or l.tagged)
         if lost:
             out.append(f"port {uplink} is the uplink and would lose the tagged VLANs {sorted(lost)}, "
-                       + ("in which the switch has an address" if addressed else "one of which may be the management VLAN"))
+                       + ("in which the switch has an address" if addressed else "one of which may be the management VLAN")
+                       + ". If the agent does not need them, take them off that port on the switch yourself (`no tagged`)")
     for idx, port in enumerate(mapped, start=1):
         w, l, s = want.ports[idx], live.ports[idx], now.get(port)
         if s is None:

@@ -143,6 +143,9 @@ A config is refused whole, with the reason in the log, when
 - the agent does not know the uplink for sure: `FASTIRON_UPLINK` is not set, or that port has no link;
 - it would switch the uplink off, change its untagged VLAN, take a VLAN from it in which the switch has an address, take it out of spanning
   tree, or put BPDU guard, loop protection or isolation on it; or it would change a port in `FASTIRON_PROTECT`;
+  When no VLAN on the switch has an address (`router-interface`, `management-vlan`), the agent cannot tell which one it is managed in and
+  takes none from the uplink. So **after you delete a network in UniFi, nothing more is applied** until you take that VLAN off the uplink on
+  the switch yourself: `vlan <id>`, `no tagged ethernet <port>`;
 - a mapped port is in a link aggregation or is a stacking port (map the others with `FASTIRON_PORTS`), or UniFi puts one in an
   aggregation;
 - a port would have no VLAN at all;

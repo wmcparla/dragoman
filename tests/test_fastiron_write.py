@@ -150,7 +150,7 @@ class Writing(unittest.TestCase):
     def test_the_uplink_keeps_the_vlans_the_switch_has_an_address_in(self):
         b = self.ready()
         self.assertTrue(b.apply(config({13: {"@2": "tagged", "@3": "tagged"}})))
-        self.refused(b, config({13: {"@3": "tagged"}}), "may be the management VLAN")
+        self.refused(b, config({13: {"@3": "tagged"}}), "may be the management VLAN. If the agent does not need them, take them off")
         self.sw.run["vlans"][30]["ve"] = True
         self.refused(b, config(), "lose the tagged VLANs [30], in which the switch has an address")
         self.assertTrue(b.apply(config({13: {"@3": "tagged"}})))       # 20 may go
