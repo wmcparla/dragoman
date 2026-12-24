@@ -1,6 +1,7 @@
 package openwrt
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -12,7 +13,9 @@ type VLAN struct {
 	Index int
 	ID    string
 	Mode  string
-	IGMP  map[string]string // switch.vlan.N.igmp_* and .forward_unknown_multicast, keys without the prefix
+	// Routers is its multicast router ports as sent, "port 9" or "lag 1" (igmp_mroute_*).
+	Routers []string
+	IGMP    map[string]string // switch.vlan.N.igmp_* and .forward_unknown_multicast, keys without the prefix
 }
 
 // Port is switch.port.N.* (keys without the prefix) and the per-network modes switch.vlan.V.port.N.mode.
@@ -32,12 +35,23 @@ type Cfg struct {
 	STP map[string]string
 	// Multicast holds switch.multicast.* (keys without the prefix).
 	Multicast map[string]string
+	// IGMPAdvanced: fast leave and router ports are translated (Features.IGMPAdvanced).
+	IGMPAdvanced bool
 	// Jumbo is switch.jumboframes ("enabled", "disabled", "" when absent) and MTU switch.mtu, as sent.
 	Jumbo, MTU string
 	// DHCPSnoop is switch.dhcp_snoop.status, as sent.
 	DHCPSnoop string
+	// DHCPGuard is the switch.dhcp_guard.N groups in order (server, vlan, status), DHCPGuarding whether the switch does it.
+	DHCPGuard    []map[string]string
+	DHCPGuarding bool
+	// StormMcast and StormUcast: the chip limits multicast and unknown unicast too (Features.StormMulticast, StormUnicast).
+	StormMcast, StormUcast bool
+	// QoS is the profiles by id, nil when there are none.
+	QoS map[string]QoSProfile
 	// ACL is the switch.acl.ip.N groups in order.
 	ACL []ACLRule
+	// MACACL is the switch.acl.mac.N groups in order.
+	MACACL []ACLRule
 	// FlowControl: the ports' pause frames follow the config (Features.FlowControl). The controller sends
 	// switch.port.N.flowctrl=enabled where it is on and nothing where it is off.
 	FlowControl bool
@@ -55,7 +69,9 @@ var (
 	reVLANPort = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.mode$`)
 	reVoice    = regexp.MustCompile(`^switch\.vlan\.(\d+)\.port\.(\d+)\.voice$`)
 	reVLANIGMP = regexp.MustCompile(`^switch\.vlan\.(\d+)\.(igmp_\w+|forward_unknown_multicast)$`)
-	reACL      = regexp.MustCompile(`^switch\.acl\.ip\.(\d+)\.([\w.]+)$`)
+	reGuard    = regexp.MustCompile(`^switch\.dhcp_guard\.(\d+)\.(server|vlan|status)$`)
+	reMroute   = regexp.MustCompile(`^switch\.vlan\.(\d+)\.igmp_mroute_(port|lag)\.\d+$`)
+	reACL      = regexp.MustCompile(`^switch\.acl\.(ip|mac)\.(\d+)\.([\w.]+)$`)
 	reMcast    = regexp.MustCompile(`^switch\.multicast\.(\w+)$`)
 )
 
@@ -78,7 +94,9 @@ func ParseCfg(text string) Cfg {
 	cfg := Cfg{Ports: map[int]*Port{}, STP: map[string]string{}, Multicast: map[string]string{}}
 	igmp := map[int]map[string]string{}
 	vlans := map[int]map[string]string{}
-	acl := map[int]map[string]string{}
+	acl := map[string]map[int]map[string]string{"ip": {}, "mac": {}}
+	guard := map[int]map[string]string{}
+	routers := map[int][]string{}
 	var vlanOrder []int
 	port := func(idx int) *Port {
 		if cfg.Ports[idx] == nil {
@@ -107,12 +125,23 @@ func ParseCfg(text string) Cfg {
 			}
 			igmp[i][m[2]] = v
 		}
-		if m := reACL.FindStringSubmatch(k); m != nil {
+		if m := reGuard.FindStringSubmatch(k); m != nil {
 			i, _ := strconv.Atoi(m[1])
-			if acl[i] == nil {
-				acl[i] = map[string]string{}
+			if guard[i] == nil {
+				guard[i] = map[string]string{}
 			}
-			acl[i][m[2]] = v
+			guard[i][m[2]] = v
+		}
+		if m := reMroute.FindStringSubmatch(k); m != nil {
+			i, _ := strconv.Atoi(m[1])
+			routers[i] = append(routers[i], m[2]+" "+v)
+		}
+		if m := reACL.FindStringSubmatch(k); m != nil {
+			i, _ := strconv.Atoi(m[2])
+			if acl[m[1]][i] == nil {
+				acl[m[1]][i] = map[string]string{}
+			}
+			acl[m[1]][i][m[3]] = v
 		}
 		if m := reMcast.FindStringSubmatch(k); m != nil {
 			cfg.Multicast[m[1]] = v
@@ -134,13 +163,19 @@ func ParseCfg(text string) Cfg {
 		if (ok && status != "enabled") || d["id"] == "" {
 			continue
 		}
-		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"], IGMP: igmp[i]})
+		cfg.VLANs = append(cfg.VLANs, VLAN{Index: i, ID: d["id"], Mode: d["mode"], IGMP: igmp[i], Routers: routers[i]})
 	}
-	for i, keys := range acl {
-		cfg.ACL = append(cfg.ACL, ACLRule{Index: i, Keys: keys})
+	for _, i := range slices.Sorted(maps.Keys(guard)) {
+		cfg.DHCPGuard = append(cfg.DHCPGuard, guard[i])
 	}
-	slices.SortFunc(cfg.ACL, func(a, b ACLRule) int { return a.Index - b.Index })
+	for _, i := range slices.Sorted(maps.Keys(acl["ip"])) {
+		cfg.ACL = append(cfg.ACL, ACLRule{Index: i, Keys: acl["ip"][i]})
+	}
+	for _, i := range slices.Sorted(maps.Keys(acl["mac"])) {
+		cfg.MACACL = append(cfg.MACACL, ACLRule{Index: i, Keys: acl["mac"][i]})
+	}
 	cfg.L3 = parseL3(kv)
+	cfg.QoS = parseQoS(kv)
 	cfg.DHCPSnoop = kv["switch.dhcp_snoop.status"]
 	cfg.dot1x = parseDot1X(kv)
 	cfg.Jumbo, cfg.MTU = kv["switch.jumboframes"], kv["switch.mtu"]

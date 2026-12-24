@@ -1,0 +1,603 @@
+Subject: realtek: rtl930x: storm limits for multicast and unknown unicast
+
+The switch has a limiter per port for multicast and one for unicast beside
+that for broadcast, with the same fields. Offer them to tc: a policer in
+packets a second on dst_mac 01:00:00:00:00:00/01:00:00:00:00:00, and on
+dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 with l2_miss 1.
+
+Their TYPE bit chooses between unknown destinations only and all of them.
+The register list has no description of it. Measured on RTL9302D: with 1 the
+multicast limiter also holds a group the switch knows, and with 0 the unicast
+one leaves a known address alone. Multicast takes 1, unicast 0.
+
+The multicast limiter is taken to leave broadcast to its own, so it needs a
+broadcast limit ahead of it: only then does the filter say the same.
+
+For OpenWrt main 7f6df9c, applied after 0001 with patch -p1.
+Tested on RTL9302D.
+---
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
+index f6976ca..01834fe 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
+@@ -84,6 +84,13 @@ struct otto_dsa_queue {
+ 
+ struct psample_group;
+ 
++/* The tc filter that holds one of a port's storm limiters */
++struct otto_dsa_storm {
++	unsigned long cookie;
++	u32 police;
++	u32 prio;
++};
++
+ struct otto_dsa_port {
+ 	bool enable:1;
+ 	bool phy:1;
+@@ -97,8 +104,7 @@ struct otto_dsa_port {
+ 	const struct net_device *bridge_dev;
+ 	unsigned long rate_police_egress;
+ 	unsigned long rate_police_ingress;
+-	unsigned long storm_bcast;
+-	u32 storm_bcast_police;
++	struct otto_dsa_storm storm[OTTO_STORM_KINDS];
+ 	unsigned long sample_cookie;
+ 	struct psample_group __rcu *sample_group;
+ 	u32 sample_rate;
+@@ -451,6 +457,7 @@ struct otto_dsa_priv {
+ 	 */
+ 	u64 mc_lag_del[MAX_MC_GROUPS];
+ 	struct rhashtable tc_ht;
++	struct list_head tc_flows;	/* the same rules, under tc_flow_lock */
+ 	bool tc_initialized;
+ 	struct mutex tc_flow_lock;	/* Serializes tc flower add/del/stats */
+ 	DECLARE_BITMAP(pie_use_bm, MAX_PIE_ENTRIES);
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_mirror.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_mirror.c
+index d30861e..ee21de3 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_mirror.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_mirror.c
+@@ -163,8 +163,8 @@ int otto_mirror_port_add(struct dsa_switch *ds, int port,
+ 			return -EBUSY;
+ 		}
+ 
+-		if (ingress && priv->ports[port].storm_bcast) {
+-			NL_SET_ERR_MSG_MOD(extack, "the port polices broadcast frames");
++		if (ingress && otto_storm_active(&priv->ports[port])) {
++			NL_SET_ERR_MSG_MOD(extack, "the port limits flooded frames");
+ 			return -EBUSY;
+ 		}
+ 
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.c
+index 3c69a8b..02d19a3 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.c
+@@ -10,17 +10,41 @@
+ #define RTL930X_STORM_LB_PPS_CTRL		0x8a68
+ #define RTL930X_STORM_LB_PPS_CTRL_TICK		  GENMASK(15, 4)
+ #define RTL930X_STORM_LB_PPS_CTRL_TKN		  GENMASK(3, 0)
+-#define RTL930X_STORM_PORT_BC_BURST(port)	(0x8c54 + ((port) * 8))
+-#define RTL930X_STORM_CTRL_BURST		  GENMASK(15, 0)
+-#define RTL930X_STORM_PORT_BC_CTRL(port)	(0x8c50 + ((port) * 8))
+-#define RTL930X_STORM_CTRL_ENABLE		  BIT(24) /* Also used by MC and UC */
+-#define RTL930X_STORM_CTRL_RATE			  GENMASK(23, 0)
++/* Each kind has a register pair per port, with the same fields, and a leaky bucket reset */
++#define RTL930X_STORM_PORT_UC_CTRL		0x8a70
++#define RTL930X_STORM_PORT_UC_LB_RST		0x8b58
++#define RTL930X_STORM_PORT_MC_CTRL		0x8b60
++#define RTL930X_STORM_PORT_MC_LB_RST		0x8c48
++#define RTL930X_STORM_PORT_BC_CTRL		0x8c50
+ #define RTL930X_STORM_PORT_BC_LB_RST		0x8d38
+-#define RTL930X_STORM_PORT_BC_LB_RST_PORT(port)	  BIT(port)
++#define RTL930X_STORM_CTRL(base, port)		((base) + ((port) * 8))
++#define RTL930X_STORM_CTRL_TYPE_ALL		  BIT(25) /* MC, UC: else unknown only */
++#define RTL930X_STORM_CTRL_ENABLE		  BIT(24)
++#define RTL930X_STORM_CTRL_RATE			  GENMASK(23, 0)
++#define RTL930X_STORM_BURST(base, port)		((base) + 4 + ((port) * 8))
++#define RTL930X_STORM_CTRL_BURST		  GENMASK(15, 0)
+ #define RTL930X_STORM_PORT_CTRL			0x8a6c
+ #define RTL930X_STORM_PORT_CTRL_BYTES(port)	  BIT(port)
+-#define RTL930X_STORM_PORT_MC_CTRL(port)	(0x8b60 + ((port) * 8))
+-#define RTL930X_STORM_PORT_UC_CTRL(port)	(0x8a70 + ((port) * 8))
++
++static const struct {
++	u32 ctrl;
++	u32 lb_rst;
++	u32 type;
++} otto_storm_930x_regs[OTTO_STORM_KINDS] = {
++	[OTTO_STORM_BCAST] = { RTL930X_STORM_PORT_BC_CTRL, RTL930X_STORM_PORT_BC_LB_RST, 0 },
++	[OTTO_STORM_MCAST] = { RTL930X_STORM_PORT_MC_CTRL, RTL930X_STORM_PORT_MC_LB_RST,
++			       RTL930X_STORM_CTRL_TYPE_ALL },
++	[OTTO_STORM_UCAST] = { RTL930X_STORM_PORT_UC_CTRL, RTL930X_STORM_PORT_UC_LB_RST, 0 },
++};
++
++bool otto_storm_active(const struct otto_dsa_port *p)
++{
++	for (int kind = 0; kind < OTTO_STORM_KINDS; kind++)
++		if (p->storm[kind].cookie)
++			return true;
++
++	return false;
++}
+ 
+ static void otto_storm_930x_init(struct otto_dsa_priv *priv)
+ {
+@@ -30,38 +54,38 @@ static void otto_storm_930x_init(struct otto_dsa_priv *priv)
+ 		     FIELD_PREP(RTL930X_STORM_LB_PPS_CTRL_TICK, 16) |
+ 		     FIELD_PREP(RTL930X_STORM_LB_PPS_CTRL_TKN, 1));
+ 
+-	dsa_switch_for_each_user_port(dp, priv->ds) {
+-		regmap_clear_bits(priv->map, RTL930X_STORM_PORT_UC_CTRL(dp->index),
+-				  RTL930X_STORM_CTRL_ENABLE);
+-		regmap_clear_bits(priv->map, RTL930X_STORM_PORT_MC_CTRL(dp->index),
+-				  RTL930X_STORM_CTRL_ENABLE);
+-		regmap_clear_bits(priv->map, RTL930X_STORM_PORT_BC_CTRL(dp->index),
+-				  RTL930X_STORM_CTRL_ENABLE);
+-	}
++	dsa_switch_for_each_user_port(dp, priv->ds)
++		for (int kind = 0; kind < OTTO_STORM_KINDS; kind++)
++			regmap_clear_bits(priv->map,
++					  RTL930X_STORM_CTRL(otto_storm_930x_regs[kind].ctrl,
++							     dp->index),
++					  RTL930X_STORM_CTRL_ENABLE);
+ }
+ 
+-static int otto_storm_930x_bcast_set(struct otto_dsa_priv *priv, int port, u32 rate, u32 burst)
++static int otto_storm_930x_set(struct otto_dsa_priv *priv, int port, enum otto_storm_kind kind,
++			       u32 rate, u32 burst)
+ {
++	u32 base = otto_storm_930x_regs[kind].ctrl;
+ 	int err;
+ 
+ 	if (!rate)
+-		return regmap_clear_bits(priv->map, RTL930X_STORM_PORT_BC_CTRL(port),
++		return regmap_clear_bits(priv->map, RTL930X_STORM_CTRL(base, port),
+ 					 RTL930X_STORM_CTRL_ENABLE);
+ 
++	/* The mode is the port's, for all three kinds, and all of them count packets */
+ 	err = regmap_clear_bits(priv->map, RTL930X_STORM_PORT_CTRL,
+ 				RTL930X_STORM_PORT_CTRL_BYTES(port));
+ 	if (!err)
+-		err = regmap_write(priv->map, RTL930X_STORM_PORT_BC_BURST(port),
++		err = regmap_write(priv->map, RTL930X_STORM_BURST(base, port),
+ 				   FIELD_PREP(RTL930X_STORM_CTRL_BURST, burst));
+ 	if (!err)
+-		err = regmap_write(priv->map, RTL930X_STORM_PORT_BC_CTRL(port),
+-				   RTL930X_STORM_CTRL_ENABLE |
++		err = regmap_write(priv->map, RTL930X_STORM_CTRL(base, port),
++				   RTL930X_STORM_CTRL_ENABLE | otto_storm_930x_regs[kind].type |
+ 				   FIELD_PREP(RTL930X_STORM_CTRL_RATE, rate));
+ 	if (!err)
+-		err = regmap_write(priv->map, RTL930X_STORM_PORT_BC_LB_RST,
+-				   RTL930X_STORM_PORT_BC_LB_RST_PORT(port));
++		err = regmap_write(priv->map, otto_storm_930x_regs[kind].lb_rst, BIT(port));
+ 	if (err)
+-		regmap_clear_bits(priv->map, RTL930X_STORM_PORT_BC_CTRL(port),
++		regmap_clear_bits(priv->map, RTL930X_STORM_CTRL(base, port),
+ 				  RTL930X_STORM_CTRL_ENABLE);
+ 
+ 	return err;
+@@ -72,6 +96,6 @@ const struct otto_storm_cfg otto_storm_930x_cfg = {
+ 	.max_rate = RTL930X_STORM_CTRL_RATE,
+ 	.milli_pkts = 1014,
+ 
+-	.bcast_set = otto_storm_930x_bcast_set,
+ 	.init = otto_storm_930x_init,
++	.set = otto_storm_930x_set,
+ };
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.h
+index 768a847..adbf752 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.h
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_storm.h
+@@ -5,17 +5,30 @@
+ 
+ #include <linux/types.h>
+ 
++struct otto_dsa_port;
+ struct otto_dsa_priv;
+ 
++/* The limiters of a port, each with a rate of its own */
++enum otto_storm_kind {
++	OTTO_STORM_BCAST,
++	OTTO_STORM_MCAST,	/* group addresses but broadcast, known to the switch or not */
++	OTTO_STORM_UCAST,	/* unicast addresses the switch has no L2 entry for */
++	OTTO_STORM_KINDS,
++	OTTO_STORM_NONE = OTTO_STORM_KINDS,
++};
++
+ struct otto_storm_cfg {
+ 	u32 max_burst;
+ 	u32 max_rate;
+ 	u32 milli_pkts;
+ 
+-	int (*bcast_set)(struct otto_dsa_priv *priv, int port, u32 rate, u32 burst);
++	int (*set)(struct otto_dsa_priv *priv, int port, enum otto_storm_kind kind, u32 rate,
++		   u32 burst);
+ 	void (*init)(struct otto_dsa_priv *priv);
+ };
+ 
+ extern const struct otto_storm_cfg otto_storm_930x_cfg;
+ 
++bool otto_storm_active(const struct otto_dsa_port *p);
++
+ #endif /* _OTTO_STORM_H */
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
+index 0582e1e..012d40e 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
+@@ -23,11 +23,13 @@
+ struct rtl83xx_flow {
+ 	unsigned long cookie;
+ 	struct rhash_head node;
++	struct list_head list;
++	u32 prio;
+ 	struct rcu_head rcu_head;
+ 	struct otto_dsa_priv *priv;
+ 	struct pie_rule rule;
+ 	u32 flags;
+-	bool may_match_bcast;
++	bool may_match[OTTO_STORM_KINDS];
+ };
+ 
+ #define RTL930X_SFLOW_CTRL			(0xBEA0)
+@@ -437,6 +439,7 @@ int otto_tc_init(struct otto_dsa_priv *priv)
+ 	err = rhashtable_init(&priv->tc_ht, &tc_ht_params);
+ 	if (err)
+ 		return err;
++	INIT_LIST_HEAD(&priv->tc_flows);
+ 
+ 	mutex_init(&priv->tc_flow_lock);
+ 	INIT_DELAYED_WORK(&priv->drops_work, otto_tc_drops_poll);
+@@ -504,10 +507,14 @@ void otto_tc_cleanup(struct otto_dsa_priv *priv)
+ 	mutex_destroy(&priv->tc_flow_lock);
+ }
+ 
+-static bool otto_tc_flower_may_match_bcast(struct flow_cls_offload *cls)
++/* Whether a rule can match a frame that one of the storm limiters counts. The
++ * switch's L2 lookup is not part of a rule, so any unicast one may.
++ */
++static bool otto_tc_flower_may_match(struct flow_cls_offload *cls, enum otto_storm_kind kind)
+ {
+ 	struct flow_rule *rule = flow_cls_offload_flow_rule(cls);
+ 	struct flow_match_eth_addrs eth;
++	bool bcast = true;
+ 	int i;
+ 
+ 	if (!flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_ETH_ADDRS))
+@@ -515,19 +522,38 @@ static bool otto_tc_flower_may_match_bcast(struct flow_cls_offload *cls)
+ 
+ 	flow_rule_match_eth_addrs(rule, &eth);
+ 
+-	for (i = 0; i < ETH_ALEN; i++)
+-		if (~eth.key->dst[i] & eth.mask->dst[i])
++	switch (kind) {
++	case OTTO_STORM_UCAST:
++		return !(eth.key->dst[0] & eth.mask->dst[0] & 1);
++	case OTTO_STORM_MCAST:
++		if (~eth.key->dst[0] & eth.mask->dst[0] & 1)
+ 			return false;
++		return !(is_broadcast_ether_addr(eth.key->dst) &&
++			 is_broadcast_ether_addr(eth.mask->dst));
++	default:
++		for (i = 0; i < ETH_ALEN; i++)
++			if (~eth.key->dst[i] & eth.mask->dst[i])
++				bcast = false;
++		return bcast;
++	}
++}
+ 
+-	return true;
++/* tc stops at the first rule that matches, while the switch limits a frame
++ * whatever rules it meets. For broadcast no other rule may match at all. For
++ * the other two a rule may come ahead of the limiter, as those that drop
++ * unwanted frames do: what it takes is not for the limiter to pass.
++ */
++static bool otto_tc_storm_conflict(enum otto_storm_kind kind, u32 storm_prio, u32 rule_prio)
++{
++	return kind == OTTO_STORM_BCAST || rule_prio >= storm_prio;
+ }
+ 
+ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
+ 				    struct flow_cls_offload *f, int ingress_port)
+ {
+ 	struct otto_dsa_port *p = &priv->ports[ingress_port];
++	bool may_match[OTTO_STORM_KINDS];
+ 	struct rtl83xx_flow *flow;
+-	bool may_match_bcast;
+ 	int err = 0;
+ 
+ 	dev_dbg(priv->dev, "configuring flower rule\n");
+@@ -554,11 +580,15 @@ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
+ 		goto out_unlock;
+ 	}
+ 
+-	may_match_bcast = otto_tc_flower_may_match_bcast(f);
+-	if (may_match_bcast && p->storm_bcast) {
+-		NL_SET_ERR_MSG_MOD(f->common.extack, "the port polices broadcast frames");
+-		err = -EBUSY;
+-		goto out_unlock;
++	for (int kind = 0; kind < OTTO_STORM_KINDS; kind++) {
++		may_match[kind] = otto_tc_flower_may_match(f, kind);
++		if (p->storm[kind].cookie && may_match[kind] &&
++		    otto_tc_storm_conflict(kind, p->storm[kind].prio, f->common.prio)) {
++			NL_SET_ERR_MSG_MOD(f->common.extack,
++					   "the port limits frames the rule may match");
++			err = -EBUSY;
++			goto out_unlock;
++		}
+ 	}
+ 
+ 	flow = rhashtable_lookup_fast(&priv->tc_ht, &f->cookie, tc_ht_params);
+@@ -577,7 +607,8 @@ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
+ 
+ 	flow->cookie = f->cookie;
+ 	flow->priv = priv;
+-	flow->may_match_bcast = may_match_bcast;
++	flow->prio = f->common.prio;
++	memcpy(flow->may_match, may_match, sizeof(flow->may_match));
+ 	/* kzalloc() leaves this at 0, a valid counter id; -1 means "none". */
+ 	flow->rule.packet_cntr = -1;
+ 
+@@ -616,8 +647,9 @@ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
+ 
+ 	if (priv->pie->rule_id_is_log_counter)
+ 		flow->rule.packet_cntr = flow->rule.id;
+-	if (flow->may_match_bcast)
++	if (flow->may_match[OTTO_STORM_BCAST])
+ 		p->pie_bcast++;
++	list_add_tail(&flow->list, &priv->tc_flows);
+ 	dev_dbg(priv->dev, "using PIE rule counter %d\n", flow->rule.packet_cntr);
+ 	otto_tc_packet_cntr_clear(priv, flow->rule.packet_cntr);
+ 	priv->ports[ingress_port].pie_rules++;
+@@ -669,9 +701,10 @@ static int otto_tc_delete_flower(struct otto_dsa_priv *priv,
+ 	if (err)
+ 		goto out_unlock;
+ 
++	list_del(&flow->list);
+ 	priv->pie->rule_rm(priv, &flow->rule);
+ 	priv->ports[flow->rule.spn].pie_rules--;
+-	if (flow->may_match_bcast)
++	if (flow->may_match[OTTO_STORM_BCAST])
+ 		priv->ports[flow->rule.spn].pie_bcast--;
+ 	otto_tc_packet_cntr_put(priv, flow->rule.packet_cntr);
+ 	if (flow->rule.mir_sel)
+@@ -823,26 +856,55 @@ static bool otto_tc_flower_uses_only(struct flow_cls_offload *cls, u64 keys)
+ 	return true;
+ }
+ 
+-static bool otto_tc_flower_is_bcast_storm(struct flow_cls_offload *cls,
+-					  const struct flow_action_entry *act)
++/* Which storm limiter a policer is for: that of broadcast frames, of frames to
++ * any group address, or of unicast frames the switch knows no port for
++ * (l2_miss).
++ */
++static enum otto_storm_kind otto_tc_flower_storm_kind(struct flow_cls_offload *cls,
++						      const struct flow_action_entry *act)
+ {
++	static const u8 group[ETH_ALEN] = { 1 };
+ 	struct flow_rule *rule = flow_cls_offload_flow_rule(cls);
+ 	struct flow_match_eth_addrs eth;
++	bool miss = false;
+ 
+ 	if (!act || !act->police.rate_pkt_ps || act->police.rate_bytes_ps ||
+ 	    act->police.avrate || act->police.mtu != U32_MAX ||
+ 	    act->police.exceed.act_id != FLOW_ACTION_DROP ||
+ 	    act->police.notexceed.act_id != FLOW_ACTION_ACCEPT)
+-		return false;
++		return OTTO_STORM_NONE;
+ 
+-	if (!otto_tc_flower_uses_only(cls, BIT_ULL(FLOW_DISSECTOR_KEY_ETH_ADDRS)) ||
++	if (!otto_tc_flower_uses_only(cls, BIT_ULL(FLOW_DISSECTOR_KEY_ETH_ADDRS) |
++					   BIT_ULL(FLOW_DISSECTOR_KEY_META)) ||
+ 	    !flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_ETH_ADDRS))
+-		return false;
++		return OTTO_STORM_NONE;
++
++	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_META)) {
++		struct flow_match_meta meta;
++
++		flow_rule_match_meta(rule, &meta);
++		if (meta.mask->ingress_ifindex || meta.mask->ingress_iftype)
++			return OTTO_STORM_NONE;
++		if (meta.mask->l2_miss && !meta.key->l2_miss)
++			return OTTO_STORM_NONE;
++		miss = meta.mask->l2_miss;
++	}
+ 
+ 	flow_rule_match_eth_addrs(rule, &eth);
++	if (!is_zero_ether_addr(eth.mask->src))
++		return OTTO_STORM_NONE;
+ 
+-	return is_zero_ether_addr(eth.mask->src) && is_broadcast_ether_addr(eth.key->dst) &&
+-	       is_broadcast_ether_addr(eth.mask->dst);
++	if (!miss && is_broadcast_ether_addr(eth.key->dst) &&
++	    is_broadcast_ether_addr(eth.mask->dst))
++		return OTTO_STORM_BCAST;
++
++	if (!ether_addr_equal(eth.mask->dst, group))
++		return OTTO_STORM_NONE;
++
++	if (eth.key->dst[0] & 1)
++		return miss ? OTTO_STORM_NONE : OTTO_STORM_MCAST;
++
++	return miss ? OTTO_STORM_UCAST : OTTO_STORM_NONE;
+ }
+ 
+ static bool otto_tc_port_rate_police_validate(const struct flow_action_entry *act)
+@@ -1202,7 +1264,8 @@ static int otto_tc_sample_add(struct otto_dsa_priv *priv, int port,
+ 		return -EBUSY;
+ 	}
+ 
+-	if (p->pie_rules || p->rate_police_ingress || p->ingress_mirrors || p->storm_bcast) {
++	if (p->pie_rules || p->rate_police_ingress || p->ingress_mirrors ||
++	    otto_storm_active(p)) {
+ 		NL_SET_ERR_MSG_MOD(cls->common.extack,
+ 				   "another rule of the port acts on its frames");
+ 		return -EBUSY;
+@@ -1291,12 +1354,15 @@ void otto_tc_sample_rx(struct net_device *conduit, int port, struct sk_buff *skb
+ 	psample_sample_packet(group, skb, p->sample_rate, &md);
+ }
+ 
+-static int otto_tc_storm_bcast_add(struct otto_dsa_priv *priv, int port,
+-				   struct flow_cls_offload *cls,
+-				   const struct flow_action_entry *act)
++static int otto_tc_storm_add(struct otto_dsa_priv *priv, int port, struct flow_cls_offload *cls,
++			     const struct flow_action_entry *act, enum otto_storm_kind kind)
+ {
+ 	struct otto_dsa_port *p = &priv->ports[port];
++	const struct otto_dsa_storm *bcast = &p->storm[OTTO_STORM_BCAST];
++	const struct otto_dsa_storm *mcast = &p->storm[OTTO_STORM_MCAST];
++	struct otto_dsa_storm *storm = &p->storm[kind];
+ 	u32 burst = act->police.burst_pkt;
++	struct rtl83xx_flow *flow;
+ 	struct dsa_port *dp;
+ 	u64 rate;
+ 	int err;
+@@ -1305,47 +1371,75 @@ static int otto_tc_storm_bcast_add(struct otto_dsa_priv *priv, int port,
+ 		       priv->storm->milli_pkts);
+ 	if (!rate || rate > priv->storm->max_rate) {
+ 		NL_SET_ERR_MSG_MOD(cls->common.extack,
+-				   "the rate is outside the range of the broadcast limiter");
++				   "the rate is outside the range of the storm limiter");
+ 		return -EOPNOTSUPP;
+ 	}
+ 
+ 	if (!burst || burst > priv->storm->max_burst) {
+ 		NL_SET_ERR_MSG_MOD(cls->common.extack,
+-				   "the burst is outside the range of the broadcast limiter");
++				   "the burst is outside the range of the storm limiter");
+ 		return -EOPNOTSUPP;
+ 	}
+ 
+ 	guard(mutex)(&priv->tc_flow_lock);
+ 	guard(mutex)(&priv->reg_mutex);
+ 
+-	if (p->storm_bcast || p->pie_bcast || p->rate_police_ingress || p->ingress_mirrors ||
+-	    p->sample_cookie) {
++	if (storm->cookie || p->rate_police_ingress || p->ingress_mirrors || p->sample_cookie ||
++	    (kind == OTTO_STORM_BCAST && p->pie_bcast)) {
++		NL_SET_ERR_MSG_MOD(cls->common.extack,
++				   "another rule of the port acts on these frames");
++		return -EBUSY;
++	}
++
++	/* Broadcast is a group address too, but has a limiter of its own that
++	 * the multicast one leaves alone. A rule that takes it first makes the
++	 * multicast filter mean the same.
++	 */
++	if (kind == OTTO_STORM_MCAST && (!bcast->cookie || bcast->prio >= cls->common.prio)) {
+ 		NL_SET_ERR_MSG_MOD(cls->common.extack,
+-				   "another rule of the port acts on broadcast frames");
++				   "a multicast limit needs a broadcast limit ahead of it");
++		return -EOPNOTSUPP;
++	}
++	if (kind == OTTO_STORM_BCAST && mcast->cookie && mcast->prio <= cls->common.prio) {
++		NL_SET_ERR_MSG_MOD(cls->common.extack,
++				   "a broadcast limit has to be ahead of the multicast one");
++		return -EOPNOTSUPP;
++	}
++
++	list_for_each_entry(flow, &priv->tc_flows, list) {
++		if (flow->rule.spn != port || !flow->may_match[kind] ||
++		    !otto_tc_storm_conflict(kind, cls->common.prio, flow->prio))
++			continue;
++
++		NL_SET_ERR_MSG_MOD(cls->common.extack,
++				   "a later rule of the port may match these frames");
+ 		return -EBUSY;
+ 	}
+ 
+ 	dsa_switch_for_each_user_port(dp, priv->ds) {
+-		struct otto_dsa_port *other = &priv->ports[dp->index];
++		for (int i = 0; i < OTTO_STORM_KINDS; i++) {
++			struct otto_dsa_storm *other = &priv->ports[dp->index].storm[i];
++
++			if (!other->cookie || other->police != act->hw_index)
++				continue;
+ 
+-		if (other->storm_bcast && other->storm_bcast_police == act->hw_index) {
+ 			NL_SET_ERR_MSG_MOD(cls->common.extack,
+-					   "the police action is shared with another port");
++					   "the police action is shared with another filter");
+ 			return -EBUSY;
+ 		}
+ 	}
+ 
+-	err = priv->storm->bcast_set(priv, port, rate, burst);
++	err = priv->storm->set(priv, port, kind, rate, burst);
+ 	if (!err) {
+-		p->storm_bcast = cls->cookie;
+-		p->storm_bcast_police = act->hw_index;
++		storm->cookie = cls->cookie;
++		storm->police = act->hw_index;
++		storm->prio = cls->common.prio;
+ 	}
+ 
+ 	return err;
+ }
+ 
+-static int otto_tc_storm_bcast_del(struct otto_dsa_priv *priv, int port,
+-				   struct flow_cls_offload *cls)
++static int otto_tc_storm_del(struct otto_dsa_priv *priv, int port, struct flow_cls_offload *cls)
+ {
+ 	struct otto_dsa_port *p = &priv->ports[port];
+ 	int err;
+@@ -1353,14 +1447,18 @@ static int otto_tc_storm_bcast_del(struct otto_dsa_priv *priv, int port,
+ 	guard(mutex)(&priv->tc_flow_lock);
+ 	guard(mutex)(&priv->reg_mutex);
+ 
+-	if (p->storm_bcast != cls->cookie)
+-		return -ENOENT;
++	for (int kind = 0; kind < OTTO_STORM_KINDS; kind++) {
++		if (p->storm[kind].cookie != cls->cookie)
++			continue;
+ 
+-	err = priv->storm->bcast_set(priv, port, 0, 0);
+-	if (!err)
+-		p->storm_bcast = 0;
++		err = priv->storm->set(priv, port, kind, 0, 0);
++		if (!err)
++			p->storm[kind].cookie = 0;
+ 
+-	return err;
++		return err;
++	}
++
++	return -ENOENT;
+ }
+ 
+ int otto_tc_cls_flower_add(struct dsa_switch *ds, int port,
+@@ -1377,8 +1475,12 @@ int otto_tc_cls_flower_add(struct dsa_switch *ds, int port,
+ 	/* a single rate/bandwidth limiter action on all frames is handled as port policing */
+ 	act = otto_tc_rate_policy_extract(cls);
+ 
+-	if (ingress && priv->storm && otto_tc_flower_is_bcast_storm(cls, act))
+-		return otto_tc_storm_bcast_add(priv, port, cls, act);
++	if (ingress && priv->storm) {
++		enum otto_storm_kind kind = otto_tc_flower_storm_kind(cls, act);
++
++		if (kind != OTTO_STORM_NONE)
++			return otto_tc_storm_add(priv, port, cls, act, kind);
++	}
+ 
+ 	/* everything else is offloaded to the PIE engine */
+ 	if (!otto_tc_port_rate_police_validate(act) || !otto_tc_flower_uses_only(cls, 0))
+@@ -1401,8 +1503,8 @@ int otto_tc_cls_flower_add(struct dsa_switch *ds, int port,
+ 		goto unlock;
+ 	}
+ 
+-	if (ingress && p->storm_bcast) {
+-		NL_SET_ERR_MSG_MOD(cls->common.extack, "the port polices broadcast frames");
++	if (ingress && otto_storm_active(p)) {
++		NL_SET_ERR_MSG_MOD(cls->common.extack, "the port limits flooded frames");
+ 		ret = -EBUSY;
+ 		goto unlock;
+ 	}
+@@ -1448,7 +1550,7 @@ int otto_tc_cls_flower_del(struct dsa_switch *ds, int port,
+ 	}
+ 
+ 	if (ingress && priv->storm) {
+-		ret = otto_tc_storm_bcast_del(priv, port, cls);
++		ret = otto_tc_storm_del(priv, port, cls);
+ 		if (ret != -ENOENT)
+ 			return ret;
+ 	}

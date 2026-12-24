@@ -131,7 +131,7 @@ func TestAggregationGuards(t *testing.T) {
 	if len(notes) != 3 {
 		t.Errorf("notes %q", notes)
 	}
-	edges := EdgePorts(cfg, first)
+	edges := EdgePorts(cfg, first, nil)
 	if _, ok := edges["lan9"]; ok || edges["bond1"] != "disabled" || len(edges) != first.NumPorts()-1 {
 		t.Errorf("edges %v", edges)
 	}
@@ -180,5 +180,33 @@ func TestParseBond(t *testing.T) {
 	}
 	if b := ParseBond(""); b.Partner != "" || len(b.Active) != 0 {
 		t.Errorf("no file: %+v", b)
+	}
+}
+
+func TestTakeOut(t *testing.T) {
+	sh, err := ParseShow("network.switch=device\nnetwork.switch.name='switch'\nnetwork.switch.type='bridge'\nnetwork.switch.ports='lan1' 'lan2' 'lan22'\n" +
+		"network.b=device\nnetwork.b.name='bond1'\nnetwork.b.type='bonding'\nnetwork.b.ports='lan2' 'lan3'\n" +
+		"network.@bridge-vlan[0]=bridge-vlan\nnetwork.@bridge-vlan[0].device='switch'\nnetwork.@bridge-vlan[0].ports='lan1 lan2:u* bond1:t'\n" +
+		"network.v2=bridge-vlan\nnetwork.v2.device='switch'\nnetwork.v2.ports='lan2:t'\n" +
+		"network.v3=bridge-vlan\nnetwork.v3.device='switch'\nnetwork.v3.ports='lan22:t'\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := sh.TakeOut([]string{"lan2"})
+	want := `delete network.switch.ports
+add_list network.switch.ports='lan1'
+add_list network.switch.ports='lan22'
+delete network.b.ports
+add_list network.b.ports='lan3'
+delete network.@bridge-vlan[0].ports
+add_list network.@bridge-vlan[0].ports='lan1'
+add_list network.@bridge-vlan[0].ports='bond1:t'
+delete network.v2.ports
+`
+	if err != nil || got != want {
+		t.Fatalf("%v\n%s", err, got)
+	}
+	if m := sh.Masters(); len(m) != 5 || m["lan2"] != "bond1" || m["lan3"] != "bond1" || m["bond1"] != "switch" || m["lan22"] != "switch" {
+		t.Fatalf("%v", m)
 	}
 }

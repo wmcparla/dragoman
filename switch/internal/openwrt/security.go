@@ -69,8 +69,28 @@ func SecuredPorts(cfg Cfg, l Layout, uplinks []string, notes *[]string) map[stri
 	return out
 }
 
-// EdgePorts is {bridge port: auto, enabled or disabled} (switch.port.N.stp.edge): auto for a port the config has nothing on.
-func EdgePorts(cfg Cfg, l Layout) map[string]string {
+// STPOff is the edge setting of a port without spanning tree: it always forwards and neither sends nor heeds BPDUs.
+const STPOff = "off"
+
+// WithoutSTP is the ports the controller has spanning tree off on (switch.port.N.stp.port_mode=disabled), by netdev. An uplink
+// keeps it while there is a backup uplink: spanning tree is all that keeps the two from being a loop.
+func WithoutSTP(cfg Cfg, l Layout, uplinks []string, notes *[]string) map[string]bool {
+	out := map[string]bool{}
+	for idx := 1; idx <= l.NumPorts(); idx++ {
+		if cfg.port(idx).Keys["stp.port_mode"] != "disabled" || cfg.STP["status"] != "enabled" {
+			continue
+		}
+		if len(uplinks) > 1 && slices.Contains(uplinks, l.Netdev(idx)) {
+			*notes = append(*notes, fmt.Sprintf("port %d: spanning tree stays on: without it the uplink and the backup uplink are a loop", idx))
+			continue
+		}
+		out[l.Netdev(idx)] = true
+	}
+	return out
+}
+
+// EdgePorts is {bridge port: auto, enabled, disabled or STPOff} (switch.port.N.stp.edge): auto for a port the config has nothing on.
+func EdgePorts(cfg Cfg, l Layout, noSTP map[string]bool) map[string]string {
 	out := map[string]string{}
 	lags := lagOf(LAGs(cfg, l, new([]string)))
 	for idx := 1; idx <= l.NumPorts(); idx++ {
@@ -81,6 +101,9 @@ func EdgePorts(cfg Cfg, l Layout) map[string]string {
 		edge := cfg.port(idx).Keys["stp.edge"]
 		if edge != "enabled" && edge != "disabled" {
 			edge = "auto"
+		}
+		if noSTP[l.Netdev(idx)] {
+			edge = STPOff
 		}
 		out[dev] = edge
 	}

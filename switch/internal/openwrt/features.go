@@ -11,19 +11,27 @@ import (
 type Features struct {
 	Isolation    bool // port isolation
 	StormControl bool // broadcast storm control
-	EgressLimit  bool // egress rate limits
-	Mirroring    bool // port mirroring
-	IGMPSnooping bool
-	Jumbo        bool // jumbo frames
+	// The other two kinds of storm control, which need a driver patch and StormControl.
+	StormMulticast bool
+	StormUnicast   bool // unknown unicast
+	QoS            bool // QoS profiles
+	EgressLimit    bool // egress rate limits
+	Mirroring      bool // port mirroring
+	IGMPSnooping   bool
+	IGMPAdvanced   bool // fast leave and multicast router ports
+	Jumbo          bool // jumbo frames
 	// The filters of GuardRules.
 	BlockedClients bool
 	DHCPSnooping   bool
+	DHCPGuarding   bool // DHCP servers by name (DHCPGuardRules)
 	LoopProtection bool
 	PortSecurity   bool // locked ports
 	ACL            bool // IPv4 ACL rules (ACLRules)
+	MACACL         bool // MAC ACL rules (MACACLRules), which need a driver patch
 	LAG            bool // link aggregation
 	FlowControl    bool // pause frames as the controller says (flowOptions)
 	Routing        bool // networks routed on the switch
+	PortSTP        bool // a spanning tree daemon that can leave a port out
 	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
 	Dot1X          bool // 802.1X
 }
@@ -64,7 +72,14 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		c.ACL = nil
 	}
+	if !f.MACACL {
+		if len(c.MACACL) > 0 {
+			note("NO MAC ACL RULE IS APPLIED: not available on this switch")
+		}
+		c.MACACL = nil
+	}
 	c.FlowControl, c.LAG = f.FlowControl, f.LAG
+	c.StormMcast, c.StormUcast = f.StormMulticast, f.StormUnicast
 	if !f.Routing {
 		if c.L3.Enabled {
 			note("routing not available on this switch")
@@ -77,6 +92,12 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		c.dot1x = dot1xCfg{}
 	}
+	c.DHCPGuarding = f.DHCPGuarding
+	if !f.DHCPGuarding && len(c.DHCPGuard) > 0 {
+		note("DHCP guarding is not on (option dhcp_guarding)")
+		c.DHCPGuard = nil
+	}
+	c.IGMPAdvanced = f.IGMPAdvanced
 	ports := map[int]*Port{}
 	for _, idx := range c.portIndexes() {
 		p := *c.Ports[idx]
@@ -94,6 +115,9 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		if !f.StormControl {
 			drop(p.Keys["stormctrl.status"] == "enabled", "storm control", "stormctrl.status")
+		}
+		if !f.QoS {
+			drop(c.QoS != nil && p.Keys["qos"] != "", "its QoS profile (set feature qos)", "qos")
 		}
 		if !f.EgressLimit {
 			drop(p.Keys["egress_rate_limit_kbps"] != "", "an egress rate limit", "egress_rate_limit_kbps")

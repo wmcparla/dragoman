@@ -10,7 +10,7 @@ func Render(cfg Cfg, l Layout) ([]Section, []string, error) {
 	lags := LAGs(cfg, l, &notes)
 	members := lagOf(lags)
 	out := portSections(cfg, l, members, &notes)
-	out = append(out, lagSections(cfg, l, lags, portMTU(cfg, l.MaxMTU, new([]string)))...)
+	out = append(out, lagSections(cfg, l, lags, portMTU(cfg, l.MaxMTU, new([]string)), &notes)...)
 	var ports []string
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		if dev := bridgePort(idx, l, members); dev != "" {

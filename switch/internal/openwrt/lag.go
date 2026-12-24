@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,7 +100,7 @@ func bridgePort(idx int, l Layout, lags map[int]LAG) string {
 
 // lagSections is a bonding device per aggregation. The transmit hash is one the driver can do in the chip on every
 // family, and a member without a link is found within 100 ms.
-func lagSections(cfg Cfg, l Layout, lags []LAG, mtu int) []Section {
+func lagSections(cfg Cfg, l Layout, lags []LAG, mtu int, notes *[]string) []Section {
 	var out []Section
 	for _, g := range lags {
 		members := make([]string, 0, len(g.Ports))
@@ -114,6 +115,7 @@ func lagSections(cfg Cfg, l Layout, lags []LAG, mtu int) []Section {
 		if mtu > 0 {
 			s.set("mtu", mtu)
 		}
+		multicastPort(s, cfg, l, g.Ports[0], notes)
 		out = append(out, *s)
 	}
 	return out
@@ -143,6 +145,54 @@ func (sh Show) Bonds() map[string]string {
 		}
 	}
 	return out
+}
+
+// Masters is the device each port belongs in, whoever wrote the config: {netdev: its bonding device, or the bridge}.
+func (sh Show) Masters() map[string]string {
+	out := map[string]string{}
+	for _, name := range sh.Order {
+		s := sh.Sections[name]
+		if (s.Type == "bridge-vlan" && s.Get("device") == BridgeDevice) || (s.Type == "device" && s.Get("name") == BridgeDevice) {
+			for _, p := range s.ports() {
+				dev, _, _ := strings.Cut(p, ":")
+				out[dev] = BridgeDevice
+			}
+		}
+	}
+	maps.Copy(out, sh.Bonds())
+	return out
+}
+
+// ports is the words of the option or list `ports`.
+func (s *ShowSection) ports() []string { return strings.Fields(strings.Join(s.Options["ports"], " ")) }
+
+// TakeOut is the `uci batch` text that takes ports out of every bridge, VLAN and bonding device of the config.
+func (sh Show) TakeOut(ports []string) (string, error) {
+	out := ""
+	for _, name := range sh.Order {
+		s := sh.Sections[name]
+		if s.Type != "device" && s.Type != "bridge-vlan" {
+			continue
+		}
+		have := s.ports()
+		keep := slices.DeleteFunc(slices.Clone(have), func(p string) bool {
+			dev, _, _ := strings.Cut(p, ":")
+			return slices.Contains(ports, dev)
+		})
+		if len(keep) == len(have) {
+			continue
+		}
+		key := Config + "." + name + ".ports"
+		out += "delete " + key + "\n"
+		for _, p := range keep {
+			q, err := Quote(p)
+			if err != nil {
+				return "", err
+			}
+			out += "add_list " + key + "=" + q + "\n"
+		}
+	}
+	return out, nil
 }
 
 // Bond is what the kernel says about a bonding device.

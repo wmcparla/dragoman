@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -194,6 +195,15 @@ func (r Reader) Netdevs() ([]string, error) {
 
 // File is a file's text under the root without its trailing newline, "" when it cannot be read.
 func (r Reader) File(p ...string) string { return r.readTrim(p...) }
+
+// Master is the bridge or bonding device a netdev is in, "" for none.
+func (r Reader) Master(netdev string) string {
+	to, err := os.Readlink(r.path("sys/class/net", netdev, "master"))
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(to)
+}
 
 // Strings is a device-tree property that is a list of strings, nil when it is not there.
 func (r Reader) Strings(p ...string) []string {

@@ -18,12 +18,18 @@ type TCRule struct {
 const (
 	// MaxMirrorSessions is the mirror sessions claimed: one destination port, as a USW claims.
 	MaxMirrorSessions = 1
-	// stormMaxBurst is the largest burst the RTL930x broadcast limiter takes, in packets.
-	stormMaxBurst = 65535
+	// stormMaxBurst is the largest burst asked for, in packets. The RTL930x takes 65535, and the kernel hands the driver a little more
+	// than it was given when the rate is high.
+	stormMaxBurst = 60000
 	prefMirrorIn  = 49001
 	prefMirrorOut = 49002
 	prefStorm     = 49003
 	prefEgress    = 49004
+	// The multicast limit comes after the broadcast one, which takes the broadcasts first.
+	prefStormMcast = 49005
+	prefStormUcast = 49006
+	// stormNoLimit is above the 14.9 million frames a second a 10G port can take in.
+	stormNoLimit = 16000000
 	// egressStepKbps is the RTL930x egress bandwidth control's unit (16000 bit/s); a rate is rounded down to it.
 	egressStepKbps = 16
 )
@@ -35,8 +41,11 @@ const (
 //
 // Storm control: switch.port.N.stormctrl.status=enabled with .bcast=R (packets per second; percentages are not
 // claimed) limits the broadcast frames N takes in to R a second, with a burst of one second's worth, in the chip's
-// broadcast limiter. The RTL930x has no multicast or unknown-unicast limiter the driver offers: .mcast and .ucast are
-// noted. The chip cannot police broadcast on a port whose received frames it also mirrors: the mirror wins.
+// broadcast limiter. .mcast=R does the same for frames to every other group address, .ucast=R for frames to a station the
+// switch does not know a port for (l2_miss), if the driver takes them (Cfg.StormMcast, StormUcast); else they are noted. A
+// multicast filter also names broadcast, which the chip counts apart, so a broadcast limit always stands ahead of it, one
+// nothing reaches if none was asked for. The chip cannot limit them on a port whose received frames it also mirrors: the
+// mirror wins.
 //
 // Egress rate limit: switch.port.N.egress_rate_limit_kbps=K caps what N sends at K kbit/s, in the chip's per-port
 // egress bandwidth control (a match-all flower filter with a police action on N's egress; the driver takes the rate in
@@ -74,33 +83,55 @@ func TCRules(cfg Cfg, l Layout, notes *[]string) []TCRule {
 		if p.Keys["stormctrl.status"] != "enabled" {
 			continue
 		}
-		for _, kind := range []struct{ key, name string }{{"mcast", "multicast"}, {"ucast", "unknown unicast"}} {
-			if v := p.Keys["stormctrl."+kind.key]; v != "" {
-				*notes = append(*notes, fmt.Sprintf("port %d: storm control of %s (%s) not translated: the chip limits broadcast only",
-					idx, kind.name, v))
+		limits := map[string]int{}
+		for _, kind := range []struct {
+			key, name string
+			can       bool
+		}{{"bcast", "broadcast", true}, {"mcast", "multicast", cfg.StormMcast}, {"ucast", "unknown unicast", cfg.StormUcast}} {
+			raw := p.Keys["stormctrl."+kind.key]
+			if raw == "" {
+				continue
 			}
+			if !kind.can {
+				*notes = append(*notes, fmt.Sprintf("port %d: storm control of %s (%s) not translated: not available on this switch",
+					idx, kind.name, raw))
+				continue
+			}
+			if t := p.Keys["stormctrl.type"]; t != "" && t != "rate" {
+				*notes = append(*notes, fmt.Sprintf("port %d: storm control type %s not translated (packets per second only)", idx, t))
+				break
+			}
+			rate, err := strconv.Atoi(raw)
+			if err != nil || rate < 1 {
+				*notes = append(*notes, fmt.Sprintf("port %d: %s storm rate %q not possible", idx, kind.name, raw))
+				continue
+			}
+			limits[kind.key] = min(rate, stormNoLimit)
 		}
-		raw := p.Keys["stormctrl.bcast"]
-		if raw == "" {
-			continue
-		}
-		if t := p.Keys["stormctrl.type"]; t != "" && t != "rate" {
-			*notes = append(*notes, fmt.Sprintf("port %d: storm control type %s not translated (packets per second only)", idx, t))
-			continue
-		}
-		rate, err := strconv.Atoi(raw)
-		if err != nil || rate < 1 {
-			*notes = append(*notes, fmt.Sprintf("port %d: broadcast storm rate %q not possible", idx, raw))
+		if len(limits) == 0 {
 			continue
 		}
 		if sources[idx] {
-			*notes = append(*notes, fmt.Sprintf("port %d: broadcast storm control and mirroring on one port not possible; not limited", idx))
+			*notes = append(*notes, fmt.Sprintf("port %d: storm control and mirroring on one port not possible; not limited", idx))
 			continue
 		}
-		burst := min(rate, stormMaxBurst)
-		out = append(out, TCRule{Dev: l.Netdev(idx), Hook: "ingress", Args: []string{"pref", strconv.Itoa(prefStorm),
-			"flower", "skip_sw", "dst_mac", "ff:ff:ff:ff:ff:ff", "action", "police", "pkts_rate", strconv.Itoa(rate),
-			"pkts_burst", strconv.Itoa(burst), "conform-exceed", "drop"}})
+		if limits["mcast"] != 0 && limits["bcast"] == 0 {
+			limits["bcast"] = stormNoLimit
+		}
+		for _, f := range []struct {
+			key   string
+			pref  int
+			match []string
+		}{{"bcast", prefStorm, []string{"dst_mac", "ff:ff:ff:ff:ff:ff"}}, {"mcast", prefStormMcast, []string{"dst_mac", anyGroup}},
+			{"ucast", prefStormUcast, []string{"dst_mac", notGroup, "l2_miss", "1"}}} {
+			rate := limits[f.key]
+			if rate == 0 {
+				continue
+			}
+			args := append([]string{"pref", strconv.Itoa(f.pref), "flower", "skip_sw"}, f.match...)
+			out = append(out, TCRule{Dev: l.Netdev(idx), Hook: "ingress", Args: append(args, "action", "police", "pkts_rate",
+				strconv.Itoa(rate), "pkts_burst", strconv.Itoa(min(rate, stormMaxBurst)), "conform-exceed", "drop")})
+		}
 	}
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		raw := cfg.port(idx).Keys["egress_rate_limit_kbps"]

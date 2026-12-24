@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -37,7 +38,7 @@ func multicastConfig(cfg Cfg, notes *[]string) multicast {
 		if v.IGMP["igmp_supression"] == "true" {
 			*notes = append(*notes, fmt.Sprintf("vlan %d: IGMP report suppression not translated (the bridge forwards every report to router ports)", vid))
 		}
-		if v.IGMP["igmp_fastleave"] == "true" {
+		if v.IGMP["igmp_fastleave"] == "true" && !cfg.IGMPAdvanced {
 			*notes = append(*notes, fmt.Sprintf("vlan %d: IGMP fast leave not translated", vid))
 		}
 		if a := v.IGMP["igmp_querier"]; a != "" {
@@ -99,4 +100,42 @@ func firstOr(values []string, def string) string {
 		return def
 	}
 	return values[0]
+}
+
+// multicastPort is a bridge port's fast leave and multicast router setting (igmp_fastleave, igmp_mroute_port.K and
+// igmp_mroute_lag.K). The controller has both per network and the bridge per port, so a port gets one when every snooping network
+// it carries has it; when only some have, it does not, with a note: fast leave where two receivers share a port cuts off the
+// second, and a router port gets every group.
+func multicastPort(s *Section, cfg Cfg, l Layout, idx int, notes *[]string) {
+	if !cfg.IGMPAdvanced || len(cfg.Multicast) == 0 {
+		return
+	}
+	native, tagged := portNetworks(cfg, l, idx)
+	names := []string{"port " + strconv.Itoa(idx)}
+	if g, ok := lagOf(LAGs(cfg, l, new([]string)))[idx]; ok {
+		names = append(names, "lag "+strconv.Itoa(g.ID))
+	}
+	snooping, fast, router := 0, 0, 0
+	for _, v := range cfg.VLANs {
+		vid, err := strconv.Atoi(v.ID)
+		if err != nil || v.IGMP["igmp_snooping"] != "true" || vid != native && !slices.Contains(tagged, vid) {
+			continue
+		}
+		snooping++
+		if v.IGMP["igmp_fastleave"] == "true" {
+			fast++
+		}
+		if slices.ContainsFunc(names, func(n string) bool { return slices.Contains(v.Routers, n) }) {
+			router++
+		}
+	}
+	all := func(n int, what string) bool {
+		if n > 0 && n < snooping {
+			*notes = append(*notes, fmt.Sprintf("port %d: %s is on for some of its networks only, and the bridge has it per port; not set", idx, what))
+		}
+		return n > 0 && n == snooping
+	}
+	s.set("multicast_fast_leave", b2i(all(fast, "IGMP fast leave")))
+	// 1 finds routers out by their queries, 2 is always one.
+	s.set("multicast_router", 1+b2i(all(router, "multicast router port")))
 }

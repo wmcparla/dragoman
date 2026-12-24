@@ -7,20 +7,24 @@ import (
 )
 
 const (
-	prefLoop   = 48001
-	prefBlock  = 48002
-	prefSnoop  = 48003
-	prefACL    = 48004
-	prefLACP   = 48005
-	ectpType   = "0x9000"            // loopguard.EtherType
-	ectpGroup  = "cf:00:00:00:00:00" // loopguard.Group
-	notGroup   = "00:00:00:00:00:00/01:00:00:00:00:00"
-	maxBlocked = 32 // blocked clients: each takes a rule on every port but the uplink, of the chip's 2048
+	prefLoop  = 48001
+	prefBlock = 48002
+	prefSnoop = 48003
+	prefACL   = 48004
+	prefLACP  = 48005
+	// tc wants one protocol for a preference, and MAC ACL rules have two (vlanForms).
+	prefMACACL    = 48006
+	prefMACACLTag = 48007
+	ectpType      = "0x9000"            // loopguard.EtherType
+	ectpGroup     = "cf:00:00:00:00:00" // loopguard.Group
+	notGroup      = "00:00:00:00:00:00/01:00:00:00:00:00"
+	anyGroup      = "01:00:00:00:00:00/01:00:00:00:00:00"
+	maxBlocked    = 32 // blocked clients: each takes a rule on every port but the uplink, of the 1024 there is room for (chipFilters)
 )
 
-// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules).
+// OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules, MACACLRules, QoSRules).
 func OwnPref(pref int) bool {
-	return pref >= prefLoop && pref <= prefLACP || pref >= prefMirrorIn && pref <= prefEgress
+	return pref >= prefLoop && pref <= prefMACACLTag || pref >= prefQoS && pref <= prefQoSLast || pref >= prefMirrorIn && pref <= prefStormUcast
 }
 
 // GuardRules is the tc rules of blocked clients, DHCP snooping, loop protection and LACP (lagRules) (docs/switch.md). The uplinks get
@@ -47,13 +51,14 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 		loop[dev] = true
 	}
 	limited := stormPorts(cfg, l)
+	guarded := GuardedDHCPPorts(cfg, l, uplinks)
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		dev := l.Netdev(idx)
 		if slices.Contains(uplinks, dev) {
 			continue
 		}
 		var to []string
-		if limited[dev] && (snoop || len(blocked) > 0) {
+		if limited[dev] && (snoop || guarded[dev] || len(blocked) > 0) {
 			to = []string{"dst_mac", notGroup}
 			*notes = append(*notes, fmt.Sprintf("port %d: with storm control on, broadcast and multicast frames of blocked "+
 				"clients and DHCP servers still pass", idx))
@@ -69,9 +74,13 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 		for _, mac := range blocked {
 			add([]string{"pref", strconv.Itoa(prefBlock), "flower", "skip_sw", "src_mac", mac}, []string{"action", "drop"})
 		}
-		if snoop {
+		if snoop || guarded[dev] {
+			verdict := "drop"
+			if guarded[dev] {
+				verdict = "trap" // DHCPGuardRules decides
+			}
 			add([]string{"protocol", "ip", "pref", strconv.Itoa(prefSnoop), "flower", "skip_sw", "ip_proto", "udp",
-				"src_port", "67"}, []string{"action", "drop"})
+				"src_port", "67"}, []string{"action", verdict})
 		}
 	}
 	return append(out, lagRules(cfg, l)...)

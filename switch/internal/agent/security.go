@@ -81,6 +81,7 @@ func (a *Agent) forgetProtection() {
 	if !a.cfg.Apply {
 		return
 	}
+	a.guardWanted = false
 	a.syncTC(nil)
 	a.secured = map[string]openwrt.Allowed{}
 	a.syncDot1X("")

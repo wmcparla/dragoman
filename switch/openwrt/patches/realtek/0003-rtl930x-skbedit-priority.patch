@@ -1,0 +1,387 @@
+Subject: realtek: rtl930x: set the priority of a frame by tc flower
+
+Offload skbedit priority 0 to 7 as the internal priority a PIE rule gives,
+which is the queue the frame leaves by, and matches on DSCP and on the
+802.1p priority of a tagged frame.
+
+The lowest row of the PIE that matches hides the others, in its block and
+in the higher ones. Measured on RTL9302D: with a priority rule in block 3 a
+drop in block 4 let all of 2000 frames pass, and one in block 0 none. So
+these rules get the last blocks of the phase, no other rule goes above them,
+and those of a port share one block in tc's order.
+
+A rule's priority also needs a weight in PRI_SEL_TBL_CTRL, above those of
+the port, DSCP and tag. It had none, so the port's default would have won.
+
+For OpenWrt main 7f6df9c, applied after 0002 with patch -p1.
+Tested on RTL9302D, but for the match on the 802.1p priority.
+---
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
+index 01834fe..9f9d106 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
+@@ -203,6 +203,7 @@ enum pie_phase {
+  */
+ struct pie_rule {
+ 	int id;
++	u16 order;		/* tc priority, for a rule that sets one of its own */
+ 	enum pie_phase phase;	/* Phase in which this template is applied */
+ 	int packet_cntr;	/* ID of a packet counter assigned to this rule */
+ 	int octet_cntr;		/* ID of a byte counter assigned to this rule */
+@@ -406,6 +407,7 @@ struct otto_dsa_priv {
+ 	const struct otto_vlan_cfg *vlan;
+ 	struct otto_l3_ctrl *l3_ctrl;
+ 	bool flow_pie_reserved;
++	struct otto_pie_prio pie_prio[RTL930X_PIE_PRIO_BLOCKS * PIE_BLOCK_SIZE];
+ 	u64 irq_mask;
+ 	struct dentry *stats_dbgfs_dir;
+ 
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.c
+index 3b90770..3b0c960 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.c
+@@ -2563,7 +2563,7 @@ static void otto_pie_930x_write_action(u32 r[],  struct pie_rule *pr)
+ 		r[14] |= BIT(24) | BIT(25) | BIT(26); /* Do Green, Yellow and Red drops */
+ 		/* Actually DROP, not PERMIT in Green / Yellow / Red */
+ 		r[14] |= BIT(23) | BIT(22) | BIT(21);
+-	} else {
++	} else if (!pr->nopri_sel) {
+ 		r[14] |= pr->fwd_sel ? BIT(27) : 0;
+ 		r[14] |= pr->fwd_act << 18;
+ 		r[14] |= BIT(14); /* We overwrite any drop */
+@@ -2738,6 +2738,9 @@ static int otto_pie_930x_verify_template(struct otto_dsa_priv *priv,
+ 	if (pr->itag_m && !otto_pie_930x_templ_has(t, RTL930X_TEMPLATE_FIELD_VLAN))
+ 		return -1;
+ 
++	if (pr->tos_proto_m && !otto_pie_930x_templ_has(t, RTL930X_TEMPLATE_FIELD_IP_TOS_PROTO))
++		return -1;
++
+ 	if (pr->sport_m && !otto_pie_930x_templ_has(t, RTL930X_TEMPLATE_FIELD_L4_SPORT))
+ 		return -1;
+ 
+@@ -2749,8 +2752,91 @@ static int otto_pie_930x_verify_template(struct otto_dsa_priv *priv,
+ 	return otto_pie_find_free_slot(priv, block);
+ }
+ 
++static struct otto_pie_prio *otto_pie_930x_prio(struct otto_dsa_priv *priv, int idx)
++{
++	idx -= RTL930X_PIE_PRIO_FIRST * PIE_BLOCK_SIZE;
++
++	return idx >= 0 && idx < ARRAY_SIZE(priv->pie_prio) ? &priv->pie_prio[idx] : NULL;
++}
++
++/* How many rules that set a priority a block has, for one port or for all */
++static int otto_pie_930x_prio_count(struct otto_dsa_priv *priv, int block, int port)
++{
++	int n = 0;
++
++	for (int i = 0; i < PIE_BLOCK_SIZE; i++) {
++		struct otto_pie_prio *p = otto_pie_930x_prio(priv, block * PIE_BLOCK_SIZE + i);
++
++		n += p && p->used && (port < 0 || p->port == port);
++	}
++
++	return n;
++}
++
++/* The lowest row that matches hides all others, in its own block and in the
++ * higher ones of the phase, while tc takes the first match in the order of the
++ * filters' tc priority. So a rule that sets a priority must sit above all rules
++ * that drop or trap, or it would let their frames pass: these blocks are taken
++ * from the last one down as long as they are free of others, and the others
++ * stop below them. The rules of one port have to be in one block, in tc's
++ * order. The port's block, or else the one with the most room, is used; what
++ * does not fit in order is refused.
++ */
++static int otto_pie_930x_prio_slot(struct otto_dsa_priv *priv, struct pie_rule *pr)
++{
++	int block = -1, room = 0, lo, hi, idx;
++
++	for (int i = 0; i < RTL930X_PIE_PRIO_BLOCKS; i++) {
++		int b = RTL930X_PIE_PRIO_FIRST + RTL930X_PIE_PRIO_BLOCKS - 1 - i;
++		int first = b * PIE_BLOCK_SIZE, used = 0, prios;
++
++		if ((priv->pie_failed_blocks & BIT(b)) ||
++		    (priv->flow_pie_reserved && first >= RTL930X_PIE_FLOW_FIRST))
++			continue;
++
++		if (otto_pie_930x_prio_count(priv, b, pr->spn)) {
++			block = b;
++			break;
++		}
++
++		for (int j = 0; j < PIE_BLOCK_SIZE; j++)
++			used += test_bit(first + j, priv->pie_use_bm);
++		prios = otto_pie_930x_prio_count(priv, b, -1);
++		/* Other rules are here, so none may go in this block or below */
++		if (used != prios)
++			break;
++		/* Fuller than the one found */
++		if (PIE_BLOCK_SIZE - used <= room)
++			continue;
++
++		block = b;
++		room = PIE_BLOCK_SIZE - used;
++	}
++
++	if (block < 0)
++		return -ENOSPC;
++
++	lo = block * PIE_BLOCK_SIZE;
++	hi = lo + PIE_BLOCK_SIZE;
++	for (int i = lo, end = hi; i < end; i++) {
++		struct otto_pie_prio *p = otto_pie_930x_prio(priv, i);
++
++		if (!p->used || p->port != pr->spn)
++			continue;
++		if (p->order < pr->order)
++			lo = i + 1;
++		else if (p->order > pr->order)
++			hi = min(hi, i);
++	}
++
++	idx = find_next_zero_bit(priv->pie_use_bm, hi, lo);
++
++	return idx < hi ? idx : -ENOSPC;
++}
++
+ static int otto_pie_930x_rule_add(struct otto_dsa_priv *priv, struct pie_rule *pr)
+ {
++	struct otto_pie_prio *prio;
+ 	u32 t_select;
+ 	int idx, block, j, t, err;
+ 	int min_block = 0;
+@@ -2764,6 +2850,27 @@ static int otto_pie_930x_rule_add(struct otto_dsa_priv *priv, struct pie_rule *p
+ 
+ 	mutex_lock(&priv->pie_mutex);
+ 
++	if (pr->nopri_sel) {
++		idx = otto_pie_930x_prio_slot(priv, pr);
++		if (idx < 0) {
++			err = idx;
++			goto out_unlock;
++		}
++		block = idx / PIE_BLOCK_SIZE;
++		err = regmap_read(priv->map, RTL930X_PIE_BLK_TMPLTE_CTRL(block), &t_select);
++		if (err)
++			goto out_unlock;
++		for (j = 0; j < 2; j++)
++			if (otto_pie_930x_verify_template(priv, pr, (t_select >> (j * 4)) & 0xf,
++							  block) >= 0)
++				break;
++		if (j == 2) {
++			err = -EOPNOTSUPP;
++			goto out_unlock;
++		}
++		goto found;
++	}
++
+ 	for (block = min_block; block < max_block; block++) {
+ 		if (READ_ONCE(priv->flow_pie_reserved) &&
+ 		    block >= RTL930X_PIE_FLOW_FIRST / PIE_BLOCK_SIZE &&
+@@ -2771,6 +2878,11 @@ static int otto_pie_930x_rule_add(struct otto_dsa_priv *priv, struct pie_rule *p
+ 			continue;
+ 		if (priv->pie_failed_blocks & BIT(block))
+ 			continue;
++		/* Above a rule that sets a priority this one would be hidden */
++		if (otto_pie_930x_prio_count(priv, block, -1)) {
++			block = max_block;
++			break;
++		}
+ 		err = regmap_read(priv->map, RTL930X_PIE_BLK_TMPLTE_CTRL(block), &t_select);
+ 		if (err)
+ 			goto out_unlock;
+@@ -2792,6 +2904,7 @@ static int otto_pie_930x_rule_add(struct otto_dsa_priv *priv, struct pie_rule *p
+ 		goto out_unlock;
+ 	}
+ 
++found:
+ 	pr_debug("Using block: %d, index %d, template-id %d\n", block, idx, j);
+ 	set_bit(idx, priv->pie_use_bm);
+ 
+@@ -2807,7 +2920,16 @@ static int otto_pie_930x_rule_add(struct otto_dsa_priv *priv, struct pie_rule *p
+ 		/* A failed operation may have reached hardware. Withdraw it before reuse. */
+ 		otto_pie_930x_rule_rollback(priv, pr);
+ 		dev_err(priv->dev, "TC rule programming failed: %d\n", err);
++		goto out_unlock;
+ 	}
++
++	prio = otto_pie_930x_prio(priv, idx);
++	if (pr->nopri_sel && prio)
++		*prio = (struct otto_pie_prio){
++			.used = true,
++			.port = pr->spn,
++			.order = pr->order,
++		};
+ out_unlock:
+ 	mutex_unlock(&priv->pie_mutex);
+ 	return err;
+@@ -2889,6 +3011,8 @@ static void otto_pie_930x_rule_rm(struct otto_dsa_priv *priv, struct pie_rule *p
+ 
+ 	if (!otto_pie_930x_rule_del(priv, idx, idx))
+ 		clear_bit(idx, priv->pie_use_bm);
++	if (pr->nopri_sel && otto_pie_930x_prio(priv, idx))
++		otto_pie_930x_prio(priv, idx)->used = false;
+ }
+ 
+ static int otto_pie_930x_init(struct otto_dsa_priv *priv)
+@@ -2941,6 +3065,7 @@ static int otto_pie_930x_init(struct otto_dsa_priv *priv)
+ 
+ const struct otto_pie_cfg otto_pie_930x_cfg = {
+ 	.cls_flower = true,
++	.cls_prio = true,
+ 	.n_blocks = 16,
+ 	.rule_id_is_log_counter = true,
+ 
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.h
+index 1f33710..ebf0a84 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.h
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_pie.h
+@@ -22,13 +22,27 @@
+ #define RTL930X_PIE_FLOW_FIRST	(3 * PIE_BLOCK_SIZE)
+ #define RTL930X_PIE_FLOW_END	(16 * PIE_BLOCK_SIZE)
+ 
++/* RTL930x: blocks 5 to 7, the last ones of the VACL phase, can hold the rules
++ * that set a priority, see otto_pie_930x_prio_slot().
++ */
++#define RTL930X_PIE_PRIO_FIRST	5
++#define RTL930X_PIE_PRIO_BLOCKS	3
++
+ struct pie_rule;
+ struct otto_dsa_priv;
+ 
++/* Where in tc's order a rule that sets a priority stands, and whose it is */
++struct otto_pie_prio {
++	bool used;
++	u8 port;
++	u16 order;
++};
++
+ struct otto_pie_cfg {
+ 	int n_blocks;
+ 	bool rule_id_is_log_counter;	/* PIE rule ID doubles as the LOG counter ID */
+ 	bool cls_flower;		/* Supports ingress tc flower offload */
++	bool cls_prio;			/* ... with DSCP and PCP matches and priorities */
+ 	int (*init)(struct otto_dsa_priv *priv);
+ 	int (*rule_add)(struct otto_dsa_priv *priv, struct pie_rule *pr);
+ 	void (*rule_rm)(struct otto_dsa_priv *priv, struct pie_rule *pr);
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_qos.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_qos.c
+index 44e8f2a..e63e1fb 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_qos.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_qos.c
+@@ -72,6 +72,7 @@
+ #define RTL93XX_PRI_SEL_TBL_CTRL_OTAG_MASK	GENMASK(19, 16)
+ #define RTL93XX_PRI_SEL_TBL_CTRL_ITAG_MASK	GENMASK(15, 12)
+ #define RTL93XX_PRI_SEL_TBL_CTRL_DSCP_MASK	GENMASK(11, 8)
++#define RTL930X_PRI_SEL_TBL_CTRL_VACL_MASK	GENMASK(7, 4)
+ #define RTL93XX_PRI_SEL_TBL_CTRL_PORT_MASK	GENMASK(3, 0)
+ 
+ /* port: 0-23, index: 0-7 */
+@@ -840,10 +841,11 @@ static void otto_qos_930x_init(struct otto_dsa_priv *priv)
+ 	otto_qos_930x_prio2queue_matrix(priv, otto_qos_max_available_queue);
+ 	otto_qos_remap_pcp(priv, RTL930X_PRI_SEL_REMAP_IPRI_CFI0, 4);
+ 
+-	/* configure priority weights */
++	/* configure priority weights: a PIE rule's priority beats what the frame says */
+ 	for (int group = 0; group < ARRAY_SIZE(otto_qos_93xx_trust); group++)
+ 		regmap_write(priv->map, RTL930X_PRI_SEL_TBL_CTRL(group),
+-			     otto_qos_93xx_trust_weights(&otto_qos_93xx_trust[group]));
++			     otto_qos_93xx_trust_weights(&otto_qos_93xx_trust[group]) |
++			     FIELD_PREP(RTL930X_PRI_SEL_TBL_CTRL_VACL_MASK, 8));
+ 
+ 	otto_qos_930x_set_scheduling_queue_weights(priv);
+ 	otto_qos_930x_set_fc_thresholds(priv);
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
+index 012d40e..af16bdc 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
++++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
+@@ -95,6 +95,8 @@ static int otto_tc_parse_flow_rule(struct otto_dsa_priv *priv,
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_IPV4_ADDRS) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_IPV6_ADDRS) |
+ 			 BIT_ULL(FLOW_DISSECTOR_KEY_PORTS);
++	if (priv->pie->cls_prio)
++		supported_keys |= BIT_ULL(FLOW_DISSECTOR_KEY_IP);
+ 	if (dissector->used_keys & ~supported_keys) {
+ 		dev_err(priv->dev, "unsupported TC keys: used_keys = 0x%llx\n",
+ 			dissector->used_keys & ~supported_keys);
+@@ -164,8 +166,10 @@ static int otto_tc_parse_flow_rule(struct otto_dsa_priv *priv,
+ 
+ 		dev_dbg(priv->dev, "match VLAN\n");
+ 		flow_rule_match_vlan(rule, &match);
+-		if (match.mask->vlan_priority || match.mask->vlan_dei ||
+-		    match.mask->vlan_eth_type)
++		if ((match.mask->vlan_priority &&
++		     (!priv->pie->cls_prio ||
++		      match.mask->vlan_priority != VLAN_PRIO_MASK >> VLAN_PRIO_SHIFT)) ||
++		    match.mask->vlan_dei || match.mask->vlan_eth_type)
+ 			return -EOPNOTSUPP;
+ 		/* cls_flower sets a full vlan_tpid mask for every VLAN-ethertype
+ 		 * rule; only reject a TPID the PIE cannot match on.
+@@ -190,6 +194,22 @@ static int otto_tc_parse_flow_rule(struct otto_dsa_priv *priv,
+ 			flow->rule.itag = match.key->vlan_id;
+ 			flow->rule.itag_m = match.mask->vlan_id;
+ 		}
++		if (match.mask->vlan_priority) {
++			flow->rule.itag |= match.key->vlan_priority << VLAN_PRIO_SHIFT;
++			flow->rule.itag_m |= VLAN_PRIO_MASK;
++		}
++	}
++
++	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_IP)) {
++		struct flow_match_ip match;
++
++		dev_dbg(priv->dev, "match IP\n");
++		flow_rule_match_ip(rule, &match);
++		if (match.mask->ttl || flow->rule.frame_type < 2 || !flow->rule.frame_type_m)
++			return -EOPNOTSUPP;
++		/* The field is the TOS byte or traffic class, then the protocol */
++		flow->rule.tos_proto = match.key->tos << 8;
++		flow->rule.tos_proto_m = match.mask->tos << 8;
+ 	}
+ 
+ 	/* cls_flower keeps IPv4 and IPv6 addresses in one union, so an IPv4
+@@ -244,7 +264,7 @@ static void otto_tc_flow_bypass_all(struct rtl83xx_flow *flow)
+ 	flow->rule.bypass_ibc_sc = true;
+ }
+ 
+-static int otto_tc_validate_flow_actions(struct flow_rule *rule)
++static int otto_tc_validate_flow_actions(struct otto_dsa_priv *priv, struct flow_rule *rule)
+ {
+ 	const struct flow_action_entry *act;
+ 	bool drop = false, fwd = false;
+@@ -263,6 +283,12 @@ static int otto_tc_validate_flow_actions(struct flow_rule *rule)
+ 				return -EOPNOTSUPP;
+ 			fwd = true;
+ 			break;
++		case FLOW_ACTION_PRIORITY:
++			/* Its rules have blocks to themselves, so it stands alone */
++			if (!priv->pie->cls_prio || act->priority >= MAX_PRIOS ||
++			    !flow_offload_has_one_action(&rule->action))
++				return -EOPNOTSUPP;
++			break;
+ 		default:
+ 			/* FLOW_ACTION_VLAN_PUSH / _POP map to the ivid/ovid PIE
+ 			 * action fields via the translation in otto_tc_add_flow(),
+@@ -296,7 +322,7 @@ static int otto_tc_add_flow(struct otto_dsa_priv *priv, struct flow_cls_offload
+ 					FLOW_ACTION_HW_STATS_IMMEDIATE_BIT))
+ 		return -EOPNOTSUPP;
+ 
+-	err = otto_tc_validate_flow_actions(rule);
++	err = otto_tc_validate_flow_actions(priv, rule);
+ 	if (err)
+ 		return err;
+ 
+@@ -320,6 +346,13 @@ static int otto_tc_add_flow(struct otto_dsa_priv *priv, struct flow_cls_offload
+ 			otto_tc_flow_bypass_all(flow);
+ 			break;
+ 
++		case FLOW_ACTION_PRIORITY:
++			dev_dbg(priv->dev, "action PRIORITY\n");
++			flow->rule.nopri_sel = true;
++			flow->rule.nopri_data = act->priority;
++			flow->rule.order = f->common.prio;
++			break;
++
+ 		case FLOW_ACTION_MANGLE:
+ 			dev_err(priv->dev, "unsupported action: MANGLE\n");
+ 			return -EOPNOTSUPP;

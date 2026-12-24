@@ -61,7 +61,7 @@ const (
 // (switch.vlan.N.igmp_*, the basic claim, not IGMP_SNOOPING_ADVANCED), jumbo frames (switch.jumboframes, switch.mtu),
 // egress rate limits (switch.port.N.egress_rate_limit_kbps), DHCP snooping (switch.dhcp_snoop.status), loop protection
 // (switch.port.N.keepalive, and the port-recovery command), port security (switch.port.N.port-security), 802.1X (switch.dot1x.*) and one mirror session (max_mirror_sessions,
-// switch.port.N.opmode=mirror), and IPv4 ACL rules (max_custom_ip_acls, switch.acl.ip.N.*). Blocked clients, flow control, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
+// switch.port.N.opmode=mirror), and IPv4 and MAC ACL rules (max_custom_ip_acls, max_custom_mac_acls, switch.acl.*). Blocked clients, flow control, port enable and forced speed have no bit. Nothing in fw_caps but unifi-emu's
 // placeholder bit, which nothing reads. Routing (switch.routing_interface.N.*) comes with its two limits.
 func switchCaps(f openwrt.Features) map[string]any {
 	caps, mirrors := capbits.SwitchCapSTP|capbits.SwitchCapLLDPMED, 0
@@ -70,9 +70,10 @@ func switchCaps(f openwrt.Features) map[string]any {
 		bit int
 	}{{f.Isolation, capbits.SwitchCapPortIsolation}, {f.StormControl, capbits.SwitchCapStormControl},
 		{f.EgressLimit, capbits.SwitchCapEgressRateLimit}, {f.IGMPSnooping, capbits.SwitchCapIGMPSnooping},
+		{f.IGMPSnooping && f.IGMPAdvanced, capbits.SwitchCapIGMPSnoopingAdvanced},
 		{f.Jumbo, capbits.SwitchCapJumbo}, {f.DHCPSnooping, capbits.SwitchCapDHCPSnooping},
 		{f.LoopProtection, capbits.SwitchCapKeepaliveLoopProtection}, {f.LAG, capbits.SwitchCapLACP}, {f.PortSecurity, capbits.SwitchCapPortSecurity},
-		{f.Dot1X, capbits.SwitchCapDot1X}} {
+		{f.Dot1X, capbits.SwitchCapDot1X}, {f.QoS, capbits.SwitchCapProAVQoS}} {
 		if c.on {
 			caps |= c.bit
 		}
@@ -93,11 +94,17 @@ func switchCaps(f openwrt.Features) map[string]any {
 		"igmp_snoop_caps":     0,
 		"max_mirror_sessions": mirrors,
 	}
+	if f.QoS {
+		out["max_qos_profiles"], out["max_class_maps"] = openwrt.MaxQoSProfiles, openwrt.MaxQoSPolicies
+	}
 	if f.LAG {
 		out["max_aggregate_sessions"] = openwrt.MaxLAGs
 	}
 	if f.ACL {
 		out["max_custom_ip_acls"] = openwrt.MaxACLRules // the count is the claim: there is no bit
+	}
+	if f.MACACL {
+		out["max_custom_mac_acls"] = openwrt.MaxMACACLRules
 	}
 	if f.Routing {
 		out["feature_caps"] = caps | capbits.SwitchCapL3Routing

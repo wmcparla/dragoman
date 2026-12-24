@@ -35,6 +35,7 @@ const (
 	overheatMargin  = 10               // degrees C below the critical trip point at which the switch reports overheating
 	maxBackoff      = 60 * time.Second
 	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
+	portWait        = 10 * time.Second // for netifd to move ports into or out of a bonding device; it takes well under one
 	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
 	clockLead       = 5 * time.Minute  // how far a controller's clock may be from the switch's to be taken for right
 )
@@ -57,6 +58,7 @@ type Agent struct {
 	features openwrt.Features // what the switch does: the rest is neither claimed nor translated
 	now      func() time.Time
 
+	portWait time.Duration     // how long ports may take to move on a reload
 	interval time.Duration     // the controller's inform interval
 	failures int               // informs in a row with no answer, for the back-off
 	mark     replayMark        // the newest answer taken (replay.go)
@@ -76,6 +78,8 @@ type Agent struct {
 	modulesAt    time.Time                      // when they were read
 	tcApplied    []openwrt.TCRule               // the tc rules on the ports, as the agent last set them
 	tcKnown      bool                           // false until the first syncTC: the ports' rules are unknown
+	strict       bool                           // the ports serve their queues in order (syncQueues)
+	queuesKnown  bool                           // false until the first syncQueues
 	tcRefused    map[string]bool                // ports with a rule the chip did not take
 	poe          poe.Status                     // this round's PoE readings
 	poeCycle     map[string]time.Time           // ports without power for a power cycle, and until when
@@ -91,6 +95,10 @@ type Agent struct {
 	aliases      map[string]string // the port names as the agent last set them
 	aliasesKnown bool
 	routing      bool                          // networks are routed
+	guardTable   string                        // the DHCP guard's table as loaded, "" for none
+	guardWanted  bool                          // the last rules hand it frames
+	guardKnown   bool                          // a table of an earlier run was looked for
+	guardAt      time.Time                     // when it was last seen in the kernel
 	fenceTried   time.Time                     // when the firewall was last asked to load its rules again
 	counterBase  map[string]telemetry.Counters // per port, the counters at its last Reset Stats
 }
@@ -133,6 +141,7 @@ type probation struct {
 	tc         []openwrt.TCRule  // the tc rules from before it
 	tcOnly     bool              // the network config did not change
 	resumed    bool              // from before the agent was restarted
+	halfway    bool              // the network config in place is not one to keep (journal.Halfway)
 	settleAt   time.Time
 	deadline   time.Time
 }
@@ -141,7 +150,7 @@ type probation struct {
 func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, host Host, tel telemetry.Reader,
 	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
 	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now, synced: clockSynced,
-		interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
+		portWait: portWait, interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
 		notAll:   map[string]bool{},
 		poeCycle: map[string]time.Time{}, poeTries: map[string]int{}}
 	hostname := cfg.Hostname
@@ -184,9 +193,13 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 				a.log.Printf("uci revert failed: %v", err)
 			}
 		}
-		a.log.Printf("config %q was on probation when the agent stopped: confirmed by the controller's next answer "+
-			"or rolled back in %d s", j.CfgVersion, cfg.Rollback)
-		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network), others: j.Others, resumed: true} // times set by the first cycle
+		if j.Halfway {
+			a.log.Printf("config %q was half in place when the agent stopped: rolled back", j.CfgVersion)
+		} else {
+			a.log.Printf("config %q was on probation when the agent stopped: confirmed by the controller's next answer "+
+				"or rolled back in %d s", j.CfgVersion, cfg.Rollback)
+		}
+		a.probation = &probation{cfgversion: j.CfgVersion, network: []byte(j.Network), others: j.Others, resumed: true, halfway: j.Halfway} // times set by the first cycle
 	}
 	mode := "dry run: configs are logged, nothing is changed"
 	if cfg.Apply {
@@ -222,7 +235,9 @@ func (a *Agent) cycle(ctx context.Context) time.Duration {
 	if p := a.probation; p != nil && p.deadline.IsZero() {
 		p.settleAt, p.deadline = a.now(), a.now().Add(time.Duration(a.cfg.Rollback)*time.Second)
 	}
-	if p := a.probation; p != nil && a.now().After(p.deadline) {
+	if p := a.probation; p != nil && p.halfway {
+		a.rollback("a link aggregation change was not finished")
+	} else if p != nil && a.now().After(p.deadline) {
 		a.rollback(fmt.Sprintf("no answer from the controller within %d s of the reload", a.cfg.Rollback))
 	}
 	if a.probation == nil {
@@ -234,7 +249,7 @@ func (a *Agent) cycle(ctx context.Context) time.Duration {
 	started := a.now()
 	answered, wait := a.inform(ctx)
 	if p := a.probation; p != nil {
-		if answered && !started.Before(p.settleAt) {
+		if answered && !p.halfway && !started.Before(p.settleAt) {
 			a.confirm()
 			return soonWait
 		}

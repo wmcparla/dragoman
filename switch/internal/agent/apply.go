@@ -3,7 +3,6 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -232,7 +231,9 @@ func (a *Agent) applyPlan(version string, plan openwrt.Plan, rules []openwrt.TCR
 		a.undoStaged(version, others, fmt.Sprintf("uci commit failed: %v", err))
 		return false
 	}
-	if err := a.reloadAll(configNames(others), plan.Routed()); err != nil {
+	err = a.reloadAll(before, configNames(others), plan.Routed())
+	halfway := errors.Is(err, errHalfway)
+	if err != nil && !halfway {
 		restore()
 		if err := a.host.ReloadService("firewall"); err != nil {
 			a.log.Printf("firewall: %v", err)
@@ -243,21 +244,8 @@ func (a *Agent) applyPlan(version string, plan openwrt.Plan, rules []openwrt.TCR
 	a.readShow() // syncRouting goes by what is there now
 	tcBefore := a.tcApplied
 	a.syncTC(rules)
-	a.onProbation(version, &probation{network: before, others: others, tc: tcBefore})
+	a.onProbation(version, &probation{network: before, others: others, tc: tcBefore, halfway: halfway})
 	return true
-}
-
-// activate makes the switch take the network config just written. netifd takes everything on a reload but ports that go into or
-// out of a bonding device; those need its restart, some 20 s without management.
-func (a *Agent) activate() error {
-	before := a.show.Bonds()
-	a.readShow()
-	if maps.Equal(before, a.show.Bonds()) {
-		return a.host.ReloadNetwork()
-	}
-	a.log.Printf("link aggregation changes: restarting the network")
-	a.edges = nil // ustpd starts again and has forgotten them
-	return a.host.RestartNetwork()
 }
 
 // undoStaged drops staged changes after a failed write, puts the applied config's port settings back and refuses the
@@ -309,12 +297,20 @@ func (a *Agent) rollback(reason string) {
 		a.endRollback(p)
 		return
 	}
+	from, err := a.host.ReadNetwork()
+	if err != nil {
+		from = nil
+	}
 	if err := errors.Join(a.host.WriteNetwork(p.network), a.restoreOthers(p.others)); err != nil {
 		a.logOnce("rollback failed", "ROLLBACK FAILED: the config was not written back: %v; %s/%s keeps the copy; trying again",
 			err, a.cfg.StateDir, journalFile)
 		return
 	}
-	if err := a.reloadAll(configNames(p.others), nil); err != nil {
+	if err := a.reloadAll(from, configNames(p.others), nil); errors.Is(err, errHalfway) {
+		p.halfway = true
+		a.logOnce("rollback failed", "ROLLBACK NOT FINISHED: %v; trying again", err)
+		return
+	} else if err != nil {
 		a.log.Printf("rollback: %v", err)
 	}
 	if err := removeJournal(a.cfg.StateDir); err != nil {

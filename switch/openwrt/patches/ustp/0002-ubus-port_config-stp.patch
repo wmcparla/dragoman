@@ -1,0 +1,116 @@
+Subject: [PATCH] ubus: let port_config take a port out of the spanning tree
+
+A switch's management software may want one port without spanning tree, for a
+device that is upset by BPDUs or a network of somebody else. The new attribute
+stp of port_config, a boolean, does that when it is false: the port always
+forwards, sends no BPDUs and drops those it gets. A loop through it is not
+noticed.
+---
+--- a/bridge_track.c
++++ b/bridge_track.c
+@@ -94,18 +94,6 @@
+ 
+ static LIST_HEAD(port_edges);
+ 
+-static void apply_port_edge(port_t *prt, enum port_edge edge)
+-{
+-	CIST_PortConfig cfg = {
+-		.admin_edge_port = edge == PORT_EDGE_ENABLED,
+-		.set_admin_edge_port = true,
+-		.auto_edge_port = edge != PORT_EDGE_DISABLED,
+-		.set_auto_edge_port = true,
+-	};
+-
+-	MSTP_IN_set_cist_port_config(prt, &cfg);
+-}
+-
+ static struct port_edge_config *find_port_edge(const char *name)
+ {
+ 	struct port_edge_config *pe;
+@@ -117,6 +105,31 @@
+ 	return NULL;
+ }
+ 
++/* The BPDU filter is on if the bridge port has it, or takes no part in the
++ * spanning tree.
++ */
++static bool want_bpdu_filter(port_t *prt)
++{
++	struct port_edge_config *pe = find_port_edge(prt->sysdeps.name);
++
++	return (pe && pe->edge == PORT_EDGE_NO_STP) ||
++	       get_bpdu_filter(prt->sysdeps.name) > 0;
++}
++
++static void apply_port_edge(port_t *prt, enum port_edge edge)
++{
++	CIST_PortConfig cfg = {
++		.admin_edge_port = edge == PORT_EDGE_ENABLED || edge == PORT_EDGE_NO_STP,
++		.set_admin_edge_port = true,
++		.auto_edge_port = edge != PORT_EDGE_DISABLED,
++		.set_auto_edge_port = true,
++		.bpdu_filter_port = want_bpdu_filter(prt),
++		.set_bpdu_filter_port = true,
++	};
++
++	MSTP_IN_set_cist_port_config(prt, &cfg);
++}
++
+ void bridge_set_port_edge(const char *name, enum port_edge edge)
+ {
+ 	struct port_edge_config *pe = find_port_edge(name);
+@@ -327,7 +340,7 @@
+             changed = true;
+         }
+ 
+-	bpdu_filter = get_bpdu_filter(prt->sysdeps.name);
++	bpdu_filter = want_bpdu_filter(prt);
+ 	if (bpdu_filter != prt->bpduFilterPort) {
+ 	    CIST_PortConfig cfg = {
+ 		    .bpdu_filter_port = bpdu_filter,
+--- a/bridge_track.h
++++ b/bridge_track.h
+@@ -24,12 +24,14 @@
+ #include "mstp.h"
+ 
+ /* Whether a port is an edge port: found out from the BPDUs it receives (the
+- * default), always, or never.
++ * default), always, or never. Or it takes no part in the spanning tree: it
++ * always forwards, and neither sends nor heeds BPDUs.
+  */
+ enum port_edge {
+ 	PORT_EDGE_AUTO,
+ 	PORT_EDGE_ENABLED,
+ 	PORT_EDGE_DISABLED,
++	PORT_EDGE_NO_STP,
+ };
+ 
+ void bridge_set_port_edge(const char *name, enum port_edge edge);
+--- a/ubus.c
++++ b/ubus.c
+@@ -162,12 +162,14 @@
+ enum port_config_attr {
+ 	PORT_CONFIG_NAME,
+ 	PORT_CONFIG_EDGE,
++	PORT_CONFIG_STP,
+ 	__PORT_CONFIG_MAX
+ };
+ 
+ static const struct blobmsg_policy port_config_policy[__PORT_CONFIG_MAX] = {
+ 	[PORT_CONFIG_NAME] = { "name", BLOBMSG_TYPE_STRING },
+ 	[PORT_CONFIG_EDGE] = { "edge", BLOBMSG_TYPE_STRING },
++	[PORT_CONFIG_STP] = { "stp", BLOBMSG_TYPE_BOOL },
+ };
+ 
+ /* The setting is kept by name, so it holds for a port that joins a bridge later */
+@@ -203,6 +205,10 @@
+ 	else
+ 		return UBUS_STATUS_INVALID_ARGUMENT;
+ 
++	/* Without the attribute the port takes part, as before */
++	if (tb[PORT_CONFIG_STP] && !blobmsg_get_bool(tb[PORT_CONFIG_STP]))
++		ev.port_edge = PORT_EDGE_NO_STP;
++
+ 	worker_queue_event(&ev);
+ 
+ 	return 0;
