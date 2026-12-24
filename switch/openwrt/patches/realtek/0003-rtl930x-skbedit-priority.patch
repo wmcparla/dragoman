@@ -1,20 +1,21 @@
-Subject: realtek: rtl930x: set the priority of a frame by tc flower
+Subject: realtek: dsa: rtl930x: offload skbedit priority in tc flower
 
-Offload skbedit priority 0 to 7 as the internal priority a PIE rule gives,
-which is the queue the frame leaves by, and matches on DSCP and on the
-802.1p priority of a tagged frame.
+Offload "skbedit priority" 0 to 7 as the internal priority of a PIE rule,
+which selects the egress queue, and matches on DSCP and on the 802.1p
+priority of a tagged frame.
 
-The lowest row of the PIE that matches hides the others, in its block and
-in the higher ones. Measured on RTL9302D: with a priority rule in block 3 a
-drop in block 4 let all of 2000 frames pass, and one in block 0 none. So
-these rules get the last blocks of the phase, no other rule goes above them,
-and those of a port share one block in tc's order.
+The lowest matching PIE row hides the others, in its block and in higher
+ones. Measured on RTL9302D: with a priority rule in block 3, a drop in
+block 4 let all of 2000 frames pass, and a drop in block 0 none. So place
+these rules in the last blocks, let no other rule go above them, and keep
+those of a port in one block in the order of tc.
 
-A rule's priority also needs a weight in PRI_SEL_TBL_CTRL, above those of
-the port, DSCP and tag. It had none, so the port's default would have won.
+The priority of a rule needs a weight in PRI_SEL_TBL_CTRL above those of
+the port, DSCP and tag. It had none, so the port default would have won.
 
-For OpenWrt main 7f6df9c, applied after 0002 with patch -p1.
-Tested on RTL9302D, but for the match on the 802.1p priority.
+Tested on RTL9302D with ports and DSCP. Not tested with 802.1p.
+
+For OpenWrt main 5706a14, applied after 0002 with patch -p1.
 ---
 diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
 index 01834fe..9f9d106 100644

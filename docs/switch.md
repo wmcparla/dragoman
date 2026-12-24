@@ -1027,6 +1027,10 @@ a gigabit port sent frames in a VLAN of its own; counted is what left the uplink
 - Spanning tree off on a port: no BPDU in 4 s, where 4 came with it on, also after the link had been down twice. The port forwarded 0.01 s after its link came up,
   against 21 s with spanning tree on and edge off.
 
+On OpenWrt main 5706a14 with the five patches, the same day, by plain `tc` and `ip` commands without the agent: each patch did as above again, 2000 frames a
+case. Between two networks with forwarding off on a third, 174 704 packets were routed, 181 of which reached the processor. Not repeated: the effect of a queue on a
+port that is full, and full speed (the sending host was the limit).
+
 ## Not proven
 
 - QoS profiles that match on 802.1p, on a switch chip. DSCP and ports were measured, on an RTL9302D only.

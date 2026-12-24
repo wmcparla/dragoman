@@ -1,21 +1,27 @@
-Subject: realtek: tc: match frames without a VLAN tag
+Subject: realtek: dsa: match frames without a VLAN tag in tc flower
 
-Offload "num_of_vlans 0" of flower. The driver could only match a frame
-that has a tag (protocol 802.1Q), so a filter for a port's native VLAN beside
-tagged ones was not possible. A PIE rule has a bit for "a tag is there", for
-the inner and the outer tag; a priority tag counts as one, as in flower.
-Other counts are refused, as is the key together with a match on the tag.
+The driver could only match frames that have a VLAN tag. A filter for the
+untagged frames of a port that carries tagged VLANs as well was not
+possible in the switch.
 
-A frame with an 802.1ad tag on a port that does not look for it is one
-without a tag to the chip, while flower counts one VLAN.
+Offload "num_of_vlans 0". A PIE rule can require that a frame has neither
+an inner nor an outer tag. A priority tag counts as a tag, as it does in
+flower. Refuse other counts, and the key together with a match on a tag.
 
-For OpenWrt main 7f6df9c, applied after 0004 with patch -p1.
-Tested on RTL9302D: a drop with it took untagged frames only, not those with
-a priority tag or a VLAN tag.
+The ports do not look for S-TAGs outside of an 802.1ad bridge. A frame
+with only an S-TAG has no tag for the switch there, while flower counts
+one.
+
+Tested on RTL9302D: a drop rule took all untagged frames and none with a
+priority tag or a VLAN tag. Not tested on RTL838x and RTL839x.
+
+For OpenWrt main 5706a14, applied after 0004 with patch -p1.
 ---
+diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
+index af16bdc..c1c9ab4 100644
 --- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
 +++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_tc.c
-@@ -92,6 +92,7 @@
+@@ -92,6 +92,7 @@ static int otto_tc_parse_flow_rule(struct otto_dsa_priv *priv,
  			 BIT_ULL(FLOW_DISSECTOR_KEY_BASIC) |
  			 BIT_ULL(FLOW_DISSECTOR_KEY_ETH_ADDRS) |
  			 BIT_ULL(FLOW_DISSECTOR_KEY_VLAN) |
@@ -23,7 +29,7 @@ a priority tag or a VLAN tag.
  			 BIT_ULL(FLOW_DISSECTOR_KEY_IPV4_ADDRS) |
  			 BIT_ULL(FLOW_DISSECTOR_KEY_IPV6_ADDRS) |
  			 BIT_ULL(FLOW_DISSECTOR_KEY_PORTS);
-@@ -212,6 +213,22 @@
+@@ -212,6 +213,22 @@ static int otto_tc_parse_flow_rule(struct otto_dsa_priv *priv,
  		flow->rule.tos_proto_m = match.mask->tos << 8;
  	}
  

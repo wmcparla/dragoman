@@ -1,19 +1,23 @@
-Subject: realtek: rtl93xx: eth: a frame trapped by a tc rule is not forwarded
+Subject: realtek: eth: rtl93xx: do not mark tc trapped frames
 
-A tc trap rule sends the frame to the CPU port instead of on. The tag of
-such a frame was read as one the switch has forwarded as well, so the
-bridge left out every port of the switch and the frame ended there. The
-RTL838x and RTL839x look at ACL_HIT for this, the RTL93xx did not.
+A tc trap rule sends a frame to the CPU instead of forwarding it. The
+driver took such a frame for one the switch had forwarded as well and set
+offload_fwd_mark, so the bridge left out all ports of the switch and the
+frame went nowhere. RTL838x and RTL839x look at ACL_HIT for this, RTL93xx
+did not.
 
-Measured on RTL9302D: a trapped frame has reason 0, bit 2 of the first tag
-word set and the row of the rule in the fourth. A flooded frame has reason
-63 and neither, also when a skbedit or mirred rule matched it. RTL931x
-shares the code and is not measured.
+Measured on RTL9302D: a frame trapped by a rule has reason 0 and ACL_HIT
+(bit 2 of the first tag word) set. A flooded frame has reason 63 and
+ACL_HIT clear, also when a rule that does not trap matched it.
 
-For OpenWrt main 7f6df9c, applied after 0003 with patch -p1.
+Tested on RTL9302D with a trap rule for DHCP server frames: 2000 of 2000
+reach the other bridge ports, and none did before. RTL931x uses the same
+code and is not tested.
+
+For OpenWrt main 5706a14, applied after 0003 with patch -p1.
 ---
 diff --git a/target/linux/realtek/files-6.18/drivers/net/ethernet/realtek/rtl838x_eth.c b/target/linux/realtek/files-6.18/drivers/net/ethernet/realtek/rtl838x_eth.c
-index 287ac4b..a4aa8a8 100644
+index 7e9cf29..103edc7 100644
 --- a/target/linux/realtek/files-6.18/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/target/linux/realtek/files-6.18/drivers/net/ethernet/realtek/rtl838x_eth.c
 @@ -240,10 +240,13 @@ static bool rteth_93xx_decode_tag(struct rteth_frag *frag, struct rteth_dsa_tag

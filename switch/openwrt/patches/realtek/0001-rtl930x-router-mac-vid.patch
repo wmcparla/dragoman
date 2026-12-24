@@ -1,19 +1,28 @@
-Subject: realtek: rtl930x: route only frames of VLANs Linux forwards from
+Subject: realtek: dsa: rtl930x: match the VLAN in router MACs
 
-The router MAC entries took a frame of any VID, so a frame in a VLAN that
-is only bridged, or whose device has forwarding off, was routed in the
-switch where Linux would not. To make up for the latter, offload was off as
-a whole while any device had forwarding 0.
+A router MAC entry takes a frame with any VID. The devices of a bridge
+share its MAC, so the switch also routes frames of VLANs that are only
+bridged or whose device has forwarding off, where Linux would not. To
+avoid the latter, the driver stops all offload while any device has
+forwarding 0. One management VLAN without forwarding is enough to route
+everything in software.
 
-Give each entry the VID of a device Linux forwards IPv4 from. Leave out one
-with rp_filter, which the switch cannot check. Only the devices that have
-an entry then count for the forwarding sysctls. Clear what the bootloader
-left in the table.
+Give each entry the VID of a device that Linux forwards IPv4 from. Leave
+out devices with rp_filter, which the switch cannot check. Only devices
+with an entry then count for the forwarding sysctls. A device without a
+VID of its own keeps an entry for any VID.
 
-For OpenWrt main 7f6df9c, applied in the OpenWrt tree with patch -p1.
+An entry is needed per VLAN now, not per MAC. When the table is full, the
+CPU routes the remaining VLANs. IPv6 uses the same entries, so the CPU
+also routes IPv6 from a device without IPv4 forwarding.
+
+Tested on RTL9302D with VLAN uppers of one bridge: 935 Mbit/s between two
+VLANs in the switch, with forwarding off on a third.
+
+It also clears what the bootloader left in the table. For OpenWrt main 5706a14, applied in the OpenWrt tree with patch -p1.
 ---
 diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c
-index a5a160e..ef55c10 100644
+index a5a160e..85ef33f 100644
 --- a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c
 +++ b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_l3.c
 @@ -22,7 +22,8 @@
@@ -47,7 +56,18 @@ index a5a160e..ef55c10 100644
  			free_mac = i;
  			break;
  		}
-@@ -1515,8 +1518,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
+@@ -1504,9 +1507,7 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
+ 	 * m holding whatever the last entry it read did, and a mask carried
+ 	 * over from another entry narrows what this one matches. p_mask is the
+ 	 * one that bites: on a family that programs it, such as the RTL931x, a
+-	 * leftover 1 turns "any port" into a particular port type. Nothing
+-	 * clears L3_ROUTER_MAC at setup, so the leftover can be the
+-	 * bootloader's.
++	 * leftover 1 turns "any port" into a particular port type.
+ 	 */
+ 	m = (struct otto_l3_router_mac){
+ 		.valid = true,
+@@ -1515,8 +1516,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
  		.p_mask = false,	/* ... and do not match on that at all */
  		.p_id = 0x3f,		/* Listen on any port */
  		.p_id_mask = 0,
@@ -58,7 +78,7 @@ index a5a160e..ef55c10 100644
  		.mac_mask = 0xffffffffffffULL,	/* Exact match of the interface MAC */
  		.action = ROUTE_ACT_FORWARD,	/* Route the packet */
  	};
-@@ -1528,6 +1531,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
+@@ -1528,6 +1529,8 @@ static int otto_l3_alloc_router_mac(struct otto_l3_ctrl *ctrl, u64 mac)
  	return 0;
  }
  
@@ -67,7 +87,7 @@ index a5a160e..ef55c10 100644
  /* A device a router MAC follows, see otto_l3_router_mac_sync() */
  struct otto_l3_rmac_dev {
  	struct list_head list;
-@@ -1584,35 +1589,71 @@ static int otto_l3_router_mac_track(struct otto_l3_ctrl *ctrl, u64 mac)
+@@ -1584,35 +1587,71 @@ static int otto_l3_router_mac_track(struct otto_l3_ctrl *ctrl, u64 mac)
  	return 0;
  }
  
@@ -149,7 +169,7 @@ index a5a160e..ef55c10 100644
  	/* Remember whatever has the MAC of an entry now. One that could not be
  	 * remembered may still receive on it, so nothing is freed then.
  	 */
-@@ -1621,7 +1662,8 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+@@ -1621,7 +1660,8 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
  		ctrl->cfg->get_router_mac(ctrl, i, &m);
  		if (m.valid && otto_l3_router_mac_track(ctrl, m.mac)) {
  			mutex_unlock(ctrl->lock);
@@ -159,7 +179,7 @@ index a5a160e..ef55c10 100644
  		}
  	}
  	mutex_unlock(ctrl->lock);
-@@ -1637,29 +1679,39 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+@@ -1637,29 +1677,39 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
  		/* A bridge with no port left may have no MAC: it gets one back
  		 * with its first port, and the entry with it
  		 */
@@ -207,7 +227,7 @@ index a5a160e..ef55c10 100644
  			continue;
  		}
  		if (!may_free)
-@@ -1672,10 +1724,27 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
+@@ -1672,10 +1722,27 @@ static void otto_l3_router_mac_sync(struct otto_l3_ctrl *ctrl, bool may_free)
  	}
  	mutex_unlock(ctrl->lock);
  
@@ -239,7 +259,7 @@ index a5a160e..ef55c10 100644
  }
  
  /* Read back an egress interface descriptor, the layout written below. */
-@@ -1797,6 +1866,15 @@ static int otto_l3_930x_setup(struct otto_l3_ctrl *ctrl)
+@@ -1797,6 +1864,15 @@ static int otto_l3_930x_setup(struct otto_l3_ctrl *ctrl)
  	if (uncleared)
  		dev_err(ctrl->dev, "%d source MACs not cleared\n", uncleared);
  
@@ -255,7 +275,7 @@ index a5a160e..ef55c10 100644
  	/* Configure the default L3 hash algorithm: selection 0 = 0, selection 1 = 1 */
  	err = regmap_write_bits(priv->map, RTL930X_L3_HOST_TBL_CTRL, BIT(2), 0);
  	if (err)
-@@ -3915,9 +3993,17 @@ static void otto_l3_egress_sync_request(struct otto_l3_ctrl *ctrl, struct net_de
+@@ -3915,9 +3991,17 @@ static void otto_l3_egress_sync_request(struct otto_l3_ctrl *ctrl, struct net_de
  	queue_work(ctrl->priv->wq, &ew->work);
  }
  
@@ -275,7 +295,7 @@ index a5a160e..ef55c10 100644
   */
  static int otto_l3_switchdev_blocking_notifier(struct notifier_block *nb, unsigned long event,
  					       void *ptr)
-@@ -3928,7 +4014,7 @@ static int otto_l3_switchdev_blocking_notifier(struct notifier_block *nb, unsign
+@@ -3928,7 +4012,7 @@ static int otto_l3_switchdev_blocking_notifier(struct notifier_block *nb, unsign
  	if ((event == SWITCHDEV_PORT_OBJ_ADD || event == SWITCHDEV_PORT_OBJ_DEL) &&
  	    info->obj->id == SWITCHDEV_OBJ_ID_PORT_VLAN &&
  	    netif_is_bridge_master(switchdev_notifier_info_to_dev(&info->info)))
@@ -284,7 +304,7 @@ index a5a160e..ef55c10 100644
  
  	return NOTIFY_DONE;
  }
-@@ -3954,6 +4040,7 @@ static int otto_l3_netdev_notifier(struct notifier_block *nb, unsigned long even
+@@ -3954,6 +4038,7 @@ static int otto_l3_netdev_notifier(struct notifier_block *nb, unsigned long even
  	case NETDEV_CHANGEUPPER:
  	case NETDEV_CHANGE:
  	case NETDEV_UP:
@@ -292,7 +312,7 @@ index a5a160e..ef55c10 100644
  	case NETDEV_REGISTER:
  	case NETDEV_UNREGISTER:
  	case NETDEV_CHANGEMTU:
-@@ -5427,7 +5514,9 @@ static void otto_l3_sysctl_set(struct otto_l3_ctrl *ctrl, int family, struct net
+@@ -5427,7 +5512,9 @@ static void otto_l3_sysctl_set(struct otto_l3_ctrl *ctrl, int family, struct net
   * disabled, and forwards one only if net.ipv6.conf.all.forwarding is on, or
   * force_forwarding on the device it came in on. The switch's rules cannot
   * tell those devices apart, so it forwards a family only while the kernel
@@ -303,7 +323,7 @@ index a5a160e..ef55c10 100644
   * rtnl and resource_lock held.
   */
  static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
-@@ -5445,6 +5534,10 @@ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
+@@ -5445,6 +5532,10 @@ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
  			break;
  		if (!otto_l3_fwd_ingress(ctrl, dev))
  			continue;
@@ -314,7 +334,7 @@ index a5a160e..ef55c10 100644
  
  		in_dev = __in_dev_get_rtnl(dev);
  		if (!v4_dev && !in_dev) {
-@@ -5453,6 +5546,9 @@ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
+@@ -5453,6 +5544,9 @@ static void otto_l3_sysctl_check(struct otto_l3_ctrl *ctrl)
  		} else if (!v4_dev && !IN_DEV_FORWARD(in_dev)) {
  			v4_dev = dev;
  			v4_why = "has forwarding 0";
@@ -324,7 +344,7 @@ index a5a160e..ef55c10 100644
  		}
  #if IS_REACHABLE(CONFIG_IPV6)
  		if (!v6_dev) {
-@@ -5505,6 +5601,8 @@ static void otto_l3_fwd_work_do(struct work_struct *work)
+@@ -5505,6 +5599,8 @@ static void otto_l3_fwd_work_do(struct work_struct *work)
  
  	rtnl_lock();
  	mutex_lock(&ctrl->resource_lock);

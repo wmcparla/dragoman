@@ -1,20 +1,29 @@
-Subject: realtek: rtl930x: storm limits for multicast and unknown unicast
+Subject: realtek: dsa: rtl930x: limit multicast and unknown unicast
 
-The switch has a limiter per port for multicast and one for unicast beside
-that for broadcast, with the same fields. Offer them to tc: a policer in
-packets a second on dst_mac 01:00:00:00:00:00/01:00:00:00:00:00, and on
-dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 with l2_miss 1.
+Offer the limiters to tc as policers in packets per second:
 
-Their TYPE bit chooses between unknown destinations only and all of them.
-The register list has no description of it. Measured on RTL9302D: with 1 the
-multicast limiter also holds a group the switch knows, and with 0 the unicast
-one leaves a known address alone. Multicast takes 1, unicast 0.
+- multicast: dst_mac 01:00:00:00:00:00/01:00:00:00:00:00
+- unknown unicast: dst_mac 00:00:00:00:00:00/01:00:00:00:00:00 l2_miss 1
 
-The multicast limiter is taken to leave broadcast to its own, so it needs a
-broadcast limit ahead of it: only then does the filter say the same.
+A TYPE bit of each limiter chooses between unknown addresses only and all
+of them. The register documentation does not describe it. On RTL9302D the
+multicast limiter also holds a known group with 1, and the unicast one
+leaves known addresses alone with 0. So use 1 and 0.
 
-For OpenWrt main 7f6df9c, applied after 0001 with patch -p1.
-Tested on RTL9302D.
+The multicast limiter leaves broadcast to its own limiter, while the
+filter above matches broadcast too. Require a broadcast limit ahead of
+it, so that both mean the same.
+
+tc stops at the first rule that matches, but the switch limits a frame
+whatever rules it meets. Accept other rules that may match the same frames
+only ahead of a multicast or unicast limit, and refuse those after it.
+
+Tested on RTL9302D with limits of 10 packets per second and 2000 frames of
+each kind, one limit at a time and all three together. Alone, the multicast
+limit passed 14 frames, and 29 to a group the switch knows. The unicast
+limit held unknown addresses and passed all frames to a known one.
+
+For OpenWrt main 5706a14, applied after 0001 with patch -p1.
 ---
 diff --git a/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h b/target/linux/realtek/files-6.18/drivers/net/dsa/rtl_otto/otto_dsa.h
 index f6976ca..01834fe 100644
