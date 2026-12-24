@@ -5,10 +5,9 @@ the ports should be, steps() the commands from one state to another: the same fu
 VLANs are sent one per command, which every firmware takes, and only to ports in general mode.
 """
 
-import hashlib
-import json
 from typing import NamedTuple
 
+import cliwrite
 import portcfg
 
 MAX_VID, MAX_VLANS = 4093, 255
@@ -29,24 +28,15 @@ class State(NamedTuple):
         """The part to compare: a name may come back shortened, and the forbidden VLANs change nothing by themselves."""
         return self._replace(forbidden=frozenset(), name="")
 
+    def vlans(self):
+        return self.plain | self.tagged | {self.pvid}
 
-def dump(states):
-    return {p: [sorted(v) if isinstance(v, frozenset) else v for v in s] for p, s in states.items()}
+
+dump, same, digest = cliwrite.dump, cliwrite.same, cliwrite.digest
 
 
 def load(data):
-    return {p: State(*(frozenset(v) if isinstance(v, list) else v for v in s)) for p, s in data.items()}
-
-
-def same(a, b):
-    return {p: s.settled() for p, s in a.items()} == {p: s.settled() for p, s in b.items()}
-
-
-def digest(want):
-    """A short name for a config, to know it again after a restart."""
-    ports = [[i, *(v if v == portcfg.ALL else sorted(v) if isinstance(v, frozenset) else v for v in p)]
-             for i, p in sorted(want.ports.items())]
-    return hashlib.sha256(json.dumps(ports).encode()).hexdigest()[:16]
+    return cliwrite.load(data, State)
 
 
 def vlans_differ(want, live):

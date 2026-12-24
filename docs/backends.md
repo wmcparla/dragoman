@@ -53,7 +53,9 @@ what it would send.
 Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
 `clishell.CliBackend` (`agent/clishell.py`) adds a login over SSH for a switch with a command line: the prompt, paging, `enable`,
-and a list of the only commands that may be sent. ICX and EdgeSwitch use it; EdgeSwitch has a second list for changes.
+and a list of the only commands that may be sent. ICX and EdgeSwitch use it. `agent/cliwrite.py` adds the changing side for a switch
+that runs a command at once and forgets it at a restart until it is saved: a second list of commands, the journal, reading back,
+taking back and saving. Such a backend adds a planner: the states of its ports, and the commands from one to another.
 
 A backend that cannot change its switch sets `read_only`: every config is then only compared and logged. `fit(want,
 notes)` is for where the switch cannot do everything `portcfg.Port` can say: it returns what the switch gets instead.

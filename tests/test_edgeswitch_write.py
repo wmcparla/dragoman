@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
+import cliwrite
 import edgeswitch
 import edgeswitch_plan as plan
 import lifecycle
@@ -28,7 +29,7 @@ class Writing(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
-        for patch in (mock.patch.object(edgeswitch, "READ_BACK", (0, 0)), mock.patch.object(edgeswitch.clishell, "SSH_TIMEOUT", 5)):
+        for patch in (mock.patch.object(cliwrite, "READ_BACK", (0, 0)), mock.patch.object(edgeswitch.clishell, "SSH_TIMEOUT", 5)):
             patch.start()
             self.addCleanup(patch.stop)
 

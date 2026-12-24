@@ -8,20 +8,16 @@ The parsers are pure functions of the command output, written from recorded outp
 and from Ubiquiti's command reference.
 """
 
-import asyncio
-import json
 import logging
 import os
 import re
-import time
-
-import asyncssh
 
 import clishell
 import edgeswitch_plan as plan
 import polled
 import portcfg
-from clishell import CliBackend, CliError
+from clishell import CliError
+from cliwrite import CliWriteBackend
 
 log = logging.getLogger("dragoman.edgeswitch")
 
@@ -38,8 +34,6 @@ STP_ACTIVE, ENVIRONMENT = "show spanning-tree", "show environment"     # 1.12.2 
 STATE = (PORTS, DESCRIPTIONS, STATUS, LAGS, COUNTERS, MACS, STP, STP_ACTIVE, LLDP, ENVIRONMENT, "show sysinfo", "show version")
 VLANS, NETWORK = "show vlan brief", "show network"
 CONFIG = (PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, STP, STP_ACTIVE, VLANS)
-SAVE, SAVE_TIME = "write memory confirm", 180       # seconds: the switch may not answer while it saves
-READ_BACK = (0, 5, 15)                              # seconds before each try to read a change back
 NAME_MAX = 64
 
 
@@ -56,7 +50,7 @@ class Writer(Cli):
     allowed = re.compile(r"terminal length 0|enable|configure|vlan database|exit|interface 0/\d+|(?:no )?vlan \d+|(?:no )?shutdown"
                          r"|(?:no )?vlan tagging \d+|vlan pvid \d+|vlan participation (?:include|exclude|auto) \d+"
                          r"|vlan acceptframe (?:all|vlanonly|admituntaggedonly)"
-                         r"|description '[^\x00-\x1f'\"\\?!|]{1,%d}'|%s" % (NAME_MAX, SAVE))
+                         r"|description '[^\x00-\x1f'\"\\?!|]{1,%d}'|write memory confirm" % NAME_MAX)
 
     def _prompt(self, text):
         m = self.prompt.search(text)
@@ -339,34 +333,21 @@ def rows(mapped, found, named, sfp, count, table_, trees, model):
     return out
 
 
-class EdgeSwitchBackend(CliBackend):
+class EdgeSwitchBackend(CliWriteBackend):
     label, docs = "edgeswitch", "docs/edgeswitch.md"
     cli = Cli
-    read_only = False
-    features = frozenset({"device-ssh", "vlan-access", "vlan-tagging"})
+    prefix, writer, plan, save_command = "EDGESWITCH", Writer, plan, "write memory confirm"
 
     def __init__(self, state_dir, mac=None):
         spec = os.environ.get("EDGESWITCH_PORTS", "auto")
-        self.read_only = os.environ.get("EDGESWITCH_READ_ONLY", "0") == "1"
         super().__init__(state_dir, mac, os.environ["EDGESWITCH_HOST"], [] if spec == "auto" else expand(spec),
                          os.environ.get("EDGESWITCH_UPLINK"), os.environ.get("EDGESWITCH_REPIN"), "EDGESWITCH_REPIN",
                          (int(os.environ.get("EDGESWITCH_PORT", "22")), os.environ["EDGESWITCH_USER"],
                           os.environ["EDGESWITCH_PW"], os.environ.get("EDGESWITCH_ENABLE_PW", "")),
-                         os.environ.get("EDGESWITCH_APPLY", "0") == "1" and not self.read_only)
-        self.protect = portcfg.port_numbers(os.environ.get("EDGESWITCH_PROTECT", ""))
-        self.save = os.environ.get("EDGESWITCH_SAVE", "1") == "1"
-        self._now, self._up, self._management = {}, set(), None     # as read_config() found them
-        self._cut_names = set()      # (port, name) the switch did not store as sent
-        # A change under way, the config that failed last and an outstanding save, kept across restarts of the agent
-        self._journal = os.path.join(state_dir, "edgeswitch-change.json")
-        try:
-            with open(self._journal) as fh:
-                self._note = dict(json.load(fh))
-        except FileNotFoundError:
-            self._note = {}
-        if self.read_only:
-            self.features = frozenset({"device-ssh"})
-        else:
+                         read_only=os.environ.get("EDGESWITCH_READ_ONLY", "0"), apply=os.environ.get("EDGESWITCH_APPLY", "0"),
+                         protect=os.environ.get("EDGESWITCH_PROTECT", ""), save=os.environ.get("EDGESWITCH_SAVE", "1"))
+        self._management = None      # the VLAN of the switch's own address, as read_config() found it
+        if not self.read_only:
             self.limits["max_vlan_count"] = plan.MAX_VLANS
 
     def _map(self, found):
@@ -374,9 +355,7 @@ class EdgeSwitchBackend(CliBackend):
         if not self.ports:
             self.ports = list(found)
             log.info("edgeswitch: UniFi ports 1 to %d are %s", len(self.ports), ", ".join(self.ports))
-        for name, ports_ in (("EDGESWITCH_UPLINK", {self.uplink or 0}), ("EDGESWITCH_PROTECT", self.protect)):
-            if max(ports_, default=0) > len(self.ports):
-                raise ValueError(f"{name}={max(ports_)}: only {len(self.ports)} ports are mapped")
+        self._check_map()
 
     def read_state(self):
         a = self._get(STATE, STATE[:1])
@@ -420,165 +399,5 @@ class EdgeSwitchBackend(CliBackend):
             fitted[i] = p
         return want._replace(ports=fitted, priority=None)
 
-    # --- write --------------------------------------------------------------------------------------------------
-    def _write_note(self, **change):
-        """Remember what must survive a restart of the agent; None forgets a key."""
-        self._note = {k: v for k, v in {**self._note, **change}.items() if v is not None}
-        with open(os.open(self._journal + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-            json.dump(self._note, fh)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(self._journal + ".tmp", self._journal)
-
-    def _reconcile(self, drift=False):
-        result = super()._reconcile(drift)
-        return self._save() if result is True and self.apply_enabled and self._note.get("unsaved") else result
-
-    def refused(self, want, live):
-        out = plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._management)
-        out += portcfg.protected(want, live, self.protect, "EDGESWITCH_PROTECT")
-        lag = [i for i, p in portcfg.parse(self._cfg or "", len(self.ports))[0].ports.items() if p.lag]
-        if lag:
-            out.append(f"ports {lag} would be in a link aggregation, which the agent does not set")
-        if plan.digest(want) == self._note.get("failed"):
-            out.append("this config failed on the switch before. Change it in UniFi to try again")
-        return out
-
-    def _plan(self, want, live):
-        """(the ports' states to reach, the VLANs to make)."""
-        return plan.goal(self.ports, want, live, self._now), want.vlans - live.vlans
-
-    def rehearse(self, want, live):
-        to, make = self._plan(want, live)
-        for command in plan.steps(self._now, to, make):
-            log.info("translator: dry run: would send %s", command)
-
-    async def _type(self, commands, timeout):
-        said = ""
-        async with self._login(Writer) as cli:
-            cli.timeout = timeout
-            for c in commands:
-                log.info("  %s", c)
-                said = (await cli.run(c)).strip()
-                if said:             # most commands say nothing; what it does say is not known to be an error
-                    log.info("  the switch: %s", " / ".join(said.split("\n"))[:300])
-        return said
-
-    def _send(self, commands, timeout=clishell.TIMEOUT):
-        """Type `commands` in one login; the answer to the last. Raises one of polled.ERRORS."""
-        try:
-            return asyncio.run(self._type(commands, timeout))
-        except asyncssh.Error as exc:
-            raise ConnectionError(str(exc) or type(exc).__name__) from None
-
-    def push(self, want, live):
-        no = self.refused(want, live)
-        if no:
-            log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
-            return False
-        before = self._now
-        if self.read_config() != live or self._now != before:        # somebody is changing it by hand
-            log.info("translator: %s changed since it was compared; nothing sent before it is compared again", self.host)
-            self._said, self._repair_t = None, 0
-            return None
-        to, make = self._plan(want, live)
-        commands = plan.steps(before, to, make)
-        log.info("translator: %d commands for %s", len(commands), self.host)
-        self._write_note(before=plan.dump(before), goal=plan.dump(to), made=sorted(make), config=plan.digest(want))
-        why = ""
-        try:
-            self._send(commands)
-        except polled.ERRORS as exc:
-            why = str(exc)
-            log.info("translator: %s: %s", self.host, why)
-        try:
-            left = portcfg.diff(want, self._read_back())
-        except polled.ERRORS as exc:
-            log.info("WARNING: %s cannot be read after the change (%s). Nothing was saved: turning the switch off and on brings its "
-                     "saved settings back", self.host, exc)
-            return None
-        names_ = [(i, want.ports[i].name) for i, words, _ in left if words.startswith("name ")]
-        if left and len(names_) == len(left) and not why:
-            self._cut_names.update(names_)
-            log.info("translator: %s stored the names of ports %s differently; left so", self.host, [i for i, _ in names_])
-            left = []
-        if not left:
-            self._write_note(before=None, goal=None, made=None, config=None, failed=None, unsaved=True)
-            return True
-        log.info("translator: NOT CONFIRMED on %s (%s); taking the change back", self.host,
-                 why or "; ".join(f"{w}: {t}" for w, t, _ in left))
-        try:
-            return False if self._undo() else None
-        except polled.ERRORS as exc:
-            log.info("WARNING: the old settings of %s are not confirmed (%s). Nothing was saved: turning the switch off and on "
-                     "brings its saved settings back", self.host, exc)
-            return None
-
-    def _read_back(self):
-        """read_config() over a new login, tried again while the network settles."""
-        for n, wait in enumerate(READ_BACK, start=1):
-            time.sleep(wait)
-            try:
-                return self.read_config()
-            except polled.ERRORS:
-                if n == len(READ_BACK):
-                    raise
-
-    def _undo(self):
-        """Take the change in the journal back: the ports it touched, and the VLANs it made that no other port uses. True once
-        the switch runs its old settings; None, and tried again later, when it does not."""
-        before, goal, made = plan.load(self._note["before"]), plan.load(self._note["goal"]), set(self._note["made"])
-        live, now = self.read_config(), self._now
-        touched = {p for p in before if before[p] != goal[p]}
-        # A name stays: the switch has no documented command that clears one.
-        to = {p: before[p]._replace(name=before[p].name or s.name) if p in touched else s for p, s in now.items()}
-        used = {v for s in to.values() for v in s.plain | s.tagged | {s.pvid}}
-        drop = (made & (live.vlans or frozenset())) - used
-        commands = plan.steps(now, to, drop=drop)
-        if commands:
-            self._send(commands)
-            self._read_back()
-        if not plan.same({p: self._now[p] for p in touched}, {p: before[p] for p in touched}):
-            log.info("WARNING: %s does not run all of its old settings yet; tried again later", self.host)
-            return None
-        self._failed()
-        log.info("translator: %s runs its settings from before the change again", self.host)
-        return True
-
-    def _failed(self):
-        """The change in the journal is off the switch: over, and its config is not sent again."""
-        self._write_note(before=None, goal=None, made=None, config=None, failed=self._note.get("config"))
-
-    def unsettled(self):
-        """Finish a change that was cut off, by a lost connection or a restart of the agent, before anything is compared."""
-        if "goal" not in self._note:
-            return False
-        self.read_config()
-        if plan.same(self._now, plan.load(self._note["goal"])):
-            log.info("translator: %s runs the change that was cut off", self.host)
-            self._write_note(before=None, goal=None, made=None, config=None, unsaved=True)
-            return False
-        if plan.same(self._now, plan.load(self._note["before"])) and not self._note["made"]:
-            # Most likely it was turned off and on after a lockout. Sent again, the config would lock the agent out again.
-            log.info("translator: %s is back with its old settings", self.host)
-            self._failed()
-            return False
-        return self._undo() is None
-
-    def _save(self):
-        """To flash. None when the switch did not answer: tried again, and until then a restart brings the old settings back."""
-        if not self.save:
-            log.info("translator: not saved on %s (EDGESWITCH_SAVE=0): a restart of the switch undoes the change", self.host)
-        else:
-            try:
-                said = self._send([SAVE], SAVE_TIME)
-                if re.search(r"fail|error|unable|not saved", said, re.I):
-                    raise CliError(said.splitlines()[0][:100])
-                log.info("translator: saved on %s", self.host)
-            except CliError as exc:
-                log.info("WARNING: %s runs the new settings but did not save them (%s): save them by hand", self.host, exc)
-            except polled.ERRORS as exc:
-                log.info("translator: saving on %s failed (%s); tried again", self.host, exc)
-                return None
-        self._write_note(unsaved=None)
-        return True
+    def cannot(self, want, live):
+        return plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._management)
