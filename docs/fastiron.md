@@ -148,6 +148,12 @@ A config is refused whole, with the reason in the log, when
 - a port would have no VLAN at all;
 - the same config failed on the switch before.
 
+## After an upgrade
+
+A version that offers UniFi more than the one before it (up to 0.17.1 this backend only showed the switch; `FASTIRON_POE` counts too) asks
+the controller for a new config, and holds it like the first one after an adoption: nothing is sent until it matches the switch. So
+UniFi's defaults cannot replace settings that were made on the switch. The log names the ports that differ.
+
 ## Applying
 
 - Before the first command the settings are read again. If they are not the ones that were compared, nothing is sent.
