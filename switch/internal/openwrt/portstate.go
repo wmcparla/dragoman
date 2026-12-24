@@ -61,7 +61,8 @@ func b2i(b bool) int {
 // port: it reaches only ports that are not isolated, as UniFi's port isolation), and isolate '0' when the controller
 // sends the key otherwise; without the key (a controller that does not see the claim) nothing is written. Every port
 // gets the same mtu (portMTU). The port's name has no place in UCI and is not translated.
-func portSections(cfg Cfg, l Layout, notes *[]string) []Section {
+// A member of an aggregation gets no isolation: the bond is the bridge port, and has it.
+func portSections(cfg Cfg, l Layout, lags map[int]LAG, notes *[]string) []Section {
 	var out []Section
 	power := PoEWanted(cfg, l, notes)
 	mtu := portMTU(cfg, l.MaxMTU, notes)
@@ -72,7 +73,7 @@ func portSections(cfg Cfg, l Layout, notes *[]string) []Section {
 		if cfg.FlowControl {
 			flowOptions(s, p, l, idx)
 		}
-		if v, ok := p.Keys["isolation"]; ok {
+		if v, ok := p.Keys["isolation"]; ok && lags[idx].Ports == nil {
 			s.set("isolate", b2i(v == "enabled"))
 		}
 		if on, ok := power[l.Netdev(idx)]; ok && l.Ports[idx-1].PSE {

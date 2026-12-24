@@ -30,10 +30,11 @@ const (
 	EdgePorts      = "edge_ports"
 	ACL            = "acl"
 	FlowControl    = "flow_control"
+	LAG            = "lag"
 )
 
 // Names is every feature, in the order they are printed.
-var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl}
+var Names = []string{Isolation, StormControl, EgressLimit, Mirroring, BlockedClients, DHCPSnooping, LoopProtection, PortSecurity, ACL, EdgePorts, IGMPSnooping, Jumbo, FlowControl, LAG}
 
 // Host is what the tests change on the switch, for the moment they take.
 type Host interface {
@@ -78,6 +79,10 @@ func Features(q Request) (openwrt.Features, []Result) {
 	var tests map[string]Result
 	results := make([]Result, 0, len(Names))
 	for _, name := range Names {
+		if name == LAG {
+			results = append(results, q.lag())
+			continue
+		}
 		if on, ok := q.Set[name]; ok {
 			results = append(results, Result{Name: name, On: on, Why: "set in the settings file"})
 			continue
@@ -146,6 +151,8 @@ func Features(q Request) (openwrt.Features, []Result) {
 			f.ACL = r.On
 		case FlowControl:
 			f.FlowControl = r.On
+		case LAG:
+			f.LAG = r.On
 		}
 		if r.On && r.Tested {
 			found = append(found, r.Name)
@@ -155,6 +162,19 @@ func Features(q Request) (openwrt.Features, []Result) {
 		saveKnown(q.StateDir, kernel, board, append(found, known...))
 	}
 	return f, results
+}
+
+// lag is on only when set, and only with the kernel module: without it an aggregation's ports would be lost. That LACP gets
+// from the chip to the kernel has not been seen on a switch yet, so it is not turned on by itself.
+func (q Request) lag() Result {
+	r := Result{Name: LAG, Why: "only when set: not proven on a switch chip yet"}
+	if q.Set[LAG] {
+		r.On, r.Why = true, "set in the settings file"
+		if q.Reader.File("sys/module/bonding/refcnt") == "" && q.Reader.File("sys/class/net/bonding_masters") == "" {
+			r.On, r.Why = false, "set, but the bonding module is not there (package kmod-bonding)"
+		}
+	}
+	return r
 }
 
 // jumbo reads the largest MTU the driver takes. UniFi's jumbo frame size is fixed, so less is no use.

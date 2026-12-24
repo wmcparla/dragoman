@@ -64,7 +64,7 @@ func PortVLANs(cfg Cfg, idx int) (native int, hasNative bool, tagged []int, err 
 // membership is {vlan id: {netdev: "u*" or "t"}} for every VLAN the bridge carries. A VLAN no port is in stays,
 // with no ports. A VLAN id outside 1-4094 is left out with a note; a native VLAN the controller has no network for
 // (a pvid on a disabled network) is carried anyway, as the port needs it.
-func membership(cfg Cfg, l Layout, notes *[]string) (map[int]map[string]string, error) {
+func membership(cfg Cfg, l Layout, lags map[int]LAG, notes *[]string) (map[int]map[string]string, error) {
 	out := map[int]map[string]string{}
 	for _, v := range cfg.VLANs {
 		vid, err := atoi(v.ID)
@@ -88,7 +88,10 @@ func membership(cfg Cfg, l Layout, notes *[]string) (map[int]map[string]string, 
 		}
 	}
 	for idx := 1; idx <= l.NumPorts(); idx++ {
-		dev := l.Netdev(idx)
+		dev := bridgePort(idx, l, lags)
+		if dev == "" {
+			continue // the aggregation's master has its networks
+		}
 		if cfg.port(idx).Keys["opmode"] == "mirror" {
 			continue // a mirror destination only sends the copies (TCRules)
 		}
@@ -116,8 +119,8 @@ func membership(cfg Cfg, l Layout, notes *[]string) (map[int]map[string]string, 
 }
 
 // vlanSections is the bridge-vlan sections, one per VLAN, lowest id first, each with its ports in UniFi port order.
-func vlanSections(cfg Cfg, l Layout, notes *[]string) ([]Section, error) {
-	flags, err := membership(cfg, l, notes)
+func vlanSections(cfg Cfg, l Layout, lags map[int]LAG, notes *[]string) ([]Section, error) {
+	flags, err := membership(cfg, l, lags, notes)
 	if err != nil {
 		return nil, err
 	}
@@ -130,8 +133,9 @@ func vlanSections(cfg Cfg, l Layout, notes *[]string) ([]Section, error) {
 	for _, vid := range vids {
 		var members []string
 		for idx := 1; idx <= l.NumPorts(); idx++ {
-			if f, ok := flags[vid][l.Netdev(idx)]; ok {
-				members = append(members, l.Netdev(idx)+":"+f)
+			dev := bridgePort(idx, l, lags)
+			if f, ok := flags[vid][dev]; ok {
+				members = append(members, dev+":"+f)
 			}
 		}
 		s := newSection(fmt.Sprintf("vlan%d", vid), "bridge-vlan").set("device", BridgeDevice).set("vlan", vid)

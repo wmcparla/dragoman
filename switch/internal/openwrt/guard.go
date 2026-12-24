@@ -11,6 +11,7 @@ const (
 	prefBlock  = 48002
 	prefSnoop  = 48003
 	prefACL    = 48004
+	prefLACP   = 48005
 	ectpType   = "0x9000"            // loopguard.EtherType
 	ectpGroup  = "cf:00:00:00:00:00" // loopguard.Group
 	notGroup   = "00:00:00:00:00:00/01:00:00:00:00:00"
@@ -19,10 +20,10 @@ const (
 
 // OwnPref says whether a tc filter preference is one the agent's rules use (TCRules, GuardRules, ACLRules).
 func OwnPref(pref int) bool {
-	return pref >= prefLoop && pref <= prefACL || pref >= prefMirrorIn && pref <= prefEgress
+	return pref >= prefLoop && pref <= prefLACP || pref >= prefMirrorIn && pref <= prefEgress
 }
 
-// GuardRules is the tc rules of blocked clients, DHCP snooping and loop protection (docs/switch.md). The uplinks get
+// GuardRules is the tc rules of blocked clients, DHCP snooping, loop protection and LACP (lagRules) (docs/switch.md). The uplinks get
 // none: a rule there could cut the switch off its controller, and it is the port DHCP answers come from.
 //
 // Blocked clients: a drop of every frame from the client's MAC, on every port.
@@ -73,7 +74,7 @@ func GuardRules(cfg Cfg, l Layout, uplinks []string, blocked []string, notes *[]
 				"src_port", "67"}, []string{"action", "drop"})
 		}
 	}
-	return out
+	return append(out, lagRules(cfg, l)...)
 }
 
 // stormPorts is the ports whose broadcasts the chip limits.
@@ -94,6 +95,10 @@ func LoopPorts(cfg Cfg, l Layout, uplinks []string, notes *[]string) []string {
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["keepalive"] != "enabled" || p.Keys["status"] == "disabled" {
+			continue
+		}
+		if p.Keys["opmode"] == "aggregate" && cfg.LAG {
+			*notes = append(*notes, fmt.Sprintf("port %d: loop protection not possible in an aggregation", idx))
 			continue
 		}
 		if slices.Contains(uplinks, l.Netdev(idx)) {

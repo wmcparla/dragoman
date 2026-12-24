@@ -78,12 +78,18 @@ func (r Reader) Ports(netdevs []string) ([]Port, error) {
 			}
 			p.FullDuplex = r.readTrim("sys/class/net", dev, "duplex") == "full"
 		}
-		if n, err := strconv.Atoi(r.readTrim("sys/class/net", dev, "brport/state")); err == nil && n >= 0 && n < len(stpStates) {
-			p.STPState = stpStates[n]
-		}
+		p.STPState = r.STPState(dev)
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// STPState is a bridge port's spanning tree state, "" for a netdev that is none.
+func (r Reader) STPState(dev string) string {
+	if n, err := strconv.Atoi(r.readTrim("sys/class/net", dev, "brport/state")); err == nil && n >= 0 && n < len(stpStates) {
+		return stpStates[n]
+	}
+	return ""
 }
 
 // netDev reads /proc/net/dev: per netdev, receive bytes packets errs drop fifo frame compressed multicast, then

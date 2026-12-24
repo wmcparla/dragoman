@@ -254,6 +254,7 @@ the setting is `global_switch` unless a network is named):
 
 | Setting | Field | `system_cfg` |
 |---|---|---|
+| Flow control | `global_switch.flowctrl_enabled`, or a device's `flowctrl_enabled` once `global_switch.switch_exclusions` holds its MAC (otherwise `api.err.FlowControlChangeNotAllowed`) | `switch.port.N.flowctrl=enabled` on every port; the lines are gone when it is off. No capability asked for (10.6.109, 2026-12-23) |
 | Jumbo frames | `global_switch.jumboframe_enabled` | `switch.jumboframes=enabled` (`switch.mtu=9216` is constant) |
 | DHCP snooping | `global_switch.dhcp_snoop` | `switch.dhcp_snoop.status=enabled` (the default; it was on in the production capture too) |
 | DHCP guarding | network `dhcpguard_enabled` + `dhcpd_ip_1..3` | `switch.dhcp_guard.N.server=<ip>`, `.vlan=<VLAN id>`, `.status=enabled`; the network's own gateway address is added as one more server |

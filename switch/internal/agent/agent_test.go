@@ -38,6 +38,7 @@ type fakeHost struct {
 	batches             []string
 	commits, reverts    int
 	reloads, writes     int
+	restarts            int
 	failBatch, byOthers bool
 	tc                  []string // tc calls, arguments joined
 	refuse              string   // filters with this in them are refused
@@ -86,6 +87,7 @@ func (h *fakeHost) Commit() error {
 func (h *fakeHost) Revert() error                { h.reverts++; h.staged = ""; return nil }
 func (h *fakeHost) Staged() (bool, error)        { return h.byOthers, nil }
 func (h *fakeHost) ReloadNetwork() error         { h.reloads++; return nil }
+func (h *fakeHost) RestartNetwork() error        { h.restarts++; return nil }
 func (h *fakeHost) ReadNetwork() ([]byte, error) { return []byte(h.committed), nil }
 func (h *fakeHost) WriteNetwork(b []byte) error  { h.writes++; h.committed = string(b); return nil }
 func (h *fakeHost) Reboot() error                { return nil }

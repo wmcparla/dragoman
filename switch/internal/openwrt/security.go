@@ -27,6 +27,10 @@ func SecuredPorts(cfg Cfg, l Layout, uplinks []string, notes *[]string) map[stri
 		if p.Keys["port-security"] != "enabled" || p.Keys["status"] == "disabled" || p.Keys["opmode"] == "mirror" {
 			continue
 		}
+		if p.Keys["opmode"] == "aggregate" && cfg.LAG {
+			*notes = append(*notes, fmt.Sprintf("port %d: port security not possible in an aggregation", idx))
+			continue
+		}
 		if slices.Contains(uplinks, l.Netdev(idx)) {
 			*notes = append(*notes, fmt.Sprintf("port %d: port security not possible on an uplink", idx))
 			continue
@@ -65,15 +69,20 @@ func SecuredPorts(cfg Cfg, l Layout, uplinks []string, notes *[]string) map[stri
 	return out
 }
 
-// EdgePorts is {netdev: auto, enabled or disabled} (switch.port.N.stp.edge): auto for a port the config has nothing on.
+// EdgePorts is {bridge port: auto, enabled or disabled} (switch.port.N.stp.edge): auto for a port the config has nothing on.
 func EdgePorts(cfg Cfg, l Layout) map[string]string {
 	out := map[string]string{}
+	lags := lagOf(LAGs(cfg, l, new([]string)))
 	for idx := 1; idx <= l.NumPorts(); idx++ {
+		dev := bridgePort(idx, l, lags)
+		if dev == "" {
+			continue
+		}
 		edge := cfg.port(idx).Keys["stp.edge"]
 		if edge != "enabled" && edge != "disabled" {
 			edge = "auto"
 		}
-		out[l.Netdev(idx)] = edge
+		out[dev] = edge
 	}
 	return out
 }
@@ -85,6 +94,10 @@ func GuardedPorts(cfg Cfg, l Layout, uplinks []string, notes *[]string) []string
 	for idx := 1; idx <= l.NumPorts(); idx++ {
 		p := cfg.port(idx)
 		if p.Keys["stp.bpdu_guard"] != "enabled" || p.Keys["status"] == "disabled" {
+			continue
+		}
+		if p.Keys["opmode"] == "aggregate" && cfg.LAG {
+			*notes = append(*notes, fmt.Sprintf("port %d: BPDU guard not possible in an aggregation", idx))
 			continue
 		}
 		if slices.Contains(uplinks, l.Netdev(idx)) {

@@ -168,7 +168,11 @@ func ManagementProblem(sections []Section, cur Show, uplink string) string {
 		return fmt.Sprintf("network.%s.device is %q, not %s.<vlan id>; the management VLAN is unknown", ManagementInterface, dev, BridgeDevice)
 	}
 	var vlan *Section
+	port := uplink // the bridge port the uplink is, or is a member of
 	for i, s := range sections {
+		if slices.Equal(s.Get("type"), []string{"bonding"}) && slices.Contains(s.Get("ports"), uplink) {
+			port = s.Get("name")[0]
+		}
 		if s.Type == "bridge-vlan" && slices.Equal(s.Get("vlan"), []string{strconv.Itoa(vid)}) {
 			vlan = &sections[i]
 		}
@@ -179,7 +183,7 @@ func ManagementProblem(sections []Section, cur Show, uplink string) string {
 	if vlan == nil {
 		return fmt.Sprintf("the config has no VLAN %d, the management VLAN (network.%s on %s)", vid, ManagementInterface, dev)
 	}
-	if !slices.ContainsFunc(vlan.Get("ports"), func(p string) bool { return strings.HasPrefix(p, uplink+":") }) {
+	if !slices.ContainsFunc(vlan.Get("ports"), func(p string) bool { return strings.HasPrefix(p, port+":") }) {
 		return fmt.Sprintf("the config leaves the uplink port %s out of VLAN %d, the management VLAN", uplink, vid)
 	}
 	return ""

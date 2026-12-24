@@ -71,7 +71,7 @@ func switchCaps(f openwrt.Features) map[string]any {
 	}{{f.Isolation, capbits.SwitchCapPortIsolation}, {f.StormControl, capbits.SwitchCapStormControl},
 		{f.EgressLimit, capbits.SwitchCapEgressRateLimit}, {f.IGMPSnooping, capbits.SwitchCapIGMPSnooping},
 		{f.Jumbo, capbits.SwitchCapJumbo}, {f.DHCPSnooping, capbits.SwitchCapDHCPSnooping},
-		{f.LoopProtection, capbits.SwitchCapKeepaliveLoopProtection}, {f.PortSecurity, capbits.SwitchCapPortSecurity}} {
+		{f.LoopProtection, capbits.SwitchCapKeepaliveLoopProtection}, {f.LAG, capbits.SwitchCapLACP}, {f.PortSecurity, capbits.SwitchCapPortSecurity}} {
 		if c.on {
 			caps |= c.bit
 		}
@@ -91,6 +91,9 @@ func switchCaps(f openwrt.Features) map[string]any {
 		"vlan_caps":           capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging,
 		"igmp_snoop_caps":     0,
 		"max_mirror_sessions": mirrors,
+	}
+	if f.LAG {
+		out["max_aggregate_sessions"] = openwrt.MaxLAGs
 	}
 	if f.ACL {
 		out["max_custom_ip_acls"] = openwrt.MaxACLRules // the count is the claim: there is no bit
@@ -212,7 +215,8 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		a.modulesAt = now
 	}
 	pvids := a.show.PVIDs()
-	macs := a.macTables(a.fdb, pvids, now)
+	bonds := a.bonds()
+	macs := a.macTables(bonds.onMaster(a.fdb), bonds.pvids(pvids), now)
 	uplinkSpeed := 0
 	var shut map[string]int
 	if a.Loops != nil {
@@ -223,6 +227,9 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		idx := i + 1
 		media, caps := mediaOf(a.layout.Ports[i])
 		stp := p.STPState
+		if bond := bonds.of[p.Netdev]; bond != "" {
+			stp = a.tel.STPState(bond)
+		}
 		if stp == "" {
 			stp = "disabled"
 		}
@@ -269,6 +276,7 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 		}
 		rows = append(rows, row)
 	}
+	bonds.annotate(rows, a.layout)
 	return rows, uplinkSpeed, nil
 }
 

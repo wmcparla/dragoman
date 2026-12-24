@@ -41,6 +41,8 @@ type Cfg struct {
 	// FlowControl: the ports' pause frames follow the config (Features.FlowControl). The controller sends
 	// switch.port.N.flowctrl=enabled where it is on and nothing where it is off.
 	FlowControl bool
+	// LAG: aggregations are made (Features.LAG).
+	LAG bool
 }
 
 var (

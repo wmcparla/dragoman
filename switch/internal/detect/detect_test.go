@@ -528,3 +528,19 @@ func TestTheAgentsOwnRulesAreNotInItsWay(t *testing.T) {
 		t.Errorf("%+v, qdiscs %v", f, d.qdiscs)
 	}
 }
+
+// Neither is turned on by itself, and an aggregation without the kernel's module would lose its ports.
+func TestOnlyWhenSet(t *testing.T) {
+	q := request(t, "realtek,rtl9301-switch", board(24, modes2G5, 2, 12258), newDriver())
+	if f, _ := Features(q); f.LAG || f.FlowControl {
+		t.Errorf("on by themselves: %+v", f)
+	}
+	q.Set = map[string]bool{LAG: true, FlowControl: true}
+	if f, _ := Features(q); f.LAG || !f.FlowControl {
+		t.Errorf("without the module: %+v", f)
+	}
+	write(t, q.Reader.Root, "sys/module/bonding/refcnt", "0\n")
+	if f, _ := Features(q); !f.LAG {
+		t.Errorf("set, with the module: %+v", f)
+	}
+}

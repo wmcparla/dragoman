@@ -21,6 +21,7 @@ type Features struct {
 	LoopProtection bool
 	PortSecurity   bool // locked ports
 	ACL            bool // IPv4 ACL rules (ACLRules)
+	LAG            bool // link aggregation
 	FlowControl    bool // pause frames as the controller says (flowOptions)
 	EdgePorts      bool // a spanning tree daemon that takes the ports' edge setting
 }
@@ -61,7 +62,7 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		c.ACL = nil
 	}
-	c.FlowControl = f.FlowControl
+	c.FlowControl, c.LAG = f.FlowControl, f.LAG
 	ports := map[int]*Port{}
 	for _, idx := range c.portIndexes() {
 		p := *c.Ports[idx]
@@ -91,6 +92,9 @@ func (c Cfg) Limit(f Features, notes *[]string) Cfg {
 		}
 		if !f.PortSecurity {
 			drop(p.Keys["port-security"] == "enabled" && p.Keys["status"] != "disabled", "port security", "port-security")
+		}
+		if !f.LAG && p.Keys["opmode"] == "aggregate" {
+			drop(true, "link aggregation (set feature lag)", "opmode", "lag")
 		}
 		if !f.Mirroring && p.Keys["opmode"] == "mirror" {
 			drop(true, "mirroring", "opmode", "mirror_port")

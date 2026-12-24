@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -221,13 +222,26 @@ func (a *Agent) applyPlan(version string, plan openwrt.Plan, rules []openwrt.TCR
 		a.undoStaged(version, fmt.Sprintf("uci commit failed: %v", err))
 		return false
 	}
-	if err := a.host.ReloadNetwork(); err != nil {
+	if err := a.activate(); err != nil {
 		a.log.Printf("config %s: %v", version, err)
 	}
 	tcBefore := a.tcApplied
 	a.syncTC(rules)
 	a.onProbation(version, &probation{network: before, tc: tcBefore})
 	return true
+}
+
+// activate makes the switch take the network config just written. netifd takes everything on a reload but ports that go into or
+// out of a bonding device; those need its restart, some 20 s without management.
+func (a *Agent) activate() error {
+	before := a.show.Bonds()
+	a.readShow()
+	if maps.Equal(before, a.show.Bonds()) {
+		return a.host.ReloadNetwork()
+	}
+	a.log.Printf("link aggregation changes: restarting the network")
+	a.edges = nil // ustpd starts again and has forgotten them
+	return a.host.RestartNetwork()
 }
 
 // undoStaged drops staged changes after a failed write, puts the applied config's port settings back and refuses the
@@ -279,7 +293,7 @@ func (a *Agent) rollback(reason string) {
 			err, a.cfg.StateDir, journalFile)
 		return
 	}
-	if err := a.host.ReloadNetwork(); err != nil {
+	if err := a.activate(); err != nil {
 		a.log.Printf("rollback: %v", err)
 	}
 	if err := removeJournal(a.cfg.StateDir); err != nil {

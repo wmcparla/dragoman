@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
@@ -116,7 +117,7 @@ func (a *Agent) syncEdges(want map[string]string) {
 	if a.edges == nil {
 		a.edges = map[string]string{}
 	}
-	for _, dev := range a.layout.Netdevs() {
+	for _, dev := range slices.Sorted(maps.Keys(want)) {
 		if a.edges[dev] == want[dev] && !(again && want[dev] != "auto") {
 			continue
 		}

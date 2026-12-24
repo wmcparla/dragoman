@@ -82,6 +82,9 @@ func main() {
 			}
 		}
 	}
+	if cfg.Backup != "" {
+		layout.Solo = cfg.Uplinks()
+	}
 	features := findFeatures(cfg, layout, chip, host, tel, logger)
 	nb := lldpService(cfg, layout, tel, logger)
 	a, err := agent.New(cfg, layout, features, host, tel, nb, state, logger)

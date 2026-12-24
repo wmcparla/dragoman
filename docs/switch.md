@@ -71,10 +71,11 @@ agent claims to the controller, and translates, only what it finds. The start lo
 
 | Setting | How it is found out |
 |---|---|
-| `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
+| `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl` | the driver is asked to take a rule of that kind (`skip_sw`: refused unless the driver takes it), which is then removed |
 | `isolation` | a bridge port's isolated flag is set and cleared again. On a kernel before 6.18 it counts as not available: there the bridge may keep the flag without telling the driver |
 | `jumbo` | read: the driver's largest MTU on every port is at least 9216 |
 | `igmp_snooping` | by age, since the driver gives no sign of it: a Realtek switch on an OpenWrt snapshot from 2026-12-22 (8cf07bd664) or later, or a release from 2027 on |
+| `lag`, `flow_control` | never on by themselves: only with `1` in the settings file ("Link aggregation", "Flow control") |
 
 - **An accepted rule is not proof that the chip acts on it.** It says that the driver took it. Only a measurement shows the rest,
   and only the RTL9302D has been measured ("Proven on hardware").
@@ -97,8 +98,10 @@ What OpenWrt's Realtek driver holds, read from its source (`target/linux/realtek
 | Port mirroring | yes | yes | yes | yes |
 | Egress rate limit | no | no | yes | yes |
 | Broadcast storm control (since 2026-12-14) | no | no | yes | no |
-| Drop and trap filters (blocked clients, DHCP snooping, loop protection) | yes | yes | yes | no |
+| Drop and trap filters (blocked clients, DHCP snooping, loop protection, ACL rules) | yes | yes | yes | no |
 | Multicast groups in the chip (IGMP snooping) | yes | yes | since 2026-12-22 | since 2026-12-22 |
+| Link aggregation: trunks | 8 | 16 | 16 | 16 |
+| Unknown multicast kept off a port | yes | yes | no | no |
 | Largest frame | 10000 | 12288 | 12288 | 12288 |
 
 OpenWrt releases up to 25.12 have an older driver that was not read.
@@ -123,7 +126,9 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
-| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
+| `lag` | `0` | `1`: link aggregation ("Link aggregation") |
+| `flow_control` | `0` | `1`: pause frames follow UniFi's flow control ("Flow control") |
 | `apply` | `0` | `0`: dry run, log the `uci batch` and change nothing. `1`: apply, with rollback |
 | `rollback` | `90` | seconds (30-3600) an applied config has to let the agent reach the controller again |
 | `allow_reboot` | `0` | `1` lets the controller's Restart reboot the switch |
@@ -231,11 +236,12 @@ the MAC tables from netlink once a minute:
   RTL9302D, where the kernel shuts the system down); the agent claims `sys_error_caps` OVERHEATING (2).
 - per SFP+ cage `sfp_found`, and for a module its vendor, part number, revision, serial and the first standard its ID
   page claims (`sfp_compliance`, such as `10GBASE-SR`; a direct-attach cable is `DAC`, as a USW Pro reports its
-  own), read once a minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads. A module's diagnostics
-  (temperature, light levels) are not read, nor `sfp_rxfault`/`sfp_txfault`: the cages have no fault or loss pins.
+  own) and, if it has diagnostics, `sfp_temperature`, `sfp_current` (mA), `sfp_txpower` and `sfp_rxpower` (dBm; -40 for no light),
+  read once a minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads.
+  `sfp_rxfault` and `sfp_txfault` are not reported.
 - uptime, load, memory and CPU from `/proc`, the kernel release, and the processor as `uname -m` names it.
 
-PoE, if the switch has it ("PoE"). Not reported, because the switch has none or the agent cannot read them: fans, SFP diagnostics, port names.
+PoE, if the switch has it ("PoE"). Not reported, because the switch has none or the agent cannot read them: fans, port names.
 
 ## LLDP
 
@@ -265,7 +271,8 @@ placeholder bit, which nothing reads; no SSH, no firmware update, no debug termi
 isolation (`feature_caps` PORT_ISOLATION, 4): `switch.port.N.isolation=enabled` becomes `isolate '1'` on the port's
 device section, the bridge's isolated port, which reaches only ports that are not isolated (as UniFi's), enforced
 by the realtek driver in the chip. The controller sends the key only for an isolated port; without it nothing is
-written, and netifd clears the flag. No link aggregation, 802.1X, ACLs or layer 3.
+written, and netifd clears the flag. IPv4 ACL rules are claimed by their count (`max_custom_ip_acls` 64), link aggregation
+(LACP, 8192, with `max_aggregate_sessions` 8) only when set. No 802.1X, MAC ACLs or layer 3.
 
 IGMP snooping (`feature_caps` IGMP_SNOOPING, 256; the basic claim): see IGMP snooping, below. Jumbo frames
 (`feature_caps` JUMBO, 524288): see MTU, below. Storm control (`feature_caps` STORM_CONTROL, 8, rates in packets per
@@ -353,18 +360,57 @@ way fails. Spanning tree does the switching; `option backup_uplink` names the po
 the controller, and check that the path passes spanning tree's frames. A gateway in it may not take part itself: a UDM Pro
 (UniFi OS 6.1) runs no spanning tree and does pass them on. `apply '0'` watches nothing.
 
-## Not translated yet: link aggregation and flow control
+## ACL rules
 
-Link aggregation (`switch.port.N.opmode=aggregate`, `.lag=K`; the controller sends it only with `feature_caps` LACP)
-is not claimed. What is known from an RTL9302D, written by hand: a netifd `bonding` device (`policy '802.3ad'`) on
-two ports as a bridge port is offloaded (the driver puts both ports in a hardware LAG), but moving ports from the
-bridge into the bond takes `network restart`; a `reload` leaves the bond without members. The driver traps BPDUs,
-LLDP and EAPOL to the CPU but configures no trap for LACP's slow-protocol address, so whether LACPDUs reach the
-bonding driver is unknown. Before claiming it: an LACP partner on two links, a restart instead of a reload when bond
-membership changes, the management check and the MAC tables seeing through the bond.
+UniFi's IPv4 ACL rules (Policy Table) arrive as an ordered list, `switch.acl.ip.N.*`: the first rule that matches decides, and
+what none matches passes. The driver takes filters that drop and none that allow, so the agent works out what the list
+blocks: each block rule less every allow rule before it (`openwrt.ACLRules`). That is a set of `flower ... action drop`
+filters that needs no order, the same on every port, on what the port takes in.
 
-Flow control: the controller refused to turn it on for a device of this kind (`api.err.FlowControlChangeNotAllowed`
-on the device's `flowctrl_enabled`), and no capability bit for it is known; its `system_cfg` key is unknown.
+- An allow rule narrower than a later block rule splits it, one filter per bit of the difference: allowing one address and
+  TCP port ahead of a block of a /24 comes to about 30 filters. All ports together get at most 1024. Fewer allow rules, or
+  wider ones, need less.
+- **A list that cannot be done whole is not done at all**, and the log says `NO ACL RULE IS APPLIED` and why. The controller has
+  no way to be told and shows the rules as applied, so look at the log after a change.
+- On the uplinks the controller's packets to the switch always pass, whatever the list says. A list that cuts the controller off
+  in another way is rolled back as any config is.
+- Blocking all protocols after allowing TCP or UDP between the same addresses blocks TCP, UDP, ICMP and IGMP between them; other
+  protocols (GRE, ESP) pass there, as the chip cannot match them. The log says so.
+- A rule with a port does not see the later fragments of a fragmented packet: they carry no ports.
+- On a port with storm control, broadcast and multicast pass the rules (the chip's limit, as for blocked clients).
+- IPv4 only, as UniFi's rules are. MAC rules are not claimed: the chip can match a frame's VLAN only on a tagged frame, and
+  every MAC rule names a VLAN.
+
+## Flow control
+
+`option flow_control '1'` makes the ports' pause frames follow the controller, which sends `switch.port.N.flowctrl=enabled` where
+flow control is on and nothing where it is off. It is not on by itself because left alone OpenWrt already uses pause frames on
+every port whose other end offers them: to be true, "off" in UniFi has to take that away. Turning the setting on therefore
+renegotiates every link once, a few seconds without it, and from then on a port has pause frames only if UniFi says so.
+
+- Copper with autonegotiation: `pause` on or off, so it is used only if the other end agrees. A cage or a forced speed negotiates
+  nothing dependable: there it is `rxpause` and `txpause`, on or off, and both ends must be set alike.
+- UniFi refuses the setting for one switch (`api.err.FlowControlChangeNotAllowed`) while that switch follows the site's
+  global switch settings; exclude it from them first (`docs/protocol.md`, "Site settings").
+- Not run on a switch yet.
+
+## Link aggregation
+
+`option lag '1'` translates UniFi's aggregations: `switch.port.N.opmode=aggregate` with `.lag=K` on each member becomes an 802.3ad
+bonding device `bondK`, which takes the members' place in the bridge and which the realtek driver turns into a trunk of the chip.
+The lowest member is the master: its networks, isolation and spanning tree edge are the aggregation's, as in UniFi. It needs
+`kmod-bonding` in the image. **It is off by default because it has not run against an LACP partner on a switch chip.**
+
+- LACP frames get to the CPU by a `flower` trap on each member, as the driver sets none. That the chip lets it act is what a
+  switch still has to show; if it does not, the partner never answers, and one member at most carries traffic.
+- Making or undoing an aggregation restarts the network (`/etc/init.d/network restart`) where other changes reload it: netifd's
+  reload leaves a new bond without members. That is about 20 s without management, and the rollback does the same.
+- The uplink may be a member. The switch at the other end has to be changed at about the same time: if the agent cannot reach the
+  controller within `rollback` seconds, it goes back. With a `backup_uplink` neither uplink can be a member.
+- Loop protection, BPDU guard and port security are not set on a member, with a note. Blocked clients, DHCP snooping, ACL rules,
+  storm control and rate limits work on each member as on any port.
+- At most 8 aggregations of 8 ports. One that cannot be made leaves its ports as they were, and spanning tree blocks the spare cables.
+- Reported as the Python agent does (`docs/cisco.md`, "Aggregation and mirroring"), LACP's state from `/proc/net/bonding`.
 
 ## PoE
 
@@ -432,7 +478,8 @@ From the controller's per-VLAN keys (`switch.vlan.N.igmp_*`, docs/protocol.md "M
 Noted, not translated: `igmp_supression=true` (the bridge forwards every report to router ports), `igmp_fastleave`
 and `igmp_querier` (sent only with IGMP_SNOOPING_ADVANCED, not claimed), `igmp_mcrtrexpiretime` (the bridge's own
 timer), and `switch.multicast.forward_unk_mcast_router_ports=true`: the bridge floods unknown multicast in a
-snooping VLAN, as unknown-multicast flooding is per port, not per VLAN. Multicast router ports are not passed to the
+snooping VLAN. The RTL93xx driver cannot keep it off a port at all, and the RTL83xx's switch for it is per port, for every VLAN on
+it: it would also take away multicast on networks that do not snoop, where nothing learns who wants it (IPv6 needs it to work). Multicast router ports are not passed to the
 driver, so the chip does not send known groups to them.
 
 Without a querier on the network, hosts report a group only when they join: the chip then sends that group only to
@@ -612,6 +659,10 @@ The unit tests also pass as big-endian MIPS and as 64-bit ARM under an emulator.
   port of a bridge. Since then a looped port of a Linux bridge is shut, reported and opened again. On the switch, the trap
   is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.
+- ACL rules on a switch: that the chip takes these filters and drops by them. What the list comes to was checked against
+  first-match on random lists, and tc's reading of the filters with packets through a Linux kernel.
+- Link aggregation with an LACP partner on a switch, and flow control on any.
+- An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.
 - Forced speed through netifd on these ports, the SFP+ cages in particular, and what `autoneg '1'` does on a cage.
 - Jumbo frames through the chip end to end (only the ports' MTU was checked).
 - What the controller does with the pretended upgrade.

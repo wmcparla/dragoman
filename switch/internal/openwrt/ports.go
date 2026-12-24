@@ -25,6 +25,8 @@ type Layout struct {
 	Ports []PortInfo
 	// MaxMTU is the largest MTU the driver takes on every port, 0 when not known.
 	MaxMTU int
+	// Solo is the netdevs that never join an aggregation: the uplinks, when there is a backup uplink.
+	Solo []string
 }
 
 // NumPorts is the number of UniFi ports.
