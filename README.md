@@ -18,7 +18,7 @@ configures it like any of its own switches.
 | MikroTik, SwOS Lite (CSS610) | Starting point | **one CSS610-8G-2S+: reading, and every setting on an unused port** | `docs/swos.md` |
 | TP-Link Easy Smart (TL-SG108PE) | Starting point | **one TL-SG108PE v2: reading, and every setting on an unused port** | `docs/tplink.md` |
 | Juniper EX and QFX (ELS) | Starting point | **a virtual switch only** | `docs/junos.md` |
-| Brocade and Ruckus ICX (FastIron) | Starting point, read-only | **recorded output of real switches; no switch** | `docs/fastiron.md` |
+| Brocade and Ruckus ICX (FastIron) | Starting point, read-only | one ICX7250-24P on FastIron 08.0.95 | `docs/fastiron.md` |
 | TP-Link Omada, Netgear, others with SNMP | Starting point, read-only | **other vendors' virtual switches; no TP-Link or Netgear** | `docs/snmp.md` |
 | Anything else | **Your pull request** | | `docs/backends.md` |
 
@@ -93,8 +93,8 @@ nothing.
 - **Beside the controller (TP-Link Easy Smart): a starting point, on one TL-SG108PE v2.** Behind a UDM Pro SE everything
   it sets, and the undo, ran on an unused port (`docs/tplink.md`).
 - **Beside the controller (Brocade and Ruckus ICX): read-only, a starting point.** It shows the switch in the controller
-  and never changes it. It was written from recorded output of real switches, on FastIron 08.0.30 to 08.0.90; **no ICX has
-  run it** (`docs/fastiron.md`).
+  and never changes it. It was written from recorded output of real switches, on FastIron 08.0.30 to 08.0.90, and has run
+  on one ICX7250-24P (`docs/fastiron.md`).
 - **Beside the controller (TP-Link Omada, Netgear and other switches with SNMP): read-only, a starting point.** It shows
   the switch in the controller and never changes it. It ran against a virtual MikroTik's and a virtual Juniper's SNMP;
   **no TP-Link or Netgear switch has run it** (`docs/snmp.md`).
@@ -120,7 +120,7 @@ what to build, reviewed the work and ran the Catalyst and OpenWrt agents on real
 Smart backends came from a contributor, who ran them on real switches (#43). Commits name their author, with Claude as
 co-author. What the docs call proven was run against a real controller, with the versions given: on a real switch for
 the Catalyst, OpenWrt, SwOS Lite and TP-Link Easy Smart, and on a virtual one for RouterOS, Juniper and SNMP. The ICX
-backend has only read recorded output. Each one's doc says so at the top. What could not be tested (802.1X with a real supplicant, LACP with a partner,
+backend was run by a user on one real switch (#57). Each one's doc says so at the top. What could not be tested (802.1X with a real supplicant, LACP with a partner,
 optics with DOM) is marked as not proven. Treat it as you would any code from a stranger: read what it will send
 before you let it send it.
 

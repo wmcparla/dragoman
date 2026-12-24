@@ -65,6 +65,28 @@ class Parsing(unittest.TestCase):
         self.assertEqual((p[5].native, p[5].tagged, p[5].odd), (None, {10, 20}, ""))
         self.assertEqual(p[6].odd, "not found on the switch")
 
+    def test_a_real_icx7250_on_08095(self):
+        # From the report in #57.
+        port = """GigabitEthernet1/1/1 is up, line protocol is up
+  Port up for 2 day(s) 23 hour(s) 29 minute(s) 54 second(s)
+  Configured speed auto, actual 100Mbit, configured duplex fdx, actual fdx
+  Untagged member of L2 VLAN 1, port state is FORWARDING
+  BPDU guard is Disabled, ROOT protect is Disabled, Designated protect is Disabled
+  STP configured to ON, priority is level0, mac-learning is enabled
+  No port name
+"""
+        i = fastiron.interfaces(port)["1/1/1"]
+        self.assertEqual((i["up"], i["speed"], i["full"], i["state"], i["guard"], i["stp"], i["name"]),
+                         (True, 100, True, "FORWARDING", False, True, ""))
+        rows = """Port       Link    State   Dupl Speed Trunk Tag Pvid Pri MAC             Name
+1/1/1      Up      Forward Full 100M  None  No  1    0   0200.0000.0101
+1/1/2      Down    None    None None  None  No  1    0   0200.0000.0102
+1/1/11     Up      Forward Full 1G    None  Yes 1    0   0200.0000.010b
+"""
+        self.assertEqual(fastiron.brief(rows), {"1/1/1": (1, None), "1/1/2": (1, None), "1/1/11": (1, None)})
+        self.assertEqual(fastiron.uptime("STACKID 1  system uptime is 108 day(s) 10 hour(s) 51 minute(s) 26 second(s)"),
+                         9370286)
+
     def test_uptime(self):
         self.assertEqual(fastiron.uptime(text("version")), 24 * 86400 + 4 * 3600 + 11 * 60 + 1)
         self.assertIsNone(fastiron.uptime(""))
@@ -226,6 +248,7 @@ class Reading(unittest.TestCase):
         # Compared at once, though the ports were not known before: a saved config is applied before the first read.
         said = "\n".join(logs.output)
         self.assertIn("NOT SENDING (read-only)", said)
+        self.assertNotIn("FIRST_PUSH", said)   # it would change nothing here
         self.assertIn("port 2: name None, wanted changed", said)
         self.assertTrue(s.typed)
         for typed in s.typed:

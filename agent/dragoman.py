@@ -205,6 +205,10 @@ class Ports(Backend):
             out[port], left = watts, left - watts
         return out
 
+    def system(self):
+        return {"cpu": f"{random.uniform(5, 15):.1f}", "mem_total": 134217728, "mem_used": 52428800,
+                "loadavg": {"loadavg_1": "0.30", "loadavg_5": "0.25", "loadavg_15": "0.20"}}
+
     def poe_status(self):
         powered = self._powered()
         out = {}
@@ -287,7 +291,12 @@ def payload(state, ports, ip):
     poe_used = poe_fields(ports, table)   # port_poe, poe_caps and readings from the backend's PoE hooks
     real = ports.system()
     uptime = DEVICE.uptime(real.get("uptime", int(now - BOOT)), now)
-    mem_total, mem_used = real.get("mem_total", 134217728), real.get("mem_used", 52428800)
+    stats, percent = dict(real.get("loadavg", {})), {"uptime": str(uptime)}   # only what the backend knows
+    if real.get("mem_total"):
+        stats.update(mem_total=real["mem_total"], mem_used=real["mem_used"], mem_buffer=0)
+        percent["mem"] = f"{100 * real['mem_used'] / real['mem_total']:.1f}"
+    if real.get("cpu"):
+        percent["cpu"] = real["cpu"]
     adopted = state["adopted"]
     serial = MAC.replace(":", "").upper()
     return with_environment({
@@ -312,10 +321,7 @@ def payload(state, ports, ip):
         "if_table": [{"name": "eth0", "mac": MAC, "ip": ip, "netmask": "255.255.255.0", "up": True,
                       "full_duplex": True, "num_port": len(table),
                       "speed": next((p["speed"] for p in table if p.get("is_uplink") and p.get("speed")), 1000)}],
-        "sys_stats": {"loadavg_1": "0.30", "loadavg_5": "0.25", "loadavg_15": "0.20",
-                      "mem_total": mem_total, "mem_used": mem_used, "mem_buffer": 0},
-        "system-stats": {"cpu": real.get("cpu") or f"{random.uniform(5, 15):.1f}",
-                         "mem": f"{100 * mem_used / mem_total:.1f}", "uptime": str(uptime)},
+        **({"sys_stats": stats} if stats else {}), "system-stats": percent,
         **caps_fields(ports),
     }, ports.environment())
 

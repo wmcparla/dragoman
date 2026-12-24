@@ -1,8 +1,8 @@
 # Contributing
 
 Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. The MikroTik RouterOS,
-Juniper and SNMP backends have run on virtual switches only, the Brocade and Ruckus ICX one on recorded output only, and the
-SwOS Lite and TP-Link Easy Smart ones on one switch each: they are starting points for somebody with the hardware to finish.
+Juniper and SNMP backends have run on virtual switches only, and the Brocade and Ruckus ICX, SwOS Lite and TP-Link Easy Smart
+ones on one switch each: they are starting points for somebody with the hardware to finish.
 This page is what a change needs to be merged.
 
 ## Setting up
@@ -70,8 +70,8 @@ at the top. These exist and need somebody with the hardware:
   other models are what they need next.
 - **Juniper EX and QFX** has run on a virtual Juniper only (`docs/junos.md`): a report of what it reads from a physical switch
   comes first.
-- **Brocade and Ruckus ICX** are shown read-only over SSH (`docs/fastiron.md`), from recorded output only: a report from a real
-  switch comes first, then a way to undo a change that cuts the agent off, which writing needs.
+- **Brocade and Ruckus ICX** are shown read-only over SSH (`docs/fastiron.md`) and have run on one ICX7250: PoE readings
+  and reports from other models come first, then a way to undo a change that cuts the agent off, which writing needs.
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`). Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,

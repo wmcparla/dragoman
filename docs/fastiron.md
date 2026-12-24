@@ -1,8 +1,8 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
-> **Read-only, and a starting point. No Brocade or Ruckus switch has run it.** There is no virtual ICX to test on, so its
-> parsers were written from recorded output of real switches (FastIron 08.0.30 to 08.0.90) and its login was tried
-> against a stand-in. It never changes the switch. If you have an ICX, a report of what it shows is what it needs next.
+> **Read-only, and a starting point: one real switch has run it**, an ICX7250-24P on FastIron 08.0.95 (#57). There is no
+> virtual ICX to test on, so its parsers were written from recorded output of other switches (FastIron 08.0.30 to
+> 08.0.90). It never changes the switch. If you have another ICX, a report of what it shows is what it needs next.
 
 `DEVICE_BACKEND=fastiron` logs in to a Brocade or Ruckus ICX over SSH, reads it with `show` commands, and shows it in
 the UniFi controller. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the
@@ -44,6 +44,12 @@ management on a network you trust.
 It holds every port but the stacking ones. If that is not what you want, name them: `FASTIRON_PORTS=1/1/1-24,1/2/1-4`. The
 other settings are in `docs/deploy.md`.
 
+Set `FASTIRON_UPLINK` to the UniFi number of the port that leads to your router. Without it the agent takes the port with the
+most clients, which may be one with an access point: the controller then draws the switch behind that.
+
+The controller draws the ports of the model in `DEVICE_MODEL`. A USW Pro 24 has two SFP+ cages, so of an ICX7250-24P's
+eight it draws two; all eight are in its list of SFP ports.
+
 ## What it shows
 
 | In the controller | From |
@@ -55,7 +61,7 @@ other settings are in `docs/deploy.md`.
 | uptime | `show version` |
 
 The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
-empty and is logged once. PoE, temperature, CPU, the spanning-tree root port and aggregations as such are not read. It
+empty and is logged once. PoE, temperature, CPU, memory, the spanning-tree root port and aggregations as such are not read. It
 reads the switch every 30 seconds, over a new login each time.
 
 ## The controller's settings
@@ -80,4 +86,11 @@ versions. Every port, address and neighbour in them is found, and where two comm
 ports, they agree on link, state and speed. The SSH login, with 08.0.30's algorithms, `enable`, the pager and a changed host key,
 ran against a small SSH server (`tests/test_fastiron.py`).
 
-Not proven: any switch. FastIron 09 and 10 are not in the recordings.
+On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barrel0Memes97) with a self-hosted UniFi OS Server: the
+login, adoption, the port map, links and speeds, clients and traffic totals.
+
+Not proven: any other model, neighbours and traffic rates on a real switch, and FastIron 09 and 10. In that report every rate the
+controller showed was 0, which is not explained yet.
+
+Known fault: the log says `native 1, wanted None` for the ports. This backend does not claim VLANs, so the controller's config names none
+(seen on Network 10.6.109 too), and the comparison takes that for a difference. Ignore those lines.

@@ -123,6 +123,30 @@ class SatisfactionTest(unittest.TestCase):
         self.assertTrue(all(r["anomalies"] == 0 and "error_disabled" not in r for r in rows))
 
 
+class SystemFiguresTest(unittest.TestCase):
+    STATE = {"authkey": "0" * 32, "cfgversion": "?", "adopted": True, "inform_url": "http://192.0.2.1/inform"}
+
+    def message(self, system):
+        ports = dragoman.Ports()
+        with mock.patch.object(ports, "system", return_value=system):
+            return dragoman.payload(self.STATE, ports, "192.0.2.10")
+
+    def test_what_the_switch_does_not_report_is_not_made_up(self):
+        msg = self.message({"uptime": 5})
+        self.assertNotIn("sys_stats", msg)
+        self.assertEqual(msg["system-stats"], {"uptime": "5"})
+
+    def test_what_it_reports_is_sent(self):
+        msg = self.message({"uptime": 5, "cpu": "7", "mem_total": 1000, "mem_used": 600})
+        self.assertEqual(msg["sys_stats"], {"mem_total": 1000, "mem_used": 600, "mem_buffer": 0})
+        self.assertEqual(msg["system-stats"], {"cpu": "7", "mem": "60.0", "uptime": "5"})
+
+    def test_the_simulated_switch_keeps_its_figures(self):
+        msg = dragoman.payload(self.STATE, dragoman.Ports(), "192.0.2.10")
+        self.assertEqual(msg["system-stats"]["mem"], "39.1")
+        self.assertEqual(msg["sys_stats"]["loadavg_1"], "0.30")
+
+
 class PortStateParseTest(unittest.TestCase):
     def test_errdisabled(self):
         self.assertEqual(ps.parse_errdisabled(ERRDISABLED), {"TenGigabitEthernet2/0/1": "storm-control"})

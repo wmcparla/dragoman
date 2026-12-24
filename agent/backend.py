@@ -146,7 +146,8 @@ class Backend(abc.ABC):
         agent from poe_status(); a backend leaves them out."""
 
     def system(self):
-        """{"uptime", "cpu", "mem_total", "mem_used"} as far as the switch reports them; {} keeps made-up ones."""
+        """{"uptime", "cpu", "mem_total", "mem_used"} as far as the switch reports them; what is missing is
+        not sent, so the controller shows no figure for it."""
         return {}
 
     def lldp(self):

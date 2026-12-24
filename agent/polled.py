@@ -229,7 +229,8 @@ class PolledBackend(Backend, abc.ABC):
                 log.info("first push: %s", w)
             if not self.seeder:
                 log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
-                         "the agent do it, or FIRST_PUSH=apply to let the controller's config through")
+                         "the agent do it%s", "" if self.read_only else
+                         ", or FIRST_PUSH=apply to let the controller's config through")
         if self.seeder:
             ports = {i: portcfg.seed_state(live.ports[i], self.features) for i, _, harmless in found
                      if not harmless and i in live.ports}
