@@ -6,7 +6,16 @@ a guess: those of the closest relative that was read (docs/protocol.md, "Hardwar
 
 board_rev and manufacturer_id belong to one unit, not to the model: two real USW Flex Minis report 12 and 13, and
 makers 2, 61 and 86. Those below are one real unit's.
+
+common() is what every real switch sends whatever its model. The on-switch agent has the same table as
+switch/internal/identity/models.json, written by tools/identity-json.py.
 """
+import datetime
+import hashlib
+import ipaddress
+import os
+import secrets
+import uuid
 
 # One firmware image serves a family of models: its bootloader (from the 7.6.11 image), kernel and CPU.
 _FAMILIES = {
@@ -75,7 +84,15 @@ _GUESSED = {
 }
 
 _RELATIVE_OF = {model: read for read, models in _GUESSED.items() for model in models.split()}
+# The limits in switch_caps that a real switch without the feature sends as 0.
+NO_LIMITS = ("etherlight_caps", "max_class_maps", "max_l3_intf", "max_qos_profiles", "max_reserved_routes",
+             "max_static_routes")
+
+# A real board's part number is 113-<board>-<board_rev>; only these boards' numbers were read.
+_BOARDS = {"USL8A": 3138, "USXG": 2376}
+
 _FAMILY_OF = {model: family for family, models in _MODELS.items() for model in models.split()}
+MODELS = sorted(set(_FAMILY_OF) | set(_RELATIVE_OF))   # every model code fields() knows something of
 
 
 def fields(model):
@@ -92,5 +109,86 @@ def fields(model):
         if value is not None:
             out[key] = value
     if required is not None:
-        out.update(required_version=required, required_versions=[required])
+        out["required_version"] = required
+    if model in _BOARDS:
+        out["bomrev"] = f"113-{_BOARDS[model]:05d}-{board:02d}"
+        out["bomrev_id"] = f"{_BOARDS[model] << 8 | board:08x}"
+    # How long the controller waits for a restart and an update: the MIPS and the ARM switch that were read.
+    slow = out.get("architecture") == "armv7l"
+    out["reboot_duration"], out["upgrade_duration"] = (90, 230) if slow else (80, 190)
+    return out
+
+
+BOOT_ID = str(uuid.uuid4())              # new with every start, as a real switch's is with every boot
+GUEST_TOKEN = secrets.token_hex(16).upper()
+
+
+def uptime_text(seconds):
+    """33d16h24m55s, without the leading units that are 0."""
+    out, rest = "", int(seconds)
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        n, rest = divmod(rest, size)
+        if n or out:
+            out += f"{n}{unit}"
+    return f"{out}{rest}s"
+
+
+def common(mac, ip, now, uptime):
+    """The fields every captured UniFi switch sends whatever its model. The ids are made from the MAC, so they stay
+    the same and no two devices share one."""
+    anon = str(uuid.UUID(bytes=hashlib.sha256(b"dragoman anon_id " + mac.encode()).digest()[:16], version=4))
+    digest = hashlib.sha256(b"dragoman port " + mac.encode()).digest()
+    return {
+        "anon_id": anon, "hash_id": anon.replace("-", "")[16:], "boot": {"id": BOOT_ID}, "bootid": 0,
+        "guest_token": GUEST_TOKEN, "guest_kicks": 0, "ble_caps": 0, "ever_crash": False, "tm_ready": True,
+        "selfrun_beacon": True, "ssh_session_table": [], "dhcp_server_table": [], "last_error_conns": [],
+        "service_mac": next_mac(mac), "total_mac_in_used": 6,
+        # Where a real switch listens for a nudge to inform at once. Nothing listens here: it informs on time instead.
+        "connect_request_ip": ip, "connect_request_port": str(32768 + int.from_bytes(digest[:2]) % 28232),
+        "uptime_str": uptime_text(uptime),
+        "timestamp": datetime.datetime.fromtimestamp(int(now)).isoformat(),
+    }
+
+
+def next_mac(mac):
+    n = (int(mac.replace(":", ""), 16) + 1) % (1 << 48)
+    return ":".join(f"{b:02x}" for b in n.to_bytes(6))
+
+
+def counters(root="/"):
+    """The management interface's traffic since the start: every interface but lo, from /proc/net/dev."""
+    names = ("rx_bytes", "rx_packets", "rx_errors", "rx_dropped", None, None, None, "rx_multicast",
+             "tx_bytes", "tx_packets", "tx_errors", "tx_dropped")
+    out = dict.fromkeys((n for n in names if n), 0)
+    try:
+        with open(os.path.join(root, "proc/net/dev")) as fh:
+            for line in fh:
+                dev, colon, rest = line.partition(":")
+                if colon and dev.strip() != "lo":
+                    for name, value in zip(names, rest.split()):
+                        if name:
+                            out[name] += int(value)
+    except (OSError, ValueError):
+        return {}
+    return out
+
+
+def network(root="/"):
+    """The default gateway and the IPv6 addresses, read from the kernel; what cannot be read is left out."""
+    def lines(name):
+        try:
+            with open(os.path.join(root, "proc/net", name)) as fh:
+                return [line.split() for line in fh]
+        except OSError:
+            return []
+    out = {}
+    for f in lines("route")[1:]:
+        if len(f) > 7 and f[1] == f[7] == "00000000" and f[2] != "00000000":
+            out["gateway_ip"] = ".".join(str(b) for b in reversed(bytes.fromhex(f[2])))
+            break
+    for f in lines("arp")[1:]:
+        if len(f) > 3 and f[0] == out.get("gateway_ip") and f[3] != "00:00:00:00:00:00":
+            out["gateway_mac"] = f[3]
+    out["ipv6"] = [f"{ipaddress.IPv6Address(bytes.fromhex(f[0]))}/{int(f[2], 16)}"
+                   for f in lines("if_inet6") if len(f) > 5 and f[3] != "10"]
     return out

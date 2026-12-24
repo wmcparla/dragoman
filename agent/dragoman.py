@@ -276,6 +276,12 @@ def satisfaction(row):
     return score, reason
 
 
+def device_satisfaction(table):
+    """The switch's own score: the mean of its ports in use, 100 with none."""
+    scores = [row["satisfaction"] for row in table if row.get("up")]
+    return round(sum(scores) / len(scores)) if scores else 100
+
+
 def with_environment(body, env):
     """Overlay what a backend really reads (temperature, fan, supply budget); a None value drops the made-up field."""
     body.update({k: v for k, v in env.items() if v is not None})
@@ -300,6 +306,9 @@ def payload(state, ports, ip):
         percent["cpu"] = real["cpu"]
     adopted = state["adopted"]
     serial = MAC.replace(":", "").upper()
+    caps = caps_fields(ports)
+    if "switch_caps" in caps:   # a real switch names what it cannot do, with a 0
+        caps["switch_caps"] = {**dict.fromkeys(identity.NO_LIMITS, 0), **caps["switch_caps"]}
     return with_environment({
         "mac": MAC, "serial": serial, "model": MODEL, "model_display": MODEL_DISPLAY,
         "version": DEVICE.version(state),
@@ -309,7 +318,11 @@ def payload(state, ports, ip):
         # State 2 once adopted, as in every real inform we have (docs/protocol.md, "Adoption").
         "default": not adopted, "state": 2 if adopted else 1, "discovery_response": False,
         **lifecycle.ConfigApply(state).report(),   # cfgversion (only what was applied), commit_errors
-        **identity.fields(MODEL),   # bootloader, board revision, manufacturer: a real one's, or left out
+        **identity.fields(MODEL),   # bootloader, board revision, manufacturer: a real one's, or a guess
+        **identity.common(MAC, ip, now, uptime),
+        # With DEVICE_IP the container's own network is not the one the controller sees.
+        **({} if os.environ.get("DEVICE_IP") else identity.network()),
+        "satisfaction": device_satisfaction(table), "satisfaction_reason": 0,
         **({"sysid": SYSID} if SYSID else {}),
         "uptime": uptime, "time": int(now), "time_ms": int((now % 1) * 1000),
         "inform_min_interval": 15, "uplink": "eth0", "isolated": False, "internet": True,
@@ -317,12 +330,13 @@ def payload(state, ports, ip):
         "has_speaker": False, "has_eth1": False, "overheating": False, "locating": DEVICE.locating,
         "dualboot": True,
         "total_max_power": ports.poe_budget(), "poe_power_used": f"{poe_used:.2f}", "stp_priority": 32768,
-        "root_switch": MAC, "port_table": table, "lldp_table": ports.lldp(), "mac_table": [],
+        "root_switch": MAC, "port_table": table, "lldp_table": ports.lldp(),
         "if_table": [{"name": "eth0", "mac": MAC, "ip": ip, "netmask": "255.255.255.0", "up": True,
                       "full_duplex": True, "num_port": len(table),
-                      "speed": next((p["speed"] for p in table if p.get("is_uplink") and p.get("speed")), 1000)}],
+                      "speed": next((p["speed"] for p in table if p.get("is_uplink") and p.get("speed")), 1000),
+                      **identity.counters()}],
         **({"sys_stats": stats} if stats else {}), "system-stats": percent,
-        **caps_fields(ports),
+        **caps,
     }, ports.environment())
 
 

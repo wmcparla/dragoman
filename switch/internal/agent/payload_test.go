@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/wmcparla/dragoman/switch/internal/identity"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 )
 
@@ -30,7 +30,11 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 func payload(t *testing.T, r *rig) map[string]any {
 	t.Helper()
 	var m map[string]any
-	if err := json.Unmarshal(r.a.session.BuildPayload(r.now), &m); err != nil {
+	sent, err := identity.Wire(r.a.session.BuildPayload(r.now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(sent, &m); err != nil {
 		t.Fatal(err)
 	}
 	return m
@@ -103,8 +107,7 @@ func TestAdoptedPayload(t *testing.T) {
 	if m["serial"] != "020000000001" || m["uptime"] != 100.0 || m["locating"] != false {
 		t.Errorf("serial %v uptime %v locating %v", m["serial"], m["uptime"], m["locating"])
 	}
-	b, _ := json.Marshal(m)
-	if strings.Contains(string(b), "poe") {
+	if p1["port_poe"] != false || p1["poe_caps"] != 0.0 || p1["poe_mode"] != nil || m["total_max_power"] != 0.0 {
 		t.Error("the payload claims PoE")
 	}
 	if lt := m["lldp_table"].([]any); len(lt) != 0 {
@@ -119,11 +122,11 @@ func TestAdoptedPayload(t *testing.T) {
 	}
 }
 
-func TestPendingPayloadIsIdentityOnly(t *testing.T) {
-	r := newRig(t, false, false)
-	m := payload(t, r)
-	if m["port_table"] != nil || m["sys_stats"] != nil || m["mac"] != testMAC || m["model"] != "US24PRO" || m["default"] != true {
-		t.Fatalf("%v", m)
+func TestPendingPayload(t *testing.T) {
+	m := payload(t, newRig(t, false, false))
+	if m["state"] != 1.0 || m["default"] != true || m["x_authkey"] != nil || m["_default_key"] != nil ||
+		len(m["port_table"].([]any)) != 26 {
+		t.Error(m)
 	}
 }
 

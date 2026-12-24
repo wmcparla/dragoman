@@ -33,9 +33,9 @@ func golden(t *testing.T, name string, got []byte) {
 	}
 }
 
-// The whole inform of the 24 x 2.5G, 2 x SFP+ RTL9302D switch, adopted and pending, byte for byte as it was before
-// the port layout was read from the switch: the files were written by the code of 6ba5ba9.
-func TestTheFirstBoardReportsWhatItAlwaysDid(t *testing.T) {
+// The whole inform of the 24 x 2.5G, 2 x SFP+ RTL9302D switch, adopted and pending: -update after a wanted change, and
+// read the difference.
+func TestTheFirstBoardsInform(t *testing.T) {
 	for name, adopted := range map[string]bool{"inform-rtl9302d-adopted.json": true, "inform-rtl9302d-pending.json": false} {
 		r := newRig(t, true, adopted)
 		r.a.features.Dot1X = false // not there then
@@ -75,6 +75,8 @@ func TestTheFirstBoardReportsWhatItAlwaysDid(t *testing.T) {
 		}
 		// The fake controller's port changes with every run.
 		b = regexp.MustCompile(`127\.0\.0\.1:\d+`).ReplaceAll(b, []byte("127.0.0.1:8080"))
+		b = regexp.MustCompile(`"guest_token": "[0-9A-F]{32}"`).ReplaceAll(b, []byte(`"guest_token": "random"`))
+		b = regexp.MustCompile(`"timestamp": "[^"]+"`).ReplaceAll(b, []byte(`"timestamp": "local time"`))
 		golden(t, name, append(b, '\n'))
 	}
 }

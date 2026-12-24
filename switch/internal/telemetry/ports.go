@@ -52,6 +52,9 @@ type Port struct {
 	Up         bool // link
 	Speed      int  // Mbit/s, 0 when down
 	FullDuplex bool
+	MTU        int
+	LinkDowns  int    // since the netdev was made
+	PathCost   int    // spanning tree; 0 when not a bridge port
 	STPState   string // disabled, listening, learning, forwarding, blocking; "" when not a bridge port
 	Counters
 }
@@ -79,6 +82,9 @@ func (r Reader) Ports(netdevs []string) ([]Port, error) {
 			p.FullDuplex = r.readTrim("sys/class/net", dev, "duplex") == "full"
 		}
 		p.STPState = r.STPState(dev)
+		p.MTU, _ = strconv.Atoi(r.readTrim("sys/class/net", dev, "mtu"))
+		p.LinkDowns, _ = strconv.Atoi(r.readTrim("sys/class/net", dev, "carrier_down_count"))
+		p.PathCost, _ = strconv.Atoi(r.readTrim("sys/class/net", dev, "brport/path_cost"))
 		out = append(out, p)
 	}
 	return out, nil

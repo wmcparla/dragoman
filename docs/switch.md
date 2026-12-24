@@ -292,7 +292,10 @@ the MAC tables from netlink once a minute:
   own) and, if it has diagnostics, `sfp_temperature`, `sfp_current` (mA), `sfp_txpower` and `sfp_rxpower` (dBm; -40 for no light),
   read once a minute through the ethtool module EEPROM ioctl, what `ethtool -m` reads.
   `sfp_rxfault` and `sfp_txfault` are not reported.
-- uptime, load, memory and CPU from `/proc`, the kernel release, and the processor as `uname -m` names it.
+- uptime, load, memory and CPU use from `/proc`. `kernel_version` and `architecture` are those of the model it poses as
+  (`docs/protocol.md`, "Hardware identity"), not the switch's own.
+- per port also the number of link losses, the path cost, jumbo frames (an MTU above 1500) and the satisfaction score, and for
+  the switch the spanning tree root, its own priority and the management interface's counters.
 
 PoE, if the switch has it ("PoE"). Not reported, because the switch has none or the agent cannot read them: fans, port names.
 

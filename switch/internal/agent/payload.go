@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/netip"
@@ -13,6 +15,7 @@ import (
 	"oddparts.dev/unifi-emu/catalog/capbits"
 	"oddparts.dev/unifi-emu/inform"
 
+	"github.com/wmcparla/dragoman/switch/internal/identity"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/loopguard"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
@@ -113,7 +116,7 @@ func switchCaps(f openwrt.Features) map[string]any {
 	return out
 }
 
-// descriptor is the identity the Session reports, and the port layout behind its ethernet_table.
+// descriptor is the identity the Session reports, and the port layout.
 func descriptor(l openwrt.Layout, mac, model, display, version, hostname, ip, uplink string) inform.Descriptor {
 	d := inform.Descriptor{MAC: mac, Serial: serial(mac), Model: model, ModelDisplay: display, Version: version,
 		IP: ip, Hostname: hostname, Type: "usw", FWCaps: inform.PlaceholderFWCaps}
@@ -156,9 +159,17 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	} else {
 		m["uptime"] = a.uptime(sys.Uptime, now)
 	}
-	if !st.Adopted {
-		return // a pending device reports its identity only, as the Session's own payload does
+	up, _ := m["uptime"].(int64)
+	maps.Copy(m, identity.Common(a.cfg.MAC, ip, a.tel.File("proc/sys/kernel/random/boot_id"), now, up))
+	maps.Copy(m, identity.Model(a.cfg.Model))
+	route := a.tel.DefaultRoute()
+	if route.Gateway != "" {
+		m["gateway_ip"] = route.Gateway
 	}
+	if route.MAC != "" {
+		m["gateway_mac"] = route.MAC
+	}
+	m["ipv6"] = a.tel.IPv6(route.Netdev)
 	// The Session's stand-ins for what is read here: replaced below, or left out if the read fails.
 	delete(m, "port_table")
 	delete(m, "sys_stats")
@@ -169,9 +180,7 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 		a.cpuBefore = sys.CPU
 		m["system-stats"] = map[string]any{"cpu": fmt.Sprintf("%.1f", cpu),
 			"mem": fmt.Sprintf("%.1f", 100*float64(sys.MemUsed)/float64(sys.MemTotal)), "uptime": fmt.Sprint(m["uptime"])}
-		m["kernel_version"] = sys.Kernel
 	}
-	m["architecture"] = a.tel.Machine()
 	if t, err := a.tel.Temperature(); err != nil {
 		a.logOnce("temperature", "temperature not read: %v", err)
 	} else {
@@ -185,6 +194,9 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 		return
 	}
 	m["port_table"] = rows
+	m["satisfaction"], m["satisfaction_reason"] = switchSatisfaction(rows), 0
+	a.spanningTree(m)
+	m["has_fan"], m["total_max_power"] = false, 0 // no fan is read
 	if a.PoE != nil {
 		a.poeTotals(m)
 	}
@@ -193,8 +205,12 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	}
 	// The management interface, as the Python agent reports it: the controller resolves "uplink" in if_table.
 	m["uplink"] = "eth0"
+	cnt := a.tel.Counters(route.Netdev)
 	m["if_table"] = []map[string]any{{"name": "eth0", "mac": a.cfg.MAC, "ip": ip, "netmask": mask, "up": true,
-		"full_duplex": true, "num_port": a.layout.NumPorts(), "speed": uplinkSpeed}}
+		"full_duplex": true, "num_port": a.layout.NumPorts(), "speed": uplinkSpeed,
+		"rx_bytes": cnt.RxBytes, "rx_packets": cnt.RxPackets, "rx_errors": cnt.RxErrors, "rx_dropped": cnt.RxDropped,
+		"rx_multicast": cnt.RxMulticast, "tx_bytes": cnt.TxBytes, "tx_packets": cnt.TxPackets,
+		"tx_errors": cnt.TxErrors, "tx_dropped": cnt.TxDropped}}
 }
 
 // uptime is the switch's, or the time since a pretended upgrade if that is shorter.
@@ -261,6 +277,12 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 			"rx_errors": cnt.RxErrors, "tx_errors": cnt.TxErrors, "rx_dropped": cnt.RxDropped, "tx_dropped": cnt.TxDropped,
 			"rx_multicast": cnt.RxMulticast, "stp_state": stp,
 			"mac_table": table, "mac_table_count": len(table),
+			"dot1x_mode": "unknown", "dot1x_status": "disabled", "anomalies": 0,
+			"jumbo": p.MTU > 1500, "link_down_count": p.LinkDowns, "stp_pathcost": p.PathCost,
+		}
+		row["satisfaction"], row["satisfaction_reason"] = satisfaction(cnt)
+		if a.PoE == nil {
+			row["port_poe"], row["poe_caps"] = false, 0
 		}
 		if a.features.Dot1X {
 			row["dot1x_mode"], row["dot1x_status"] = a.dot1xWords(p.Netdev)
@@ -293,6 +315,52 @@ func (a *Agent) portTable(now time.Time) ([]map[string]any, int, error) {
 	}
 	bonds.annotate(rows, a.layout)
 	return rows, uplinkSpeed, nil
+}
+
+// satisfaction is how a UniFi switch scores a port, as satisfaction() in agent/dragoman.py: 100, less 10 (reason bit 1)
+// for drops, less 15 (bit 2) for errors.
+func satisfaction(c telemetry.Counters) (score, reason int) {
+	score = 100
+	if c.RxDropped+c.TxDropped > 0 {
+		score, reason = score-10, reason|1
+	}
+	if c.RxErrors+c.TxErrors > 0 {
+		score, reason = score-15, reason|2
+	}
+	return score, reason
+}
+
+// switchSatisfaction is the mean of the ports in use, 100 with none.
+func switchSatisfaction(rows []map[string]any) int {
+	sum, n := 0, 0
+	for _, row := range rows {
+		if row["up"] == true {
+			sum, n = sum+row["satisfaction"].(int), n+1
+		}
+	}
+	if n == 0 {
+		return 100
+	}
+	return int(math.Round(float64(sum) / float64(n)))
+}
+
+// spanningTree is the bridge's own priority and the root it sees, left out while the bridge cannot be read. A bridge id
+// reads 8000.0200000000ab.
+func (a *Agent) spanningTree(m map[string]any) {
+	for _, port := range a.layout.Netdevs() {
+		br := a.tel.Master(port)
+		id := a.tel.File("sys/class/net", br, "bridge/root_id")
+		if _, root, ok := strings.Cut(id, "."); ok && len(root) == 12 {
+			var b [6]byte
+			if _, err := hex.Decode(b[:], []byte(root)); err == nil {
+				m["root_switch"] = net.HardwareAddr(b[:]).String()
+			}
+			if n, err := strconv.Atoi(a.tel.File("sys/class/net", br, "bridge/priority")); err == nil {
+				m["stp_priority"] = n
+			}
+			return
+		}
+	}
 }
 
 // round is v to n decimals.

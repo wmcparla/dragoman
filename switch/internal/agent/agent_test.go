@@ -317,8 +317,8 @@ func TestPendingThenAdoptedOverInform(t *testing.T) {
 	}
 	r.cycle(t)
 	p := r.ctl.last()
-	if p["x_authkey"] != siteKey || p["cfgversion"] != "c1" || p["port_table"] == nil {
-		t.Fatalf("adopted inform: key %v cfgversion %v", p["x_authkey"], p["cfgversion"])
+	if r.a.session.AuthKey() != siteKey || p["x_authkey"] != nil || p["cfgversion"] != "c1" || p["port_table"] == nil {
+		t.Fatalf("adopted inform: sends its key %v, cfgversion %v", p["x_authkey"] != nil, p["cfgversion"])
 	}
 	// A noop changes nothing in the state, and nothing is written.
 	before, _ := os.ReadFile(filepath.Join(r.dir, stateFile))

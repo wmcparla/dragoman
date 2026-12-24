@@ -1,0 +1,633 @@
+{
+ "": {
+  "bootrom_version": "unknown",
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "S216150": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "S224250": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "S224500": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "S248500": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "S248750": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "S28150": {
+  "architecture": "armv7l",
+  "board_rev": 8,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US16P150": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "required_version": "3.3.13",
+  "upgrade_duration": 230
+ },
+ "US24": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US24P250": {
+  "architecture": "armv7l",
+  "board_rev": 7,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "required_version": "3.3.1",
+  "upgrade_duration": 230
+ },
+ "US24P500": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US24PL2": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.5.121-gb3fb9624",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US24PRO": {
+  "architecture": "armv7l",
+  "board_rev": 20,
+  "bootrom_version": "usw-USHR3_v1.0.14.66-g3d8dea0d",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 61,
+  "reboot_duration": 90,
+  "required_version": "4.3.22",
+  "upgrade_duration": 230
+ },
+ "US24PRO2": {
+  "architecture": "armv7l",
+  "board_rev": 9,
+  "bootrom_version": "usw-USHR3_v1.0.14.66-g3d8dea0d",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "required_version": "4.0.37",
+  "upgrade_duration": 230
+ },
+ "US48": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US48P500": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US48P750": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US48PL2": {
+  "architecture": "armv7l",
+  "board_rev": 14,
+  "bootrom_version": "usw-v1.1.5.121-gb3fb9624",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 71,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US48PRO": {
+  "architecture": "armv7l",
+  "board_rev": 20,
+  "bootrom_version": "usw-USHR3_v1.0.14.66-g3d8dea0d",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 61,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US48PRO2": {
+  "architecture": "armv7l",
+  "board_rev": 9,
+  "bootrom_version": "usw-USHR3_v1.0.14.66-g3d8dea0d",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US624P": {
+  "architecture": "armv7l",
+  "board_rev": 18,
+  "bootrom_version": "usw-USHR3_v1.0.14.66-g3d8dea0d",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US648P": {
+  "architecture": "armv7l",
+  "board_rev": 18,
+  "bootrom_version": "usw-USGH2_v1.0.9.57-ga106d4bc",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US68P": {
+  "architecture": "armv7l",
+  "board_rev": 18,
+  "bootrom_version": "usw-USAC3_v1.0.10.-1-g28de55b0-dirty",
+  "kernel_version": "4.4.52",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "required_version": "5.46.0",
+  "upgrade_duration": 230
+ },
+ "US6XG150": {
+  "architecture": "armv7l",
+  "board_rev": 18,
+  "bootrom_version": "usw-USHR3_v1.0.14.66-g3d8dea0d",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US8": {
+  "architecture": "armv7l",
+  "board_rev": 8,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US8P150": {
+  "architecture": "armv7l",
+  "board_rev": 8,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "US8P60": {
+  "architecture": "armv7l",
+  "board_rev": 8,
+  "bootrom_version": "usw-v1.1.6.122-gd2310f3e",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "required_version": "3.7.16",
+  "upgrade_duration": 230
+ },
+ "USAGGPRO": {
+  "architecture": "armv7l",
+  "board_rev": 18,
+  "bootrom_version": "usw-USGH2_v1.0.9.57-ga106d4bc",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "USC8": {
+  "architecture": "mips",
+  "board_rev": 24,
+  "bootrom_version": "usw-v1.0.8.86-gb70b1311",
+  "kernel_version": "4.9.65",
+  "manufacturer_id": 61,
+  "reboot_duration": 80,
+  "required_version": "3.9.40",
+  "upgrade_duration": 190
+ },
+ "USC8P450": {
+  "architecture": "mips",
+  "board_rev": 24,
+  "bootrom_version": "usw-v1.0.8.86-gb70b1311",
+  "kernel_version": "4.9.65",
+  "manufacturer_id": 61,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USFXG": {
+  "architecture": "armv7l",
+  "board_rev": 22,
+  "bootrom_version": "usw-USAC3_v1.0.10.-1-g28de55b0-dirty",
+  "kernel_version": "4.4.52",
+  "manufacturer_id": 2,
+  "reboot_duration": 90,
+  "required_version": "5.46.0",
+  "upgrade_duration": 230
+ },
+ "USL16LP": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL16LPB": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL16P": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL16PB": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL24": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL24B": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL24P": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL24PB": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL48": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL48B": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL48P": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL48PB": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL8A": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bomrev": "113-03138-14",
+  "bomrev_id": "000c420e",
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "required_version": "5.18.0",
+  "upgrade_duration": 190
+ },
+ "USL8LP": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.38.92-gea489685",
+  "kernel_version": "3.18.24",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL8LPB": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USL8MP": {
+  "architecture": "mips",
+  "board_rev": 14,
+  "bootrom_version": "usw-US_v1.0.40.94-g2af5a06a",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 86,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USLP8P": {
+  "architecture": "mips",
+  "board_rev": 11,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 61,
+  "reboot_duration": 80,
+  "required_version": "6.6.18",
+  "upgrade_duration": 190
+ },
+ "USPH24": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPH24P": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPM16": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPM16P": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "required_version": "7.0.40",
+  "upgrade_duration": 190
+ },
+ "USPM24": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPM24P": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPM48": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPM48P": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US_v1.1.3.19-g3998628d",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPXG10P": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USPXG8P": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWED72": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWED73": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWED74": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-WRS_v1.0.2.2-g6521083b",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWED75": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-WRS_v1.0.2.2-g6521083b",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWED76": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWED77": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-US2_v1.0.11.15-gdd3364e6",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USWPXG24P": {
+  "board_rev": 10,
+  "bootrom_version": "unknown",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "USXG": {
+  "architecture": "armv7l",
+  "board_rev": 4,
+  "bomrev": "113-02376-04",
+  "bomrev_id": "00094804",
+  "bootrom_version": "usw-USXG_v1.0.2.20-g8c0da400",
+  "kernel_version": "3.6.5",
+  "manufacturer_id": 2,
+  "reboot_duration": 90,
+  "required_version": "3.7.19",
+  "upgrade_duration": 230
+ },
+ "USXG24": {
+  "architecture": "armv7l",
+  "board_rev": 18,
+  "bootrom_version": "usw-USGH2_v1.0.9.57-ga106d4bc",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 4,
+  "reboot_duration": 90,
+  "upgrade_duration": 230
+ },
+ "WRS3": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-WRS_v1.0.2.2-g6521083b",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ },
+ "WRS3F": {
+  "architecture": "mips",
+  "board_rev": 10,
+  "bootrom_version": "usw-WRS_v1.0.2.2-g6521083b",
+  "kernel_version": "4.4.153",
+  "manufacturer_id": 52,
+  "reboot_duration": 80,
+  "upgrade_duration": 190
+ }
+}

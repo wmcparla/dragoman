@@ -74,6 +74,7 @@ sending the old reading's `time` with it, did not help; a reading for every info
 
 ## Hardware identity
 
+Both agents report the same (`agent/identity.py`; the on-switch agent's copy is written by `tools/identity-json.py`).
 `bootrom_version`, `board_rev`, `manufacturer_id`, `required_version`, `architecture` and `kernel_version` follow
 `DEVICE_MODEL` (`agent/identity.py`, 67 model codes). What each comes from:
 
@@ -90,6 +91,13 @@ sending the old reading's `time` with it, did not help; a reading for every info
   is welcome: `mca-dump | grep -E "board_rev|manufacturer_id"`.
 - **A model not in the list** reports the bootloader `unknown`, as a real ECS Aggregation does, and none of the others. A
   USW-Pro-XG-24-PoE reports `unknown` too (its firmware does not show the name), with a guessed board and manufacturer.
+
+What every captured switch sends whatever its model is sent too: `anon_id` and `hash_id` (made from the MAC), `boot.id`,
+`guest_token`, `service_mac` (the MAC plus one), `uptime_str`, `timestamp` (local time), `gateway_ip`, `gateway_mac` and `ipv6`
+(read from the kernel; the container leaves them out with `DEVICE_IP`), and a few constants. `connect_request_port`
+names a port, but nothing listens on it. Not sent, because no captured switch does: `x_authkey`, `_default_key`,
+`ethernet_table`, `required_versions` and a top-level `mac_table`. Readings and capability claims stay the switch's own: a
+counter, a temperature or a limit that is not known is left out.
 
 ## Adoption
 

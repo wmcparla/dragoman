@@ -18,6 +18,7 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/identity"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/poe"
@@ -286,7 +287,12 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 	}
 	key := a.session.AuthKey()
 	hw, _ := net.ParseMAC(a.cfg.MAC)
-	pkt := &inform.Packet{Payload: a.session.BuildPayload(now)}
+	sent, err := identity.Wire(a.session.BuildPayload(now))
+	if err != nil {
+		a.log.Printf("inform not built: %v", err)
+		return false, a.backoff()
+	}
+	pkt := &inform.Packet{Payload: sent}
 	copy(pkt.MAC[:], hw)
 	enc, err := pkt.EncodeGCM(key)
 	if err != nil {
