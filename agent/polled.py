@@ -198,7 +198,10 @@ class PolledBackend(Backend, abc.ABC):
                 self._hold([f for f in found if not f[2]], live, words if news else [])
                 return True   # nothing will ever be sent: holding would show the switch as Provisioning for good
             if any(not harmless for *_, harmless in found):
-                return self._hold(found, live, words if news else [])
+                held = self._hold(found, live, words if news else [])
+                if news and not self.apply_enabled:
+                    self._dry_run(want, live)
+                return held
             log.info("first push: the controller's config matches %s; applying from now on", self.host)
             self.first.release()
         if not found:
@@ -212,12 +215,7 @@ class PolledBackend(Backend, abc.ABC):
                 log.info("%s on %s: %s", "drift" if drift else "translator", self.host, w)
         if not self.apply_enabled:
             if news:
-                log.info("translator: dry run, nothing sent to %s", self.host)
-                no = [] if self.read_only else self.refused(want, live)
-                if no:
-                    log.info("translator: dry run: this config would be REFUSED: %s", "; ".join(no))
-                elif not self.read_only:
-                    self.rehearse(want, live)
+                self._dry_run(want, live)
             return True
         if drift and time.time() - self._repair_t < REPAIR_EVERY:
             return True
@@ -229,6 +227,14 @@ class PolledBackend(Backend, abc.ABC):
             self._said = None
             log.info("translator: applied to %s, read back over a new connection", self.host)
         return result
+
+    def _dry_run(self, want, live):
+        log.info("translator: dry run, nothing sent to %s", self.host)
+        no = [] if self.read_only else self.refused(want, live)
+        if no:
+            log.info("translator: dry run: this config would be REFUSED: %s", "; ".join(no))
+        elif not self.read_only:
+            self.rehearse(want, live)
 
     def _hold(self, found, live, words):
         """The first config after an adoption would change the switch: nothing is sent, and the switch's own
@@ -242,6 +248,11 @@ class PolledBackend(Backend, abc.ABC):
                 log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
                          "the agent do it%s", "" if self.read_only else
                          ", or FIRST_PUSH=apply to let the controller's config through")
+            odd = sorted({i for i, t, harmless in found if not harmless and i in live.ports and t == live.ports[i].odd})
+            if odd:
+                log.info("first push: UniFi has no setting for what ports %s do (%s), and CONTROLLER_URL does not help there: "
+                         "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),
+                         "" if self.read_only else ", or let the controller's config replace it with FIRST_PUSH=apply")
         if self.seeder:
             ports = {i: portcfg.seed_state(live.ports[i], self.features) for i, _, harmless in found
                      if not harmless and i in live.ports}

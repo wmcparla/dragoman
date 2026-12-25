@@ -72,7 +72,9 @@ the log. The uplink can be in the list too, which also keeps its tagged VLANs.
 2. Take a backup on the switch's own page (Configuration Backup), and make sure that you can get to the switch to turn it off and on.
 3. Save the switch's settings on its own page: turning it off and on brings back what was saved last.
 4. Take `HORACO_READ_ONLY` out: a dry run. Change the VLAN of **a port that does not matter, with nothing plugged in**, in UniFi. Read
-   the `would send` lines in the log.
+   the `would send` lines in the log. If it says `HOLDING`, they show what making the switch match UniFi would take. A port that is
+   untagged in more VLANs than its own (`also untagged in VLAN`) never matches, because UniFi has no such setting: take it out of the
+   others on the switch's own page, or the first config stays held and UniFi shows Provisioning.
 5. Set `HORACO_PROTECT` to every port but that one, the uplink included, then `HORACO_APPLY=1`.
 6. Look at the switch's own pages after the change. The agent saves only what read back right; until its log says `saved on`, turning
    the switch off and on undoes the change.
@@ -83,7 +85,7 @@ the log. The uplink can be in the list too, which also keeps its tagged VLANs.
 |---|---|---|
 | native VLAN | the port's PVID, and its untagged membership in that VLAN | Access VLAN, or Native VLAN of a Trunk |
 | tagged VLANs | tagged membership in the VLANs | the VLANs of a Trunk |
-| no native VLAN, only tagged ones | Accepted Frame Type "Tag-only" | Hybrid, "Tag Only"; refused by firmware without Hybrid ports (V200.1.x) |
+| no native VLAN, only tagged ones | Accepted Frame Type "Tag-only". The PVID becomes 1, unless the port was Tag-only already with one of its tagged VLANs as PVID | Hybrid, "Tag Only"; refused by firmware without Hybrid ports (V200.1.x) |
 | port disabled | State on the Port Setting page. Speed and flow control are sent along unchanged | the same |
 
 ### More on V1.9.1

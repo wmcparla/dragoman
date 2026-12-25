@@ -49,7 +49,7 @@ controller, repairs drift and handles a switch that stops answering. The backend
 
 `unsettled()` says that the switch may still undo an earlier change by itself: nothing is compared or reported until then.
 `refused(want, live)` gives the reasons why `push()` would not send a config, which a dry run then logs; `rehearse(want, live)` may log
-what it would send.
+what it would send, also while the first config is held.
 Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
 `clishell.CliBackend` (`agent/clishell.py`) adds a login over SSH for a switch with a command line: the prompt, paging, `enable`,

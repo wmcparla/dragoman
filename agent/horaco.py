@@ -408,7 +408,8 @@ def goal(want, live, now):
             del out[k]
         out.update({("in", v, i): "T" for v in w.tagged})
         if w.native is None:
-            out["pvid", i] = 1, "Tag-only"
+            pvid, frames = now["pvid", i]        # means nothing on such a port, so one that is Tag-only already keeps it
+            out["pvid", i] = pvid if frames == "Tag-only" and pvid in w.tagged else 1, "Tag-only"
         else:
             out["in", w.native, i] = "U"
             out["pvid", i] = w.native, "Untag-only" if now["pvid", i][1] == "Untag-only" and not w.tagged else "All"
