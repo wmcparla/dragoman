@@ -20,13 +20,18 @@ type Settings struct {
 	SysID                                                                        int
 	Uplink                                                                       string   // short name; "": the port with the most addresses behind it
 	Ports                                                                        []string // short names in order; nil: every switch port
+	Protect                                                                      []string // ports that are never changed
+	Mode, FirstPush, Python                                                      string
+	Rollback                                                                     int // seconds
+	Save                                                                         bool
 }
 
 var defaults = map[string]string{"model": "US48PRO", "model_display": "USW-Pro-48-PoE", "version": "8.0.8.17876",
-	"state_dir": "/flash/dragoman", "dohost": "dohost", "sysid": "0"}
+	"state_dir": "/flash/dragoman", "dohost": "dohost", "sysid": "0",
+	"mode": ModeShow, "first_push": "hold", "rollback": "90", "save": "1", "python": "python"}
 
 var known = []string{"inform_url", "mac", "model", "model_display", "sysid", "version", "hostname", "ip", "uplink", "ports",
-	"state_dir", "dohost"}
+	"state_dir", "dohost", "mode", "protect", "first_push", "rollback", "save", "python"}
 
 // LoadSettings reads and checks the file. The error lists every problem, one per line.
 func LoadSettings(path string) (Settings, error) {
@@ -66,7 +71,8 @@ func parseSettings(text string) (Settings, error) {
 		return defaults[name]
 	}
 	s := Settings{InformURL: get("inform_url"), Model: get("model"), ModelDisplay: get("model_display"), Version: get("version"),
-		Hostname: get("hostname"), IP: get("ip"), StateDir: get("state_dir"), Dohost: get("dohost")}
+		Hostname: get("hostname"), IP: get("ip"), StateDir: get("state_dir"), Dohost: get("dohost"),
+		Mode: get("mode"), FirstPush: get("first_push"), Python: get("python"), Save: get("save") == "1"}
 	if p := config.URLProblem(s.InformURL); p != "" {
 		bad("inform_url: %s", p)
 	}
@@ -88,6 +94,22 @@ func parseSettings(text string) (Settings, error) {
 		if s.Ports, err = ExpandPorts(v); err != nil {
 			bad("ports: %v", err)
 		}
+	}
+	if v := get("protect"); v != "" {
+		if s.Protect, err = ExpandPorts(v); err != nil {
+			bad("protect: %v", err)
+		}
+	}
+	for name, values := range map[string][]string{"mode": {ModeShow, ModeDryRun, ModeApply}, "first_push": {"hold", "apply"}, "save": {"0", "1"}} {
+		if !slices.Contains(values, get(name)) {
+			bad("%s: %q: one of %s", name, get(name), strings.Join(values, ", "))
+		}
+	}
+	if s.Rollback, err = strconv.Atoi(get("rollback")); err != nil || s.Rollback < 30 || s.Rollback > 600 {
+		bad("rollback: %q: seconds, 30 to 600", get("rollback"))
+	}
+	if s.Mode != ModeShow && get("uplink") == "" {
+		bad("uplink: required with mode = %s: the agent does not guess which port it must never cut", s.Mode)
 	}
 	if v := get("uplink"); v != "" {
 		if s.Uplink = Short(v); s.Uplink == "" {
