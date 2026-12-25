@@ -20,6 +20,7 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/exchange"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
@@ -311,7 +312,7 @@ func TestPendingThenAdoptedOverInform(t *testing.T) {
 	if !r.a.session.Adopted() || r.a.session.AuthKey() != siteKey {
 		t.Fatal("not adopted")
 	}
-	fi, err := os.Stat(filepath.Join(r.dir, stateFile))
+	fi, err := os.Stat(filepath.Join(r.dir, exchange.StateFile))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("state file: %v %v", fi, err)
 	}
@@ -321,11 +322,11 @@ func TestPendingThenAdoptedOverInform(t *testing.T) {
 		t.Fatalf("adopted inform: sends its key %v, cfgversion %v", p["x_authkey"] != nil, p["cfgversion"])
 	}
 	// A noop changes nothing in the state, and nothing is written.
-	before, _ := os.ReadFile(filepath.Join(r.dir, stateFile))
-	os.Chtimes(filepath.Join(r.dir, stateFile), time.Unix(0, 0), time.Unix(0, 0))
+	before, _ := os.ReadFile(filepath.Join(r.dir, exchange.StateFile))
+	os.Chtimes(filepath.Join(r.dir, exchange.StateFile), time.Unix(0, 0), time.Unix(0, 0))
 	r.cycle(t)
-	fi, _ = os.Stat(filepath.Join(r.dir, stateFile))
-	after, _ := os.ReadFile(filepath.Join(r.dir, stateFile))
+	fi, _ = os.Stat(filepath.Join(r.dir, exchange.StateFile))
+	after, _ := os.ReadFile(filepath.Join(r.dir, exchange.StateFile))
 	if !fi.ModTime().Equal(time.Unix(0, 0)) || !bytes.Equal(before, after) {
 		t.Fatal("the state file was written without a change")
 	}

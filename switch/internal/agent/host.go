@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wmcparla/dragoman/switch/internal/bridge"
+	"github.com/wmcparla/dragoman/switch/internal/exchange"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
@@ -186,7 +187,7 @@ func (h OpenWrt) WriteNetwork(text []byte) error {
 	if fi, err := os.Stat(h.NetworkFile); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	return writeFile(h.NetworkFile, text, mode)
+	return exchange.WriteFile(h.NetworkFile, text, mode)
 }
 
 func (OpenWrt) Reboot() error {

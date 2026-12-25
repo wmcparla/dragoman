@@ -14,7 +14,7 @@ import (
 // and what is not network config (tc rules, blocked clients, port security).
 func (a *Agent) applyDue() {
 	if !a.session.Adopted() {
-		return // a push kept in the state from before unproven() is not applied either
+		return // a push kept in the state from before exchange.Unproven is not applied either
 	}
 	if version, cfg, ok := a.session.Pending(); ok {
 		if version != a.held {

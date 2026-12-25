@@ -1,4 +1,4 @@
-package agent
+package exchange
 
 import (
 	"bufio"
@@ -12,6 +12,8 @@ import (
 
 	"oddparts.dev/unifi-emu/inform"
 )
+
+const siteKey = "00112233445566778899aabbccddeeff"
 
 // seal builds an answer packet with the given flags; GCM over the 40-byte header as unifi-emu and the controller do.
 func seal(t *testing.T, flags uint16, payload []byte) []byte {
@@ -45,14 +47,14 @@ func seal(t *testing.T, flags uint16, payload []byte) []byte {
 func TestDecodeAnswer(t *testing.T) {
 	want := `{"_type":"noop","interval":28}`
 	for _, flags := range []uint16{flagEncrypt | flagGCM, flagEncrypt | flagGCM | flagZlib} {
-		got, err := decodeAnswer(seal(t, flags, []byte(want)), siteKey)
+		got, err := DecodeAnswer(seal(t, flags, []byte(want)), siteKey)
 		if err != nil || string(got) != want {
 			t.Fatalf("flags %x: %q %v", flags, got, err)
 		}
 	}
 	// What the library itself encodes.
 	pkt, _ := (&inform.Packet{Payload: []byte(want)}).EncodeGCM(siteKey)
-	if got, err := decodeAnswer(pkt, siteKey); err != nil || string(got) != want {
+	if got, err := DecodeAnswer(pkt, siteKey); err != nil || string(got) != want {
 		t.Fatalf("library packet: %q %v", got, err)
 	}
 }
@@ -69,7 +71,7 @@ func TestDecodeAnswerRefuses(t *testing.T) {
 		"short":          []byte("TNBU"),
 		"length too big": append(seal(t, flagEncrypt|flagGCM, []byte(`{}`))[:36], 0, 1, 0, 0),
 	} {
-		if _, err := decodeAnswer(pkt, siteKey); err == nil {
+		if _, err := DecodeAnswer(pkt, siteKey); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

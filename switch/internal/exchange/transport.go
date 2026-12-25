@@ -1,4 +1,6 @@
-package agent
+// Package exchange is an on-switch agent's side of the talk with the UniFi controller, whatever the switch: the HTTP
+// round trip, the checks on what comes back, and the saved state. The protocol itself is unifi-emu's inform.Session.
+package exchange
 
 import (
 	"bufio"
@@ -29,13 +31,13 @@ const (
 	informTimeout = 30 * time.Second
 )
 
-// post sends one inform packet to an http:// URL and returns the HTTP status and the answer's body, over a new
+// Post sends one inform packet to an http:// URL and returns the HTTP status and the answer's body, over a new
 // connection each time (a network reload drops old ones), within informTimeout from connect to the last byte.
 // Redirects are not followed: only the controller's own adoption moves the agent to another URL.
 //
 // It is a plain HTTP/1.1 exchange written out here rather than net/http, which with its TLS and HTTP/2 code would
 // add some 3 MB to a binary that lives on a switch's flash. Informs are plain HTTP (the payload is encrypted).
-func post(ctx context.Context, rawURL string, packet []byte) (int, []byte, error) {
+func Post(ctx context.Context, rawURL string, packet []byte) (int, []byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "http" {
 		return 0, nil, fmt.Errorf("%q: not an http:// URL", rawURL)
@@ -179,11 +181,11 @@ const (
 	sealedAnswer = flagEncrypt | flagGCM
 )
 
-// decodeAnswer reads a controller's answer, sealed with keyHex. It does what inform.Decode does with two checks
+// DecodeAnswer reads a controller's answer, sealed with keyHex. It does what inform.Decode does with two checks
 // more, as agent/inform.py's decode_answer: the packet must say AES-GCM (the flags are the sender's word, and an
 // answer that calls itself unencrypted needs no key at all), and it may not decompress past maxPayload (Decode reads
 // a compressed payload whole, and the default key is public).
-func decodeAnswer(packet []byte, keyHex string) ([]byte, error) {
+func DecodeAnswer(packet []byte, keyHex string) ([]byte, error) {
 	if len(packet) < headerLen || string(packet[:4]) != "TNBU" {
 		return nil, errors.New("not an inform packet")
 	}
