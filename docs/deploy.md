@@ -277,6 +277,7 @@ the two differ or when the code reads a variable that is not in it.
 | `GS348T_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `GS348T_APPLY=1`; keep it in an env file. |
 | `GS348T_PROTECT` | unset | snmp | Ports that must never change, e.g. `3,5-7`: a config that would change one is refused. |
 | `GS348T_MAX_PORTS` | `8` | snmp | Refuse a config that changes the untagged VLAN or the state of more ports than this at once. |
+| `GS348T_MGMT_VLAN` | unset | snmp | How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`). |
 <!-- env-table:end -->
 
 ## Health

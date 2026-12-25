@@ -161,8 +161,9 @@ def restore(now, raw):
     return ops + [(f"VLAN {v}: delete again", [(f"{ROW}.{v}", integer(6))]) for v in made]
 
 
-def refusals(want, live, raw, uplink, up, protect, most):
-    """Why `want` must not be sent, in words; empty when it may be. `up` are the ports with a link."""
+def refusals(want, live, raw, uplink, up, protect, most, mgmt=""):
+    """Why `want` must not be sent, in words; empty when it may be. `up` are the ports with a link, `mgmt` is
+    GS348T_MGMT_VLAN: "" when it is not known in which VLAN the switch is managed, "untagged", or the VLAN's number."""
     out = []
     if uplink not in want.ports:
         return ["SNMP_UPLINK does not name the uplink port"]
@@ -174,9 +175,19 @@ def refusals(want, live, raw, uplink, up, protect, most):
     if w.native != have.native:
         out.append(f"port {uplink} is the uplink and its untagged VLAN would change from {have.native} to {w.native}")
     lost = have.tagged - w.tagged
-    if lost:   # the standard MIBs do not say in which VLAN the switch is managed
+    if mgmt == "untagged":
+        pass   # the uplink's untagged VLAN is kept above
+    elif mgmt:
+        if int(mgmt) not in have.tagged | {have.native}:
+            out.append(f"port {uplink} is the uplink and does not carry VLAN {mgmt} (GS348T_MGMT_VLAN), so the switch is not "
+                       "managed in it")
+        elif int(mgmt) in lost:
+            out.append(f"port {uplink} is the uplink and would lose VLAN {mgmt}, which the agent reaches the switch through "
+                       "(GS348T_MGMT_VLAN)")
+    elif lost:   # the standard MIBs do not say in which VLAN the switch is managed
         out.append(f"port {uplink} is the uplink and would lose the tagged VLANs {sorted(lost)}, one of which may be the one the "
-                   "agent reaches the switch through. If it is not, take them off that port on the switch yourself")
+                   "agent reaches the switch through. Say which one is with GS348T_MGMT_VLAN, or take them off that port on "
+                   "the switch yourself")
     out += portcfg.protected(want, live, protect, "GS348T_PROTECT")
     bare = [n for n, p in want.ports.items() if p.native is None]
     if bare:
@@ -231,6 +242,9 @@ class GS348TBackend(SnmpBackend):
         super().__init__(state_dir, mac, os.environ.get("GS348T_APPLY", "0") == "1")
         self.protect = portcfg.port_numbers(os.environ.get("GS348T_PROTECT", ""))
         self.most = int(os.environ.get("GS348T_MAX_PORTS", "8"))
+        self.mgmt = os.environ.get("GS348T_MGMT_VLAN", "")
+        if self.mgmt not in ("", "untagged") and not 1 <= int(self.mgmt) <= 4094:
+            raise ValueError("GS348T_MGMT_VLAN must be untagged or a VLAN number, 1-4094")
         self.limits["max_vlan_count"] = 64
         community = os.environ.get("GS348T_WRITE_COMMUNITY", "")
         if self.apply_enabled and (not community or community == "CHANGE_ME"):
@@ -278,7 +292,7 @@ class GS348TBackend(SnmpBackend):
         if self._stranger:
             return [self._stranger]
         up = {n for n, i in enumerate(self.ports, 1) if self._ifs["oper"].get(i) == 1}
-        return refusals(want, live, self._raw, self.uplink, up, self.protect, self.most)
+        return refusals(want, live, self._raw, self.uplink, up, self.protect, self.most, self.mgmt)
 
     def rehearse(self, want, live):
         for words, _ in operations(want, self._raw):

@@ -60,6 +60,11 @@ def integer(lo=None, hi=None):
     return check
 
 
+def mgmt_vlan(v):
+    if v != "untagged" and not (re.fullmatch("[0-9]{1,4}", v) and 1 <= int(v) <= 4094):
+        raise ValueError("must be untagged or a VLAN number, 1-4094")
+
+
 def number(lo=0):
     def check(v):
         try:
@@ -461,6 +466,9 @@ SPEC = [
             "Ports that must never change, e.g. `3,5-7`: a config that would change one is refused.", empty_ok=True),
     Setting("GS348T_MAX_PORTS", "8", "snmp", integer(1, 52),
             "Refuse a config that changes the untagged VLAN or the state of more ports than this at once."),
+    Setting("GS348T_MGMT_VLAN", "", "snmp", mgmt_vlan,
+            "How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, "
+            "so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`).", empty_ok=True),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}

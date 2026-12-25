@@ -360,6 +360,30 @@ class T(unittest.TestCase):
         self.assertEqual(len(self.sw.sets), n)
         self.assertIs(b.apply(cfg({5: {"access": 1}})), True)  # any other port may lose it
 
+    def test_managed_untagged_the_uplink_may_lose_tagged_vlans(self):
+        b = self.make(GS348T_MGMT_VLAN="untagged")
+        self.assertIs(b.apply(cfg()), True)
+        self.assertIs(b.apply(cfg({}, (1,))), True)  # the network deleted
+        self.assertNotIn(20, b.read_config().ports[48].tagged)
+        n = len(self.sw.sets)
+        self.assertIs(b.apply(cfg({48: {"access": 20}})), False)  # its untagged VLAN still stays
+        self.assertEqual(len(self.sw.sets), n)
+
+    def test_managed_in_a_tagged_vlan_the_uplink_keeps_that_one(self):
+        b = self.make(GS348T_MGMT_VLAN="20")
+        with self.assertLogs("dragoman.snmp") as l:  # the uplink does not carry it yet: the setting is wrong
+            self.assertIs(b.apply(cfg({5: {"access": 20}})), False)
+        self.assertIn("does not carry VLAN 20", "\n".join(l.output))
+        self.assertEqual(self.sw.sets, [])
+        b.mgmt = ""
+        self.assertIs(b.apply(cfg({}, (1, 20, 30))), True)
+        b.mgmt, n = "20", len(self.sw.sets)
+        with self.assertLogs("dragoman.snmp") as l:
+            self.assertIs(b.apply(cfg({}, (1, 30))), False)
+        self.assertIn("would lose VLAN 20", "\n".join(l.output))
+        self.assertEqual(len(self.sw.sets), n)
+        self.assertIs(b.apply(cfg({}, (1, 20))), True)  # another one may go
+
     def test_an_uplink_without_a_link(self):
         b = self.make(m=mib() | {f"{IF}.8.48": 2})
         with self.assertLogs("dragoman.snmp") as l:
@@ -368,7 +392,7 @@ class T(unittest.TestCase):
         self.assertEqual(self.sw.sets, [])
 
     def test_needs_settings(self):
-        for e in ({"GS348T_WRITE_COMMUNITY": ""}, {"SNMP_UPLINK": "0"}):
+        for e in ({"GS348T_WRITE_COMMUNITY": ""}, {"SNMP_UPLINK": "0"}, {"GS348T_MGMT_VLAN": "5000"}, {"GS348T_MGMT_VLAN": "x"}):
             with self.assertRaises(ValueError):
                 self.make(**e)
 
