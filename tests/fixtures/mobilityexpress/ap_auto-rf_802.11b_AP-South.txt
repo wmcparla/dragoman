@@ -1,0 +1,104 @@
+Number Of Slots.................................. 2 
+AP Name.......................................... AP-South
+MAC Address...................................... 02:00:00:00:02:04
+  Slot ID........................................ 0
+  Radio Type..................................... RADIO_TYPE_80211b/g
+  Sub-band Type.................................. All
+  Noise Information
+    Noise Profile................................ PASSED
+    Channel 1....................................  -96 dBm
+    Channel 2....................................  -94 dBm
+    Channel 3....................................  -95 dBm
+    Channel 4....................................  -86 dBm
+    Channel 5....................................  -91 dBm
+    Channel 6....................................  -91 dBm
+    Channel 7....................................  -95 dBm
+    Channel 8....................................  -93 dBm
+    Channel 9....................................  -87 dBm
+    Channel 10...................................  -87 dBm
+    Channel 11...................................  -96 dBm
+    Channel 12...................................  -95 dBm
+    Channel 13...................................  -89 dBm
+  Interference Information
+    Interference Profile......................... PASSED
+    Channel 1.................................... -128 dBm @  0 % busy
+    Channel 2....................................  -54 dBm @  3 % busy
+    Channel 3.................................... -128 dBm @  0 % busy
+    Channel 4.................................... -128 dBm @  0 % busy
+    Channel 5.................................... -128 dBm @  0 % busy
+    Channel 6....................................  -76 dBm @  1 % busy
+    Channel 7.................................... -128 dBm @  0 % busy
+    Channel 8.................................... -128 dBm @  0 % busy
+    Channel 9.................................... -128 dBm @  0 % busy
+    Channel 10................................... -128 dBm @  0 % busy
+    Channel 11................................... -128 dBm @  0 % busy
+    Channel 12................................... -128 dBm @  0 % busy
+    Channel 13................................... -128 dBm @  0 % busy
+    Rogue Histogram (20)
+    ............................................. 
+    Channel 1....................................  2
+    Channel 2....................................  0
+    Channel 3....................................  0
+    Channel 4....................................  0
+    Channel 5....................................  0
+    Channel 6....................................  5
+    Channel 7....................................  0
+    Channel 8....................................  0
+    Channel 9....................................  0
+    Channel 10...................................  0
+    Channel 11...................................  1
+    Channel 12...................................  0
+    Channel 13...................................  0
+  Load Information
+    Load Profile................................. PASSED
+    Receive Utilization.......................... 0 %
+    Transmit Utilization......................... 0 %
+    Channel Utilization.......................... 29 %
+    Attached Clients............................. 6 clients
+  Coverage Information
+    Coverage Profile............................. PASSED
+    Failed Clients............................... 0 clients
+  Client Signal Strengths
+    RSSI -100 dbm................................ 0 clients
+    RSSI  -92 dbm................................ 0 clients
+    RSSI  -84 dbm................................ 0 clients
+    RSSI  -76 dbm................................ 1 clients
+    RSSI  -68 dbm................................ 1 clients
+    RSSI  -60 dbm................................ 1 clients
+    RSSI  -52 dbm................................ 3 clients
+  Client Signal To Noise Ratios
+    SNR    0 dB.................................. 0 clients
+    SNR    5 dB.................................. 0 clients
+    SNR   10 dB.................................. 0 clients
+    SNR   15 dB.................................. 1 clients
+    SNR   20 dB.................................. 0 clients
+    SNR   25 dB.................................. 1 clients
+    SNR   30 dB.................................. 0 clients
+    SNR   35 dB.................................. 2 clients
+    SNR   40 dB.................................. 1 clients
+    SNR   45 dB.................................. 1 clients
+  Nearby APs
+    AP 02:00:00:00:03:00 slot 0..................  -54 dBm on  11  20MHz (192.0.2.19)  AP-North
+  Radar Information
+    DFS stats on serving radio................... 0
+    DFS stats on RHL radio....................... 0
+    DFS stats triggered.......................... 0
+    Cumulative stats on serving radio............ 0
+    Cumulative stats on RHL radio................ 0
+    Cumulative stats triggered................... 0
+  Channel Assignment Information
+    Current Channel Average Energy...............  -79 dBm
+    Previous Channel Average Energy..............  -79 dBm
+    Channel Change Count......................... 0
+    Last Channel Change Time..................... Fri Dec 25 14:22:35 2026
+    Recommended Best Channel..................... 6
+  RF Parameter Recommendations
+    Power Level.................................. 1
+    RTS/CTS Threshold............................ 2347
+    Fragmentation Threshold...................... 2346
+    Antenna Pattern.............................. 0
+
+  Persistent Interference Devices
+  Class Type                 Channel  DC (%%)  RSSI (dBm)  Last Update Time
+  -------------------------  -------  ------  ----------  ------------------------
+  All third party trademarks are the property of their respective owners.

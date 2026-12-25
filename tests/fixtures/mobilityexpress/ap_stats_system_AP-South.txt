@@ -1,0 +1,6 @@
+    AP uplink interface upstream................. 0%
+    AP uplink interface downstream............... 0%
+    AP CPU current usage......................... 1%
+    AP CPU average usage......................... 2%
+    AP Memory current usage...................... 57%
+    AP Memory average usage...................... 57%

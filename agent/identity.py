@@ -93,6 +93,7 @@ _BOARDS = {"USL8A": 3138, "USXG": 2376}
 
 _FAMILY_OF = {model: family for family, models in _MODELS.items() for model in models.split()}
 MODELS = sorted(set(_FAMILY_OF) | set(_RELATIVE_OF))   # every model code fields() knows something of
+ACCESS_POINTS = ("U7HD", "U7PG2")   # adopted as one (docs/mobilityexpress.md); fields() has nothing of their hardware
 
 
 def fields(model):
