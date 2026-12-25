@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for Guest Shell's dohost in the tests: one argument, the IOS command.
+[ $# = 1 ] || exit 9
+cd "$(dirname "$0")" || exit 9
+echo "$1" >> "${DOHOST_LOG:-/dev/null}"
+case $1 in
+"show interfaces") cat interfaces.txt ;;
+"show mac address-table") cat mac.txt ;;
+"show lldp neighbors detail") cat lldp.txt ;;
+"show version") cat version.txt ;;
+*) printf 'show bogus\n     ^\n%% Invalid input detected at '"'^'"' marker.\n' ;;
+esac
