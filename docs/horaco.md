@@ -220,14 +220,17 @@ controller, then ports moved to other VLANs, tagged and untagged, one disabled a
 
 On a physical switch, an HC-SWTGW218AS on V1.9.1 with 8 + 1 ports (issue #93; dragoman 0.16.0, read-only, UniFi Network 10.6.111):
 adopted, and the link speeds of all nine ports (100M, 1G and 2.5G, and 10G on the SFP+ port), the uplink and the clients per port and
-VLAN were read. Nothing was changed on it.
+VLAN were read. A dry run on it with 0.20.0 logged the VLAN forms for all nine ports, and its owner found them right but for one, a
+PVID that is now left alone. Nothing was changed on it.
 
 What is under "More on V1.9.1" ran on the ZX-SWTGW218AS V1.9.1 firmware with HC-SWTGW218AS stored as its model name (2026-12-25): all of it set
 at once, read back, saved, the power cut, read again and taken back, after which every settings page was as before. The connection was
 broken at every form of such a change (22 and the save, eight ways) and of one with spanning tree (5 and the save, four ways): 208 cases.
 Each ended with the new settings saved, or the old ones after a power cut. A UniFi Network 10.6.109 lab controller set and took back
 all but IGMP snooping (an aggregation, isolation, a mirror port, storm control, an egress limit, a forced speed), switched spanning tree on
-and restarted the switch. Whether a switch sold as HC-SWTGW218AS runs the same file is not known: only the version was compared.
+and restarted the switch. The HC-SWTGW218AS of issue #93 runs another build of V1.9.1: its System Info page says Firmware Date May 10
+2024 (hardware V1.1), and the one in the emulator says Apr 25 2024. What differs between them is not known, and the agent does not
+tell them apart.
 
 What the pages mean was first read from [terraform-provider-hrui](https://github.com/brennoo/terraform-provider-hrui) (no code taken).
 
