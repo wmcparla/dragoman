@@ -28,12 +28,12 @@ Not solved: starting the agent by itself after a reload.
 
 ## First: does it run at all?
 
-The probe changes nothing, needs no settings and no controller, and answers most of what is not known. From `switch/`, with Go 1.27:
+The probe changes nothing, needs no settings and no controller, and answers most of what is not known. Each release has two
+builds: `dragoman-guestshell-linux-mips64-softfloat`, to try first, and `dragoman-guestshell-linux-mips-softfloat`, if the switch
+answers "Exec format error" or "not found" to the first. (To build them: `./build.sh dist` in `switch/`, with Go 1.27.)
 
-    CGO_ENABLED=0 GOOS=linux GOARCH=mips64 GOMIPS64=softfloat go build -trimpath -ldflags="-s -w" -o dragoman-guestshell ./cmd/dragoman-guestshell
-
-If the switch answers "Exec format error" or "not found", build it with `GOARCH=mips GOMIPS=softfloat` instead. Then, with
-`iox` and `ip http server` configured and `guestshell enable` done, copy it to the flash and run it from IOS:
+With `iox` and `ip http server` configured and `guestshell enable` done, copy the file to the flash as `dragoman-guestshell` and
+run it from IOS:
 
     guestshell run chmod +x /flash/dragoman-guestshell
     guestshell run /flash/dragoman-guestshell -probe
