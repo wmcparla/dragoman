@@ -438,7 +438,9 @@ def payload(state, ports, ip):
         **({"sys_stats": stats} if stats else {}), "system-stats": percent,
         **caps,
     }, ports.environment())
-    return stack_inform(body, ports) if getattr(ports, "stack_units", 1) in range(2, 5) else body
+    if getattr(ports, "stack_units", 1) in range(2, 5):
+        stack_inform(body, ports)
+    return ports.inform(body)
 
 
 def caps_fields(ports):
@@ -683,7 +685,7 @@ def handle(reply, state, backend):
             save_text("mgmt_cfg.txt", reply["mgmt_cfg"])
         for key in ("system_cfg", "port_cfg"):
             if key in reply and isinstance(reply[key], str):
-                save_text(f"{key}.txt", reply[key])
+                save_text(f"{key}.txt", backend.keep(reply[key]) if key == "system_cfg" else reply[key])
                 log.info("saved %s (%d lines)", key, reply[key].count("\n") + 1)
                 if key == "system_cfg":
                     state["offers"] = sorted(backend.offers)
@@ -855,6 +857,8 @@ def main():
         try:
             with open(saved) as fh:
                 text = fh.read()
+            if ports.keep(text) != text:
+                save_text("system_cfg.txt", ports.keep(text))   # kept by an agent that saved more
             AUTH.configure(text)
             if lifecycle.outdated(text, ports.offers, state.get("offers")):
                 log.info("the saved config is from before this backend offered all it does now; asking the controller for a new one")

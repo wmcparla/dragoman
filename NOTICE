@@ -50,6 +50,15 @@ ACL binding (every port, inbound) with an allow-all end; and the rule set for an
 switch's other routed networks denied, the transit left open). Used in agent/cisco_l3.py, agent/cisco_acl.py and
 agent/capabilities.py; every key captured again from a Network 10.6 controller before use (docs/protocol.md).
 
+openUF (https://github.com/finneu/openUF)
+-----------------------------------------
+Copyright (C) 2024 Jonas Sevcik (MIT License), Copyright (C) 2026 Yesrab Ali; GNU General Public License, version 3 or later, as
+dragoman is (LICENSE).
+
+Taken for access points (docs/accesspoint.md): the client score of openuf/satisfaction.lua, which openUF ported from UniFi's
+access point firmware, rewritten in Python without its TCP terms in agent/accesspoint.py (Experience); and from
+openuf/inform.lua (no code) field names of the access point's inform.
+
 unifi-emu (https://github.com/oddparts/unifi-emu)
 -------------------------------------------------
 Copyright (c) 2026 James Braid, MIT License (text below).
@@ -71,6 +80,10 @@ per-port locate on switch_caps.etherlight_caps PORT_LOCATE from the same file; a
 code) the names of the commands a switch is never sent (set-etherlight-mode, send-crashlog, send-trace,
 send-recovery, show-lcm-tracker, hide-lcm-tracker, rps-port-recovery). PoE modes and per-port locate were checked
 against a Network 10.6 controller before use.
+
+Taken for access points (docs/accesspoint.md; no code): the field names of radio_table, radio_table_stats, vap_table and
+sta_table, and that a vap needs the id of one of the controller's WLANs; used in agent/accesspoint.py and checked against a
+Network 10.6 controller.
 
 Used as a library by the on-switch agent (switch/, docs/switch.md), and compiled into its binary dragoman-switch:
 the Go module oddparts.dev/unifi-emu v0.7.0. Its inform package runs the protocol (inform.Session: adoption, keys,

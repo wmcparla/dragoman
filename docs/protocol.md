@@ -462,6 +462,8 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 | `tick()` | housekeeping between informs (drift checks, retries) |
 | `table()` | the port table: link, speed, counters, MAC table, STP state per port (PoE fields are added by the agent) |
 | `system()`, `lldp()`, `environment()` | uptime, CPU and memory; LLDP neighbours; temperature, fan and other top-level fields |
+| `inform(body)` | the finished inform, for a device that is no switch (`accesspoint.AccessPoint`) to put its own tables in |
+| `keep(system_cfg)` | what to save of the config, to apply at the next start; all of it unless overridden |
 | `apply(system_cfg)` | configure the switch; True, False (refused lines) or None (broke off); the cfgversion is reported only after True. A PoE backend applies the `poe` lines with `apply_poe()` |
 | `adopted()`, `adopt_guard(login, url)`, `reboot(reply)`, `shell` | a new adoption; refusing one; the controller's Restart (None: nothing to restart, the agent restarts its uptime); the SSH console |
 | `features`, `limits`, `capabilities()` | the claims: the inform's capability fields are computed from these alone |

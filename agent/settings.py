@@ -205,7 +205,7 @@ SPEC = [
     Setting("DEVICE_CFG_HISTORY", "0", "all", integer(0, 10000),
             "How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for "
             "comparing versions; `0` keeps none (older copies are deleted at start). The current config is always "
-            "kept, whole, in `system_cfg.txt`."),
+            "kept, whole, in `system_cfg.txt` (an access point's without the Wi-Fi passwords)."),
     Setting("HEARTBEAT_MAX_AGE", "300", "image", integer(30),
             "The health check fails when the agent's loop has not written its heartbeat for this many seconds."),
     # Controller REST access (seeding)
