@@ -30,7 +30,7 @@ your UniFi gear.
 | **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only | [fastiron](docs/fastiron.md) |
 | **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, and VLANs on a port | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Other makers' virtual switches; no TP-Link or Netgear | [snmp](docs/snmp.md) |
+| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T; no TP-Link | [snmp](docs/snmp.md) |
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).

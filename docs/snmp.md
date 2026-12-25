@@ -1,9 +1,9 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
-> **Read-only, and a starting point.** It shows a switch in the UniFi controller; it never changes the switch. It ran
-> against the SNMP of a virtual MikroTik and a virtual Juniper. **No TP-Link or Netgear switch has run it**: it is built
-> on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot
-> harm the switch.
+> **Read-only, and a starting point.** It shows a switch in the UniFi controller; it never changes the switch. It has
+> shown two real Netgear GS348T (issue #109). **No TP-Link and no other Netgear model has run it**: it is built on the
+> standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
+> switch.
 
 `DEVICE_BACKEND=snmp` reads any managed switch that answers SNMPv2c with the standard MIBs: TP-Link Omada and JetStream,
 Netgear smart and fully managed models, and most others. Switches without SNMP do not work, Netgear's Plus series
@@ -62,11 +62,25 @@ Q-BRIDGE-MIB defines writable VLAN tables, but whether a model accepts writes, i
 them differs, and neither brand's documents say. There is also nothing like Junos's `commit confirmed` to undo a change
 that cuts the agent off. That needs the switch at hand.
 
+### What a GS348T does
+
+Reported by @TechieOllie in issue #109, from two GS348T that a modified dragoman changed over SNMP:
+
+- A port that joins a VLAN is untagged in it, whatever the same write says. Which ports are tagged has to follow in a
+  second write.
+- A change made over SNMP has to be saved: on one switch, an untagged VLAN was lost in a reboot when it was not saved, and
+  kept when it was. Writing `agentSaveConfig` (`1.3.6.1.4.1.4526.11.1.3.1`) saves everything the switch runs.
+- **Never write the numbers next to it:** `.3.2` resets the switch to factory settings and `.3.10` restarts it.
+
 ## Proven, and not
+
+On two Netgear GS348T (software 1.0.0.16 and 1.0.0.43), with UniFi Network 11.1.65 on a Cloud Gateway Fiber: port states,
+speeds, traffic, clients, the LLDP neighbours in the topology, and the VLANs, read back after a change (issue #109). They ran
+a modified dragoman based on 0.18.0, which reads the switch through this backend. The neighbours need the fix of
+#108, which is in no release up to 0.20.0. Only 16-character communities were tried.
 
 On a RouterOS 7.25.3 CHR: ports, traffic, clients with their VLAN, spanning tree and uptime, and adoption by a UniFi
 Network 10.6.109 lab controller. On a vQFX with Junos 19.4R1: interfaces, traffic and uptime. A wrong community is
 reported as such.
 
-Not proven: every physical switch, TP-Link and Netgear included; the VLAN tables and LLDP neighbours, which neither
-virtual switch served (they are tested against a small SNMP agent in `tests/test_snmp.py`).
+Not proven: every TP-Link, other Netgear models and firmware, and link aggregation.

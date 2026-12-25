@@ -96,7 +96,8 @@ at the top. These exist and need somebody with the hardware:
   change on a real one, on a port that does not matter, comes first, then link aggregation and port speeds.
 - **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): one ES-16-XG has been shown and had its VLANs set. Reports of the other changes, on a
   port that does not matter, come first, then reports from other models, then PoE.
-- **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`), but for the GS348T (`docs/gs348t.md`). Setting VLANs on them needs somebody with
+- **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`), so far on two Netgear GS348T. That model can be
+  changed too, as an option (`docs/gs348t.md`). Reports from other models come first. Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
