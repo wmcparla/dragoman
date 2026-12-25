@@ -594,6 +594,32 @@ class Refusing(Case):
                     self.assertEqual("dry run: would send vlan.cgi" in self.log, "HORACO_APPLY" in env, self.log)
                     self.assertNotIn("REFUSED", self.log)
 
+    def test_a_held_dry_run_shows_the_forms(self):
+        """Issue #93: ports untagged in more VLANs than one never match UniFi, so the first config stays held."""
+        s, b = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
+        s.run["in"][10][4] = "U"
+        self.assertIs(self.apply(self.same()), lifecycle.HELD)
+        self.assertIn("UniFi has no setting for what ports [4] do (also untagged in VLAN [10])", self.log)
+        self.assertIn("dry run: would send vlan.cgi", self.log)
+        with self.assertNoLogs("dragoman", "INFO"):          # once, not at every check
+            self.assertIs(b._reconcile(), lifecycle.HELD)
+        self.assertEqual((s.forms, b.first.held), ([], True))
+
+    def test_the_hint_is_only_for_what_unifi_cannot_say(self):
+        self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
+        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertNotIn("UniFi has no setting", self.log)
+
+    def test_a_tag_only_port_keeps_its_pvid(self):
+        """Its PVID means nothing, but a switch may be managed in that VLAN (issue #93)."""
+        for pvid, after in ((10, 10), (20, 1)):               # 20: not one of the VLANs it is to carry
+            with self.subTest(pvid=pvid):
+                s, _ = self.start()
+                s.run["pvid"][9], s.run["frames"][9] = pvid, "Tag-only"          # and still untagged in VLAN 1
+                self.assertIs(self.apply(self.same(p9=(None, (10,)))), True)
+                self.assertEqual((s.run["pvid"][9], s.run["frames"][9], 9 in s.run["in"][1], s.run["in"][10][9]), (after, "Tag-only", False, "T"))
+                self.assertEqual([p for p, _ in s.forms].count(horaco.PVIDS), int(pvid != after))
+
     def test_a_dry_run_says_what_would_be_refused(self):
         self.start(HORACO_APPLY="0", HORACO_UPLINK="0")
         self.assertIs(self.apply(self.same(p3=(10, ()))), True)
