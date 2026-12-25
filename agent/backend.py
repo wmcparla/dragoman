@@ -171,6 +171,14 @@ class Backend(abc.ABC):
         value drops the agent's made-up field. {} keeps them."""
         return {}
 
+    def inform(self, body):
+        """The finished inform, for a device that is no switch (accesspoint.AccessPoint) to put its own tables in."""
+        return body
+
+    def keep(self, system_cfg):
+        """What to save of the controller's config, to apply again at the next start: all of it, unless the backend needs less."""
+        return system_cfg
+
     # --- write side ---------------------------------------------------------------------------------------------
     @abc.abstractmethod
     def apply(self, system_cfg):

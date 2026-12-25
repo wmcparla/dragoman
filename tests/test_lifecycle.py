@@ -71,6 +71,9 @@ class Backend:
 
     """A backend whose apply() answers from a list; counts the calls."""
 
+    def keep(self, text):
+        return text
+
     def __init__(self, *results):
         self.results, self.calls = list(results), 0
 

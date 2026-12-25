@@ -355,6 +355,9 @@ class BackendTest(unittest.TestCase):
         class Backend:
             offers = frozenset()
 
+            def keep(self, text):
+                return text
+
             def blocked_sta(self, text, apply=True):
                 calls.append(("blocked", text, apply))
 

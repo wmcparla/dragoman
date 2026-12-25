@@ -28,7 +28,7 @@ folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `junipe
 
 `STATE_DIR` holds the device's adoption (its authkey: whoever reads it can talk to the controller as the device), the
 controller's current config (`system_cfg.txt`, whole: it holds the device login hash and any RADIUS secret, and the
-agent applies it again at start), the record of the last push (`cisco-applied.json`, which holds the RADIUS key
+agent applies it again at start; for an access point only the WLANs' names and ids and that hash, `docs/accesspoint.md`), the record of the last push (`cisco-applied.json`, which holds the RADIUS key
 too), the message log, the switch's pinned certificate and host key, the SSH server's host keys and the heartbeat.
 Every file is mode 0600 and the agent creates the directory 0700. Back it up as a secret. A `state.json` that
 cannot be read stops the agent with a message saying so, rather than starting it unadopted; deleting the file
@@ -151,7 +151,7 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
 | `DEVICE_ACCEPT_UPGRADE` | `0` | all | `1` makes a firmware upgrade look done: silent for `DEVICE_UPGRADE_SILENCE` seconds, then the new version (`docs/protocol.md`). Nothing is installed. |
 | `DEVICE_UPGRADE_SILENCE` | `90` | all | Seconds of silence for an accepted upgrade (the heartbeat goes on meanwhile). |
-| `DEVICE_CFG_HISTORY` | `0` | all | How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for comparing versions; `0` keeps none (older copies are deleted at start). The current config is always kept, whole, in `system_cfg.txt`. |
+| `DEVICE_CFG_HISTORY` | `0` | all | How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for comparing versions; `0` keeps none (older copies are deleted at start). The current config is always kept, whole, in `system_cfg.txt` (an access point's without the Wi-Fi passwords). |
 | `HEARTBEAT_MAX_AGE` | `300` | health check | The health check fails when the agent's loop has not written its heartbeat for this many seconds. |
 | `CONTROLLER_URL` | unset | all but sim | Optional REST access to the controller, to write the switch's own port settings into its device record after an adoption (`docs/seed.md`): `https://<console>` or a self-hosted controller's `https://<host>:8443`. |
 | `CONTROLLER_API_KEY` | unset | all but sim | A UniFi OS console's API key; or `CONTROLLER_USER` + `CONTROLLER_PASS`. Keep it in an env file. |

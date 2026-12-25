@@ -28,7 +28,7 @@ class StateDirTest(unittest.TestCase):
             for i in range(n):
                 with mock.patch.object(dragoman.time, "strftime", return_value=f"20261221-10000{i}"):
                     dragoman.record({"_type": "setparam", "system_cfg": CFG, "mgmt_cfg": "authkey=abc"},
-                                      {"cfgversion": "1"})
+                                      {"cfgversion": "1"}, dragoman.Ports())
 
     def files(self):
         out = {}
