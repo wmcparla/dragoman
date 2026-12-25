@@ -1,0 +1,13 @@
+Cisco IOS XE Software, Version 16.12.15
+Cisco IOS Software [Gibraltar], Catalyst L3 Switch Software (CAT3K_CAA-UNIVERSALK9-M), Version 16.12.15, RELEASE SOFTWARE (fc1)
+Technical Support: http://www.cisco.com/techsupport
+
+ROM: IOS-XE ROMMON
+BOOTLDR: CAT3K_CAA Boot Loader (CAT3K_CAA-HBOOT-M) Version 3.58, RELEASE SOFTWARE (P)
+
+lab-sw01 uptime is 1 year, 2 weeks, 1 day, 7 hours, 54 minutes
+Uptime for this control processor is 1 year, 2 weeks, 1 day, 7 hours, 58 minutes
+System returned to ROM by Reload Command
+
+cisco WS-C3850-12X48U (MIPS) processor (revision A0) with 794310K/6147K bytes of memory.
+Processor board ID FOC00000000

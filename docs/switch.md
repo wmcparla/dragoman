@@ -42,7 +42,8 @@ What it takes depends on what the switch runs. Only the RTL9302D switch has been
 | Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
 | Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
 | Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
-| A closed system (Catalyst IOS XE, most managed switches) | Not possible on the switch. Write a backend for the container instead: `docs/backends.md` |
+| Catalyst IOS XE | An experiment that shows the switch from its own Guest Shell: `docs/guestshell.md`. To manage one, the container: `docs/cisco.md` |
+| Another closed system (most managed switches) | Not possible on the switch. Write a backend for the container instead: `docs/backends.md` |
 
 For a switch that already runs OpenWrt:
 

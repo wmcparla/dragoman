@@ -1,0 +1,27 @@
+------------------------------------------------
+Local Intf: Te1/1/3
+Chassis id: 0200.0000.00a1
+Port id: 9
+Port Description: SFP+ 1
+System Name: gw
+
+System Description:
+a gateway: with a colon
+
+Time remaining: 107 seconds
+Management Addresses:
+    IP: 192.0.2.1
+Vlan ID: 1
+
+------------------------------------------------
+Local Intf: Gi1/0/1
+Chassis id: 192.0.2.11
+Port id: 0200.0000.0011
+System Name: phone
+------------------------------------------------
+Local Intf: Te1/0/37
+Chassis id: 02:00:00:00:00:B2
+Port id: 0200.0000.00b2
+Port Description: eth0
+
+Total entries displayed: 3

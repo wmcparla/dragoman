@@ -141,7 +141,8 @@ Copyright 2015 Jason Edelman, Network to Code, LLC. Licensed under the Apache Li
 The fixtures in tests/fixtures/fastiron/ are excerpts of its recorded Brocade and Ruckus FastIron command output, shortened
 and changed: made-up addresses and names, and lines put together from several recordings. agent/fastiron.py was written from
 the same recordings; none of its templates are used. The fixtures in tests/fixtures/edgeswitch/ follow the layout of its
-recorded Ubiquiti EdgeSwitch and Broadcom ICOS output, with made-up values.
+recorded Ubiquiti EdgeSwitch and Broadcom ICOS output, with made-up values. Those in switch/internal/iosxe/testdata/ follow its
+recorded Cisco IOS output, with made-up values.
 
 community.network (https://github.com/ansible-collections/community.network)
 ----------------------------------------------------------------------------
