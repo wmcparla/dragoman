@@ -813,7 +813,10 @@ def main():
         from edgeswitch import EdgeSwitchBackend
         ports = EdgeSwitchBackend(STATE_DIR, mac=MAC)
     elif kind == "snmp":
-        from snmp import SnmpBackend
+        if os.environ.get("GS348T_CONTROL", "0") == "1":
+            from gs348t import GS348TBackend as SnmpBackend
+        else:
+            from snmp import SnmpBackend
         ports = SnmpBackend(STATE_DIR, mac=MAC)
     else:
         ports = Ports()

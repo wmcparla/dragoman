@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -450,6 +450,17 @@ SPEC = [
             "first, e.g. `1-24,49-52`. The agent logs the map it uses."),
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    # Changing a Netgear GS348T, on top of the SNMP backend
+    Setting("GS348T_CONTROL", "0", "snmp", choice("0", "1"),
+            "`1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`)."),
+    Setting("GS348T_APPLY", "0", "snmp", choice("0", "1"),
+            "`0` only logs what would change; `1` changes the switch. Needs `GS348T_CONTROL=1`."),
+    Setting("GS348T_WRITE_COMMUNITY", None, "snmp", None,
+            "Its read-write SNMPv2c community. Required with `GS348T_APPLY=1`; keep it in an env file.", secret=True),
+    Setting("GS348T_PROTECT", "", "snmp", portcfg.port_numbers,
+            "Ports that must never change, e.g. `3,5-7`: a config that would change one is refused.", empty_ok=True),
+    Setting("GS348T_MAX_PORTS", "8", "snmp", integer(1, 52),
+            "Refuse a config that changes the untagged VLAN or the state of more ports than this at once."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
@@ -566,6 +577,14 @@ def validate(env):
         if off:
             errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
                           + ("igmp-snooping" if backend in ("routeros", "fastiron", "edgeswitch") else "nothing"))
+    if backend == "snmp":
+        if env.get("GS348T_APPLY") == "1":
+            if env.get("GS348T_CONTROL") != "1":
+                errors.append("GS348T_APPLY=1: not possible without GS348T_CONTROL=1")
+            if not env.get("GS348T_WRITE_COMMUNITY"):
+                errors.append("GS348T_WRITE_COMMUNITY: required with GS348T_APPLY=1")
+        if env.get("GS348T_CONTROL") == "1" and not int(env.get("SNMP_UPLINK") or 0):
+            errors.append("SNMP_UPLINK: required with GS348T_CONTROL=1 (the port that is never cut off)")
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

@@ -229,10 +229,10 @@ class SnmpBackend(PolledBackend):
     read_only, read_every = True, READ_EVERY
     features = frozenset({"device-ssh"})
 
-    def __init__(self, state_dir, mac=None):
+    def __init__(self, state_dir, mac=None, apply=False):
         self.spec = os.environ.get("SNMP_PORTS", "auto")
         super().__init__(state_dir, mac, os.environ["SNMP_HOST"], [], int(os.environ.get("SNMP_UPLINK", "0") or 0),
-                         False, False, "")
+                         apply, False, "")
         self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
         self._ifs = {}
 
