@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "MOBILITYEXPRESS_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -113,6 +113,11 @@ def features(v):
         raise ValueError(f"unknown features {', '.join(unknown)} (known: {', '.join(sorted(capabilities.FEATURES))})")
 
 
+def ap_name(v):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", v):
+        raise ValueError("must be 1-32 letters, digits, dots, dashes or underscores")
+
+
 def port_list(v):
     portcfg.expand_ports(v)
 
@@ -156,14 +161,16 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp",
+                                             "mobilityexpress"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), "
-            "`edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear "
-            "and others, read-only, `docs/snmp.md`)."),
+            "`edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`), `snmp` (TP-Link Omada, Netgear "
+            "and others, read-only, `docs/snmp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, "
+            "read-only, `docs/mobilityexpress.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
@@ -485,12 +492,26 @@ SPEC = [
     Setting("GS348T_MGMT_VLAN", "", "snmp", mgmt_vlan,
             "How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, "
             "so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`).", empty_ok=True),
+    # Cisco Mobility Express backend (one access point, read-only)
+    Setting("MOBILITYEXPRESS_HOST", None, "mobilityexpress", host,
+            "The Mobility Express's own address (its web page's), not the access point's.", required=True),
+    Setting("MOBILITYEXPRESS_PORT", "22", "mobilityexpress", integer(1, 65535), "Its SSH port."),
+    Setting("MOBILITYEXPRESS_USER", None, "mobilityexpress", None,
+            "Its login (`docs/mobilityexpress.md`).", required=True),
+    Setting("MOBILITYEXPRESS_PW", None, "mobilityexpress", None, "Its password. Keep it in an env file.", secret=True,
+            required=True),
+    Setting("MOBILITYEXPRESS_AP", None, "mobilityexpress", ap_name,
+            "The access point this agent shows, by its name in `show ap summary`. Each one needs an agent of its own.",
+            required=True),
+    Setting("MOBILITYEXPRESS_REPIN", "0", "mobilityexpress", flag,
+            "`1` replaces the pinned SSH host key with what the Mobility Express presents next, once per start; unset it "
+            "afterwards."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
           "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
-          "snmp": "snmp", "image": "health check"}
+          "snmp": "snmp", "mobilityexpress": "mobilityexpress", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -600,7 +621,7 @@ def validate(env):
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
-    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"):
+    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp", "mobilityexpress"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
                      - ({"igmp-snooping"} if backend in ("routeros", "fastiron", "edgeswitch") else set()))
         if off:
@@ -614,6 +635,12 @@ def validate(env):
                 errors.append("GS348T_WRITE_COMMUNITY: required with GS348T_APPLY=1")
         if env.get("GS348T_CONTROL") == "1" and not int(env.get("SNMP_UPLINK") or 0):
             errors.append("SNMP_UPLINK: required with GS348T_CONTROL=1 (the port that is never cut off)")
+    if backend == "mobilityexpress":
+        import identity
+        model = env.get("DEVICE_MODEL", BY_NAME["DEVICE_MODEL"].default)
+        if model in identity.MODELS:
+            errors.append(f"DEVICE_MODEL={model}: a switch; an access point needs an access point's model, such as U7HD "
+                          "(docs/mobilityexpress.md)")
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

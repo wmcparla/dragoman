@@ -1,0 +1,17 @@
+Number of Clients................................ 25
+
+Number of EoGRE Clients.......................... 0
+
+                                                                RLAN/
+MAC Address       AP Name                        Slot Status        WLAN  Auth Protocol         Port Wired Tunnel  Role
+----------------- ------------------------------ ---- ------------- ----- ---- ---------------- ---- ----- ------- ----------------
+02:00:00:00:08:06 AP-North                        0   Associated     1    Yes   802.11n(2.4 GHz) 1    N/A   No      Local           
+02:00:00:00:09:06 AP-South                        1   Associated     1    Yes   802.11n(5 GHz)   1    N/A   No      Local           
+02:00:00:00:0a:04 AP-North                        0   Associated     1    Yes   802.11n(2.4 GHz) 1    N/A   No      Local           
+02:00:00:00:0b:02 AP-South                        0   Associated     1    Yes   802.11n(2.4 GHz) 1    N/A   No      Local           
+02:00:00:00:0c:01 AP-South                        0   Associated     1    Yes   802.11g          1    N/A   No      Local           
+02:00:00:00:0d:00 AP-North                        0   Associated     1    Yes   802.11n(2.4 GHz) 1    N/A   No      Local           
+02:00:00:00:0e:02 AP-North                        1   Associated     1    Yes   802.11ac(5 GHz)  1    N/A   No      Local           
+02:00:00:00:0f:0f AP-North                        1   Associated     1    Yes   802.11ac(5 GHz)  1    N/A   No      Local           
+02:00:00:00:10:00 AP-North                        0   Associated     1    Yes   802.11n(2.4 GHz) 1    N/A   No      Local           
+02:00:00:00:11:04 AP-South                        0   Associated     1    Yes   802.11n(2.4 GHz) 1    N/A   No      Local           

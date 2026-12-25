@@ -821,6 +821,9 @@ def main():
         else:
             from snmp import SnmpBackend
         ports = SnmpBackend(STATE_DIR, mac=MAC)
+    elif kind == "mobilityexpress":
+        from mobilityexpress import MobilityExpressBackend
+        ports = MobilityExpressBackend(STATE_DIR, mac=MAC)
     else:
         ports = Ports()
     off = [f for f in os.environ.get("DEVICE_FEATURES_OFF", "").split(",") if f]

@@ -1,0 +1,181 @@
+Cisco AP Identifier.............................. 39
+Cisco AP Name.................................... AP-South
+Country code..................................... FR  - France
+Regulatory Domain allowed by Country............. 802.11bg:-E     802.11a:-E
+AP Country code.................................. FR - France
+AP Regulatory Domain............................. 802.11bg:-E    802.11a:-E 
+Switch Port Number .............................. 1
+MAC Address...................................... 02:00:00:00:02:04
+IP Address Configuration......................... DHCP
+IP Address....................................... 192.0.2.14
+IP NetMask....................................... 255.255.255.0
+Gateway IP Addr.................................. 192.0.2.11
+NAT External IP Address.......................... None
+CAPWAP Path MTU.................................. 1485
+DHCP Release Override............................ Disabled 
+Telnet State..................................... Globally Disabled
+Ssh State........................................ Globally Disabled
+NSI Ports State.................................. Globally Enabled
+Virtual IP Address............................... Not Configured
+Cisco AP Location................................ default location
+Cisco AP Floor Label............................. 0
+Cisco AP Group Name.............................. default-group
+Primary Cisco Switch Name........................ 
+Primary Cisco Switch IP Address.................. Not Configured
+Secondary Cisco Switch Name...................... 
+Secondary Cisco Switch IP Address................ Not Configured
+Tertiary Cisco Switch Name....................... 
+Tertiary Cisco Switch IP Address................. Not Configured
+Administrative State ............................ ADMIN_ENABLED
+Operation State ................................. REGISTERED
+Mirroring Mode .................................. Disabled
+AP Mode ......................................... FlexConnect
+Public Safety ................................... Disabled 
+AP SubMode ...................................... Not Configured
+Rogue Detection ................................. Enabled
+AP Vlan Trunking ................................ Enabled  (Inherited) 
+AP Native Vlan ID: .............................. 1 (Inherited) 
+Remote AP Debug ................................. Disabled
+Logging trap severity level ..................... informational
+KPI not configured .............................. 
+Logging syslog facility ......................... kern
+S/W  Version .................................... 192.0.2.12
+Boot  Version ................................... 192.0.2.15
+Mini IOS Version ................................ 192.0.2.16
+Stats Reporting Period .......................... 180
+Stats Collection Mode ........................... normal
+Radio Core Mode ................................. Disabled
+Slub Debug Mode ................................. Disabled
+Static Ip Failover .............................. Enabled
+LED State........................................ Disabled
+PoE Pre-Standard Switch.......................... Disabled
+PoE Power Injector MAC Addr...................... Disabled
+Power Type/Mode.................................. DC / Full Power
+Number Of Slots.................................. 2 
+AP Model......................................... AIR-CAP3702I-E-K9
+AP Image......................................... C3700-K9W8-M
+IOS Version...................................... 15.3(3)JK5$
+Reset Button..................................... Enabled
+AP Serial Number................................. FCW0000X000
+AP Certificate Type.............................. Manufacture Installed
+AP LAG Configuration Status ..................... Disabled
+LAG Support for AP .............................. No
+AP multicast mode :.............................. Disabled
+Native Vlan Inheritance: ........................ Group
+FlexConnect Vlan mode :.......................... Enabled
+	Native ID :..................................... 1
+	WLAN 1 :........................................ 10 (Group-Specific)
+
+FlexConnect VLAN ACL Mappings
+FlexConnect Group................................ default-flexgroup
+
+Group VLAN ACL Mappings
+
+
+
+Group VLAN Name to Id Mappings
+
+
+AP-Specific FlexConnect Policy ACLs :
+L2Acl Configuration ............................. Not Available
+
+
+FlexConnect Local-Split ACLs :
+
+WLAN ID   PROFILE NAME                       ACL                                 TYPE
+
+-------  --------------------------------   ---------------------------------   -------
+
+
+ Flexconnect Central-Dhcp Values :
+
+
+WLAN ID   PROFILE NAME                         Central-Dhcp      DNS Override      Nat-Pat     Type
+
+-------  ---------------------------------    --------------    --------------    ---------   ------   
+
+  1       Lab                                      False             False          False      Wlan
+
+Flex AVC visibility Configurations.............. 
+
+
+WlanId  PROFILE NAME                     Inherit-level Visibility       Flex Avc-profile
+
+------- -------------------------------- ------------- ---------- --------------------------------
+
+1          Lab                              flexgroup     disable    none                            
+
+
+FlexConnect Backup Auth Radius Servers :
+ Primary Radius Server........................... Disabled
+ Secondary Radius Server......................... Disabled
+
+FlexConnect Radius/Local Auth Parameters :
+ Radius Retransmit Count......................... 3 (default)
+ Active Radius Timeout........................... 5 (default)
+
+
+AP User Mode................................... AUTOMATIC
+AP User Name..................................... user
+AP Dot1x User Mode............................... Not Configured
+AP Dot1x User Name............................... Not Configured
+AP Dot1x EAP Method.............................. Not Configured
+Cisco AP system logging host..................... 255.255.255.255
+AP Up Time....................................... 0 days, 03 h 39 m 59 s
+AP LWAPP Up Time................................. 0 days, 03 h 23 m 27 s
+Join Date and Time............................... Fri Dec 25 11:00:05 2026
+Join Taken Time.................................. 0 days, 00 h 16 m 31 s
+Unencrypted Data Keep Alive ..................... Enable
+AP broken antenna detection - Status ............ Not Supported
+Memory Type...................................... DDR3
+Memory Size...................................... 376814 KBytes
+CPU Type......................................... PowerPC CPU at 800Mhz, revision number 0x2151
+Flash Type....................................... Onboard Flash
+Flash Size....................................... 39942 KBytes
+GPS Present...................................... NO
+Ethernet Vlan Tag................................ Disabled
+Ethernet Port Duplex............................. Auto
+Ethernet Port Speed.............................. Auto
+Fabric support................................... Yes
+AP Link Latency.................................. Disabled
+Rogue Detection.................................. Enabled
+AP TCP MSS Adjust................................ Enabled
+AP TCP MSS Size.................................. 1250 
+AP CAPWAP Control Port........................... 56119
+AP CAPWAP Data Port.............................. 56119
+AP WPA3 Capable.................................. No
+Hotspot Venue Group.............................. Unspecified
+Hotspot Venue Type............................... Unspecified
+      DNS server IP ............................. 192.0.2.17
+Time Zone Config :
+ Time Zone State................................. Disabled
+ Time Zone Offset Hour........................... 00
+ Time Zone Offset Minute......................... 00
+NTP server status :
+ NTP Enable...................................... Yes
+ NTP Server...................................... 192.0.2.18
+ NTP Status...................................... Synced
+ NTP Stratum..................................... 2
+ NTP Last Synch.................................. 12
+ NTP Offset...................................... 0
+Encryption SPIs (Unique Identifiers)
+ Hyperlocation................................... None
+
+
+
+ApVapId to Profile Name Mappings:
+
+
+APVAPID  WLANID  PROFILE NAME                    SLOT-A/B
+
+-------  ------  ------------------------------  --------
+
+1        1       Lab                              1/1
+
+
+
+
+
+Service 		     SubService   		  CMX Server
+
+------------  		 ----------------    		---------------

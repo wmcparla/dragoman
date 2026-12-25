@@ -1,0 +1,114 @@
+Number Of Slots.................................. 3 
+AP Name.......................................... AP-North
+MAC Address...................................... 02:00:00:00:01:02
+Slot Id.......................................... 0
+Radio Type....................................... RADIO_TYPE_80211abgn
+Radio Subtype.................................... TX and RX Radio
+Stats Information
+  Number of Users................................ 8
+  TxFragmentCount................................ 0
+  MulticastTxFrameCnt............................ 45857150
+  FailedCount.................................... 985401
+  RetryCount..................................... 1810576
+  MultipleRetryCount............................. 0
+  FrameDuplicateCount............................ 0
+  RtsSuccessCount................................ 873709
+  RtsFailureCount................................ 266461
+  AckFailureCount................................ 0
+  RxIncompleteFragment........................... 0
+  MulticastRxFrameCnt............................ 15655
+  FcsErrorCount.................................. 155882229
+  TxFrameCount................................... 10044310
+  WepUndecryptableCount.......................... 0
+  TxFramesDropped................................ 36308
+  RxErrorFrameCount.............................. 84162
+  MacMicErrorFrameCount.......................... 847
+  MacDecryptErrorFrameCount...................... 0
+  ReplayErrorFrameCount.......................... 0
+  RxMgmtFrameCount............................... 503461134
+  RxCtrlFrameCount............................... 98753819
+  RxDataFrameCount............................... 13289999
+  TxMgmtFrameCount............................... 86564549
+  TxCtrlFrameCount............................... 8745857
+  TxDataFrameCount............................... 9004417
+  RxDataPacketCount.............................. 0
+  TxDataPacketCount.............................. 0
+Rate Limiting Stats:
+  Wlan 1:
+    Number of Data Packets Recieved.............. 0
+    Number of Data Rx Packets Dropped............ 0
+    Number of Data Bytes Recieved................ 0
+    Number of Data Rx Bytes Dropped.............. 0
+    Number of Realtime Packets Recieved.......... 0
+    Number of Realtime Rx Packets Dropped........ 0
+    Number of Realtime Bytes Recieved............ 0
+    Number of Realtime Rx Bytes Dropped.......... 0
+    Number of Data Packets Sent.................. 0
+    Number of Data Tx Packets Dropped............ 0
+    Number of Data Bytes Sent.................... 0
+    Number of Data Tx Bytes Dropped.............. 0
+    Number of Realtime Packets Sent.............. 0
+    Number of Realtime Tx Packets Dropped........ 0
+    Number of Realtime Bytes Sent................ 0
+    Number of Realtime Tx Bytes Dropped.......... 0
+Call Admission Control (CAC) Stats
+  Voice Bandwidth in use(% of config bw)......... 0
+  Voice Roam Bandwidth in use(% of config bw).... 0
+    Total channel MT free........................ 23718
+    Total voice MT free.......................... 23437
+    Na Direct.................................... 0
+    Na Roam...................................... 0
+  Video Bandwidth in use(% of config bw)......... 0
+  Video Roam Bandwidth in use(% of config bw).... 0
+  Total BW in use for Voice(%)................... 0
+  Total BW in use for SIP Preferred call(%)...... 0
+WMM TSPEC CAC Call Stats 
+  Total num of voice calls in progress........... 0
+  Num of roaming voice calls in progress......... 0
+  Total Num of voice calls since AP joined....... 0
+  Total Num of roaming calls since AP joined..... 0
+  Total Num of exp bw requests received.......... 0
+  Total Num of exp bw requests admitted.......... 0
+  Num of voice calls rejected since AP joined.... 0
+  Num of roam calls rejected since AP joined..... 0
+  Num of calls rejected due to insufficent bw.... 0
+  Num of calls rejected due to invalid params.... 0
+  Num of calls rejected due to PHY rate.......... 0
+  Num of calls rejected due to QoS policy........ 0
+SIP CAC Call Stats
+  Total Num of calls in progress................. 0
+  Num of roaming calls in progress............... 0
+  Total Num of calls since AP joined............. 0
+  Total Num of roaming calls since AP joined..... 0
+  Total Num of Preferred calls received.......... 0
+  Total Num of Preferred calls accepted.......... 0
+  Total Num of ongoing Preferred calls........... 0
+  Total Num of calls rejected(Insuff BW)......... 0
+  Total Num of roam calls rejected(Insuff BW).... 0
+WMM Video TSPEC CAC Call Stats 
+  Total num of video calls in progress........... 0
+  Num of roaming video calls in progress......... 0
+  Total Num of video calls since AP joined....... 0
+  Total Num of video roaming calls since AP j.... 0
+  Num of video calls rejected since AP joined.... 0
+  Num of video roam calls rejected since AP j.... 0
+  Num of video calls rejected due to insuffic.... 0
+  Num of video calls rejected due to invalid .... 0
+  Num of video calls rejected due to PHY rate.... 0
+  Num of video calls rejected due to QoS poli.... 0
+SIP Video CAC Call Stats
+  Total Num of video calls in progress........... 0
+  Num of video roaming calls in progress......... 0
+  Total Num of video calls since AP joined....... 0
+  Total Num of video roaming calls since AP j.... 0
+  Total Num of video calls rejected(Insuff BW.... 0
+  Total Num of video roam calls rejected(Insu.... 0
+Band Select Stats
+  Num of dual band client ....................... 1
+  Num of dual band client added.................. 4238
+  Num of dual band client expired ............... 0
+  Num of dual band client replaced............... 10574
+  Num of dual band client detected .............. 0
+  Num of suppressed client ...................... 1
+  Num of suppressed client expired............... 0
+  Num of suppressed client replaced.............. 1050004
