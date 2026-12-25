@@ -12,6 +12,7 @@ import (
 
 	"oddparts.dev/unifi-emu/inform"
 
+	"github.com/wmcparla/dragoman/switch/internal/exchange"
 	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
@@ -20,7 +21,7 @@ const board = "system_cfg_us24pro2_udm.txt"
 // restart is the agent started again: its state from the files, on the same switch.
 func (r *rig) restart(t *testing.T) {
 	t.Helper()
-	st, err := LoadState(r.dir)
+	st, err := exchange.LoadState(r.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,25 +156,25 @@ func TestReplayMarkOutlivesARestart(t *testing.T) {
 	real := r.now
 	reboot := plainAt(real, `"_type":"reboot"`)
 	r.now = real.Add(-30 * 24 * time.Hour)
-	if why := r.a.replayed(reboot, siteKey); why != "" {
+	if why := r.a.guard.Replayed(reboot, siteKey); why != "" {
 		t.Fatal(why)
 	}
 	for range 3 {
-		if r.a.replayed(reboot, siteKey) == "" {
+		if r.a.guard.Replayed(reboot, siteKey) == "" {
 			t.Fatal("played back with the clock behind")
 		}
 		r.restart(t)
 	}
-	if b, _ := os.ReadFile(filepath.Join(r.dir, markFile)); strings.Contains(string(b), siteKey) || len(b) == 0 {
+	if b, _ := os.ReadFile(filepath.Join(r.dir, exchange.MarkFile)); strings.Contains(string(b), siteKey) || len(b) == 0 {
 		t.Fatalf("mark file: %q", b)
 	}
-	if why := r.a.replayed(plainAt(real.Add(time.Millisecond), `"_type":"reboot"`), siteKey); why != "" {
+	if why := r.a.guard.Replayed(plainAt(real.Add(time.Millisecond), `"_type":"reboot"`), siteKey); why != "" {
 		t.Fatal("a newer one is refused:", why)
 	}
-	if why := r.a.replayed(plainAt(real, `"_type":"cmd"`), strings.Repeat("ab", 16)); why != "" {
+	if why := r.a.guard.Replayed(plainAt(real, `"_type":"cmd"`), strings.Repeat("ab", 16)); why != "" {
 		t.Fatal("the mark outlived a new adoption:", why)
 	}
-	if r.a.replayed(reboot, inform.DefaultKey) != "" {
+	if r.a.guard.Replayed(reboot, inform.DefaultKey) != "" {
 		t.Fatal("checked on the default key")
 	}
 }
@@ -182,19 +183,19 @@ func TestReplayMarkOutlivesARestart(t *testing.T) {
 func TestAControllersClockSetRight(t *testing.T) {
 	r := newRig(t, true, true)
 	r.a.synced = func() bool { return false }
-	r.a.replayed(plainAt(r.now.Add(9000*time.Hour), `"_type":"cmd"`), siteKey)
+	r.a.guard.Replayed(plainAt(r.now.Add(9000*time.Hour), `"_type":"cmd"`), siteKey)
 	right := plainAt(r.now, `"_type":"cmd"`)
-	if r.a.replayed(right, siteKey) == "" {
+	if r.a.guard.Replayed(right, siteKey) == "" {
 		t.Fatal("taken without knowing the time")
 	}
 	r.a.synced = func() bool { return true }
-	if r.a.replayed(plainAt(r.now.Add(-time.Hour), `"_type":"cmd"`), siteKey) == "" {
+	if r.a.guard.Replayed(plainAt(r.now.Add(-time.Hour), `"_type":"cmd"`), siteKey) == "" {
 		t.Fatal("an old one is taken")
 	}
-	if why := r.a.replayed(right, siteKey); why != "" {
+	if why := r.a.guard.Replayed(right, siteKey); why != "" {
 		t.Fatal(why)
 	}
-	if r.a.replayed(right, siteKey) == "" {
+	if r.a.guard.Replayed(right, siteKey) == "" {
 		t.Fatal("taken twice")
 	}
 }
@@ -202,19 +203,19 @@ func TestAControllersClockSetRight(t *testing.T) {
 // A config that comes back with every answer is written to flash once.
 func TestTheSameConfigIsNotWrittenAgain(t *testing.T) {
 	r := newRig(t, true, true)
-	path := filepath.Join(r.dir, markFile)
+	path := filepath.Join(r.dir, exchange.MarkFile)
 	cfg := `"_type":"setparam","system_cfg":"x"`
-	r.a.replayed(plainAt(r.now, cfg), siteKey)
+	r.a.guard.Replayed(plainAt(r.now, cfg), siteKey)
 	first, _ := os.ReadFile(path)
 	for i := range 5 {
-		if why := r.a.replayed(plainAt(r.now.Add(time.Duration(i+1)*time.Second), cfg), siteKey); why != "" {
+		if why := r.a.guard.Replayed(plainAt(r.now.Add(time.Duration(i+1)*time.Second), cfg), siteKey); why != "" {
 			t.Fatal(why)
 		}
 	}
 	if b, _ := os.ReadFile(path); string(b) != string(first) {
 		t.Fatal("written again")
 	}
-	r.a.replayed(plainAt(r.now.Add(time.Minute), `"_type":"reboot"`), siteKey)
+	r.a.guard.Replayed(plainAt(r.now.Add(time.Minute), `"_type":"reboot"`), siteKey)
 	if b, _ := os.ReadFile(path); string(b) == string(first) {
 		t.Fatal("a command is not written")
 	}
@@ -306,8 +307,8 @@ func TestAKeyThatIsNoneIsNotTaken(t *testing.T) {
 	if r.a.session.Adopted() || r.a.session.AuthKey() != inform.DefaultKey {
 		t.Fatal("adopted with it")
 	}
-	if badKey([]byte(`{"cmd":"set-adopt","key":"`+siteKey+`"}`), siteKey) != "" ||
-		badKey([]byte(`{"mgmt_cfg":"authkey=x\n"}`), siteKey) != "" {
+	if exchange.BadKey([]byte(`{"cmd":"set-adopt","key":"`+siteKey+`"}`), siteKey) != "" ||
+		exchange.BadKey([]byte(`{"mgmt_cfg":"authkey=x\n"}`), siteKey) != "" {
 		t.Fatal("a good answer refused")
 	}
 }

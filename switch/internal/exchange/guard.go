@@ -1,4 +1,4 @@
-package agent
+package exchange
 
 import (
 	"crypto/sha256"
@@ -16,8 +16,8 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 )
 
-// markFile keeps the replay mark, so an answer recorded before a restart is not taken after it.
-const markFile = "answered.json"
+// MarkFile keeps the replay mark, so an answer recorded before a restart is not taken after it.
+const MarkFile = "answered.json"
 
 // replayMark is the newest answer taken on an adopted key.
 type replayMark struct {
@@ -25,6 +25,25 @@ type replayMark struct {
 	Time int64  `json:"time"` // its server_time_in_utc, milliseconds
 
 	config [sha256.Size]byte // the last setparam taken, without its time
+}
+
+// clockLead is how far a controller's clock may be from the switch's to be taken for right.
+const clockLead = 5 * time.Minute
+
+// Guard refuses answers that were played back.
+type Guard struct {
+	Dir    string // where the mark is kept
+	Now    func() time.Time
+	Synced func() bool // whether the clock was set from the network
+	Log    func(format string, args ...any)
+	Once   func(kind, format string, args ...any) // logs a message of a kind when it differs from the last; "" clears it
+	mark   replayMark
+}
+
+// Load reads the mark an earlier run left.
+func (g *Guard) Load() (err error) {
+	g.mark, err = loadMark(g.Dir)
+	return err
 }
 
 // keyID names a key without giving it away.
@@ -36,7 +55,7 @@ func keyID(key string) string {
 // loadMark reads the mark. A file that does not decode is an error, as for the state: starting without it would let old
 // answers in.
 func loadMark(dir string) (replayMark, error) {
-	path := filepath.Join(dir, markFile)
+	path := filepath.Join(dir, MarkFile)
 	var m replayMark
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -51,22 +70,22 @@ func loadMark(dir string) (replayMark, error) {
 	return m, nil
 }
 
-// clockSynced says whether the kernel's clock has been set from a time server. A switch has no clock of its own: until
+// ClockSynced says whether the kernel's clock has been set from a time server. A switch has no clock of its own: until
 // then it shows some time in the past.
-func clockSynced() bool {
+func ClockSynced() bool {
 	const timeError = 5 // TIME_ERROR: not synchronised
 	var t syscall.Timex
 	state, err := syscall.Adjtimex(&t)
 	return err == nil && state != timeError
 }
 
-// replayed says why an answer on an adopted key is one the agent has had before, or "": every answer but a noop carries
+// Replayed says why an answer on an adopted key is one the agent has had before, or "": every answer but a noop carries
 // the controller's clock, and only a newer one is taken. The mark is saved before the answer is acted on, or a recorded
 // Restart would work again after each restart it causes.
 //
 // A controller whose clock was once far in the future would never be heard again. An older answer is therefore taken when
 // the mark is ahead of the switch's clock and the answer is not, but only once that clock is known to be right.
-func (a *Agent) replayed(plain []byte, key string) string {
+func (g *Guard) Replayed(plain []byte, key string) string {
 	if key == inform.DefaultKey {
 		return ""
 	}
@@ -77,7 +96,7 @@ func (a *Agent) replayed(plain []byte, key string) string {
 	if json.Unmarshal(plain, &r) != nil || r.Type == "noop" {
 		return ""
 	}
-	last := a.mark
+	last := g.mark
 	if last.Key != keyID(key) {
 		last = replayMark{Key: keyID(key)}
 	}
@@ -89,11 +108,11 @@ func (a *Agent) replayed(plain []byte, key string) string {
 		return ""
 	}
 	if sent <= last.Time {
-		now, lead := a.now().UnixMilli(), clockLead.Milliseconds()
-		if last.Time <= now+lead || sent > now+lead || sent < now-lead || !a.synced() {
+		now, lead := g.Now().UnixMilli(), clockLead.Milliseconds()
+		if last.Time <= now+lead || sent > now+lead || sent < now-lead || !g.Synced() {
 			return fmt.Sprintf("%q answer not newer than the last one (played back?)", r.Type)
 		}
-		a.log.Printf("the controller's clock went back to %s: taken as set right", time.UnixMilli(sent).Format(time.DateTime))
+		g.Log("the controller's clock went back to %s: taken as set right", time.UnixMilli(sent).Format(time.DateTime))
 	}
 	next := replayMark{Key: last.Key, Time: sent}
 	// A config the switch refuses comes back with every answer. One that differs only in its time changes nothing, now or
@@ -102,15 +121,15 @@ func (a *Agent) replayed(plain []byte, key string) string {
 		next.config = configSum(plain)
 	}
 	same := r.Type == "setparam" && next.config == last.config && sent > last.Time
-	a.mark = next
+	g.mark = next
 	if same {
 		return ""
 	}
 	b, _ := json.Marshal(next)
-	if err := writeFile(filepath.Join(a.cfg.StateDir, markFile), append(b, '\n'), 0o600); err != nil {
-		a.logOnce("mark", "REPLAY MARK NOT SAVED (%v): after a restart this answer could be played back", err)
+	if err := WriteFile(filepath.Join(g.Dir, MarkFile), append(b, '\n'), 0o600); err != nil {
+		g.Once("mark", "REPLAY MARK NOT SAVED (%v): after a restart this answer could be played back", err)
 	} else {
-		a.logOnce("mark", "")
+		g.Once("mark", "")
 	}
 	return ""
 }
@@ -124,10 +143,10 @@ func configSum(plain []byte) [sha256.Size]byte {
 	return sha256.Sum256(b)
 }
 
-// unproven names the type of an answer on the default key that is not to be acted on, or is "". That key is public, so
+// Unproven names the type of an answer on the default key that is not to be acted on, or is "". That key is public, so
 // such an answer proves nothing about its sender, and the only one a controller sends on it, besides a noop, is the
 // setparam whose mgmt_cfg gives the device its key (docs/protocol.md, "Over inform").
-func unproven(plain []byte, key string) string {
+func Unproven(plain []byte, key string) string {
 	if key != inform.DefaultKey {
 		return ""
 	}
@@ -152,17 +171,17 @@ func unproven(plain []byte, key string) string {
 	return fmt.Sprintf("%q", r.Type)
 }
 
-// isSetparam says whether an answer is a setparam. On the default key, past unproven, that is an adoption.
-func isSetparam(plain []byte) bool {
+// IsSetparam says whether an answer is a setparam. On the default key, past Unproven, that is an adoption.
+func IsSetparam(plain []byte) bool {
 	var r struct {
 		Type string `json:"_type"`
 	}
 	return json.Unmarshal(plain, &r) == nil && r.Type == "setparam"
 }
 
-// badKey says what is wrong with the key an answer gives the device, or "": one that cannot be used would be saved, and
+// BadKey says what is wrong with the key an answer gives the device, or "": one that cannot be used would be saved, and
 // the agent could neither inform nor start again.
-func badKey(plain []byte, key string) string {
+func BadKey(plain []byte, key string) string {
 	var r struct {
 		Cmd  string `json:"cmd"`
 		Key  string `json:"key"`

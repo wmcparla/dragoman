@@ -18,6 +18,7 @@ import (
 	"oddparts.dev/unifi-emu/inform"
 
 	"github.com/wmcparla/dragoman/switch/internal/config"
+	"github.com/wmcparla/dragoman/switch/internal/exchange"
 	"github.com/wmcparla/dragoman/switch/internal/identity"
 	"github.com/wmcparla/dragoman/switch/internal/lldp"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
@@ -38,7 +39,6 @@ const (
 	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
 	portWait        = 10 * time.Second // for netifd to move ports into or out of a bonding device; it takes well under one
 	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
-	clockLead       = 5 * time.Minute  // how far a controller's clock may be from the switch's to be taken for right
 )
 
 // Agent is one switch presenting itself to one controller.
@@ -62,7 +62,7 @@ type Agent struct {
 	portWait time.Duration     // how long ports may take to move on a reload
 	interval time.Duration     // the controller's inform interval
 	failures int               // informs in a row with no answer, for the back-off
-	mark     replayMark        // the newest answer taken (replay.go)
+	guard    exchange.Guard    // refuses played-back answers
 	synced   func() bool       // whether the clock was set from the network
 	logged   map[string]string // the last message of each kind logged once, so repeats stay quiet
 
@@ -147,10 +147,10 @@ type probation struct {
 	deadline   time.Time
 }
 
-// New makes the agent for a switch with the ports of layout that does features. state is what LoadState returned (nil for a device never adopted).
+// New makes the agent for a switch with the ports of layout that does features. state is what exchange.LoadState returned (nil for a device never adopted).
 func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, host Host, tel telemetry.Reader,
 	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
-	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now, synced: clockSynced,
+	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now, synced: exchange.ClockSynced,
 		portWait: portWait, interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
 		notAll:   map[string]bool{},
 		poeCycle: map[string]time.Time{}, poeTries: map[string]int{}}
@@ -165,18 +165,20 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 	a.session = inform.NewSessionWith(desc, cfg.InformURL, a.now(), inform.SessionOptions{
 		Payload:         inform.PayloadFunc(a.fill),
 		Resume:          state,
-		OnChange:        SaveState(cfg.StateDir),
+		OnChange:        exchange.SaveState(cfg.StateDir),
 		DeferCfgVersion: true,
 	})
 	if u := a.session.InformURL(); u != cfg.InformURL {
 		a.log.Printf("informing %s, the URL the controller gave at adoption (%s has %s; delete %s/%s to start over)",
-			u, config.Path, cfg.InformURL, cfg.StateDir, stateFile)
+			u, config.Path, cfg.InformURL, cfg.StateDir, exchange.StateFile)
 	}
 	var err error
 	if a.counterBase, err = loadCounterBase(cfg.StateDir, a.bootID()); err != nil {
 		a.log.Printf("counter resets not read (%v): totals are reported from the chip's counters", err)
 	}
-	if a.mark, err = loadMark(cfg.StateDir); err != nil {
+	a.guard = exchange.Guard{Dir: cfg.StateDir, Now: func() time.Time { return a.now() }, Synced: func() bool { return a.synced() },
+		Log: a.log.Printf, Once: a.logOnce}
+	if err = a.guard.Load(); err != nil {
 		return nil, err
 	}
 	j, err := loadJournal(cfg.StateDir)
@@ -299,7 +301,7 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 		a.log.Printf("inform not encoded: %v", err)
 		return false, a.backoff()
 	}
-	status, body, err := post(ctx, url, enc)
+	status, body, err := exchange.Post(ctx, url, enc)
 	switch {
 	case err != nil:
 		if ctx.Err() == nil {
@@ -323,26 +325,26 @@ func (a *Agent) inform(ctx context.Context) (bool, time.Duration) {
 	if len(body) == 0 {
 		return true, a.interval
 	}
-	plain, err := decodeAnswer(body, key)
+	plain, err := exchange.DecodeAnswer(body, key)
 	if err != nil {
 		a.log.Printf("inform: answer refused: %v", err)
 		return false, a.backoff()
 	}
-	if reason := a.replayed(plain, key); reason != "" {
+	if reason := a.guard.Replayed(plain, key); reason != "" {
 		a.log.Printf("inform: answer ignored: %s", reason)
 		return true, pendingWait
 	}
-	if kind := unproven(plain, key); kind != "" {
+	if kind := exchange.Unproven(plain, key); kind != "" {
 		a.logOnce("unproven", "inform: %s answer ignored: this device is not adopted", kind)
 		return true, pendingWait
 	}
-	if text := badKey(plain, key); text != "" {
+	if text := exchange.BadKey(plain, key); text != "" {
 		a.log.Printf("inform: answer ignored: it gives a key that is none (%s)", text)
 		return true, pendingWait
 	}
 	// What is left on the default key gives the device a key: an adoption. Whoever adopts a switch that applies runs it, so
 	// it is adopted in a dry run (docs/switch.md, "Adoption").
-	if key == inform.DefaultKey && a.cfg.Apply && isSetparam(plain) {
+	if key == inform.DefaultKey && a.cfg.Apply && exchange.IsSetparam(plain) {
 		a.logOnce("adoption", "ADOPTION REFUSED: apply is 1, and anyone who can answer in the controller's place could adopt "+
 			"this switch. If it was you: set apply to 0, restart the agent, adopt it, then set apply to 1 again")
 		return true, pendingWait
