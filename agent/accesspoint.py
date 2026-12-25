@@ -283,6 +283,7 @@ class AccessPoint:
         if "_experience" not in vars(self):
             self._experience = Experience()
         self.air, self.scores = air, self._experience.scores(air.stations)
+        self._name_missing()
 
     def apply(self, system_cfg):
         self.ids = wlan_ids(system_cfg)

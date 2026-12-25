@@ -226,6 +226,35 @@ class Inform(unittest.TestCase):
                           "has_fan", "stack_table"} & set(body))
 
 
+class MissingWlan(unittest.TestCase):
+    """The log names an SSID the controller has no WLAN for, once."""
+    GUEST = AIR._replace(vaps=[*AIR.vaps, Vap("wifi0", "Guest", "02:00:00:00:01:01")])
+
+    def named(self, *steps):
+        """What each step logs."""
+        out = []
+        for step in steps:
+            with self.assertLogs("dragoman.ap", "INFO") as logs:
+                accesspoint.log.info("-")           # assertLogs wants a line
+                step()
+            out.append([line.split("named ")[1].split(":")[0] for line in logs.output[1:]])
+        return out
+
+    def test_an_ssid_that_shows_up_later(self):
+        b = Shown()
+        self.assertEqual(self.named(lambda: b.heard(AIR), lambda: b.apply(CFG), lambda: b.heard(self.GUEST),
+                                    lambda: b.heard(self.GUEST), lambda: b.heard(AIR), lambda: b.heard(self.GUEST)),
+                         [[], [], ["'Guest'"], [], [], ["'Guest'"]])
+
+    def test_a_config_applied_before_the_first_reading(self):
+        b = Shown()                                  # as at a restart
+        self.assertEqual(self.named(lambda: b.apply(""), lambda: b.heard(AIR), lambda: b.heard(AIR)), [[], ["'Lab'"], []])
+
+    def test_nothing_is_missing_before_the_controllers_config(self):
+        b = Shown()
+        self.assertEqual(self.named(lambda: b.heard(AIR)), [[]])
+
+
 class Switches(unittest.TestCase):
     """The hooks an access point needs do nothing to a switch."""
 
@@ -285,11 +314,11 @@ class OnDisk(unittest.TestCase):
         self.assertEqual(b.ids, {"Lab": ID})
         files = self.files()
         self.assertIn("system_cfg.txt", files)
-        self.assertGreater(len(files), 2)          # the message log and the history too
+        self.assertIn("messages.jsonl", files)
+        self.assertTrue([n for n in files if n.startswith("cfg" + os.sep)], files)     # the history
         for name, text in files.items():
-            for secret in ("wifi-password", "0123456789abcdef", "radius-password"):
+            for secret in ("wifi-password", "0123456789abcdef", "radius-password", "new-password"):
                 self.assertNotIn(secret, text, name)
-        self.assertNotIn("new-password", files["system_cfg.txt"])
 
     def test_what_is_kept_is_enough_to_start_again(self):
         kept = Shown().keep(SECRETS)

@@ -560,16 +560,16 @@ def take_mgmt(mgmt, state, backend):
     return True
 
 
-def record(reply, state):
+def record(reply, state, backend):
     """Keep every non-noop reply for reading: messages.jsonl (secrets redacted), and with DEVICE_CFG_HISTORY=N the
-    last N system_cfg texts under cfg/ (secrets redacted too) so successive versions can be compared. Only the
+    last N system_cfg texts under cfg/ (what backend.keep() leaves of them, secrets redacted too) so successive versions can be compared. Only the
     current config, system_cfg.txt, is kept whole: the agent applies it again at start."""
     entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "cfgversion_before": state["cfgversion"],
              "reply": redact({k: v for k, v in reply.items() if k != "system_cfg"})}
     if "system_cfg" in reply and CFG_HISTORY:
         os.makedirs(os.path.join(STATE_DIR, "cfg"), mode=0o700, exist_ok=True)
         name = time.strftime("%Y%m%d-%H%M%S") + ".txt"
-        save_text(os.path.join("cfg", name), redact_text(reply["system_cfg"]))
+        save_text(os.path.join("cfg", name), redact_text(backend.keep(reply["system_cfg"])))
         entry["system_cfg_saved"] = name
         prune_history(CFG_HISTORY)
     log_message(entry)
@@ -674,7 +674,7 @@ def handle(reply, state, backend):
             # The config that failed, sent again with every answer until it is confirmed: nothing new to keep or
             # log until its pause is over.
             return 10
-    record(reply, state)
+    record(reply, state, backend)
     if kind == "setparam":
         names = sorted(k for k in reply if not k.startswith("_"))
         log.info("setparam with %s", ", ".join(names))

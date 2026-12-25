@@ -23,7 +23,8 @@ An access point outside the group is then not sent the WLAN at all (checked on N
 
 The controller sends every access point the passwords of its WLANs. The agent has no use for them and does not write them to
 disk: of the config it keeps only the WLANs' names and ids and the device login, by name (`accesspoint.KEPT`), so a secret in a
-field nobody knows yet is not kept either. The message log and the history (`DEVICE_CFG_HISTORY`) are redacted, as for a switch.
+field nobody knows yet is not kept either. The same goes for the history (`DEVICE_CFG_HISTORY`), which is then redacted as well. The
+message log has no config in it.
 
 ## Writing a backend
 
