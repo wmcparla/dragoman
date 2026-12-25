@@ -101,7 +101,7 @@ On an HC-SWTGW218AS or ZX-SWTGW218AS with firmware V1.9.1 the agent also sets:
 | IGMP snooping, on any network | IGMP Enable. The switch has one setting for all VLANs, and no querier |
 | spanning tree, bridge priority, edge ports | with `HORACO_STP=1` only, see "Spanning tree" |
 | Reset Stats for all ports | Clear on the Port Statistics page. One port alone is not possible |
-| Restart | with `HORACO_ALLOW_REBOOT=1` only. Changes that were not saved are lost |
+| Restart | with `HORACO_ALLOW_REBOOT=1` only, and not in a dry run. Changes that were not saved are lost |
 
 It passes jumbo frames as shipped (16383 bytes), so the controller is not offered them. `DEVICE_FEATURES_OFF` can take away `lacp`,
 `isolation`, `storm-control`, `egress-rate-limit` and `igmp-snooping`: the switch's own setting then stays.
@@ -133,7 +133,7 @@ A config is refused whole, with the reason in the log, when
 - it would switch the uplink off or change its untagged VLAN, or change a port in `HORACO_PROTECT`;
 - a port is in a link aggregation, on the switch or in UniFi. On V1.9.1 (above) only if it is one without LACP, or has more than four ports,
   or is the third;
-- it would change the uplink's speed or aggregation, or make it the mirror port; or there would be two mirror ports;
+- it would change the uplink's speed or aggregation, give it storm control or an egress limit, or make it the mirror port; or there would be two mirror ports;
 - there would be more than 32 VLANs, with those on the switch and VLAN 1;
 - a port would have no VLAN at all, or a kind of port the firmware does not have;
 - a VLAN on the switch has a name the agent cannot read, which V1.x would store damaged;

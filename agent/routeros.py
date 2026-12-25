@@ -775,7 +775,7 @@ class RouterOSBackend(PolledBackend):
     def apply(self, system_cfg):
         result = super().apply(system_cfg)
         if result is True and self.poe and self.apply_enabled and not self.first.held:
-            kv = dict(line.split("=", 1) for line in system_cfg.splitlines() if "=" in line)
+            kv = dict(line.split("=", 1) for line in system_cfg.split("\n") if "=" in line)
             try:
                 return self.apply_poe(kv)
             except polled.ERRORS as exc:

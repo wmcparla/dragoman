@@ -940,8 +940,9 @@ class HoracoBackend(PolledBackend):
             log.info("clear-counters: all ports")
 
     def reboot(self, reply):
-        if not self.allow_reboot or not self._more:
-            log.info("restart requested: not done (%s)", "not tested on this switch" if self.allow_reboot else "HORACO_ALLOW_REBOOT=0")
+        if not self.allow_reboot or not self._more or not self.apply_enabled:
+            log.info("restart requested: not done (%s)", "HORACO_ALLOW_REBOOT=0" if not self.allow_reboot else
+                     "not tested on this switch" if not self._more else "a dry run")
             return False
         self.web.get("info.cgi")
         try:

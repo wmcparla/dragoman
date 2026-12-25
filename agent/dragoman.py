@@ -129,7 +129,7 @@ def save_text(name, text):
 def kv(text):
     """key=value lines of a UniFi config text."""
     out = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         key, sep, value = line.partition("=")
         if sep:
             out[key.strip()] = value.strip()

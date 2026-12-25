@@ -11,7 +11,7 @@ def parse(text):
     """system_cfg text -> {"vlans": {index: {"id", "mode", "status"}}, "ports": {idx: {key: value, "vlan_modes":
     {vlan index: mode}}}, "stp_status", "stp_version", "stp_priority"}. Disabled VLANs are left out."""
     kv = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         k, sep, v = line.partition("=")
         if sep:
             kv[k.strip()] = v.strip()

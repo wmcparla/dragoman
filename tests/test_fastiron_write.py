@@ -63,6 +63,26 @@ class Writing(unittest.TestCase):
     def port(self, name):
         return self.sw.run["ports"][name]
 
+    def test_a_name_with_the_pagers_words(self):
+        b = self.ready()
+        self.assertTrue(b.apply(config({5: {"name": "--More-- x"}}, NETS[:1])))
+        self.assertEqual((self.port("1/1/5")["name"], self.sw.saves), ("--More-- x", 1))
+
+    def test_an_interface_that_does_not_open(self):
+        b = self.ready()
+        self.sw.strike["interface ethernet 1/1/5"] = lambda: "Somebody else is using it\n"
+        self.assertIs(b.apply(config({5: {"stp.port_mode": "disabled"}}, NETS[:1])), False)
+        self.assertNotIn("no spanning-tree", self.sw.typed)
+
+    def test_no_buttons_while_the_first_config_is_held(self):
+        b = self.backend(FASTIRON_POE="1")
+        b.tick()
+        b.apply(config({5: IN20}))
+        self.assertTrue(b.first.held)
+        b.power_cycle(1)
+        b.port_recovery(4)
+        self.assertEqual(self.sw.typed, [])
+
     def test_a_change_is_made_read_back_and_saved(self):
         b = self.ready()
         self.assertTrue(b.apply(config(CHANGE)))

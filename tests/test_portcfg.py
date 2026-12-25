@@ -34,6 +34,12 @@ class ParseTest(unittest.TestCase):
                                            edge="enabled", guard=True))
         self.assertEqual((c.vlans, c.priority), (frozenset({1, 20, 25, 30, 40, 50, 70, 80}), 32768))
 
+    def test_only_a_newline_ends_a_line(self):
+        for char in "\x0b\x0c\x1c\x85\u2028\r":
+            with self.subTest(repr(char)):
+                c, _ = portcfg.parse(cfg({1: {"name": f"desk{char}switch.port.2.status=disabled"}}), 2)
+                self.assertTrue(c.ports[2].enabled)
+
     def test_block_all_and_disabled(self):
         c, _ = portcfg.parse(cfg({1: {"@1": "exclude", "@2": "exclude", "@3": "exclude"}, 2: {"status": "disabled"}}), 2)
         self.assertEqual((c.ports[1].native, c.ports[1].tagged), (None, frozenset()))

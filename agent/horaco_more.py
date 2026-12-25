@@ -301,6 +301,12 @@ def refused(want, live, state, uplink):
             out.append(f"port {uplink} is the uplink and its link aggregation would change")
         if want.ports[uplink].speed != live.ports[uplink].speed:
             out.append(f"port {uplink} is the uplink and its speed would change")
+        # Too low a limit cuts the agent off, and only once it is saved, so that a restart would not bring the switch back.
+        w, l = want.ports[uplink], live.ports[uplink]
+        if w.storm and w.storm != l.storm:
+            out.append(f"port {uplink} is the uplink and would get storm control, which can cut the agent off: set it on the switch")
+        if w.egress and w.egress != l.egress:
+            out.append(f"port {uplink} is the uplink and would get an egress limit, which can cut the agent off: set it on the switch")
     return out
 
 

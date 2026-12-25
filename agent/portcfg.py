@@ -55,9 +55,9 @@ def clean_name(name):
 
 def parse(text, count):
     """(Config, notes) of a system_cfg for a switch with ports 1..count. Notes say what the controller asked for and
-    is not translated."""
+    is not translated. Lines end at a newline only: UniFi lets other characters that splitlines() takes for one into a name."""
     kv = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         k, sep, v = line.partition("=")
         if sep:
             kv[k.strip()] = v.strip()

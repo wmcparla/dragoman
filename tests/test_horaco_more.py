@@ -11,6 +11,7 @@ import capabilities
 import horaco
 import horaco_more as more
 import lifecycle
+import portcfg
 from tests.test_horaco_write import Case, cfg
 
 STP = "switch.stp.status=enabled"
@@ -68,7 +69,8 @@ class Setting(More):
         self.assertEqual(s.forms, [])
 
     def test_rates(self):
-        s, _ = self.start()
+        s, _ = self.start(HORACO_UPLINK="1")         # the uplink takes no limits, and port 9 is to get one
+        s.up.add(1)
         self.assertIs(self.send([*port(4, egress_rate_limit_kbps=1000), *port(5, egress_rate_limit_kbps=2500000), *storm(4, bcast="100"),
                                  *storm(6, bcast="0.33"), *storm(9, bcast="1")]), True)
         self.assertEqual((s.run["egress"][4], s.run["egress"][5]), (992, 0))
@@ -291,6 +293,20 @@ class Commands(More):
             s, b = self.start(HORACO_ALLOW_REBOOT=allow)
             b.tick()
             self.assertEqual((b.reboot({}), s.restarts), (allow == "1", int(allow)))
+
+    def test_no_restart_in_a_dry_run(self):
+        s, b = self.start(HORACO_ALLOW_REBOOT="1", HORACO_APPLY="0")
+        b.tick()
+        self.assertEqual((b.reboot({}), s.restarts), (False, 0))
+
+    def test_the_uplink_gets_no_limits(self):
+        live = portcfg.parse("", 9)[0]
+        for limit in ({"egress": 16}, {"storm": frozenset({"broadcast level 1"})}):
+            want = live._replace(ports={**live.ports, 9: live.ports[9]._replace(**limit)})
+            with self.subTest(limit):
+                self.assertIn("port 9 is the uplink and would get", "".join(more.refused(want, live, {}, 9)))
+                self.assertEqual(more.refused(want, live, {}, 8), [])
+                self.assertEqual(more.refused(want, want, {}, 9) + more.refused(live, want, {}, 9), [])
 
 
 class Breaking(More):
