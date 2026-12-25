@@ -189,6 +189,14 @@ def mac(numbers):
     return ":".join(f"{int(n):02x}" for n in numbers)
 
 
+def chassis_mac(kind, raw):
+    """The neighbour's MAC address, or None. Netgear's GS348T gives it as text ("02:00:...", subtype 7)."""
+    if kind == 4 and len(raw) == 6:
+        return mac(raw).upper()
+    text = label(raw).replace("-", ":")
+    return text.upper() if re.fullmatch(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}", text) else None
+
+
 def pick(ifs, spec):
     """The ifIndexes of the mapped ports, in order: "auto" is every Ethernet interface, else a list like "1-24,49"."""
     if spec == "auto":
@@ -295,18 +303,19 @@ class SnmpBackend(PolledBackend):
         if not chassis:
             return []
         kinds, remote = self.client.walk(f"{LLDP}.4.1.1.4"), self.client.walk(f"{LLDP}.4.1.1.7")
-        local = self.client.walk(f"{LLDP}.3.7.1.3")
+        local, descr = self.client.walk(f"{LLDP}.3.7.1.3"), self.client.walk(f"{LLDP}.4.1.1.8")
         named = {label(ifs[k].get(i)): i for k in ("descr", "name") for i in self.ports if label(ifs[k].get(i))}
         out = []
         for key, raw in chassis.items():
             number = key.split(".")[1]
             i = named.get(label(local.get(number))) or (number if number in self.ports else base.get(int(number)))
-            if kinds.get(key) != 4 or len(raw) != 6 or i not in self.ports:   # 4: a MAC address
+            chassis_id = chassis_mac(kinds.get(key), raw)
+            if chassis_id is None or i not in self.ports:
                 continue
             idx, port = self.ports.index(i) + 1, remote.get(key, b"")
             printable = all(32 <= b < 127 for b in port)
-            out.append({"chassis_id": mac(raw).upper(), "is_wired": True, "local_port_idx": idx,
-                        "local_port_name": f"Port {idx}", "port_descr": "",
+            out.append({"chassis_id": chassis_id, "is_wired": True, "local_port_idx": idx,
+                        "local_port_name": f"Port {idx}", "port_descr": label(descr.get(key)),
                         "port_id": port.decode() if printable else mac(port)})
         return out
 

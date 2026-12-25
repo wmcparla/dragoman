@@ -105,6 +105,15 @@ class SnmpTest(unittest.TestCase):
                          [("02:00:00:00:00:CC", 1, "Port 5")])
         self.assertEqual(b.system(), {"uptime": 123})
 
+    def test_a_neighbour_that_gives_its_mac_as_text(self):
+        """As a Netgear GS348T reports a UniFi gateway: chassis subtype 7, "02:00:..."."""
+        b = self.backend(mib() | {f"{LLDP}.4.1.1.4.0.55.1": 7, f"{LLDP}.4.1.1.5.0.55.1": b"02:00:00:00:00:cc",
+                                  f"{LLDP}.4.1.1.8.0.55.1": b"eth3"})
+        b.tick()
+        self.assertEqual([(n["chassis_id"], n["port_descr"]) for n in b.lldp()], [("02:00:00:00:00:CC", "eth3")])
+        for kind, raw in ((7, b"core-switch"), (5, bytes.fromhex("010a000001")), (7, bytes.fromhex("0200000000cc"))):
+            self.assertIsNone(snmp.chassis_mac(kind, raw))
+
     def test_vlans(self):
         c = self.backend(mib()).read_config()
         self.assertEqual(c.vlans, frozenset({1, 20, 30}))
