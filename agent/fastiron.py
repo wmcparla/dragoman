@@ -35,7 +35,7 @@ POE = "show inline power"            # only with FASTIRON_POE: UniFi shows no Po
 class Cli(clishell.Cli):
     allowed = re.compile(r"show [a-z0-9\-/ ]+|enable|skip-page-display")
     prompt = re.compile(r"(?:^|\n)([^\n]{1,120}?)([>#])[ \t]*$")
-    pager = re.compile(r"--More--[^\n\r]*")
+    pager = re.compile(clishell.LINE_START + r"--More--[^\n\r]*")
     refused = re.compile(r"^\s*(Invalid input|Error\b|Not authorized|Incomplete command|Ambiguous input|Unrecognized)", re.I | re.M)
     no_pager, enable_setting, docs = "skip-page-display", "FASTIRON_ENABLE_PW", "docs/fastiron.md"
 
@@ -49,6 +49,7 @@ class Writer(Cli):
                          r"|spanning-tree 802-1w|spanning-tree (?:802-1w )?priority \d+|(?:no )?multicast (?:active|passive)"
                          r"|inline power(?: (?:priority|power-limit|power-by-class) \d+)+|clear statistics(?: ethernet [\d/]+)?"
                          % (NAME_MAX, NAME_MAX))
+    enters = re.compile(r"configure terminal|interface .*|vlan \d+(?: by port)?")
 
     def _prompt(self, text):
         m = self.prompt.search(text)
@@ -141,7 +142,7 @@ def neighbours(text, ports):
     """The inform's lldp_table from `show lldp neighbors detail`: the neighbours that name themselves by a MAC."""
     out, port = [], None
     for part in re.split(r"^Local port: *", text, flags=re.M)[1:]:
-        port = part.split(None, 1)[0]
+        port = next(iter(part.split(None, 1)), "")
         if port not in ports:
             continue
         for n in re.split(r"^  Neighbor: ", part, flags=re.M)[1:]:
@@ -362,7 +363,7 @@ class FastIronBackend(CliWriteBackend):
         """The name of the port a command may act on, or None with a line in the log."""
         why = "a dry run" if not self.apply_enabled else "no such port" if not 1 <= port <= len(self.ports) else \
             "the uplink" if port == self.uplink else "in FASTIRON_PROTECT" if port in self.protect else \
-            f"not tried on FastIron {self._version or 'of an unknown version'}" if not plan.supported(self._version) else \
+            "the first config is held" if self.first.held else f"not tried on FastIron {self._version or 'of an unknown version'}" if not plan.supported(self._version) else \
             "an earlier change is not finished" if "goal" in self._note else ""
         if why:
             log.info("%s port %d: not done (%s)", what, port, why)
@@ -434,7 +435,7 @@ class FastIronBackend(CliWriteBackend):
 
     def fit(self, want, notes):
         """What an ICX cannot do, or the agent does not read, replaced by what the switch has."""
-        asked = dict(line.partition("=")[::2] for line in (self._cfg or "").splitlines())
+        asked = dict(line.partition("=")[::2] for line in (self._cfg or "").split("\n"))
         modes = backend.poe_modes(asked, [i for i in self._poe if f"switch.port.{i}.poe" in asked])
         if self.read_only:
             notes += [f"port {i}: PoE {mode} is not set, as this backend only reads" for i, mode in modes.items()

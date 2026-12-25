@@ -12,6 +12,7 @@ import tests.util  # noqa: F401  (puts agent/ on the path)
 import asyncssh
 
 import backend
+import clishell
 import fastiron
 import polled
 from tests.test_portcfg import cfg
@@ -128,6 +129,42 @@ class Parsing(unittest.TestCase):
 
     def test_pager_leaves_nothing_behind(self):
         self.assertEqual(fastiron.clean("one\r\n--More--, next page: Space, quit: Control-c\r          \rtwo  \r\n"), "one\ntwo\n")
+
+    def test_a_backspace_takes_the_character_before_it(self):
+        for said, shown in (("phone\b", "phon"), ("  \b", ""), ("\b\bab\b\b\bc", "c"), ("a b\b c", "a  c")):
+            with self.subTest(said):
+                self.assertEqual(fastiron.clean(said), shown)
+
+    def test_the_pagers_words_in_a_name_are_no_pager(self):
+        self.assertEqual(fastiron.clean("port-name --More--\r\nx"), "port-name --More--\nx")
+
+    def test_a_neighbour_without_a_port(self):
+        self.assertEqual(fastiron.neighbours("Local port: 1/1/1\nLocal port: ", ["1/1/1"]), [])
+
+    def test_a_long_table_in_small_pieces_is_not_gone_through_each_time(self):
+        rows, done = [f"0200.0000.{i:04x}  1/1/1  Dynamic  1\r\n" for i in range(3000)], []
+
+        class Process:
+            stdin = stdout = None
+
+            def __init__(self):
+                self.stdin = self.stdout = self
+                self.todo = ["SSH@lab ICX#"]
+
+            def write(self, text):
+                self.todo += [text.strip() + "\r\n", *(rows if "mac" in text else []), "SSH@lab ICX#"]
+
+            async def read(self, _):
+                return self.todo.pop(0)
+
+        async def run():
+            cli = fastiron.Cli(Process())
+            await cli.start()
+            real = clishell.clean
+            with mock.patch.object(clishell, "clean", lambda text, pager: done.append(len(text)) or real(text, pager)):
+                return await cli.run("show mac-address")
+        self.assertEqual(asyncio.run(run()).count("Dynamic"), 3000)
+        self.assertLess(sum(done), 5 * sum(map(len, rows)))
 
 
 class Switch:

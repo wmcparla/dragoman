@@ -46,6 +46,8 @@ def digest(want):
     ports = [[i, *(v if v == portcfg.ALL else sorted(v) if isinstance(v, frozenset) else v for v in p)]
              for i, p in sorted(want.ports.items())]
     whole = [sorted(want.vlans), want.priority, sorted(want.snoop or ())]
+    if not want.stp:            # only then: a config that failed under an earlier version keeps its name
+        whole.append("no spanning tree")
     return hashlib.sha256(json.dumps([ports, whole]).encode()).hexdigest()[:16]
 
 
@@ -221,11 +223,16 @@ class CliWriteBackend(CliBackend):
                 if n == len(READ_BACK):
                     raise
 
+    def _readable(self, states):
+        """`states` of the journal without what the switch no longer says since: waited for, that would never come."""
+        return states
+
     def _undo(self):
         """Take the change in the journal back: the ports it touched, and the VLANs it made that no other port uses. True once
         the switch runs its old settings; None, and tried again later, when it does not."""
-        before, goal, made = self.plan.load(self._note["before"]), self.plan.load(self._note["goal"]), set(self._note["made"])
-        live, now = self.read_config(), self._now
+        live, now, made = self.read_config(), self._now, set(self._note["made"])
+        was, goal = self.plan.load(self._note["before"]), self._readable(self.plan.load(self._note["goal"]))
+        before = self._readable(was)
         touched = {p for p in before if before[p] != goal[p]}
         to = {p: self._back(before[p], s) if p in touched else s for p, s in now.items()}
         used = {v for s in to.values() for v in s.vlans()}
@@ -234,6 +241,10 @@ class CliWriteBackend(CliBackend):
         if commands:
             self._send(commands, lenient=True)
             self._read_back()
+            before = self._readable(was)
+            touched &= before.keys()
+        if before != was:
+            log.info("WARNING: %s no longer says all of its settings, so some may not be as they were before the change", self.host)
         if not self.plan.same({p: self._now[p] for p in touched}, {p: before[p] for p in touched}):
             log.info("WARNING: %s does not run all of its old settings yet; tried again later", self.host)
             return None
@@ -250,11 +261,11 @@ class CliWriteBackend(CliBackend):
         if "goal" not in self._note:
             return False
         self.read_config()
-        if self.plan.same(self._now, self.plan.load(self._note["goal"])):
+        if self.plan.same(self._now, self._readable(self.plan.load(self._note["goal"]))):
             log.info("translator: %s runs the change that was cut off", self.host)
             self._write_note(before=None, goal=None, made=None, config=None, unsaved=True)
             return False
-        if self.plan.same(self._now, self.plan.load(self._note["before"])) and not self._note["made"]:
+        if self.plan.same(self._now, self._readable(self.plan.load(self._note["before"]))) and not self._note["made"]:
             # Most likely it was turned off and on after a lockout. Sent again, the config would lock the agent out again.
             log.info("translator: %s is back with its old settings", self.host)
             self._failed()

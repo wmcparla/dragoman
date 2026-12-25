@@ -24,7 +24,7 @@ NO_LOGIN_SHELLS = ("/bin/false", "/sbin/nologin", "/usr/sbin/nologin")
 def site_users(system_cfg):
     """{name: hash} of the accounts system_cfg allows to log in, or None when it has no users section at all."""
     kv = {}
-    for line in system_cfg.splitlines():
+    for line in system_cfg.split("\n"):
         k, sep, v = line.partition("=")
         if sep:
             kv[k.strip()] = v.strip()

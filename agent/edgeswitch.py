@@ -50,13 +50,14 @@ KEY_WAIT = 3                         # seconds to see whether an answer of one k
 SHAPE = "show interfaces cos-queue"   # of one port
 POE_OFF = 5                          # seconds without power in a power cycle
 NAME_MAX = 64
+UNREAD_MAX = 5                       # readings that wait for an answer an unfinished change needs
 NO_CHANNEL = 1000                    # added to UniFi's number of an aggregation the switch has no port-channel for
 
 
 class Cli(clishell.Cli):
     allowed = re.compile(r"show [a-z0-9\-/ ]+|enable|terminal length 0")
     prompt = re.compile(r"(?:^|\n)\*?(\([^\n]{1,120}?\)) ?([>#])[ \t]*$")
-    pager = re.compile(r"--More-- or \(q\)uit[^\n\r]*")
+    pager = re.compile(clishell.LINE_START + r"--More-- or \(q\)uit[^\n\r]*")
     refused = re.compile(r"^\s*(% ?\w|Command not found|Incomplete command|Ambiguous command|An invalid|Error\b)", re.I | re.M)
     no_pager, enable_setting, docs = "terminal length 0", "EDGESWITCH_ENABLE_PW", "docs/edgeswitch.md"
 
@@ -74,6 +75,7 @@ class Writer(Cli):
                          r"|(?:no )?vlan tagging \d+|vlan pvid \d+|vlan participation (?:include|exclude|auto) \d+"
                          r"|vlan acceptframe (?:all|vlanonly|admituntaggedonly)"
                          r"|description '[^\x00-\x1f'\"\\?!|]{1,%d}'|write memory confirm" % NAME_MAX)
+    enters = re.compile(r"configure|vlan database|interface .*")
 
     def _prompt(self, text):
         m = self.prompt.search(text)
@@ -575,6 +577,7 @@ class EdgeSwitchBackend(CliWriteBackend):
         self._poe, self._budget = {}, 0      # {UniFi port: readings}, watts
         self._ids = frozenset()              # the VLANs of the switch
         self._mute = self._told_mute = set()     # interfaces whose spanning tree is not known, and those the log named
+        self._unread = 0                     # readings in a row without an answer that an unfinished change needs
         self._channels = None                # the port-channels of the switch, empty ones too
         if not self.read_only:
             self.limits.update(max_vlan_count=plan.MAX_VLANS, max_aggregate_sessions=6)
@@ -640,6 +643,8 @@ class EdgeSwitchBackend(CliWriteBackend):
         trees, whole = {p: tree(a[c]) for p, c in each.items()}, bridge(a[STP_SUMMARY], a[STP_ACTIVE])
         if each:
             self._mute = {p for p in each if trees[p] is None}
+            if whole is None or self._mute - self._told_mute:
+                self._wait_for(STP_SUMMARY if whole is None else each[min(self._mute - self._told_mute)])
             if whole is None or not set(self.ports) - self._mute:
                 log.info("edgeswitch: %s does not say how its spanning tree is set; the controller is not offered it. Not understood: %s",
                          self.host, " and ".join([f"{STP_SUMMARY!r}, {STP_ACTIVE!r}"] * (whole is None)
@@ -668,12 +673,33 @@ class EdgeSwitchBackend(CliWriteBackend):
         self._ids = ids or frozenset()
         if snooping:
             self._read_snooping(a)
+        self._unread = 0
         return running(self.ports, found, self._now, switchport(a[SWITCHPORT]), ids, "storm-control" in self.features)
 
     def _withdraw(self, features, command):
         """Stop offering what the switch does not say how it is set: nothing could be read back, so nothing is changed."""
+        self._wait_for(command)
         log.info("edgeswitch: %s: %r is not understood; the controller is not offered %s", self.host, command, ", ".join(sorted(features)))
         self.features -= features
+
+    def _wait_for(self, command):
+        """One answer that fails must not end the undoing of a change, so while there is one the reading is tried again first."""
+        if "goal" in self._note and self._unread < UNREAD_MAX:
+            self._unread += 1
+            raise CliError(f"{command!r} is not understood, and an unfinished change needs it")
+
+    def _readable(self, states):
+        """`states` of the journal without what is no longer read."""
+        def fit(p, s):
+            now, gone = self._now[p], {}
+            if "egress-rate-limit" not in self.features:
+                gone["shape"] = now.shape
+            if "storm-control" not in self.features:
+                gone["storm"] = now.storm
+            if "stp" not in self.features or p in self._mute:
+                gone.update(stp=now.stp, edge=now.edge)
+            return s._replace(**gone)
+        return {p: fit(p, s) for p, s in states.items() if p in self._now}
 
     def _read_snooping(self, a):
         """IGMP snooping of the switch and of each VLAN, into self._now. `a` has the answers for the VLANs known before."""
@@ -717,7 +743,12 @@ class EdgeSwitchBackend(CliWriteBackend):
                            storm=storm.get(i, frozenset()) if "storm-control" in self.features else None,
                            poe=asked.get(i, s.poe != "shutdown" if s and s.poe else None))
             if s:
-                p = p._replace(speed=self._speed(i, p, s, self.ports[i - 1] in lifeline, notes), egress=self._egress(i, p, s, notes))
+                lead, said = self.ports[i - 1] in lifeline, []
+                p = p._replace(speed=self._speed(i, p, s, lead, notes), egress=self._egress(i, p, s, said))
+                limit = p.egress
+                if lead:
+                    p = self._no_limits(i, p, s, notes)
+                notes += said if p.egress == limit else []
             if not whole:
                 p = p._replace(stp=True, edge="auto")
             elif s and (s.lag or self.ports[i - 1]) in self._mute:
@@ -762,9 +793,20 @@ class EdgeSwitchBackend(CliWriteBackend):
                          f"the line rate, {s.line} Mbit/s, only")
         return gets
 
+    @staticmethod
+    def _no_limits(i, p, s, notes):
+        """The uplink gets no storm control or egress limit it does not have: one that is too low cuts the agent off, and only once it is
+        saved, so that a restart of the switch would not bring it back."""
+        for field, has, words in (("storm", s.storm, "storm control"), ("egress", s.shape * s.line * 10, "an egress limit")):
+            asked = getattr(p, field)
+            if asked and asked != has:
+                notes.append(f"port {i}: {words} is NOT set, as this is the uplink and it could cut the agent off: set it on the switch")
+                p = p._replace(**{field: has})
+        return p
+
     def _asked_storm(self, notes):
         """{UniFi port: its storm control} as the controller's config has it."""
-        kv = dict(line.strip().split("=", 1) for line in (self._cfg or "").splitlines() if "=" in line)
+        kv = dict(line.strip().split("=", 1) for line in (self._cfg or "").split("\n") if "=" in line)
         out = {}
         for i in range(1, len(self.ports) + 1):
             said = {k: kv.get(f"switch.port.{i}.stormctrl.{k}") for k in ("status", "type", *KINDS)}
@@ -803,7 +845,7 @@ class EdgeSwitchBackend(CliWriteBackend):
     def _asked_poe(self, notes):
         """{UniFi port: power on or off} as the controller's config has it. Passive 24 V is not the agent's to switch on: it can
         damage a device that does not expect it. A port that has it keeps it until it is switched off."""
-        kv = dict(line.strip().split("=", 1) for line in (self._cfg or "").splitlines() if "=" in line)
+        kv = dict(line.strip().split("=", 1) for line in (self._cfg or "").split("\n") if "=" in line)
         here = {i for i, p in enumerate(self.ports, start=1) if p in self._now and self._now[p].poe}
         out = {}
         for i, mode in backend.poe_modes(kv, [i for i in here if f"switch.port.{i}.poe" in kv]).items():

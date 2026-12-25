@@ -13,6 +13,7 @@ import cliwrite
 import edgeswitch
 import edgeswitch_plan as plan
 import lifecycle
+import portcfg
 from tests.edgeswitch_sim import EdgeSwitch
 from tests.test_portcfg import cfg
 
@@ -55,6 +56,51 @@ class Writing(unittest.TestCase):
             self.assertIs(b.apply(text), False)
         self.assertIn(why, "\n".join(logs.output))
         self.assertEqual(self.sw.typed[before:], [])
+
+    def test_the_uplink_gets_no_limits(self):
+        b, ports = self.ready(), self.sw.run["ports"]
+        limits = {"stormctrl.status": "enabled", "stormctrl.type": "rate", "stormctrl.bcast": "0", "egress_rate_limit_kbps": "64"}
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({13: limits, 4: limits}, NETS[:1])))
+        self.assertEqual([(ports[n]["storm"], ports[n]["shape"]) for n in (4, 13)], [({"broad": ("rate", 0)}, 1), ({}, 0)])
+        self.assertIn("port 13: storm control is NOT set", "\n".join(logs.output))
+        ports[13].update(shape=30, storm={"broad": ("level", 5)})
+        self.assertTrue(b.apply(config({13: limits}, NETS[:1])))             # it keeps its own, and may lose them
+        self.assertEqual((ports[13]["storm"], ports[13]["shape"]), ({"broad": ("level", 5)}, 30))
+        self.assertTrue(b.apply(config(None, NETS[:1])))
+        self.assertEqual((ports[13]["storm"], ports[13]["shape"]), ({}, 0))
+
+    def test_an_answer_that_fails_while_a_change_is_undone(self):
+        for times in (1, 99):          # `show` fails once, or from then on
+            for show in ("show interfaces cos-queue 0/3", "show storm-control all", "show spanning-tree interface detailed 0/4", "show igmpsnooping"):
+                with self.subTest(times=times, show=show):
+                    self.setUp()
+                    b, left, real = self.ready(), [None], self.sw._do
+                    own = {"egress_rate_limit_kbps": "300000", "stp.port_mode": "disabled", "stormctrl.status": "enabled", "stormctrl.type": "level",
+                           "stormctrl.bcast": "5"}
+                    self.assertTrue(b.apply(config({4: own})))
+                    before = copy.deepcopy(self.sw.run["ports"])
+
+                    def do(cmd, mode):
+                        if cmd == "vlan pvid 20" and left[0] is None:
+                            left[0] = times
+                            return "% Invalid input\n"
+                        if cmd == show and left[0]:
+                            left[0] -= 1
+                            return "% Invalid input\n"
+                        return real(cmd, mode)
+                    self.sw._do = do
+                    b.apply(config({6: {"pvid": 20, "@1": "exclude", "@2": "untagged"}}))
+                    said = [b.apply(config({4: own, 8: {"status": "disabled"}})) for _ in range(4)]
+                    self.assertIs(said[-1], True)
+                    self.assertFalse(self.sw.run["ports"][8]["on"])
+                    self.assertEqual(self.sw.run["ports"][6]["pvid"], 1)
+                    if times == 1:
+                        self.assertEqual(self.sw.run["ports"][4], before[4])
+
+    def test_spanning_tree_alone_makes_another_config(self):
+        want = portcfg.parse(config(), 16)[0]
+        self.assertNotEqual(plan.digest(want), plan.digest(want._replace(stp=False)))
 
     def test_a_change_is_made_read_back_and_saved(self):
         b = self.ready()

@@ -21,7 +21,7 @@ SESSION_RE = re.compile(r"monitor session (\d+) ")
 def ports_from_text(text):
     """{port idx: {key: value}} for the switch.port.N.* lines of a system_cfg."""
     out = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         k, sep, v = line.partition("=")
         m = re.fullmatch(r"switch\.port\.(\d+)\.([\w.\-]+)", k.strip()) if sep else None
         if m:

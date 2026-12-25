@@ -20,7 +20,11 @@ MAX_OUTPUT = 8 * 1024 * 1024        # characters of one command
 LEGACY = {"kex_algs": "+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
           "encryption_algs": "+aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc",
           "server_host_key_algs": "+ssh-rsa,ssh-dss"}
+LINE_START = r"(?<![^\r\n])"       # for a pager's pattern: the same words in the middle of a line are a name, or an echo
 CONTROL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x07\x0b\x0c\x0e-\x1f]")
+
+# Output is only looked at as a whole when its end may be a prompt or a question: a long table comes in thousands of pieces.
+MAY_END = re.compile(r"[>#:)?][ \t]*$")
 
 
 class CliError(ValueError):
@@ -33,8 +37,14 @@ def clean(text, pager):
     """Output as a terminal would show it: pager lines wiped, no control characters or padding at line ends."""
     out = []
     for line in CONTROL.sub("", pager.sub("\r", text)).replace("\r\n", "\n").split("\n"):
-        while "\b" in line:
-            line = re.sub(r"[^\b]\b|^\b", "", line)
+        if "\b" in line:
+            kept = []
+            for ch in line:
+                if ch != "\b":
+                    kept.append(ch)
+                elif kept:
+                    kept.pop()
+            line = "".join(kept)
         out.append(line.rpartition("\r")[2].rstrip() if line.strip("\r ") else "")
     return "\n".join(out)
 
@@ -43,25 +53,27 @@ class Cli:
     """One login on an asyncssh process (anything with stdin.write and an async stdout.read). A subclass says how its
     switch talks; `prompt` has the host as its first group and ">" or "#" as its second."""
     allowed = prompt = pager = refused = None   # patterns; `allowed` must match a whole command, or it is not sent
+    enters = None                               # commands that open a mode: after one the prompt has to be another one
     no_pager = ""                               # the command that turns paging off for this session
     enable_setting = docs = ""                  # for the message about an `enable` that asks for a password
 
     def __init__(self, proc, enable_password="", timeout=TIMEOUT):
         self.proc, self.enable_password, self.timeout = proc, enable_password, timeout
-        self.buf, self.host = "", None
+        self.buf, self.host, self.at = "", None, None       # `at`: the last prompt
 
     async def _until(self, found):
         """Read until found(clean text) is true; its value and the text."""
-        paged = 0
+        paged = before = at = 0          # pager lines answered, those in the lines before `at`, and where the last line starts
         while True:
-            text = clean(self.buf, self.pager)
-            if (hit := found(text)):
+            if MAY_END.search(clean(self.buf[at:], self.pager)) and (hit := found(text := clean(self.buf, self.pager))):
                 self.buf = ""
                 return hit, text
-            pages = len(self.pager.findall(self.buf))
+            pages = before + len(self.pager.findall(self.buf, at))
             if pages > paged:            # no_pager was not taken
                 paged = pages
                 self.proc.stdin.write(" ")
+            if (end := self.buf.rfind("\n") + 1) > at:
+                before, at = before + len(self.pager.findall(self.buf, at, end)), end
             try:
                 chunk = await asyncio.wait_for(self.proc.stdout.read(65536), self.timeout)
             except asyncio.TimeoutError:
@@ -78,7 +90,7 @@ class Cli:
 
     async def start(self):
         m, _ = await self._until(self._prompt)
-        self.host = m[1].strip()
+        self.host, self.at = m[1].strip(), m[0].strip()
         if m[2] == ">":                  # user level: the running config needs the privileged one
             await self._enable()
         try:
@@ -116,10 +128,14 @@ class Cli:
             at = text.find(command)
             return self._prompt(text[at + len(command):]) if at >= 0 else None
         m, text = await self._until(done)
+        was, self.at = self.at, m[0].strip()
         out = text[text.find(command) + len(command):]
         out = out[:self.prompt.search(out).start()].strip("\n")
         if (no := self.refused.search(out[:400])):
             raise CliError(f"{command}: {out[no.start():].strip().splitlines()[0][:100]}")
+        if self.enters and self.enters.fullmatch(command) and self.at == was:
+            # What follows would be typed one level up, where it may mean the whole switch.
+            raise CliError(f"{command}: the switch stayed where it was ({' '.join(out.split())[:100] or 'it said nothing'})")
         return out
 
 

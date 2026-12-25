@@ -146,6 +146,9 @@ the switch's own, UniFi is not offered spanning tree and shows every port as Non
 limits and IGMP snooping are not offered either when the switch does not say how they are set; everything else goes on working. IGMP snooping is read
 for up to 64 VLANs; `DEVICE_FEATURES_OFF=igmp-snooping` leaves it to the switch.
 
+The **uplink gets no storm control and no egress limit** from UniFi: one that is too low would cut the agent off after it was saved. The log says
+so, and everything else in the config is applied. Set them on the switch, or take them off in UniFi.
+
 A config is refused whole, with the reason in the log, when
 
 - the agent does not know the uplink for sure: `EDGESWITCH_UPLINK` is not set, or that port has no link;
@@ -179,7 +182,7 @@ UniFi's defaults cannot replace settings that were made on the switch. The log n
 - After the last command everything is read back over a new login. Only when it is right is it saved (`write memory confirm`),
   unless `EDGESWITCH_SAVE=0`. Saving stores everything the switch runs, including changes made by hand and not saved.
 - When it is not right, or the switch refused a command, the ports are put back as they were, the VLANs just made are deleted, and
-  nothing is saved. Only a port name stays, and a setting that the switch does not let go. The same config is not sent again until it is changed in UniFi.
+  nothing is saved. When the switch stops saying how something is set meanwhile, the log warns that it may differ. Only a port name stays, and a setting that the switch does not let go. The same config is not sent again until it is changed in UniFi.
 - When the switch cannot be reached, nothing is saved and the log says that turning it off and on brings its saved settings back. The
   agent remembers the change, also when it is restarted, and finishes or undoes it before anything else.
 - Every minute the settings are compared again. What was changed by hand is set back to UniFi's, at most every 10 minutes.
