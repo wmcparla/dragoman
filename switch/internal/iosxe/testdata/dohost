@@ -8,5 +8,6 @@ case $1 in
 "show mac address-table") cat mac.txt ;;
 "show lldp neighbors detail") cat lldp.txt ;;
 "show version") cat version.txt ;;
+"show running-config" | "show vlan brief") python3 pylib/cli.py "$1" ;;
 *) printf 'show bogus\n     ^\n%% Invalid input detected at '"'^'"' marker.\n' ;;
 esac

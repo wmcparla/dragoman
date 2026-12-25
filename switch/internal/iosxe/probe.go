@@ -15,7 +15,7 @@ import (
 // Probe prints what a report needs to say whether this can work on a switch: the container, how long each command takes,
 // and what was understood of its answer. It prints no address, serial number, host name or description. It is 0 when
 // every command that the agent cannot do without worked.
-func Probe(ctx context.Context, w io.Writer, ios Shell, stateDir string) int {
+func Probe(ctx context.Context, w io.Writer, ios Shell, python Python, stateDir string) int {
 	line := func(name, format string, args ...any) {
 		fmt.Fprintf(w, "%-28s %s\n", name, fmt.Sprintf(format, args...))
 	}
@@ -66,6 +66,21 @@ func Probe(ctx context.Context, w io.Writer, ios Shell, stateDir string) int {
 		v := ParseVersion(t)
 		return fmt.Sprintf("%s, IOS XE %s, up %d s", orUnknown(v.Model), orUnknown(v.Release), v.Uptime)
 	})
+	show("show running-config", func(t string) string {
+		all, left := ParseRunning(t), 0
+		for _, p := range all {
+			if p.Left != "" {
+				left++
+			}
+		}
+		return fmt.Sprintf("%d ports, the VLANs of %d are not for the agent to change", len(all), left)
+	})
+	show("show vlan brief", func(t string) string { return fmt.Sprintf("%d VLANs", len(ParseVLANs(t))) })
+	if err := python.Check(ctx); err != nil {
+		line("changing the switch", "NOT POSSIBLE: %v", err)
+	} else {
+		line("changing the switch", "%s has the cli module", python.Path)
+	}
 	if !ok || ports == 0 {
 		return 1
 	}

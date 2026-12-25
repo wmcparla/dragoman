@@ -1,5 +1,5 @@
 // Package iosxe shows a Catalyst in the UniFi controller from the switch's own Guest Shell. It reads IOS with "show"
-// commands through dohost and changes nothing (docs/guestshell.md).
+// commands through dohost, and changes ports and VLANs only when told to (docs/guestshell.md).
 package iosxe
 
 import (
@@ -26,7 +26,7 @@ type Dohost struct {
 	Path string
 }
 
-// Show runs one show command. Anything else is refused here, so that no caller can change the switch.
+// Show runs one show command. Anything else is refused here, so that no caller can change the switch this way.
 func (d Dohost) Show(ctx context.Context, command string) (string, error) {
 	if err := readOnly(command); err != nil {
 		return "", err

@@ -2,7 +2,7 @@
 
 `agent/cisco.py` (`DEVICE_BACKEND=cisco`) puts a Cisco Catalyst behind the agent. Tested on a 3850-24T and a
 3850-12XS on IOS-XE 16.12.07. The Catalyst keeps its own OS; the agent talks to its management port.
-An experiment that runs on the switch itself and only shows it: [`docs/guestshell.md`](guestshell.md).
+An experiment that runs on the switch itself: [`docs/guestshell.md`](guestshell.md).
 
 ## Read
 

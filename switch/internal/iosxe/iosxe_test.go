@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,11 +147,14 @@ func TestSettings(t *testing.T) {
 	if s.MAC != "02:00:00:00:00:0c" || len(s.Ports) != 52 || s.Ports[36] != "Te1/0/37" || s.Uplink != "Te1/1/1" {
 		t.Fatalf("%+v", s)
 	}
-	_, err = parseSettings("inform_url = https://192.0.2.1/inform\nmac = 01:00:5e:00:00:01\nports = Gi0/0\nuplink = Po1\napply = 1\nsysid = x\nsysid = 2\n")
-	for _, want := range []string{"inform_url", "mac:", "ports:", "uplink:", `"apply" is not a setting`, "sysid:", "twice"} {
+	_, err = parseSettings("inform_url = https://192.0.2.1/inform\nmac = 01:00:5e:00:00:01\nports = Gi0/0\nuplink = Po1\napply = 1\nmode = write\nrollback = 5\nprotect = x\nsysid = x\nsysid = 2\n")
+	for _, want := range []string{"inform_url", "mac:", "ports:", "uplink:", `"apply" is not a setting`, "mode:", "rollback:", "protect:", "sysid:", "twice"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no word about %s in: %v", want, err)
 		}
+	}
+	if _, err = parseSettings("inform_url = http://192.0.2.1:8080/inform\nmac = 02:00:00:00:00:0c\nmode = apply\n"); err == nil || !strings.Contains(err.Error(), "uplink") {
+		t.Errorf("it applies without an uplink: %v", err)
 	}
 	for _, spec := range []string{"Gi1/0/5-2", "Gi1/0/1-999999999", "Gi1/0/1,Gi1/0/1", "Vlan1", "Xx1/0/1", ""} {
 		if got, err := ExpandPorts(spec); err == nil {
@@ -159,16 +163,51 @@ func TestSettings(t *testing.T) {
 	}
 }
 
-// controller stands in for UniFi: it adopts over inform, then sends one config, and keeps every inform.
+// controller stands in for UniFi: it adopts over inform, sends its config until that is reported, and keeps every inform.
 type controller struct {
-	mu     sync.Mutex
-	bodies []map[string]any
-	keys   []string
+	mu        sync.Mutex
+	bodies    []map[string]any
+	keys      []string
+	cfg, text string
+	dead      bool
+}
+
+func (c *controller) set(version, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cfg, c.text = version, text
+}
+
+func (c *controller) down(dead bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dead = dead
+}
+
+func (c *controller) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bodies, c.keys = nil, nil
+}
+
+func (c *controller) last() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bodies[len(c.bodies)-1]
+}
+
+func (c *controller) version() string {
+	v, _ := c.last()["cfgversion"].(string)
+	return v
 }
 
 func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.dead {
+		http.Error(w, "down", 503)
+		return
+	}
 	raw, _ := io.ReadAll(r.Body)
 	key := inform.DefaultKey
 	p, err := inform.Decode(raw, key)
@@ -183,35 +222,38 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var m map[string]any
 	_ = json.Unmarshal(p.Payload, &m)
 	c.bodies, c.keys = append(c.bodies, m), append(c.keys, key)
-	now := time.Now().UnixMilli() + int64(len(c.bodies))
-	answer := map[string]any{"_type": "noop", "interval": 1, "server_time_in_utc": now}
+	answer := map[string]any{"_type": "noop", "interval": 1}
 	switch {
 	case key == inform.DefaultKey:
-		answer = map[string]any{"_type": "setparam", "mgmt_cfg": "authkey=" + siteKey + "\ncfgversion=a1\n", "server_time_in_utc": now}
-	case m["cfgversion"] != "c0ffee":
-		answer = map[string]any{"_type": "setparam", "cfgversion": "c0ffee", "system_cfg": "switch.port.1.status=disabled\n", "server_time_in_utc": now}
+		answer = map[string]any{"_type": "setparam", "mgmt_cfg": "authkey=" + siteKey + "\ncfgversion=a1\n"}
+	case m["cfgversion"] != c.cfg:
+		answer = map[string]any{"_type": "setparam", "cfgversion": c.cfg, "system_cfg": c.text}
 	}
+	answer["server_time_in_utc"] = clock.Add(1)
 	b, _ := json.Marshal(answer)
 	enc, _ := (&inform.Packet{Payload: b}).EncodeGCM(key)
 	_, _ = w.Write(enc)
 }
 
+var clock atomic.Int64 // the controllers' time, always newer
+
+func init() { clock.Store(time.Now().UnixMilli()) }
+
 func TestAdoptionAndReport(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "log")
 	t.Setenv("DOHOST_LOG", ran)
-	c := &controller{}
+	c := &controller{cfg: "c0ffee", text: "switch.port.1.status=disabled\n"}
 	srv := httptest.NewServer(c)
 	defer srv.Close()
 	set := Settings{InformURL: srv.URL + "/inform", MAC: "02:00:00:00:00:0c", Model: "US48PRO", ModelDisplay: "USW-Pro-48-PoE",
-		Version: "8.0.8.17876", StateDir: t.TempDir()}
+		Version: "8.0.8.17876", StateDir: t.TempDir(), Mode: ModeShow}
 	var out bytes.Buffer
-	a, err := New(context.Background(), set, Dohost{Path: "testdata/dohost"}, log.New(&out, "", 0))
+	a, err := New(context.Background(), set, Dohost{Path: "testdata/dohost"}, nil, log.New(&out, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 4 {
-		a.read(context.Background())
-		a.inform(context.Background())
+		a.cycle(context.Background())
 	}
 	last := c.bodies[len(c.bodies)-1]
 	if c.keys[0] != inform.DefaultKey || c.keys[3] != siteKey || last["cfgversion"] != "c0ffee" || last["default"] != false {
@@ -234,7 +276,7 @@ func TestAdoptionAndReport(t *testing.T) {
 	if n := last["lldp_table"].([]any); len(n) != 2 || n[0].(map[string]any)["local_port_idx"] != 6.0 {
 		t.Errorf("neighbours %v", n)
 	}
-	if !strings.Contains(out.String(), "NOT applied (read-only)") {
+	if !strings.Contains(out.String(), "NOT applied (mode is show)") {
 		t.Errorf("the log does not say that the config was not applied:\n%s", &out)
 	}
 	if strings.Contains(out.String(), siteKey) {
@@ -247,7 +289,7 @@ func TestAdoptionAndReport(t *testing.T) {
 		}
 	}
 	// A restart goes on with the adoption.
-	a, err = New(context.Background(), set, Dohost{Path: "testdata/dohost"}, log.New(io.Discard, "", 0))
+	a, err = New(context.Background(), set, Dohost{Path: "testdata/dohost"}, nil, log.New(io.Discard, "", 0))
 	if err != nil || !a.session.Adopted() || a.session.AuthKey() != siteKey {
 		t.Errorf("after a restart: %v", err)
 	}
@@ -267,11 +309,11 @@ func (f failing) Show(ctx context.Context, command string) (string, error) {
 
 func TestAFailedReadKeepsTheLastPorts(t *testing.T) {
 	good := Dohost{Path: "testdata/dohost"}
-	set := Settings{InformURL: "http://192.0.2.1:8080/inform", MAC: "02:00:00:00:00:0c", Model: "US48PRO", StateDir: t.TempDir(), IP: "192.0.2.2"}
-	if _, err := New(context.Background(), set, failing{good, "show interfaces"}, log.New(io.Discard, "", 0)); err == nil {
+	set := Settings{InformURL: "http://192.0.2.1:8080/inform", MAC: "02:00:00:00:00:0c", Model: "US48PRO", StateDir: t.TempDir(), IP: "192.0.2.2", Mode: ModeShow}
+	if _, err := New(context.Background(), set, failing{good, "show interfaces"}, nil, log.New(io.Discard, "", 0)); err == nil {
 		t.Error("it started without ports")
 	}
-	a, err := New(context.Background(), set, failing{good, "show lldp neighbors detail"}, log.New(io.Discard, "", 0))
+	a, err := New(context.Background(), set, failing{good, "show lldp neighbors detail"}, nil, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,14 +323,15 @@ func TestAFailedReadKeepsTheLastPorts(t *testing.T) {
 		t.Errorf("%v", rows)
 	}
 	set.Ports = []string{"Te1/1/3", "Gi1/0/40"}
-	if _, err := New(context.Background(), set, good, log.New(io.Discard, "", 0)); err == nil || !strings.Contains(err.Error(), "Gi1/0/40") {
+	if _, err := New(context.Background(), set, good, nil, log.New(io.Discard, "", 0)); err == nil || !strings.Contains(err.Error(), "Gi1/0/40") {
 		t.Errorf("a port the switch does not have: %v", err)
 	}
 }
 
 func TestProbeNamesNothingPrivate(t *testing.T) {
+	newRig(t, ModeDryRun) // a switch to read
 	var out bytes.Buffer
-	if code := Probe(context.Background(), &out, Dohost{Path: "testdata/dohost"}, t.TempDir()); code != 0 {
+	if code := Probe(context.Background(), &out, Dohost{Path: "testdata/dohost"}, Python{Path: "python3"}, t.TempDir()); code != 0 {
 		t.Errorf("exit %d\n%s", code, &out)
 	}
 	for _, private := range []string{"lab-sw01", "0200.0000", "02:00:00", "192.0.2.", "FOC", "uplink", "phone"} {
@@ -296,12 +339,13 @@ func TestProbeNamesNothingPrivate(t *testing.T) {
 			t.Errorf("%q is in:\n%s", private, &out)
 		}
 	}
-	for _, want := range []string{"7 switch ports, 3 up", "100/1000/2.5G/5G/10GBaseTX as 10GE", "WS-C3850-12X48U", "16.12.15"} {
+	for _, want := range []string{"7 switch ports, 3 up", "100/1000/2.5G/5G/10GBaseTX as 10GE", "WS-C3850-12X48U", "16.12.15",
+		"7 ports, the VLANs of 3 are not", "4 VLANs", "python3 has the cli module"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%q is not in:\n%s", want, &out)
 		}
 	}
-	if code := Probe(context.Background(), io.Discard, Dohost{Path: "testdata/none"}, "/"); code == 0 {
+	if code := Probe(context.Background(), io.Discard, Dohost{Path: "testdata/none"}, Python{Path: "testdata/none"}, "/"); code == 0 {
 		t.Error("it is content without dohost")
 	}
 }

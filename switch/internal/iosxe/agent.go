@@ -28,10 +28,12 @@ const (
 	slowEvery       = 60 * time.Second // the MAC table, LLDP and "show version"
 )
 
-// Agent shows one Catalyst to one controller. It changes nothing on the switch.
+// Agent shows one Catalyst to one controller, and changes it as the setting mode says (apply.go).
 type Agent struct {
 	set     Settings
 	ios     Shell
+	conf    Configurer
+	w       writer
 	log     *log.Logger
 	session *inform.Session
 	guard   exchange.Guard
@@ -62,8 +64,8 @@ func SwitchPorts(all []Interface) []string {
 }
 
 // New reads the switch once and makes the agent.
-func New(ctx context.Context, set Settings, ios Shell, logger *log.Logger) (*Agent, error) {
-	a := &Agent{set: set, ios: ios, log: logger, now: time.Now, interval: defaultInterval, logged: map[string]string{},
+func New(ctx context.Context, set Settings, ios Shell, conf Configurer, logger *log.Logger) (*Agent, error) {
+	a := &Agent{set: set, ios: ios, conf: conf, log: logger, now: time.Now, interval: defaultInterval, logged: map[string]string{},
 		learned: map[string]time.Time{}}
 	text, err := ios.Show(ctx, "show interfaces")
 	if err != nil {
@@ -78,7 +80,7 @@ func New(ctx context.Context, set Settings, ios Shell, logger *log.Logger) (*Age
 	if len(a.ports) == 0 {
 		return nil, fmt.Errorf("no switch port found in \"show interfaces\"")
 	}
-	for _, p := range append(slices.Clone(a.ports), set.Uplink) {
+	for _, p := range slices.Concat(a.ports, []string{set.Uplink}, set.Protect) {
 		if p != "" && !slices.Contains(found, p) {
 			return nil, fmt.Errorf("the switch has no port %s", p)
 		}
@@ -87,6 +89,13 @@ func New(ctx context.Context, set Settings, ios Shell, logger *log.Logger) (*Age
 	state, err := exchange.LoadState(set.StateDir)
 	if err != nil {
 		return nil, err
+	}
+	again, err := a.loadWriter()
+	if err != nil {
+		return nil, err
+	}
+	if again && state != nil {
+		state.CfgVersion = "0"
 	}
 	hostname := set.Hostname
 	if hostname == "" {
@@ -108,9 +117,12 @@ func New(ctx context.Context, set Settings, ios Shell, logger *log.Logger) (*Age
 	if err := a.guard.Load(); err != nil {
 		return nil, err
 	}
-	logger.Printf("%s with IOS XE %s, %d ports (%s to %s), as %s (%s) to %s, adopted=%v; read-only: nothing on the switch is changed",
+	logger.Printf("%s with IOS XE %s, %d ports (%s to %s), as %s (%s) to %s, adopted=%v; mode %s",
 		orUnknown(a.version.Model), orUnknown(a.version.Release), len(a.ports), a.ports[0], a.ports[len(a.ports)-1], set.MAC,
-		set.Model, a.session.InformURL(), a.session.Adopted())
+		set.Model, a.session.InformURL(), a.session.Adopted(), set.Mode)
+	if set.Mode == ModeApply && !a.session.Adopted() {
+		logger.Printf("not adopted, and mode is apply: an adoption is refused until it is dry-run")
+	}
 	return a, nil
 }
 
@@ -124,8 +136,7 @@ func orUnknown(s string) string {
 // Run informs until ctx ends.
 func (a *Agent) Run(ctx context.Context) {
 	for {
-		a.read(ctx)
-		t := time.NewTimer(a.inform(ctx))
+		t := time.NewTimer(a.cycle(ctx))
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -133,6 +144,22 @@ func (a *Agent) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// cycle is one round: read, change what is due, inform. It returns the wait before the next.
+func (a *Agent) cycle(ctx context.Context) time.Duration {
+	a.read(ctx)
+	a.work(ctx)
+	started := a.now()
+	answered, wait := a.inform(ctx)
+	if a.w.change == nil {
+		return wait
+	}
+	if answered && !a.w.undoing && !started.Before(a.w.settleAt) {
+		a.confirm(ctx)
+		return soonWait
+	}
+	return min(wait, probeWait)
 }
 
 // read reads the ports, and now and then the rest. What cannot be read keeps its last reading.
@@ -166,8 +193,8 @@ func (a *Agent) readSlow(ctx context.Context) {
 	show("show version", func(t string) { a.version, a.versionAt = ParseVersion(t), a.now() })
 }
 
-// inform does one round trip and returns the wait before the next.
-func (a *Agent) inform(ctx context.Context) time.Duration {
+// inform does one round trip. answered says that the controller that adopted the switch answered; wait is the time to the next.
+func (a *Agent) inform(ctx context.Context) (answered bool, wait time.Duration) {
 	target := a.session.InformURL()
 	if p := config.URLProblem(target); p != "" {
 		a.logOnce("url", "the controller's inform URL is not used (%s); informing %s", p, a.set.InformURL)
@@ -177,7 +204,7 @@ func (a *Agent) inform(ctx context.Context) time.Duration {
 	sent, err := identity.Wire(a.session.BuildPayload(a.now()))
 	if err != nil {
 		a.log.Printf("inform not built: %v", err)
-		return a.backoff()
+		return false, a.backoff()
 	}
 	pkt := &inform.Packet{Payload: sent}
 	hw, _ := net.ParseMAC(a.set.MAC) // checked by New
@@ -185,7 +212,7 @@ func (a *Agent) inform(ctx context.Context) time.Duration {
 	enc, err := pkt.EncodeGCM(key)
 	if err != nil {
 		a.log.Printf("inform not encoded: %v", err)
-		return a.backoff()
+		return false, a.backoff()
 	}
 	status, body, err := exchange.Post(ctx, target, enc)
 	switch {
@@ -193,7 +220,7 @@ func (a *Agent) inform(ctx context.Context) time.Duration {
 		if ctx.Err() == nil {
 			a.logOnce("inform", "inform to %s failed: %v", target, err)
 		}
-		return a.backoff()
+		return false, a.backoff()
 	case status == 404:
 		a.failures = 0
 		if a.session.Adopted() {
@@ -201,34 +228,40 @@ func (a *Agent) inform(ctx context.Context) time.Duration {
 		} else {
 			a.logOnce("inform", "inform: HTTP 404 (pending: adopt it in the controller)")
 		}
-		return pendingWait
+		return false, pendingWait
 	case status != 200:
 		a.logOnce("inform", "inform: HTTP %d with %d bytes", status, len(body))
-		return a.backoff()
+		return false, a.backoff()
 	}
 	a.failures = 0
 	a.logOnce("inform", "inform: HTTP 200")
 	if len(body) == 0 {
-		return a.interval
+		return false, a.interval
 	}
 	plain, err := exchange.DecodeAnswer(body, key)
 	if err != nil {
 		a.log.Printf("inform: answer refused: %v", err)
-		return a.backoff()
+		return false, a.backoff()
 	}
 	if reason := a.guard.Replayed(plain, key); reason != "" {
 		a.log.Printf("inform: answer ignored: %s", reason)
-		return pendingWait
+		return false, pendingWait
 	}
 	if kind := exchange.Unproven(plain, key); kind != "" {
 		a.logOnce("unproven", "inform: %s answer ignored: this device is not adopted", kind)
-		return pendingWait
+		return false, pendingWait
 	}
 	if text := exchange.BadKey(plain, key); text != "" {
 		a.log.Printf("inform: answer ignored: it gives a key that is none (%s)", text)
-		return pendingWait
+		return false, pendingWait
 	}
-	return a.handle(a.session.Apply(a.now(), plain))
+	// What is left on the default key is an adoption, and anyone who answers in the controller's place can make one. Whoever
+	// adopts a switch that applies runs it, so that takes another mode (docs/switch.md, "Adoption").
+	if key == inform.DefaultKey && a.set.Mode == ModeApply && exchange.IsSetparam(plain) {
+		a.logOnce("adoption", "ADOPTION REFUSED: mode is apply. If it was you: set mode = dry-run, restart the agent, adopt it, then go back to apply")
+		return false, pendingWait
+	}
+	return key != inform.DefaultKey, a.handle(a.session.Apply(a.now(), plain))
 }
 
 // backoff is the wait after a failed inform: 10 s, doubling to a minute.
@@ -237,8 +270,7 @@ func (a *Agent) backoff() time.Duration {
 	return min(pendingWait<<min(a.failures-1, 3), maxBackoff)
 }
 
-// handle acts on what the Session did with an answer. A config is reported as taken, or the controller would show the
-// switch as provisioning for ever; the log says that it was not applied.
+// handle acts on what the Session did with an answer.
 func (a *Agent) handle(effects []inform.Effect) time.Duration {
 	wait := a.interval
 	for _, e := range effects {
@@ -250,26 +282,23 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			a.log.Printf("adopted: the controller gave its key")
 			wait = soonWait
 		case inform.EffectFactoryReset:
-			a.log.Printf("the controller forgot this device: back on the default key")
+			a.log.Printf("the controller forgot this device: back on the default key; the switch keeps its settings")
+			a.w.note.Matched, a.w.refused, a.w.checked = false, "", ""
+			a.saveNote()
 			wait = soonWait
 		case inform.EffectStateSaveFailed:
 			a.log.Printf("STATE NOT SAVED (%s): a restart now would lose it", e.Text)
 		case inform.EffectDecodeError:
 			a.log.Printf("answer not readable: %s", e.Text)
+		case inform.EffectCfgPending:
+			wait = time.Second // work has it before the next inform
 		case inform.EffectUnknownCmd, inform.EffectLocate, inform.EffectRebooted, inform.EffectUpgraded, inform.EffectPowerCycle,
 			inform.EffectPortRecovery, inform.EffectBlockedSTA:
 			if e.Kind != inform.EffectBlockedSTA || e.Text != "" { // an empty list comes with every adoption
-				a.log.Printf("controller request %d (%s) not done: read-only", e.Kind, e.Text)
+				a.log.Printf("controller request %d (%s) not done: not supported", e.Kind, e.Text)
 			}
 			// Any other is not logged: the text of the management settings holds the device's key.
 		}
-	}
-	if version, _, ok := a.session.Pending(); ok {
-		a.log.Printf("config %s: NOT applied (read-only); reported as taken", version)
-		if err := a.session.MarkApplied(version); err != nil {
-			a.log.Printf("STATE NOT SAVED (%v)", err)
-		}
-		wait = soonWait
 	}
 	return wait
 }
@@ -310,8 +339,12 @@ func (a *Agent) fill(m map[string]any, now time.Time, st inform.SessionState) {
 	if a.set.SysID != 0 {
 		m["sysid"] = a.set.SysID
 	}
-	// Nothing is claimed: a claim makes the controller offer a control that would do nothing here.
-	m["switch_caps"] = map[string]any{"feature_caps": 0, "feature_caps2": 0, "stp_caps": 0, "storm_control_caps": 0, "vlan_caps": 0,
+	// In mode show nothing is claimed: a claim makes the controller offer a control that would do nothing here.
+	vlans := 0
+	if a.set.Mode != ModeShow {
+		vlans = capbits.SwitchVLANCapAccess | capbits.SwitchVLANCapTagging
+	}
+	m["switch_caps"] = map[string]any{"feature_caps": 0, "feature_caps2": 0, "stp_caps": 0, "storm_control_caps": 0, "vlan_caps": vlans,
 		"igmp_snoop_caps": 0, "max_mirror_sessions": 0, "max_aggregate_sessions": 0}
 	delete(m, "sys_stats") // the Session's stand-in
 	rows, speed := a.portTable(now)

@@ -1,0 +1,47 @@
+version 16.12
+!
+hostname lab-sw01
+!
+interface GigabitEthernet0/0
+ vrf forwarding Mgmt-vrf
+ ip address 192.0.2.10 255.255.255.0
+!
+interface GigabitEthernet1/0/1
+ description desk
+ switchport access vlan 20
+ switchport mode access
+ spanning-tree portfast
+!
+interface GigabitEthernet1/0/2
+ description desk is up, line protocol is up
+ shutdown
+!
+interface TenGigabitEthernet1/0/37
+ description ap
+ switchport trunk native vlan 20
+ switchport trunk allowed vlan 20,30
+ switchport trunk allowed vlan add 99
+ switchport mode trunk
+!
+interface TenGigabitEthernet1/0/38
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+!
+interface GigabitEthernet1/1/1
+ no switchport
+ no ip address
+!
+interface TenGigabitEthernet1/1/3
+ description uplink
+ switchport mode trunk
+!
+interface TenGigabitEthernet1/1/4
+ channel-group 1 mode active
+!
+interface Vlan1
+ no ip address
+!
+line con 0
+ stopbits 1
+!
