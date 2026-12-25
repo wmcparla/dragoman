@@ -534,10 +534,11 @@ class Web:
         if form is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         try:
-            conn.request("GET" if form is None else "POST", f"/{path}",
-                         None if form is None else urllib.parse.urlencode(form), headers)
-            r = conn.getresponse()
-            body = webread.read(r).decode("utf-8", "replace")
+            with webread.deadline(conn):
+                conn.request("GET" if form is None else "POST", f"/{path}",
+                             None if form is None else urllib.parse.urlencode(form), headers)
+                r = conn.getresponse()
+                body = webread.read(r).decode("utf-8", "replace")
         except http.client.HTTPException as exc:
             raise OSError(f"{path}: {type(exc).__name__}") from None
         finally:

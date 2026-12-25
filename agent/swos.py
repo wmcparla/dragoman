@@ -87,9 +87,11 @@ class Api:
         headers = {"Content-Type": "text/plain"} if method == "POST" else {}
         conn = http.client.HTTPConnection(self.host, self.port, timeout=TIMEOUT)
         try:
-            conn.request(method, path, body, {**headers, **({"Authorization": auth} if auth else {})})
-            r = conn.getresponse()
-            return r.status, r.getheader("WWW-Authenticate") or "", webread.read(r)
+            with webread.deadline(conn):
+                conn.request(method, path, body, {**headers, **({"Authorization": auth} if auth else {})})
+                r = conn.getresponse()
+                answer = r.status, r.getheader("WWW-Authenticate") or "", webread.read(r)
+            return answer
         except http.client.HTTPException as exc:
             raise OSError(f"{method} {path}: {type(exc).__name__}") from None
         finally:

@@ -57,6 +57,14 @@ class Writing(unittest.TestCase):
         self.assertIn(why, "\n".join(logs.output))
         self.assertEqual(self.sw.typed[before:], [])
 
+    def test_a_save_the_switch_does_not_confirm(self):
+        b = self.ready()
+        self.sw.strike["write memory confirm"] = "ignore"
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config(CHANGE)))
+        self.assertIn("did not save them (no answer)", "\n".join(logs.output))
+        self.assertNotIn("translator: saved on", "\n".join(logs.output))
+
     def test_the_uplink_gets_no_limits(self):
         b, ports = self.ready(), self.sw.run["ports"]
         limits = {"stormctrl.status": "enabled", "stormctrl.type": "rate", "stormctrl.bcast": "0", "egress_rate_limit_kbps": "64"}

@@ -67,9 +67,10 @@ class Web:
         if form is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         try:
-            conn.request(method, path, None if form is None else urllib.parse.urlencode(form), headers)
-            r = conn.getresponse()
-            body = webread.read(r).decode("latin-1")
+            with webread.deadline(conn):
+                conn.request(method, path, None if form is None else urllib.parse.urlencode(form), headers)
+                r = conn.getresponse()
+                body = webread.read(r).decode("latin-1")
         except http.client.HTTPException as exc:   # what it does for a page it does not have
             raise OSError(f"{path.partition('?')[0]}: {type(exc).__name__}") from None
         finally:

@@ -764,6 +764,10 @@ class EdgeSwitchBackend(CliWriteBackend):
     def cannot(self, want, live):
         return plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._management)
 
+    def not_saved(self, said):
+        """It says "Configuration Saved!"; anything else, nothing too, is no confirmation."""
+        return super().not_saved(said) or not re.search(r"saved|successful", said, re.I)
+
     @staticmethod
     def _speed(i, p, s, lifeline, notes):
         """The speed to hold port i to, None to negotiate it. A wrong one takes the link down, so the uplink keeps its own."""
