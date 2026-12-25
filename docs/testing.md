@@ -68,7 +68,9 @@ and the adoption SSH stay on the stack's own network, and only the controller's 
 
 `tools/lab-stack.py` asks one question: does a controller adopt the simulated two-unit stack (`docs/protocol.md`,
 "Stacking"), show both units, and send per-unit port settings back? It needs no lab: the workflow `lab-stack` runs it
-on a GitHub-hosted runner with a controller and MongoDB that live only as long as the job.
+on a GitHub-hosted runner with a controller and MongoDB that live only as long as the job. Run by hand, it does not start
+while Docker holds a container, volume or network under one of its names (`lab-net`, `lab-mongo`, `lab-unifi`, `lab-sim`,
+`lab-sim-state`), because it removes those when it ends.
 
 Start it from the repository's Actions page (`lab-stack`, "Run workflow"), or with
 `gh workflow run lab-stack.yml --ref main`. Its one input, `scenario`, is `stack` by default (this test) or
