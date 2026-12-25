@@ -56,6 +56,8 @@ The controller still offers settings such as VLANs, and shows them as applied: r
 
 ## Why it does not write
 
+One model is an exception, as an option: a Netgear GS348T can be changed too (`docs/gs348t.md`).
+
 Q-BRIDGE-MIB defines writable VLAN tables, but whether a model accepts writes, in which order, and whether it keeps
 them differs, and neither brand's documents say. There is also nothing like Junos's `commit confirmed` to undo a change
 that cuts the agent off. That needs the switch at hand.

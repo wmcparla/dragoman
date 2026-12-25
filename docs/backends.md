@@ -6,7 +6,7 @@ capability claims, the heartbeat) is the same for every switch. Ten exist: the s
 `agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`),
 MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`; on SwOS Lite `agent/swos.py`, `swos`, `docs/swos.md`),
 TP-Link Easy Smart (`agent/tplink.py`, `tplink`, `docs/tplink.md`), Horaco (`agent/horaco.py` and `agent/horaco_more.py`, `horaco`, `docs/horaco.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`),
-Brocade and Ruckus ICX (`agent/fastiron.py` and `agent/fastiron_plan.py`, `fastiron`, `docs/fastiron.md`), Ubiquiti EdgeSwitch (`agent/edgeswitch.py` and `agent/edgeswitch_plan.py`, `edgeswitch`, `docs/edgeswitch.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`). This page is the checklist for
+Brocade and Ruckus ICX (`agent/fastiron.py` and `agent/fastiron_plan.py`, `fastiron`, `docs/fastiron.md`), Ubiquiti EdgeSwitch (`agent/edgeswitch.py` and `agent/edgeswitch_plan.py`, `edgeswitch`, `docs/edgeswitch.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`; `agent/gs348t.py` adds changing a Netgear GS348T, `docs/gs348t.md`). This page is the checklist for
 another. For an access point see also `docs/accesspoint.md`.
 
 ## The interface
