@@ -308,6 +308,36 @@ class T(unittest.TestCase):
         self.assertIs(result, False)
         self.assertEqual(own, [])
 
+    def test_a_half_changed_config_is_never_saved(self):
+        broken = True
+
+        def on(o, n):
+            nonlocal failed
+            if o == f"{gs348t.SAVE}.0":
+                self.sw.m[f"{gs348t.SAVED}.0"] = 3
+                return None
+            failed = broken and (failed or o.startswith(gs348t.PVID + "."))
+            return "error" if failed else None  # from the PVID on every write fails, also those of the undo
+
+        failed = False
+        b = self.make(on, mib() | {f"{gs348t.SAVE}.0": 2, f"{gs348t.SAVED}.0": 1})
+        saves = lambda: sum(o == f"{gs348t.SAVE}.0" for o, _ in self.sw.sets)
+        before, want = dict(self.sw.m), cfg({5: {"access": 20}})
+        self.assertIsNone(b.apply(want))
+        self.assertNotEqual(self.sw.m, before)  # half changed
+        b._reconcile(drift=True)  # the minute check, too soon for another repair
+        self.assertEqual(saves(), 0)
+        self.assertFalse(os.path.exists(b.saved))
+        broken = False
+        b._repair_t = 0
+        self.assertIs(b._reconcile(drift=True), False)  # port 5 is untagged in two VLANs: not touched, nor saved
+        self.assertEqual(saves(), 0)
+        self.sw.m.clear()
+        self.sw.m.update(before)  # a restart brings the saved config back
+        self.assertIs(b.apply(want), True)  # sent again, read back, and only now saved
+        self.assertEqual((saves(), self.sw.m[f"{gs348t.PVID}.5"]), (1, 20))
+        self.assertTrue(os.path.exists(b.saved))
+
     def test_a_switch_without_the_save_command(self):
         b = self.make()
         with self.assertLogs("dragoman.snmp") as l:

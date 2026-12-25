@@ -253,6 +253,7 @@ class GS348TBackend(SnmpBackend):
             raise ValueError("GS348T_CONTROL=1 needs SNMP_UPLINK, the port toward the gateway")
         self.writer = Writer(self.host, self.client.address[1], community) if self.apply_enabled else None
         self._raw, self._save_t, self._stranger = None, 0, "the switch has not said what it is"
+        self._want = self._live = None   # the config last asked for, and the switch's own as last read
         self.saved = os.path.join(state_dir, "gs348t-saved")   # there while all we changed is saved on the switch
         log.info("GS348T control: VLANs, port on/off and names; %s", "APPLY ON: changes are sent to the switch"
                  if self.apply_enabled else "dry run: changes are only logged")
@@ -261,16 +262,20 @@ class GS348TBackend(SnmpBackend):
         return self.first.refusal(login, url, "GS348T_APPLY") if self.apply_enabled else None
 
     def read_config(self):
+        self._live = None
         self._stranger = "the switch has not said what it is"   # until it has, each time: another may answer at its address
         descr, oid = self.client.walk(DESCR).get("0"), self.client.walk(OBJECT).get("0")
         self._stranger = stranger(snmp.label(descr), snmp.text_oid(oid) if oid else "")
         live = super().read_config()
         self._raw = Raw(self.client.walk, self.ports, self._bridge())
+        self._live = live
         return live
 
     def fit(self, want, notes):
         want = super().fit(want, notes)
-        return want._replace(ports={i: p._replace(name=(p.name or "")[:64].rstrip() or None) for i, p in want.ports.items()})
+        self._want = want._replace(ports={i: p._replace(name=(p.name or "")[:64].rstrip() or None)
+                                          for i, p in want.ports.items()})
+        return self._want
 
     def _reconcile(self, drift=False):
         if not self.ports:
@@ -281,6 +286,9 @@ class GS348TBackend(SnmpBackend):
                 return None
         result = PolledBackend._reconcile(self, drift)
         if result is not True or not self.apply_enabled or os.path.exists(self.saved):
+            return result
+        # True also stands for a difference left for a later repair: what a broken-off push left behind is never saved
+        if self._live is None or portcfg.diff(self._want, self._live):
             return result
         if drift and time.time() - self._save_t < SAVE_EVERY:
             return result
