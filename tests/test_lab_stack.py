@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import unittest
+from unittest import mock
 
 PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "lab-stack.py")
 SPEC = importlib.util.spec_from_file_location("lab_stack", PATH)
@@ -49,6 +50,15 @@ class Verdict(unittest.TestCase):
         self.assertIn("0 stack member(s)", line)
         self.assertIn("no switch stack", line)
 
+    def test_an_error_from_the_stacking_api_is_no_switch_stack(self):
+        stack = run(2, stacking=None, stacking_group_id=None, stack_table=[{"unit_id": 1}, {"unit_id": 2}])
+        for answer in ([], {"meta": {"rc": "error", "http": 500}}):
+            stack["switch_stacks"] = answer
+            self.assertEqual(lab.verdict(run(1), ONE, stack, TWO),
+                             (0, "works in part: the controller made no switch stack of it"))
+        stack["switch_stacks"] = [{"units": [{"index": 1}, {"index": 2}]}]
+        self.assertEqual(lab.verdict(run(1), ONE, stack, TWO), (0, "works"))
+
     def test_notes_leave_the_verdict_to_the_agent_as_it_is(self):
         stack = run(2)
         stack["override_answers"] = [{"rc": "error", "msg": "api.err.Example"}, {"rc": "ok"}]
@@ -62,6 +72,36 @@ class Verdict(unittest.TestCase):
     def test_credentials_are_hidden(self):
         creds = lab.Secrets()
         self.assertNotIn(creds.db, creds.hide(f"mongodb://unifi:{creds.db}@lab-mongo"))
+
+
+class Start(unittest.TestCase):
+    def start(self, **held):
+        """Run main() against a Docker that holds these names; returns (its exit message, the commands it ran)."""
+        ran = []
+
+        def docker(*args, check=True, creds=None):
+            ran.append(args)
+            if args[:2] == ("network", "create"):
+                raise RuntimeError("stopped here")
+            return held.get(args[0], "")
+
+        with mock.patch.object(lab, "docker", docker), mock.patch("sys.argv", ["lab-stack.py", "--out", "unused"]), \
+                self.assertRaises(SystemExit) as stopped:
+            lab.main()
+        return str(stopped.exception), ran
+
+    def test_things_it_did_not_make_are_left_alone(self):
+        for held, named in (({"ps": "other\nlab-mongo\n"}, "container lab-mongo"),
+                            ({"volume": "lab-sim-state\n"}, "volume lab-sim-state"),
+                            ({"network": "bridge\nlab-net\n"}, "network lab-net")):
+            message, ran = self.start(**held)
+            self.assertIn(named, message)
+            self.assertFalse([c for c in ran if "rm" in c])
+
+    def test_its_own_are_removed_after_a_failure(self):
+        message, ran = self.start(ps="my-lab-mongo\n")
+        self.assertIn("stopped here", message)
+        self.assertIn(("rm", "-f", "-v", "lab-mongo"), ran)
 
 
 class Settings(unittest.TestCase):

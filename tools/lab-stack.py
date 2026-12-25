@@ -104,6 +104,18 @@ def docker(*args, check=True, creds=None):
     return r.stdout + (r.stderr if args[0] == "logs" else "")
 
 
+def in_the_way():
+    """What Docker already holds under the names this test uses. The test removes those names when it ends, so it must
+    not start beside things it did not make."""
+    found = []
+    for kind, wanted, args in (("container", (SIM, CONTROLLER, MONGO), ("ps", "-a", "--format", "{{.Names}}")),
+                               ("volume", (VOLUME,), ("volume", "ls", "--format", "{{.Name}}")),
+                               ("network", (NETWORK,), ("network", "ls", "--format", "{{.Name}}"))):
+        names = docker(*args).split()
+        found += [f"{kind} {name}" for name in wanted if name in names]
+    return found
+
+
 def private_file(folder, name, text):
     path = os.path.join(folder, name)
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
@@ -352,7 +364,7 @@ def run_switch(folder, api, mac, units, network_id):
     if out["adopted"]:
         settle(api, mac, "")
         if units > 1:
-            wait_for("a switch stack", lambda: api.call("/v2/api/site/default/stacking"), 60)
+            wait_for("a switch stack", lambda: formed(api.call(STACKING)), 60)
             settle(api, mac, "")
         cfgs["before"] = system_cfg()
         out["device_adopted"] = record_of(api.device(mac))
@@ -365,7 +377,7 @@ def run_switch(folder, api, mac, units, network_id):
         cfgs["after"] = system_cfg()
     out["device"] = record_of(api.device(mac))
     out["v2_device"] = v2_record(api, mac)
-    out["switch_stacks"] = api.call("/v2/api/site/default/stacking")
+    out["switch_stacks"] = api.call(STACKING)
     lines = docker("logs", SIM, check=False).splitlines()
     out["agent_log"] = lines[-200:]
     log(f"pending={out['pending']} adopted={out['adopted']}")
@@ -426,7 +438,8 @@ def missing(run, cfgs):
             or (device or {}).get("stack_table") or []
         if len(members) != units:
             out.append(f"the device record lists {len(members)} stack member(s), not {units}")
-        if not ((device or {}).get("stacking_group_id") or seen.get("stacking_group_id") or run.get("switch_stacks")):
+        if not ((device or {}).get("stacking_group_id") or seen.get("stacking_group_id")
+                or formed(run.get("switch_stacks"))):
             out.append("the controller made no switch stack of it")
     changed = added(cfgs.get("before", ""), cfgs.get("after", ""))
     for unit, port in CHANGES:
@@ -866,6 +879,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--scenario", choices=("stack", "stack-48"), default="stack")
     args = ap.parse_args()
+    taken = in_the_way()
+    if taken:
+        sys.exit(f"the test did not start, and removed nothing: Docker already has {', '.join(taken)}")
     creds = Secrets()
     with tempfile.TemporaryDirectory() as folder:
         os.chmod(folder, 0o711)   # MongoDB's user reads its init script from here; the files keep their own modes
