@@ -46,7 +46,7 @@ static int score(const sw_port_t *p, int *reason)
     return 100 - 10 * dropped - 15 * errors;
 }
 
-static void port_row(json_t *j, int n, const device_t *d, const sw_state_t *sw, const memory_t *m)
+static void port_row(json_t *j, int n, const device_t *d, const sw_state_t *sw, const memory_t *m, const tree_t *t)
 {
     const sw_port_t *p = &sw->port[n];
     int reason, points = score(p, &reason), macs = 0;
@@ -72,7 +72,17 @@ static void port_row(json_t *j, int n, const device_t *d, const sw_state_t *sw, 
     js_int(j, "tx_errors", 0);
     js_int(j, "rx_dropped", p->rx_dropped);
     js_int(j, "tx_dropped", p->tx_dropped);
-    js_str(j, "stp_state", p->up ? "forwarding" : "disabled");   // the switch runs no spanning tree
+    static const char *const states[] = {"discarding", "learning", "forwarding"}, *const roles[] = {"disabled", "root", "designated", "alternate", "backup"};
+    js_str(j, "stp_state", !p->up ? "disabled" : t->on ? states[t->state[n]] : "forwarding");
+    if (t->on) {
+        js_str(j, "stp_role", roles[t->role[n]]);
+        js_int(j, "stp_pathcost", p->up ? t->cost[n] : 0);
+        js_bool(j, "stp_edge_port", t->edge[n]);
+        if (t->shut[n]) {
+            js_bool(j, "error_disabled", true);
+            js_int(j, "error_disabled_reason", t->shut[n]);
+        }
+    }
     js_bool(j, "port_poe", false);
     js_int(j, "poe_caps", 0);
     js_str(j, "dot1x_mode", "unknown");
@@ -164,7 +174,7 @@ static void common(json_t *j, const char *mac, const device_t *d)
     }
 }
 
-bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *sw, const memory_t *m)
+bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *sw, const memory_t *m, const tree_t *t)
 {
     char mac[18], serial[13], s[32];
     const agent_state_t *st = &a->s;
@@ -215,14 +225,20 @@ bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *s
     js_bool(j, "locating", a->locating);
     js_bool(j, "dualboot", true);
     js_int(j, "total_max_power", 0);
+    if (t->on) {
+        char root[18];
+        mac_text(root, t->root + 2);
+        js_int(j, "stp_priority", a->c.want.priority);
+        js_str(j, "root_switch", root);
+    }
     js_int(j, "hw_caps", 0);
     js_int(j, "fw_caps", 2);
     js_int(j, "fw2_caps", 0);
     js_int(j, "fw3_caps", 0);
-    // What the controller offers for this switch, with --apply: isolation (4), storm control in frames a second (8) and egress limits (32); networks as
-    // access (2) and tagged (4); one mirror. Without it, nothing. Port off and forced speeds are offered for every switch.
+    // What the controller offers for this switch, with --apply: isolation (4), storm control in frames a second (8), egress limits (32) and spanning tree
+    // (64), with BPDU guard (1) and edge ports (2); networks as access (2) and tagged (4); one mirror. Without it, nothing. Port off and forced speeds are offered for every switch.
     const struct { const char *name; int with; } caps[] = {
-        {"feature_caps", 4 | 8 | 32}, {"vlan_caps", 2 | 4}, {"max_mirror_sessions", 1}, {"feature_caps2", 0}, {"stp_caps", 0}, {"storm_control_caps", 0},
+        {"feature_caps", 4 | 8 | 32 | 64}, {"vlan_caps", 2 | 4}, {"max_mirror_sessions", 1}, {"feature_caps2", 0}, {"stp_caps", 1 | 2}, {"storm_control_caps", 0},
         {"igmp_snoop_caps", 0}, {"etherlight_caps", 0}, {"max_class_maps", 0}, {"max_l3_intf", 0}, {"max_qos_profiles", 0}, {"max_reserved_routes", 0},
         {"max_static_routes", 0}};
     js_open(j, "switch_caps", '{');
@@ -252,7 +268,7 @@ bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *s
     js_close(j, '}');
     js_close(j, ']');
     js_open(j, "port_table", '[');
-    for (int n = 0; n < SW_PORTS; n++) port_row(j, n, d, sw, m);
+    for (int n = 0; n < SW_PORTS; n++) port_row(j, n, d, sw, m, t);
     js_close(j, ']');
     js_close(j, '}');
     return !j->full;

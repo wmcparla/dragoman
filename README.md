@@ -36,8 +36,8 @@ your UniFi gear.
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).
 
-**An unmanaged switch:** as an experiment, a TP-Link TL-SG108, which has no management at all, shows up in UniFi with an ESP32 wired to its board, and takes VLANs, port on or off, speed and storm
-limits, isolation and a mirror from it. One switch, and you have to open it ([esp32](docs/esp32.md)).
+**An unmanaged switch:** as an experiment, a TP-Link TL-SG108, which has no management at all, shows up in UniFi with an ESP32 wired to its board, and takes VLANs, spanning tree, port on or off,
+speed and storm limits, isolation and a mirror from it. One switch, and you have to open it ([esp32](docs/esp32.md)).
 
 - **Working** means used on a real network. Each guide says what was proven and what was not.
 - **Starting point** means expect rough edges and missing features. Don't put one on a network you need.

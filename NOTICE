@@ -186,3 +186,7 @@ RTL8XXX-Switch (https://github.com/tomazas/RTL8XXX-Switch)
 ----------------------------------------------------------
 Taken for docs/esp32.md (no code): that the chip answers on the wires of its settings memory at 0xB8, the byte order there, and the format of the memory's contents.
 Its copy of another TL-SG108's memory was compared with ours and is not included.
+
+rtlplayground-research (https://github.com/andrebrait/rtlplayground-research)
+----------------------------------------------------------------------------
+Taken for esp32/carrier/ (no code): how the network port inside the RTL8370N is started and how its 8051 moves packets to and from it, as found out there on a TL-SG108PE. Checked on one TL-SG108.

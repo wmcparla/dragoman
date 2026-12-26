@@ -26,6 +26,8 @@ typedef struct {
     int macs;
 } sw_state_t;
 
+void chip_lock(void);                  // around whole jobs. Single registers may be read and written without it, as tree.c does, but not while a program is loaded
+void chip_unlock(void);
 bool sw_init(int sda, int scl);        // false: no such chip answers
 bool sw_read(sw_state_t *out);         // false: a reading failed; *out is then not to be used
 unsigned sw_retries(void);

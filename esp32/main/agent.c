@@ -35,6 +35,7 @@ void agent_start(agent_t *a)
         // Told to apply, or not to any more: with another version reported the controller sends its config again, now with what is claimed.
         uint16_t table[2 * CFG_VLANS + 1] = {0};
         if (a->c.layout == STORE_LAYOUT) memcpy(table, a->c.table, sizeof table);
+        else a->unknown = true;
         memset(&a->c, 0, sizeof a->c);
         memcpy(a->c.table, table, sizeof table);
         a->c.layout = STORE_LAYOUT;
