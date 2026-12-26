@@ -54,7 +54,7 @@ class OtherBackends(unittest.TestCase):
             self.assertEqual(settings.validate(env), ([], []))
 
     def test_bad(self):
-        for env, word in ((dict(ROUTEROS, ROUTEROS_PORTS="ether"), "ROUTEROS_PORTS"),
+        for env, word in ((dict(ROUTEROS, ROUTEROS_PORTS="ether1 ether2"), "ROUTEROS_PORTS"),
                           (dict(ROUTEROS, ROUTEROS_UPLINK="27"), "ROUTEROS_UPLINK"),
                           (dict(ROUTEROS, ROUTEROS_READ_ONLY="1", ROUTEROS_APPLY="1"), "ROUTEROS_APPLY"),
                           (dict(ROUTEROS, ROUTEROS_READ_ONLY="1", ROUTEROS_ALLOW_REBOOT="1"), "ROUTEROS_ALLOW_REBOOT"),
