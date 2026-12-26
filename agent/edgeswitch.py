@@ -48,6 +48,7 @@ SNOOP_MAX = 64                       # VLANs: each is asked for on its own, ever
 KINDS = {"bcast": "broadcast", "mcast": "multicast", "ucast": "unicast"}
 KEY_WAIT = 3                         # seconds to see whether an answer of one key was enough
 SHAPE = "show interfaces cos-queue"   # of one port
+RUNNING = "show running-config interface"   # of one: 1.12.2 says "Protected Port: False" of an isolated port, too
 POE_OFF = 5                          # seconds without power in a power cycle
 NAME_MAX = 64
 UNREAD_MAX = 5                       # readings that wait for an answer an unfinished change needs
@@ -72,6 +73,7 @@ class Writer(Cli):
                          r"|speed (?:10|100|1000|10G|40G) (?:full|half)-duplex|auto-negotiate|traffic-shape \d+|no traffic-shape"
                          r"|(?:no )?switchport protected 0|(?:no )?set igmp(?: \d+)?|clear counters(?: 0/\d+)?|reload"
                          r"|storm-control (?:broad|multi|uni)cast (?:level|rate) \d+|no storm-control (?:broad|multi|uni)cast (?:level|rate)"
+                         r"|(?:no )?storm-control (?:broad|multi|uni)cast"
                          r"|(?:no )?vlan tagging \d+|vlan pvid \d+|vlan participation (?:include|exclude|auto) \d+"
                          r"|vlan acceptframe (?:all|vlanonly|admituntaggedonly)"
                          r"|description '[^\x00-\x1f'\"\\?!|]{1,%d}'|write memory confirm" % NAME_MAX)
@@ -324,7 +326,7 @@ def tree(text):
 
 def bridge(summary, active):
     """The spanning tree of the switch as a plan.State, None when it is not known. Without the summary, `show spanning-tree` says it."""
-    said = facts(summary).get("spanning tree adminmode")
+    said = next((v for k, v in facts(summary).items() if k.replace(" ", "") == "spanningtreeadminmode"), None)
     if said is None and re.match(r"(r|m)?stp$", facts(active).get("spanning tree protocol", ""), re.I):
         said = "enabled"
     prio = re.search(r"^Bridge Priority\.+ *(\d+)", active, re.M)
@@ -412,15 +414,20 @@ def optics(info, readings):
     return out
 
 
+def isolated(text):
+    """Whether `show running-config interface` of a port or port-channel has it in the protected group."""
+    return bool(re.search(rf"^\s*switchport protected {plan.GROUP}\s*$", text, re.M))
+
+
 def channels(text):
     """{port-channel: static} from `show port-channel all`, the empty ones too."""
     return {r["log. intf"]: r.get("type", "").lower().startswith("sta") for r in table(text) if re.fullmatch(LAG, r.get("log. intf", ""))}
 
 
-def states(text, found, named, lag_text="", port_text="", trees=None, poe=None, storm=None, shape=None):
+def states(text, found, named, lag_text="", port_text="", trees=None, poe=None, storm=None, shape=None, apart=()):
     """{port or port-channel: plan.State}, for the outputs of `show interfaces switchport`, ports(), names(), `show port-channel
     all`, `show port all`, {port: tree()}, poe_modes(), storms() and {port:
-    shaping()}."""
+    shaping()}. `apart`: those that are isolated."""
     static, lag_of = channels(lag_text), {p: lag for lag, ps in lags(lag_text).items() for p in ps}
     raw = {r["intf"]: r for r in table(port_text) if "intf" in r}
     def ids(said, name):
@@ -445,7 +452,7 @@ def states(text, found, named, lag_text="", port_text="", trees=None, poe=None, 
             named.get(port, "") if port in found else "", vid("access mode vlan"), vid("trunking mode native vlan"),
             allowed if allowed == portcfg.ALL else frozenset(allowed), _yes(said.get("trunking mode native vlan tagging", "")), stp, edge,
             lag_of.get(port, ""), port not in found or _yes(raw.get(port, {}).get("lacp mode", "enable")), static.get(port, False),
-            (poe or {}).get(port, ""), None, _yes(said.get("protected port", "")), (storm or {}).get(port, frozenset()),
+            (poe or {}).get(port, ""), None, port in apart, (storm or {}).get(port, frozenset()),
             held(raw.get(port, {}).get("physical mode", "")), (shape or {}).get(port) or 0, _line(found.get(port)))
     return out
 
@@ -635,8 +642,10 @@ class EdgeSwitchBackend(CliWriteBackend):
         each = {p: f"{STP_PORT} {p}" for p in (*self.ports, *self._channels)} if "stp" in self.features else {}
         snooping = "igmp-snooping" in self.features
         shapes = {p: f"{SHAPE} {p}" for p in self.ports} if "egress-rate-limit" in self.features else {}
+        runs = {p: f"{RUNNING} {p.replace('3/', 'lag ')}" for p in (*self.ports, *self._channels)} if "isolation" in self.features else {}
+        self._missing -= set(runs.values())
         a = self._get((PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, VLANS, NETWORK, STP_SUMMARY, STP_ACTIVE) + (POE_PORTS,) * self.poe
-                      + (STORM,) * ("storm-control" in self.features) + (SNOOP,) * snooping + tuple(shapes.values())
+                      + (STORM,) * ("storm-control" in self.features) + (SNOOP,) * snooping + tuple(shapes.values()) + tuple(runs.values())
                       + tuple(SNOOP_VLAN.format(v) for v in sorted(self._ids)) * snooping + tuple(each.values()), CONFIG[:2])
         found, named = ports(a[PORTS]), names(a[DESCRIPTIONS], a[STATUS])
         self._map(found)
@@ -659,8 +668,12 @@ class EdgeSwitchBackend(CliWriteBackend):
         if None in shape.values():
             self._withdraw({"egress-rate-limit"}, shapes[next(p for p, s in shape.items() if s is None)])
             shape = {}
+        # A port as it left the factory may have nothing to show; only a refusal says that the switch cannot tell.
+        if no := next((c for c in runs.values() if c in self._missing), None):
+            self._withdraw({"isolation"}, no)
+            runs = {}
         self._now = states(a[SWITCHPORT], found, named, a[LAGS], a[PORTS], trees, poe_modes(a.get(POE_PORTS, "")),
-                           storms(a.get(STORM, "")), shape)
+                           storms(a.get(STORM, "")), shape, {p for p, c in runs.items() if isolated(a[c])})
         if whole and "stp" in self.features:
             self._now[plan.BRIDGE] = whole
         self._channels = tuple(channels(a[LAGS]))
@@ -696,6 +709,8 @@ class EdgeSwitchBackend(CliWriteBackend):
                 gone["shape"] = now.shape
             if "storm-control" not in self.features:
                 gone["storm"] = now.storm
+            if "isolation" not in self.features:
+                gone["protected"] = now.protected
             if "stp" not in self.features or p in self._mute:
                 gone.update(stp=now.stp, edge=now.edge)
             return s._replace(**gone)
@@ -741,6 +756,7 @@ class EdgeSwitchBackend(CliWriteBackend):
             p = p._replace(guard=False, name=name if name and (i, name) not in self._cut_names else has,
                            lag=int(channel[p.lag][2:]) if p.lag in channel else NO_CHANNEL + p.lag if p.lag else None,
                            storm=storm.get(i, frozenset()) if "storm-control" in self.features else None,
+                           isolated=p.isolated and "isolation" in self.features,
                            poe=asked.get(i, s.poe != "shutdown" if s and s.poe else None))
             if s:
                 lead, said = self.ports[i - 1] in lifeline, []
@@ -757,6 +773,13 @@ class EdgeSwitchBackend(CliWriteBackend):
                 p = p._replace(edge=own.edge)
             fitted[i] = p
         return want._replace(ports=fitted, priority=want.priority if whole and whole.priority is not None else None)
+
+    def _unseen(self, now, goal):
+        """The switch can take a setting and not show it (issue #83), so isolation and storm control count as sent."""
+        def sent(s, g):
+            shown = {x.split()[0] for x in s.storm}
+            return s._replace(protected=s.protected or g.protected, storm=s.storm | {x for x in g.storm if x.split()[0] not in shown})
+        return {p: sent(s, goal[p]) if p in goal else s for p, s in now.items()}
 
     def _steps(self, now, to, make=(), drop=()):
         return plan.steps(now, to, make, drop, self._ids)

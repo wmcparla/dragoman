@@ -223,8 +223,12 @@ def port_steps(a, b, every=frozenset()):
         if b.protected != a.protected or every:
             out.append(f"{'' if b.protected else 'no '}switchport protected {GROUP}")
     kinds = {x.split()[0] for x in b.storm}
-    out += [f"no storm-control {x.rpartition(' ')[0]}" for x in sorted(a.storm - b.storm) if x.split()[0] not in kinds]
-    out += [f"storm-control {x}" for x in sorted(b.storm - a.storm)]
+    # The reference says that a threshold also switches it on, and its `no` off. 1.12.2 does not do the first, so both are sent.
+    for x in sorted(a.storm - b.storm):
+        if x.split()[0] not in kinds:
+            out += [f"no storm-control {x.split()[0]}", f"no storm-control {x.rpartition(' ')[0]}"]
+    for x in sorted(b.storm - a.storm):
+        out += [f"storm-control {x}", f"storm-control {x.split()[0]}"]
     if b.shape != a.shape:
         out.append(f"traffic-shape {b.shape}" if b.shape else "no traffic-shape")
     if b.speed != a.speed:

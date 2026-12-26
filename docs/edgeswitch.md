@@ -1,6 +1,6 @@
 # Ubiquiti EdgeSwitch backend
 
-> **A starting point.** On a real switch, an ES-16-XG on firmware 1.12.2 (issue #83), it has shown the switch and set VLANs. **The other
+> **A starting point.** On a real switch, an ES-16-XG on firmware 1.12.2 (issue #83), it has shown the switch and set most of what the agent can set. **The other
 > changes have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
 > first, and use a switch whose loss would not hurt.
 
@@ -106,8 +106,8 @@ refused whole, with the reason in the log. A new network in UniFi is a change to
 | port disabled | `shutdown` |
 | spanning tree on a port, edge port | `spanning-tree port mode`, `spanning-tree edgeport`, `spanning-tree auto-edge` |
 | STP priority | `spanning-tree mst priority 0`. Spanning tree is switched on when it is off; it is never switched off |
-| port isolation | `switchport protected 0`: isolated ports reach every port but each other |
-| storm control | `storm-control broadcast`, `multicast` or `unicast`, as a `level` in percent or a `rate` in packets per second |
+| port isolation | `switchport protected 0`: isolated ports reach every port but each other. Read back from `show running-config interface`, as 1.12.2 says `Protected Port: False` of an isolated port |
+| storm control | `storm-control broadcast`, `multicast` or `unicast`, as a `level` in percent or a `rate` in packets per second, and then the same without either: on 1.12.2 a threshold alone does not switch it on |
 | link speed | `speed 10G full-duplex` and the like, or `auto-negotiate` ("Forced speed", below) |
 | egress rate limit | `traffic-shape`, in whole percents of the line rate (below) |
 | IGMP snooping of a network | `set igmp <id>` in `vlan database`, and `set igmp` for the switch. Not the querier |
@@ -142,7 +142,7 @@ comes out of an aggregation gets all its own settings again. Set up the other en
 Not translated, and not offered to the controller: BPDU guard (the switch has it for all ports at once only), jumbo
 frames and port mirroring. VLANs that UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
 A port whose `show spanning-tree interface detailed` the agent cannot read keeps its spanning tree as it is. When it can read none, or not
-the switch's own, UniFi is not offered spanning tree and shows every port as Non-Participant; the log names the command. Storm control, rate
+the switch's own, UniFi is not offered spanning tree and shows every port as Non-Participant; the log names the command. Isolation, storm control, rate
 limits and IGMP snooping are not offered either when the switch does not say how they are set; everything else goes on working. IGMP snooping is read
 for up to 64 VLANs; `DEVICE_FEATURES_OFF=igmp-snooping` leaves it to the switch.
 
@@ -196,8 +196,13 @@ With `CONTROLLER_URL` set the agent writes the switch's own settings into the co
 On a real ES-16-XG with firmware 1.12.2, adopted by a UniFi OS console as a `USXG` (issue #83, Network 11.1.65):
 
 - **shown**: the ports, the links and speeds of SFP+ and copper ports, a client, traffic, uptime, temperature and fan level;
+- **shown since 0.19.0**: spanning tree, SFP+ optics, CPU and memory;
 - **changed**: the networks of UniFi made as VLANs, and the VLANs of a port in general mode: untagged only, tagged only, both, and back.
-  A client with tagged and untagged interfaces reached them. The commands the agent sent and the running config after them agree.
+  A client with tagged and untagged interfaces reached them. The commands the agent sent and the running config after them agree;
+- **changed, with 0.20.0**: a port's name, a port off and on, IGMP snooping of a network, a port held to 1000 Mbit/s and back to automatic,
+  an egress limit, Reset Stats, saving, and Restart, after which the changes were still there;
+- **failed, with 0.20.0**: isolation and storm control. The agent did not see its isolation on the switch, and storm control was set but not
+  switched on. It called both undone, and left them. That is corrected, and the correction has run on the simulated switch only.
 
 The parsers read whole recordings correctly:
 
@@ -223,7 +228,7 @@ name, a disabled port, an aggregation of two ports, spanning tree off and an edg
 IGMP snooping, a forced speed and a rate limit. It was also
 upgraded in place from 0.17.1 and from 0.18.0-rc.1; the upgrade itself changed nothing on the switch.
 
-Not proven on a real switch: names, ports on or off, spanning tree (also showing it in UniFi), isolation, storm control, IGMP snooping, forced
-speeds and going back to automatic, rate limits, the buttons for Reset Stats and Restart, CPU and memory, saving, taking a change back, any other
+Not proven on a real switch: isolation (also whether isolated ports really do not reach each other), storm control, changing spanning tree,
+whether an egress limit holds the traffic to it, taking a change back, any other
 model, a port-channel with members, ports in access and trunk mode, PoE, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.

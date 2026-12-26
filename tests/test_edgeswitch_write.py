@@ -80,7 +80,8 @@ class Writing(unittest.TestCase):
 
     def test_an_answer_that_fails_while_a_change_is_undone(self):
         for times in (1, 99):          # `show` fails once, or from then on
-            for show in ("show interfaces cos-queue 0/3", "show storm-control all", "show spanning-tree interface detailed 0/4", "show igmpsnooping"):
+            for show in ("show interfaces cos-queue 0/3", "show storm-control all", "show spanning-tree interface detailed 0/4", "show igmpsnooping",
+                         "show running-config interface 0/4"):
                 with self.subTest(times=times, show=show):
                     self.setUp()
                     b, left, real = self.ready(), [None], self.sw._do
@@ -511,7 +512,33 @@ class More(Writing):
         self.assertEqual(ports[4]["storm"], {})
         self.sw.strike = {"switchport protected 0": "refuse"}
         self.assertIs(b.apply(config({4: {"isolation": "enabled", **storm}}, NETS[:1])), False)
-        self.assertEqual((ports[4]["storm"], ports[4]["protected"]), ({}, False))
+        self.assertEqual((ports[4]["storm"], ports[4]["threshold"], ports[4]["protected"]), ({}, {}, False))
+
+    def test_what_the_switch_takes_but_does_not_show_is_taken_back(self):
+        """As 0.20.0 on a real ES-16-XG (issue #83): it saw neither setting, called the change undone and left both."""
+        b, p = self.ready(), self.sw.run["ports"][4]
+        self.sw.strike = {"show running-config interface 0/4": lambda: "", "storm-control broadcast": "ignore"}
+        asked = {"isolation": "enabled", "stormctrl.status": "enabled", "stormctrl.type": "level", "stormctrl.bcast": "34"}
+        self.assertIs(b.apply(config({4: asked}, NETS[:1])), False)
+        self.assertIn("switchport protected 0", self.sw.typed)
+        self.assertEqual((p["protected"], p["storm"], p["threshold"]), (False, {}, {}))
+        self.assertNotIn("goal", b._note)
+
+    def test_isolation_is_not_offered_when_the_switch_cannot_show_it(self):
+        self.sw.strike = {"show running-config interface 0/4": "refuse"}
+        b = self.backend()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertIn("'show running-config interface 0/4' is not understood", "\n".join(logs.output))
+        self.assertNotIn("isolation", b.features)
+        self.assertTrue(b.apply(config({4: {"isolation": "enabled"}, 7: {"status": "disabled"}}, NETS[:1])))
+        self.assertEqual((self.sw.run["ports"][4]["protected"], self.sw.run["ports"][7]["on"]), (False, False))
+
+    def test_isolation_left_on_by_hand_is_seen_and_taken_off(self):
+        b, p = self.ready(), self.sw.run["ports"][4]
+        p["protected"] = True
+        self.assertTrue(b.apply(config({7: {"status": "disabled"}}, NETS[:1])))
+        self.assertFalse(p["protected"])
 
     def test_isolation_of_an_aggregation(self):
         b = self.ready()
@@ -713,6 +740,11 @@ class More(Writing):
 
 
 class Planning(unittest.TestCase):
+    def test_both_spellings_of_the_spanning_tree_switch(self):
+        for words in ("Spanning Tree Adminmode...........", "Spanning Tree Admin Mode.........."):    # the reference's, 1.12.2's
+            for said, on in (("Enabled", True), ("Disabled", False)):
+                self.assertIs(edgeswitch.bridge(f"{words} {said}\n", "").enabled, on)
+
     A = plan.State(plain=frozenset({1}))
 
     def test_a_port_that_takes_untagged_frames_only_is_opened_for_tagged_ones(self):

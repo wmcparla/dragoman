@@ -227,6 +227,10 @@ class CliWriteBackend(CliBackend):
         """`states` of the journal without what the switch no longer says since: waited for, that would never come."""
         return states
 
+    def _unseen(self, now, goal):
+        """`now` of the ports a change touched, with what it may have set there although the switch does not show it: that has to go too."""
+        return now
+
     def _undo(self):
         """Take the change in the journal back: the ports it touched, and the VLANs it made that no other port uses. True once
         the switch runs its old settings; None, and tried again later, when it does not."""
@@ -237,7 +241,7 @@ class CliWriteBackend(CliBackend):
         to = {p: self._back(before[p], s) if p in touched else s for p, s in now.items()}
         used = {v for s in to.values() for v in s.vlans()}
         drop = (made & (live.vlans or frozenset())) - used
-        commands = self._steps(now, to, drop=drop)
+        commands = self._steps({**now, **self._unseen({p: now[p] for p in touched if p in now}, goal)}, to, drop=drop)
         if commands:
             self._send(commands, lenient=True)
             self._read_back()
