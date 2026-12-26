@@ -257,11 +257,13 @@ class PolledBackend(Backend, abc.ABC):
                      "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
-            if not self.seeder:
+            hard = {(i, t) for i, t, harmless in found if not harmless}
+            beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
+            odd = sorted(i for i, _ in beyond)
+            if hard - beyond and not self.seeder:
                 log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
                          "the agent do it%s", "" if self.read_only else
                          ", or FIRST_PUSH=apply to let the controller's config through")
-            odd = sorted({i for i, t, harmless in found if not harmless and i in live.ports and t == live.ports[i].odd})
             if odd:
                 log.info("first push: UniFi has no setting for what ports %s do (%s), and CONTROLLER_URL does not help there: "
                          "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),
