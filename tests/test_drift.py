@@ -521,6 +521,39 @@ class BackendTest(unittest.TestCase):
         b.tick()
         self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
 
+    LLDP = {"Cisco-IOS-XE-lldp-oper:lldp-entries": {"lldp-intf-details": [{"if-name": PORTS_12[0], "lldp-neighbor-details": [
+        {"chassis-id": "0200.0000.0009", "chassis-id-type": "chassis-mac", "port-id": "1"}]}]}}
+    BOOTED = {"Cisco-IOS-XE-device-hardware-oper:device-system-data":
+              {"current-time": "2026-12-21T03:00:00+00:00", "boot-time": "2026-12-21T02:56:00+00:00"}}
+
+    def test_a_failed_read_is_logged_once_and_hides_nothing_else(self):
+        b, broken = self.backend(FakeIOS()), set()
+
+        def get(path):
+            if any(word in path for word in broken):
+                raise OSError("timed out")
+            return self.LLDP if "lldp" in path else self.BOOTED if "device-system-data" in path else {}
+        b.rc.get = get
+        b.system()
+        self.assertEqual((b.lldp()[0]["chassis_id"], b.system()["uptime"]), ("02:00:00:00:00:09", 240))
+        logging.disable(logging.NOTSET)
+        for broken, words, times in (({"lldp", "system-data", "cpu", "memory"}, "not read (OSError: timed out)", 4), ((), "read again", 4)):
+            with self.assertLogs("dragoman", "INFO") as logs:
+                for _ in range(3):
+                    b._sys_t = 0
+                    b.system()
+            self.assertEqual(sum(words in line for line in logs.output), times, logs.output)
+            self.assertEqual(len(b.lldp()), 1)            # the last neighbours stay
+        self.assertEqual(b.system()["uptime"], 240)
+
+    def test_a_boot_counts_when_its_time_cannot_be_kept(self):
+        b = self.backend(FakeIOS())
+        b.boot.observe(7200, time.time() - 600)
+        b.rc.get = lambda path: self.BOOTED if "device-system-data" in path else {}
+        with mock.patch("cisco_drift.os.replace", side_effect=OSError("disk full")):
+            b.system()
+        self.assertTrue(b._reapply)
+
     def test_push_after_an_unseen_boot_does_not_hide_it(self):
         # Switch and agent came back together; the startup apply pushed one change before the first uptime read.
         # The switch runs its startup config, so everything is pushed again.
