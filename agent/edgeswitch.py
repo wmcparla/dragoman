@@ -28,7 +28,9 @@ log = logging.getLogger("dragoman.edgeswitch")
 
 PORT = r"0/\d+"                     # slot 0 has the ports; 3/N are aggregations, 4/N and 5/N the switch itself
 LAG = r"3/\d+"
-COPPER_10G = {"media": "10GE", "speed_caps": 1049071}
+# What a model's ports can be held to, all of them full duplex. An ES-16-XG takes `speed 10` and `speed 100` too, and never answers.
+ONLY = {"ES-16-XG": {1000, 10000}}
+XG_CAPS = 1048576 + 256 + 32         # 10G and 1000 full, and automatic (docs/protocol.md)
 ROLES = {"root": "root", "master": "root", "designated": "designated", "alternate": "alternate", "backup": "backup"}
 STATES = {"forwarding": "forwarding", "learning": "learning", "discarding": "discarding"}
 PORTS, DESCRIPTIONS, STATUS, LAGS, SWITCHPORT = ("show port all", "show interfaces description", "show interfaces status all",
@@ -176,11 +178,16 @@ def names(descriptions, status):
     return {**out, **{r["interface"]: r["description"] for r in table(descriptions) if {"interface", "description"} <= set(r)}}
 
 
+def machine(version):
+    """The model from `show version`, "" when it does not say."""
+    m = re.search(r"^Machine Model\.+ *(\S+)", version, re.M)
+    return m[1].upper() if m else ""
+
+
 def cages(found, version, status):
     """The ports that are SFP or SFP+ cages. The switch does not say so, but its model does; for a model not known here,
     the kind of module in the port."""
-    m = re.search(r"^Machine Model\.+ *(\S+)", version, re.M)
-    model = m[1].upper() if m else ""
+    model = machine(version)
     if model in ("ES-16-XG", "ES-12F"):
         return {p for p in found if int(p[2:]) <= 12}
     if m := re.match(r"E[SP]-S?(8|16|24|48)\b", model):    # ES-24-250W: 24 copper ports, then the cages
@@ -553,9 +560,9 @@ def rows(mapped, found, named, sfp, count, table_, trees, model, modules):
             out.append(polled.row(idx, name, False, 0, False, enable=False))
             continue
         _, role, state = trees.get(name, (True, None, None))
-        more = COPPER_10G if name not in sfp and "ES-16-XG" in model else {}
-        if name in sfp:
-            more = modules.get(name, {})
+        more = dict(modules.get(name, {})) if name in sfp else {}
+        if model == "ES-16-XG":
+            more.update({"speed_caps": XG_CAPS}, **{} if name in sfp else {"media": "10GE"})
         out.append(polled.row(idx, named.get(name) or name, i["up"], i["speed"], name in sfp, i["full"], i["enabled"],
                               table_.get(name, []), count.get(name),
                               **polled.stp_fields(role if state else None, state, 0, False, i["up"]), **more))
@@ -585,6 +592,7 @@ class EdgeSwitchBackend(CliWriteBackend):
         self._ids = frozenset()              # the VLANs of the switch
         self._mute = self._told_mute = set()     # interfaces whose spanning tree is not known, and those the log named
         self._unread = 0                     # readings in a row without an answer that an unfinished change needs
+        self._only = None                    # the speeds a port can be held to, None: any of plan.SPEEDS
         self._channels = None                # the port-channels of the switch, empty ones too
         if not self.read_only:
             self.limits.update(max_vlan_count=plan.MAX_VLANS, max_aggregate_sessions=6)
@@ -620,7 +628,7 @@ class EdgeSwitchBackend(CliWriteBackend):
         trees = spanning(a[STP], a[STP_ACTIVE])
         trees.update({p: trees[lag] for lag, members in lags(a[LAGS]).items() if lag in trees for p in members})
         out = rows(self.ports, found, names(a[DESCRIPTIONS], a[STATUS]), cages(found, a["show version"], a[STATUS]),
-                   counters(a[COUNTERS]), macs(a[MACS], shown), trees, a["show version"].upper(),
+                   counters(a[COUNTERS]), macs(a[MACS], shown), trees, machine(a["show version"]),
                    optics(a[OPTICS_INFO], a[OPTICS]))
         annotate(out, {int(lag[2:]): [self.ports.index(p) + 1 for p in members if p in self.ports]
                        for lag, members in lags(a[LAGS]).items()})
@@ -644,11 +652,12 @@ class EdgeSwitchBackend(CliWriteBackend):
         shapes = {p: f"{SHAPE} {p}" for p in self.ports} if "egress-rate-limit" in self.features else {}
         runs = {p: f"{RUNNING} {p.replace('3/', 'lag ')}" for p in (*self.ports, *self._channels)} if "isolation" in self.features else {}
         self._missing -= set(runs.values())
-        a = self._get((PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, VLANS, NETWORK, STP_SUMMARY, STP_ACTIVE) + (POE_PORTS,) * self.poe
+        a = self._get((PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, VLANS, NETWORK, STP_SUMMARY, STP_ACTIVE, "show version") + (POE_PORTS,) * self.poe
                       + (STORM,) * ("storm-control" in self.features) + (SNOOP,) * snooping + tuple(shapes.values()) + tuple(runs.values())
                       + tuple(SNOOP_VLAN.format(v) for v in sorted(self._ids)) * snooping + tuple(each.values()), CONFIG[:2])
         found, named = ports(a[PORTS]), names(a[DESCRIPTIONS], a[STATUS])
         self._map(found)
+        self._only = ONLY.get(machine(a["show version"]))
         trees, whole = {p: tree(a[c]) for p, c in each.items()}, bridge(a[STP_SUMMARY], a[STP_ACTIVE])
         if each:
             self._mute = {p for p in each if trees[p] is None}
@@ -791,8 +800,7 @@ class EdgeSwitchBackend(CliWriteBackend):
         """It says "Configuration Saved!"; anything else, nothing too, is no confirmation."""
         return super().not_saved(said) or not re.search(r"saved|successful", said, re.I)
 
-    @staticmethod
-    def _speed(i, p, s, lifeline, notes):
+    def _speed(self, i, p, s, lifeline, notes):
         """The speed to hold port i to, None to negotiate it. A wrong one takes the link down, so the uplink keeps its own."""
         has = (int(s.speed.split()[0]), s.speed.endswith("full")) if s.speed else None
         if p.speed == has:
@@ -801,8 +809,8 @@ class EdgeSwitchBackend(CliWriteBackend):
         if lifeline:
             notes.append(f"port {i}: speed {words} is NOT set, as this is the uplink and a wrong one would cut the agent off: set it on the switch")
             return has
-        if p.speed and p.speed[0] not in plan.SPEEDS:
-            notes.append(f"port {i}: speed {words} is not one the switch has; left as it is")
+        if p.speed and (p.speed[0] not in plan.SPEEDS or self._only and not (p.speed[1] and p.speed[0] in self._only)):
+            notes.append(f"port {i}: speed {words} is not one this port has; left as it is")
             return has
         if p.speed:
             notes.append(f"port {i}: WARNING: held to {words}. The link goes down if the module, the cable or the other end cannot do it")

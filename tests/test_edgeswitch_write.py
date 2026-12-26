@@ -550,13 +550,15 @@ class More(Writing):
     def test_a_forced_speed(self):
         def forced(speed, duplex="enabled"):
             return {"autoneg": "disabled", "speed": str(speed), "duplex": duplex}
+        self.sw.slow = True
+        self.sw.strike = {"show version": lambda: "\nMachine Model.................................. ES-24-250W\n"}
         b, ports = self.ready(), self.sw.run["ports"]
         with self.assertLogs("dragoman", "INFO") as logs:
             self.assertTrue(b.apply(config({4: forced(10000), 13: forced(10000), 14: forced(100, "disabled"), 5: forced(2500)}, NETS[:1])))
         said = "\n".join(logs.output)
         self.assertEqual([ports[n]["speed"] for n in (4, 5, 13, 14)], ["10G Full", "", "", "100 Half"])
         for words in ("port 4: WARNING: held to 10000 Mbit/s full duplex", "port 13: speed 10000 Mbit/s full duplex is NOT set, as this is the uplink",
-                      "port 5: speed 2500 Mbit/s full duplex is not one the switch has"):
+                      "port 5: speed 2500 Mbit/s full duplex is not one this port has"):
             self.assertIn(words, said)
         typed = len(self.sw.typed)
         self.assertTrue(b.apply(config({4: forced(10000), 13: forced(10000), 14: forced(100, "disabled"), 5: forced(2500)}, NETS[:1])))
@@ -564,6 +566,17 @@ class More(Writing):
         ports[13]["speed"] = "10G Full"                     # set on the switch: it stays when UniFi says automatic
         self.assertTrue(b.apply(config({14: forced(100, "disabled")}, NETS[:1])))
         self.assertEqual([ports[n]["speed"] for n in (4, 13, 14)], ["", "10G Full", "100 Half"])
+
+    def test_a_speed_the_model_does_not_have_is_never_sent(self):
+        """An ES-16-XG stops answering at `speed 10 half-duplex` (issue #83)."""
+        b, ports = self.ready(), self.sw.run["ports"]
+        for speed, duplex in ((10, "disabled"), (10, "enabled"), (100, "disabled"), (100, "enabled"), (1000, "disabled")):
+            with self.assertLogs("dragoman", "INFO") as logs:
+                asked = {"autoneg": "disabled", "speed": str(speed), "duplex": duplex}
+                self.assertTrue(b.apply(config({16: {**asked, "name": f"at {speed} {duplex}"}}, NETS[:1])))
+            self.assertIn("is not one this port has; left as it is", "\n".join(logs.output))
+            self.assertEqual((ports[16]["speed"], ports[16]["name"]), ("", f"at {speed} {duplex}"))
+        self.assertFalse([c for c in self.sw.typed if c.startswith("speed")])
 
     def test_the_speed_of_every_port_beside_the_uplink_is_left_alone(self):
         ports = self.sw.run["ports"]
