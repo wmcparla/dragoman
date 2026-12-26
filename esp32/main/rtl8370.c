@@ -15,14 +15,16 @@ void bus_quiet(void);                  // from now on nobody speaks for the time
 
 enum {
     R_TABLE_CTRL = 0x0500, R_TABLE_ADDR = 0x0501, R_TABLE_STATUS = 0x0502, R_TABLE_DATA = 0x0520,
-    R_MIB_DATA = 0x1000, R_MIB_ADDR = 0x1004, R_MIB_CTRL = 0x1005,
+    R_MIB_DATA = 0x1000, R_MIB_ADDR = 0x1004, R_MIB_CTRL = 0x1005, R_LINK_LOST = 0x1106,
     R_MISC = 0x000E, R_EGRESS = 0x038C, R_PORT_VLAN = 0x0700, R_MEMBERS = 0x0728, R_VLAN_ON = 0x07A8, R_VLAN_INGRESS = 0x07A9, R_VLAN_ACCEPT = 0x07AA,
     R_ISOLATION = 0x08A2, R_STORM_ON = 0x0A40, R_STORM_METER = 0x0A44, R_MIRROR = 0x121C, R_MIRROR_FROM = 0x12FB, R_RESET = 0x1322, R_METER = 0x1400,
-    R_METER_FRAMES = 0x1440, R_RULES = 0x06D5, R_FLOODED = 0x1C15, R_LIGHTS = 0x1B08, R_TABLE_WRITE = 0x0510,
+    R_METER_FRAMES = 0x1440, R_RULES = 0x06D5, R_FORGET = 0x0A36, R_GUARD = 0x0A81, R_STRANGERS = 0x0A84, R_FLOODED = 0x1C15, R_LIGHTS = 0x1B08, R_TABLE_WRITE = 0x0510,
     R_CHIP_ID = 0x1300, R_PORT_STATUS = 0x1352, R_MAGIC = 0x13C2,
     R_OCP_PAGE = 0x1D15, R_PHY_CMD = 0x1F00, R_PHY_BUSY = 0x1F01, R_PHY_ADDR = 0x1F02, R_PHY_WRITE = 0x1F03, R_PHY_DATA = 0x1F04,
 };
 #define TRIES 4
+#define R_KEPT (R_MEMBERS + 4 * 21 + 3)   // a set of members that nothing uses: what is written there is gone after a restart, with everything else
+#define KEPT 0x0AAA
 
 static unsigned retries;
 static bool failed;                    // set by any transfer that did not work; checked once per reading
@@ -138,21 +140,31 @@ static void read_port(int n, sw_port_t *p)
     p->tx_broadcast = counter(n, 86, 2);
 }
 
+// The next learned address from place `addr` on: where it stands, -1 for none.
+static int next_address(int addr, uint16_t how, uint16_t d[5])
+{
+    bus_lock();
+    wait_clear(R_TABLE_STATUS, 0x2000);
+    wr(R_TABLE_ADDR, addr);
+    wr(R_TABLE_CTRL, how);
+    wait_clear(R_TABLE_STATUS, 0x2000);
+    uint16_t s = rd_sure(R_TABLE_STATUS);
+    for (int i = 0; i < 5; i++) d[i] = rd_sure(R_TABLE_DATA + i);
+    bus_unlock();
+    return s & 0x1000 ? (s & 0x7FF) | (s & 0x4000) >> 3 | (s & 0x800) << 1 : -1;
+}
+
 static void read_macs(sw_state_t *out)
 {
     out->macs = 0;
-    for (int addr = 0; out->macs < SW_MACS && !failed;) {
-        bus_lock();
-        wait_clear(R_TABLE_STATUS, 0x2000);
-        wr(R_TABLE_ADDR, addr);
-        wr(R_TABLE_CTRL, 3 << 4 | 4);  // the next learned address from here on
-        wait_clear(R_TABLE_STATUS, 0x2000);
-        uint16_t s = rd_sure(R_TABLE_STATUS), d[5];
-        for (int i = 0; i < 5; i++) d[i] = rd_sure(R_TABLE_DATA + i);
-        bus_unlock();
-        if (!(s & 0x1000)) return;     // none
-        int at = (s & 0x7FF) | (s & 0x4000) >> 3 | (s & 0x800) << 1;
-        if (at < addr) return;         // back at the start
+    for (int addr = 0; out->macs < SW_MACS;) {
+        uint16_t d[5];
+        chip_lock();
+        failed = false;
+        int at = next_address(addr, 3 << 4 | 4, d);
+        out->read = !failed;
+        chip_unlock();
+        if (!out->read || at < addr) return;       // none, or back at the start
         sw_mac_t *m = &out->mac[out->macs];
         for (int i = 0; i < 3; i++) m->mac[2 * i] = d[2 - i] >> 8, m->mac[2 * i + 1] = d[2 - i];
         int port = ((d[4] >> 8) & 7) | (d[3] >> 15) << 3;
@@ -173,15 +185,6 @@ static bool init(int sda, int scl)
     failed = false;
     wr(R_MAGIC, 0);
     return ok && !failed;
-}
-
-static bool read_all(sw_state_t *out)
-{
-    failed = false;
-    memset(out, 0, sizeof *out);
-    for (int n = 0; n < SW_PORTS && !failed; n++) read_port(n, &out->port[n]);
-    if (!failed) read_macs(out);
-    return !failed;
 }
 
 static int changed;                    // settings written by this sw_apply()
@@ -241,11 +244,48 @@ static void phy_hold(int port, const port_cfg_t *p)
     if ((phy_rd(port, 0) & 0x0800) != (want & 0x0800) || (phy_rd(port, 4) & 0x01E0) != slow || (phy_rd(port, 9) & 0x0300) != giga) failed = true;
 }
 
+static uint16_t members_of(const config_t *c, uint16_t id)
+{
+    for (int k = 0; k < c->vlans; k++) if (id && c->vlan[k].id == id) return c->vlan[k].members;
+    return 0;
+}
+
+// Which ports are in which VLAN. Each port has a set of members of its own, so that moving one port (sw_move()) does not touch another. `was`, if not NULL, is the
+// config on the chip, with the same VLANs: only what differs from it is looked at.
+static void networks(const config_t *c, const config_t *was)
+{
+    uint16_t accept = 0;
+    if (!c->vlans) return;
+    for (int i = 0; i < c->vlans && !failed; i++)
+        if (!was || c->vlan[i].members != was->vlan[i].members || c->vlan[i].untagged != was->vlan[i].untagged)
+            vlan_hold(c->vlan[i].id, c->vlan[i].members, c->vlan[i].untagged);
+    for (int p = 0; p <= SW_PORTS && !failed; p++) {      // the last one is for ports without a network of their own: it has no members
+        uint16_t id = p < SW_PORTS ? c->port[p].native : 0;
+        if (p < SW_PORTS && !id) accept |= 1 << 2 * p;    // tagged frames only
+        if (was && (p == SW_PORTS || (id == was->port[p].native && members_of(c, id) == members_of(was, id)))) continue;
+        hold(R_MEMBERS + 4 * p, 0x07FF, members_of(c, id));
+        hold(R_MEMBERS + 4 * p + 3, 0x1FFF, id);
+        if (p < SW_PORTS) hold(R_PORT_VLAN + p / 2, 0x1F << 8 * (p & 1), (id ? p : SW_PORTS) << 8 * (p & 1));
+    }
+    hold(R_VLAN_ACCEPT, 0xFFFF, accept);
+    if (!was) hold(R_VLAN_INGRESS, 0x00FF, 0x00FF);
+}
+
+// The ports that frames from port p may go to.
+static void reach(const config_t *c, int p)
+{
+    uint16_t away = 0;
+    for (int o = 0; o < SW_PORTS; o++) if (o != p && c->port[p].isolated && c->port[o].isolated) away |= 1 << o;   // isolated ports do not reach each other
+    // The chip would not copy to a port that is kept away.
+    for (int o = 0; o < SW_PORTS; o++) if (c->port[o].mirror >= 0 && c->port[p].mirror < 0) away &= ~(1 << o);
+    if (c->port[p].access == ACCESS_SHUT) away = 0xFF;    // the guard alone lets one frame through from an address that is let in on another port
+    hold(R_ISOLATION + p, 0x07FF, (c->stp ? 0x03FF : 0x07FF) & ~away);   // with spanning tree, port 10 is the chip's own processor (tree.c)
+}
+
 static int apply(const config_t *c, const uint16_t *known)
 {
-    uint8_t isolated = 0, limited[STORM_KINDS] = {0};
-    uint16_t natives[SW_PORTS], accept = 0, mirror = 0, from = 0;
-    int kinds = 0, index[SW_PORTS];
+    uint8_t guarded = 0, limited[STORM_KINDS] = {0};
+    uint16_t mirror = 0, from = 0;
     failed = false;
     changed = 0;
     // U9 loads a packet rule that sends 239.255.255.250, how devices announce themselves (SSDP), to every port, whatever the VLAN. Without the rule
@@ -254,24 +294,17 @@ static int apply(const config_t *c, const uint16_t *known)
     hold(R_RULES, 0x07FF, 0);
     for (int p = 0; p < SW_PORTS; p++) {
         const port_cfg_t *q = &c->port[p];
-        if (q->isolated) isolated |= 1 << p;
+        if (q->access != ACCESS_OPEN) guarded |= 1 << p;
         if (q->mirror >= 0) mirror = 0x0600 | p << 4 | q->mirror, from = 1 << q->mirror;
         for (int k = 0; k < STORM_KINDS; k++) if (q->storm[k]) limited[k] |= 1 << p;
-        if (!q->native) {
-            index[p] = SW_PORTS;       // the entry after the last: no port is in it
-            accept |= 1 << 2 * p;      // tagged frames only
-            continue;
-        }
-        for (index[p] = 0; index[p] < kinds && natives[index[p]] != q->native; index[p]++) {}
-        if (index[p] == kinds) natives[kinds++] = q->native;
     }
     // Ports that are to be off go off first, and what lets frames through comes last.
     for (int p = 0; p < SW_PORTS && !failed; p++) if (!c->port[p].enabled) phy_hold(p, &c->port[p]);
+    if (guarded) hold(R_STRANGERS, 0xFFFF, 0);   // dropped
+    hold(R_GUARD, guarded, guarded);
     for (int p = 0; p < SW_PORTS && !failed; p++) {
         const port_cfg_t *q = &c->port[p];
-        uint16_t away = q->isolated ? isolated & ~(1 << p) : 0;   // isolated ports do not reach each other
-        if (mirror && q->mirror < 0) away &= ~(1 << ((mirror >> 4) & 15));   // the chip would not copy to a port that is kept away
-        hold(R_ISOLATION + p, 0x07FF, (c->stp ? 0x03FF : 0x07FF) & ~away);   // with spanning tree, port 10 is the chip's own processor (tree.c)
+        reach(c, p);
         uint32_t rate = q->egress ? q->egress >> 3 : 0x1FFFF;     // in steps of 8 kbit/s
         if (q->egress && !rate) rate = 1;
         if (rate > 0x1FFFF) rate = 0x1FFFF;
@@ -293,19 +326,7 @@ static int apply(const config_t *c, const uint16_t *known)
     hold(R_STORM_ON + 1, 0xFF, limited[STORM_MULTICAST]);
     hold(R_STORM_ON + 2, 0xFF, limited[STORM_UNICAST]);
     hold(R_STORM_ON + 3, 0xFF, limited[STORM_MULTICAST]);
-    if (c->vlans) {
-        for (int i = 0; i < c->vlans && !failed; i++) vlan_hold(c->vlan[i].id, c->vlan[i].members, c->vlan[i].untagged);
-        for (int i = 0; i <= SW_PORTS && !failed; i++) {
-            uint8_t members = 0;
-            uint16_t id = i < kinds ? natives[i] : 0;
-            for (int k = 0; k < c->vlans; k++) if (id && c->vlan[k].id == id) members = c->vlan[k].members;
-            hold(R_MEMBERS + 4 * i, 0x07FF, members);
-            hold(R_MEMBERS + 4 * i + 3, 0x1FFF, id);
-        }
-        for (int p = 0; p < SW_PORTS; p++) hold(R_PORT_VLAN + p / 2, 0x1F << 8 * (p & 1), index[p] << 8 * (p & 1));
-        hold(R_VLAN_ACCEPT, 0xFFFF, accept);
-        hold(R_VLAN_INGRESS, 0x00FF, 0x00FF);
-    }
+    networks(c, NULL);
     // The switch starts in a mode that leaves every frame's tag as it came (3); in mode 0 the VLAN decides.
     for (int p = 0; p < SW_PORTS && !failed; p++) hold(R_MISC + 0x20 * p, 0x0030, c->vlans ? 0 : 0x0030);
     hold(R_VLAN_ON, 1, c->vlans ? 1 : 0);
@@ -316,8 +337,105 @@ static int apply(const config_t *c, const uint16_t *known)
     }
     hold(R_MIRROR_FROM, 0x07FF, from);
     hold(R_MIRROR, 0x0FFF, mirror);
+    hold(R_GUARD, 0x07FF, guarded);
+    if (!failed) hold(R_KEPT, 0x1FFF, KEPT);
     for (int p = 0; p < SW_PORTS && !failed; p++) if (c->port[p].enabled) phy_hold(p, &c->port[p]);
     return failed ? -1 : changed;
+}
+
+bool sw_kept(void)
+{
+    chip_lock();
+    failed = false;
+    bool kept = rd_sure(R_KEPT) == KEPT && !failed;
+    chip_unlock();
+    return kept;
+}
+
+bool sw_move(const config_t *c, const config_t *was, int port)
+{
+    chip_lock();
+    failed = false;
+    if (c->port[port].access == ACCESS_SHUT) reach(c, port);
+    networks(c, was);
+    wr(R_FORGET, 1 << port);           // where it was heard before says nothing about where it is now
+    pause_ms(5);
+    reach(c, port);
+    bool done = !failed;
+    chip_unlock();
+    return done;
+}
+
+bool sw_forget(int port)
+{
+    chip_lock();
+    failed = false;
+    wr(R_FORGET, 1 << port);
+    bool done = !failed;
+    chip_unlock();
+    return done;
+}
+
+int sw_link(int port, bool *lost)
+{
+    chip_lock();
+    failed = false;
+    uint16_t bit = 1 << port;
+    *lost = rd_sure(R_LINK_LOST) & bit;
+    if (*lost) wr(R_LINK_LOST, bit);   // cleared before the link is read, so that a loss after that shows the next time
+    int up = rd_sure(R_PORT_STATUS + port) >> 4 & 1;
+    if (failed) up = -1;
+    chip_unlock();
+    return up;
+}
+
+bool sw_guarded(int port)
+{
+    chip_lock();
+    failed = false;
+    bool on = rd_sure(R_GUARD) >> port & 1;
+    if (failed) on = false;
+    chip_unlock();
+    return on;
+}
+
+int sw_seen(int port, sw_seen_t *out, int cap)
+{
+    int n = 0;
+    chip_lock();
+    failed = false;
+    for (int addr = 0; n < cap;) {
+        uint16_t d[5];
+        int at = next_address(addr, port << 8 | 7 << 4 | 4, d);   // the next one of this port
+        if (at < addr || failed) break;
+        sw_seen_t *s = &out[n];
+        for (int i = 0; i < 3; i++) s->mac[2 * i] = d[2 - i] >> 8, s->mac[2 * i + 1] = d[2 - i];
+        s->vlan = d[3] & 0xFFF;
+        s->in = d[4] & 0x4000;
+        s->age = d[4] >> 11 & 7;
+        if (!(s->mac[0] & 1) && (d[4] >> 8 & 7) == port && !(d[3] >> 15)) n++;
+        addr = at + 1;
+    }
+    if (failed) n = -1;
+    chip_unlock();
+    return n;
+}
+
+bool sw_let(int port, const uint8_t mac[6], int vlan, bool in, int age)
+{
+    // As the chip writes it when it hears a device: its VLAN (0x2000: each VLAN has its own), an age, the port.
+    const uint16_t d[6] = {mac[4] << 8 | mac[5], mac[2] << 8 | mac[3], mac[0] << 8 | mac[1], 0x2000 | vlan, age << 11 | port << 8 | (in ? 0x4000 : 0), 0};
+    chip_lock();
+    failed = false;
+    bus_lock();
+    table_ready();
+    for (int i = 0; i < 6; i++) wr(R_TABLE_WRITE + i, d[i]);
+    wr(R_TABLE_CTRL, 8 | 4);
+    table_ready();
+    bus_unlock();
+    bool done = !failed;
+    chip_unlock();
+    return done;
 }
 
 bool sw_lights(lights_t how)
@@ -367,12 +485,20 @@ bool sw_init(int sda, int scl)
     return ok;
 }
 
+// This takes seconds, so whoever waits for the chip gets it in between.
 bool sw_read(sw_state_t *out)
 {
-    chip_lock();
-    bool ok = read_all(out);
-    chip_unlock();
-    return ok;
+    memset(out, 0, sizeof *out);
+    out->read = true;
+    for (int n = 0; n < SW_PORTS && out->read; n++) {
+        chip_lock();
+        failed = false;
+        read_port(n, &out->port[n]);
+        out->read = !failed;
+        chip_unlock();
+    }
+    if (out->read) read_macs(out);
+    return out->read;
 }
 
 int sw_apply(const config_t *c, const uint16_t *known)

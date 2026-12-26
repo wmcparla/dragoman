@@ -5,14 +5,15 @@
 #include <string.h>
 
 #include "../main/agent.h"
+#include "../main/door.h"
 #include "../main/packet.h"
 #include "cJSON.h"
 
 static uint16_t regs[0x10000];
 static int glitch, dead, bad_ports, unlocked, writes_elsewhere, applying;
 static uint16_t vlans[4096][3], phy[8][32];
-static struct { uint8_t mac[6]; int port, vlan, at; } fdb[200];
-static int fdbs;
+static struct { uint8_t mac[6]; int port, vlan, at; bool in; } fdb[200];
+static int fdbs, only_age = -1;
 
 void random_bytes(void *o, size_t n) { for (uint8_t *p = o; n--;) *p++ = rand(); }
 bool bus_init(int a, int b) { return true; }
@@ -26,6 +27,7 @@ void bus_lock(void) { held++; }
 void bus_unlock(void) { assert(held-- > 0); }
 void chip_lock(void) { assert(!held); }
 void chip_unlock(void) { assert(!held); }
+int door_apply(const config_t *c, const uint16_t *known) { return sw_apply(c, known); }
 
 static void power_up(void)             // as the real switch starts (docs/esp32.md)
 {
@@ -71,16 +73,29 @@ bool bus_write(uint16_t r, uint16_t v)
             memcpy(vlans[regs[0x501]], regs + 0x510, 6);
             break;
         }
-        assert(v == (3 << 4 | 4));     // an address is looked up; nothing else
+        if (v == (8 | 4) && applying) {   // an address is written; it has its place by address and VLAN
+            uint8_t m[6];
+            for (int i = 0; i < 3; i++) m[2 * i] = regs[0x512 - i] >> 8, m[2 * i + 1] = regs[0x512 - i];
+            int i = 0;
+            while (i < fdbs && (memcmp(fdb[i].mac, m, 6) || fdb[i].vlan != (regs[0x513] & 0xFFF))) i++;
+            if (i == fdbs) fdb[fdbs++].at = 3000 + i;
+            memcpy(fdb[i].mac, m, 6);
+            fdb[i].vlan = regs[0x513] & 0xFFF, fdb[i].port = regs[0x514] >> 8 & 7, fdb[i].in = regs[0x514] >> 14 & 1;
+            assert(only_age < 0 || (regs[0x514] >> 11 & 7) == only_age);
+            assert((regs[0x513] & 0xF000) == 0x2000 && (regs[0x514] & 0x3800) && !regs[0x515]);
+            break;
+        }
+        int only = (v & 0xFF) == (7 << 4 | 4) ? v >> 8 : -1;   // one port's addresses
+        assert(only >= 0 ? only < 8 : v == (3 << 4 | 4));      // an address is looked up; nothing else
         int best = -1;
-        for (int i = 0; i < fdbs; i++) if (fdb[i].at >= regs[0x501] && (best < 0 || fdb[i].at < fdb[best].at)) best = i;
+        for (int i = 0; i < fdbs; i++) if ((only < 0 || fdb[i].port == only) && fdb[i].at >= regs[0x501] && (best < 0 || fdb[i].at < fdb[best].at)) best = i;
         regs[0x502] = 0;
         if (best < 0) break;
         const uint8_t *m = fdb[best].mac;
         int at = fdb[best].at;
         regs[0x502] = 0x1000 | (at & 0x7FF) | (at & 0x800) << 3 | (at & 0x1000) >> 1;
         regs[0x522] = m[0] << 8 | m[1], regs[0x521] = m[2] << 8 | m[3], regs[0x520] = m[4] << 8 | m[5];
-        regs[0x523] = fdb[best].vlan, regs[0x524] = fdb[best].port << 8;
+        regs[0x523] = fdb[best].vlan, regs[0x524] = fdb[best].port << 8 | (fdb[best].in ? 0x4000 : 0);
         break; }
     case 0x1F00: {
         uint16_t *q = &phy[regs[0x1F02] >> 5 & 7][regs[0x1F02] & 31];
@@ -88,6 +103,7 @@ bool bus_write(uint16_t r, uint16_t v)
         if (v == 1) regs[0x1F04] = bad_ports ? 0xBAD0 : *q;
         else *q = (regs[0x1F02] & 31) ? regs[0x1F03] : regs[0x1F03] & ~0x0200;
         break; }
+    case 0x1106: regs[r] &= ~v; break; // ones clear it
     case 0x0501: case 0x1F02: case 0x1D15: regs[r] = v; break;
     case 0x1322: if (applying) { power_up(); bad_ports -= bad_ports > 0; break; } // fall through
     default:
@@ -135,12 +151,15 @@ static void check_chip(const config_t *c)
         int id = tags[t] ? tags[t] : c->port[in].native, want = 0;
         bool u = false, w;
         if (in == out || !c->port[in].enabled || !c->port[out].enabled) want = 0;
+        else if (c->port[in].access == ACCESS_SHUT) want = 0;
         else if (c->port[in].isolated && c->port[out].isolated && out != monitor) want = 0;
         else if (!c->vlans) want = tags[t] ? 2 : 1;
         else if (id && in_list(c, id, in, &w) && in_list(c, id, out, &u)) want = u ? 1 : 2;
         assert(sent(in, tags[t], out) == want);
     }
     for (int p = 0; p < 8; p++) assert((regs[0x8A2 + p] >> 8 & 7) == (c->stp ? 3 : 7));   // the chip's own port gets trapped packets only
+    for (int p = 0; p < 8; p++) assert((regs[0xA81] >> p & 1) == (c->port[p].access != ACCESS_OPEN));
+    assert(!regs[0xA81] || !regs[0xA84]);
     assert((regs[0x121C] & 0x0FFF) == (monitor < 0 ? 0 : 0x0600 | monitor << 4 | c->port[monitor].mirror));
     assert(regs[0x12FB] == (monitor < 0 ? 0 : 1 << c->port[monitor].mirror));
     static const uint16_t on[] = {0xA40, 0xA41, 0xA42}, meter[] = {0xA44, 0xA4C, 0xA54};
@@ -178,6 +197,7 @@ static void random_config(config_t *c)
         q->speed = (int[]){0, 0, 0, 10, 100, 1000}[rand() % 6];
         q->half = q->speed && q->speed < 1000 && rand() % 2;
         for (int k = 0; k < 3; k++) q->storm[k] = rand() % 4 ? 0 : 1 + rand() % 400000;
+        q->access = rand() % 4 ? ACCESS_OPEN : 1 + rand() % 2;
         if (c->vlans && rand() % 5) {
             int i = rand() % c->vlans;
             q->native = c->vlan[i].id;
@@ -192,6 +212,37 @@ static void random_config(config_t *c)
     }
 }
 
+// Moving one port is as good as the whole, and touches nothing of another on the way.
+static void test_move(void)
+{
+    static config_t c, was;
+    static uint16_t before[0x1000];
+    for (int i = 0; i < 3000; i++) {
+        do random_config(&c); while (c.vlans < 2);
+        memset(vlans, 0, sizeof vlans);
+        assert(sw_apply(&c, NULL) >= 0);
+        int p = rand() % 8, to = rand() % (c.vlans + 1), bit = 1 << p;
+        if (c.port[p].mirror >= 0) continue;
+        c.port[p].access = to < c.vlans ? ACCESS_BY_MAC : ACCESS_SHUT;
+        assert(sw_apply(&c, NULL) >= 0);
+        memcpy(before, regs, sizeof before);
+        was = c;
+        if (to < c.vlans) {
+            c.port[p].native = c.vlan[to].id;
+            for (int k = 0; k < c.vlans; k++) c.vlan[k].members &= ~bit, c.vlan[k].untagged &= ~bit;
+            c.vlan[to].members |= bit, c.vlan[to].untagged |= bit;
+        }
+        glitch = i % 3 ? 0 : 60;
+        if (!sw_move(&c, &was, p)) while (sw_apply(&c, NULL) < 0) {}
+        glitch = 0;
+        for (int o = 0; o < 8; o++) assert(o == p || regs[0x72B + 4 * o] == before[0x72B + 4 * o]);
+        regs[0x0A36] = 0;
+        check_chip(&c);
+        assert(sw_apply(&c, NULL) == 0);
+    }
+    for (int i = 0; i < 4096; i++) memset(vlans[i], 0, 6);
+}
+
 static void test_apply(void)
 {
     static config_t c, before;
@@ -200,7 +251,7 @@ static void test_apply(void)
     power_up();
     memset(&c, 0, sizeof c);
     for (int p = 0; p < 8; p++) c.port[p] = (port_cfg_t){.enabled = true, .mirror = -1};
-    assert(sw_apply(&c, NULL) == 2 && regs[0x06D5] == 0 && regs[0x1C15] == 0x0035);   // nothing asked for is the switch as it starts, less the rule that crosses VLANs
+    assert(!sw_kept() && sw_apply(&c, NULL) == 3 && sw_kept() && regs[0x06D5] == 0 && regs[0x1C15] == 0x0035);   // nothing asked for is the switch as it starts, less the rule that crosses VLANs, and marked
     assert(sw_apply(&c, NULL) == 0);
     check_chip(&c);
     before = c;
@@ -242,8 +293,60 @@ static void test_apply(void)
     bad_ports = 3;                     // ports that come up stuck, twice
     assert(sw_apply(&c, NULL) < 0 && sw_restart() && !bad_ports && regs[0x7A8] == 0);
     assert(sw_apply(&c, NULL) >= 0);
+    power_up();
+    test_move();
     printf("20000 random configs, %d noisy tries repeated\n", failures);
     applying = 0;
+}
+
+static void test_doors(void)
+{
+    sw_seen_t s[8];
+    applying = 1;
+    fdbs = 3;
+    learn(0, 2, 1, 10), learn(1, 3, 1, 11), learn(2, 2, 20, 4100);
+    glitch = 40;
+    for (int i = 0; i < 300; i++) {
+        int n = sw_seen(2, s, 8);
+        assert(n < 0 || (n == 2 && s[0].vlan == 1 && s[1].vlan == 20 && !memcmp(s[1].mac, fdb[2].mac, 6)));
+    }
+    glitch = 0;
+    assert(sw_seen(2, s, 1) == 1 && sw_seen(5, s, 8) == 0 && !s[0].in);
+    assert(sw_let(2, fdb[0].mac, 1, true, 6) && fdbs == 3 && fdb[0].in && sw_seen(2, s, 8) == 2 && s[0].in && !s[1].in);
+    assert(sw_let(2, fdb[0].mac, 20, true, only_age = 4) && fdbs == 4 && sw_seen(2, s, 8) == 3);   // made for a network it was not heard in yet
+    assert((only_age = -1, sw_let(2, fdb[0].mac, 1, false, 5)) && sw_seen(2, s, 8) == 3 && !s[0].in);
+    regs[0x1352 + 2] = 0x0016, regs[0x1352 + 3] = 0x0006;
+    bool lost;
+    regs[0x1106] = 0x0C;
+    assert(sw_link(2, &lost) == 1 && lost && regs[0x1106] == 0x08 && sw_link(2, &lost) == 1 && !lost && sw_link(3, &lost) == 0 && lost);
+    dead = 1;
+    assert(sw_link(2, &lost) < 0 && sw_seen(2, s, 8) < 0 && !sw_let(2, fdb[0].mac, 1, true, 6) && !sw_guarded(2));
+    dead = 0;
+    applying = 0;
+}
+
+static void test_dot1x_config(void)
+{
+    static config_t c;
+    const char *vlans = "switch.vlan.1.id=1\nswitch.vlan.1.mode=untagged\nswitch.vlan.2.id=20\nswitch.vlan.2.mode=tagged\n";
+    static char t[2000], secret[200];
+    memset(secret, 's', RADIUS_SECRET);
+    snprintf(t, sizeof t, "%sswitch.dot1x.status=enabled\nswitch.dot1x.dynvlan=enabled\nswitch.dot1x.guest_vlan=20\nswitch.radius.auth.1.ip=10.0.0.1\n"
+             "switch.radius.auth.1.port=1812\nswitch.radius.auth.1.secret=a=b c\nswitch.radius.auth.2.ip=10.0.0.256\nswitch.radius.auth.2.port=1812\nswitch.radius.auth.2.secret=x\n"
+             "switch.radius.auth.3.ip=10.0.0.3\nswitch.radius.auth.3.port=1645\nswitch.radius.auth.3.secret=%s\n"
+             "switch.port.1.dot1x.mode=mac_based\nswitch.port.1.dot1x.idle_timeout=600\nswitch.port.2.dot1x.mode=force_unauthorized\nswitch.port.3.dot1x.mode=force_authorized\n"
+             "switch.port.4.dot1x.mode=new\nswitch.port.8.dot1x.mode=mac_based\nswitch.port.5.dot1x.mode=mac_based\nswitch.port.5.opmode=mirror\nswitch.port.5.mirror_port=1\n", vlans, secret);
+    assert(!config_parse(&c, t, 8) && c.dot1x && c.assigned && c.fallback == 20 && c.servers == 2);
+    assert(!memcmp(c.server[0].ip, "\x0a\0\0\1", 4) && !strcmp(c.server[0].secret, "a=b c") && c.server[1].port == 1645 && !strcmp(c.server[1].secret, secret));
+    assert(c.port[0].access == ACCESS_BY_MAC && c.port[0].idle == 600 && c.port[1].access == ACCESS_SHUT && !c.port[2].access && c.port[3].access == ACCESS_SHUT);
+    assert(!c.port[7].access && !c.port[4].access);   // never the uplink or a mirror
+    strcat(t, "switch.port.6.dot1x.mode=auto\n");
+    assert(strstr(config_parse(&c, t, 8), "login"));
+    snprintf(t, sizeof t, "%sswitch.dot1x.status=disabled\nswitch.port.1.dot1x.mode=mac_based\nswitch.port.6.dot1x.mode=auto\nswitch.dot1x.guest_vlan=20\n", vlans);
+    assert(!config_parse(&c, t, 8) && !c.dot1x && !c.port[0].access && !c.fallback);
+    snprintf(t, sizeof t, "%sswitch.dot1x.status=enabled\nswitch.port.1.dot1x.mode=mac_based\nswitch.dot1x.guest_vlan=30\nswitch.radius.auth.1.ip=1.2.3.4\n"
+             "switch.radius.auth.1.port=1812\nswitch.radius.auth.1.secret=%ss\n", vlans, secret);
+    assert(!config_parse(&c, t, 8) && c.port[0].access == ACCESS_BY_MAC && !c.fallback && !c.servers);   // a secret cut short would be a wrong one
 }
 
 static void test_agent_applies(void)
@@ -420,7 +523,7 @@ int main(int argc, char **argv)
         json_t j;
         js_init(&j, out + PKT_HEADER, 24 * 1024);
         static tree_t tree = {.on = true, .state = {2, 2, 0, 1, 2, 2, 2, 2}, .role = {2, 2, 3, 2, 2, 2, 2, 1}, .cost = {20000, 200000, 20000, 20000, 20000, 20000, 20000, 20000}, .root = {0x10, 0, 2, 9, 9, 9, 9, 9}};
-        assert(payload(&j, &a, &d, &sw, &mem, &tree));
+        assert(payload(&j, &a, &d, &sw, &mem, &tree, 0xFF));
         printf("status %zu bytes, %d addresses\n", j.len, sw.macs);
         n = pkt_seal((uint8_t *)out, sizeof out, j.len, mac, K);
         FILE *f = fopen(big ? "big.bin" : "small.bin", "wb");
@@ -430,6 +533,8 @@ int main(int argc, char **argv)
     say(&a, "{\"_type\":\"setdefault\",\"server_time_in_utc\":\"6000\"}");
     assert(!a.s.adopted && !strcmp(a.s.key, DEFAULT_KEY) && strstr(a.s.url, "10.0.0.1") && a.s.last_answer == 0);
     test_apply();
+    test_doors();
+    test_dot1x_config();
     test_agent_applies();
     puts("C tests passed");
 }

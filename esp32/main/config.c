@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,6 +34,14 @@ static bool match(const char *name, const char *pattern, int *n)
     return !*name;
 }
 
+static void address(uint8_t ip[4], const char *v)   // stays 0.0.0.0 if it is none
+{
+    unsigned b[4];
+    int n = 0;
+    if (sscanf(v, "%3u.%3u.%3u.%3u%n", &b[0], &b[1], &b[2], &b[3], &n) != 4 || v[n]) return;
+    if (b[0] < 256 && b[1] < 256 && b[2] < 256 && b[3] < 256) for (int i = 0; i < 4; i++) ip[i] = b[i];
+}
+
 static int mode_of(const char *v) { return !strcmp(v, "untagged") ? UNTAGGED : !strcmp(v, "tagged") ? TAGGED : NONE; }
 
 // One "name=value" line of `text` into name and value; the rest of the text, or NULL at its end.
@@ -61,7 +70,7 @@ const char *config_parse(config_t *c, const char *text, int uplink)
     static slot_t slot[SLOTS + 1];
     static uint8_t said[SLOTS + 1][SW_PORTS];   // mode + 1 where a port has a mode of its own
     static struct { bool mirror, storm, rate; int pvid; } raw[SW_PORTS];
-    char name[64], v[64];
+    char name[64], v[RADIUS_SECRET + 8];
     int n[2];
     memset(c, 0, sizeof *c);
     memset(slot, 0, sizeof slot);
@@ -72,6 +81,9 @@ const char *config_parse(config_t *c, const char *text, int uplink)
     c->priority = 0x8000;
     bool fixed[SW_PORTS] = {0};
     int speed[SW_PORTS] = {0}, source[SW_PORTS] = {0};
+    bool login[SW_PORTS] = {0};
+    typeof(c->server[0]) server[8] = {0};   // as numbered in the text
+    int guest = 0;
 
     for (const char *t = text; (t = next(t, name, sizeof name, v, sizeof v));) {
         if (strncmp(name, "switch.", 7)) continue;
@@ -96,6 +108,12 @@ const char *config_parse(config_t *c, const char *text, int uplink)
             long x = whole(v, 0, 61440);
             if (x >= 0 && x % 4096 == 0) c->priority = x;
         }
+        if (!strcmp(name, "switch.dot1x.status")) c->dot1x = !strcmp(v, "enabled");
+        if (!strcmp(name, "switch.dot1x.dynvlan")) c->assigned = !strcmp(v, "enabled");
+        if (!strcmp(name, "switch.dot1x.guest_vlan")) guest = whole(v, 1, 4094);
+        if (match(name, "switch.radius.auth.#.ip", n) && n[0] < 8) address(server[n[0]].ip, v);
+        if (match(name, "switch.radius.auth.#.port", n) && n[0] < 8) server[n[0]].port = *v ? (n[1] = whole(v, 1, 65535)) < 0 ? 0 : n[1] : 1812;
+        if (match(name, "switch.radius.auth.#.secret", n) && n[0] < 8 && strlen(v) <= RADIUS_SECRET) strcpy(server[n[0]].secret, v);
         if (strncmp(name, "switch.port.", 12)) continue;
         char *rest;
         long p = strtol(name + 12, &rest, 10) - 1;
@@ -108,6 +126,10 @@ const char *config_parse(config_t *c, const char *text, int uplink)
         else if (!strcmp(rest, "stp.port_mode")) q->tree = strcmp(v, "disabled") != 0;
         else if (!strcmp(rest, "stp.edge")) q->edge = !strcmp(v, "enabled") ? EDGE_YES : !strcmp(v, "disabled") ? EDGE_NO : EDGE_AUTO;
         else if (!strcmp(rest, "stp.bpdu_guard")) q->guard = !strcmp(v, "enabled");
+        else if (!strcmp(rest, "dot1x.mode")) {
+            login[p] = !strcmp(v, "auto") || !strcmp(v, "multi_host");
+            q->access = !strcmp(v, "mac_based") ? ACCESS_BY_MAC : !*v || !strcmp(v, "force_authorized") ? ACCESS_OPEN : ACCESS_SHUT;   // a mode not known: nobody
+        } else if (!strcmp(rest, "dot1x.idle_timeout")) q->idle = (x = whole(v, 1, 65535)) < 0 ? 0 : x < 60 ? 60 : x;
         else if (!strcmp(rest, "autoneg")) fixed[p] = !strcmp(v, "disabled");
         else if (!strcmp(rest, "speed")) speed[p] = whole(v, 1, 1000000);
         else if (!strcmp(rest, "duplex")) q->half = !strcmp(v, "disabled");
@@ -163,6 +185,17 @@ const char *config_parse(config_t *c, const char *text, int uplink)
             if (!found) return "a port's own network is not among the networks";
         }
         for (int i = 0; i < c->vlans; i++) c->vlan[i].members &= ~monitors;   // it shows the copy and nothing else
+    }
+    for (int p = 0; p < SW_PORTS; p++) {
+        port_cfg_t *q = &c->port[p];
+        if (!c->dot1x || p == uplink - 1 || q->mirror >= 0) q->access = ACCESS_OPEN;
+        else if (login[p]) return "802.1X with a login: this switch knows devices by their address only (MAC Address)";
+        if (q->access != ACCESS_BY_MAC) q->idle = 0;
+    }
+    for (int i = 0; i < c->vlans; i++) if (c->dot1x && c->vlan[i].id == guest) c->fallback = guest;
+    for (int i = 0; i < 8 && c->dot1x; i++) {
+        static const uint8_t none[4];
+        if (c->servers < CFG_SERVERS && memcmp(server[i].ip, none, 4) && server[i].port && *server[i].secret) c->server[c->servers++] = server[i];
     }
     uint8_t up = 0, bit = 1 << (uplink - 1);
     for (int i = 0; i < c->vlans; i++) up |= c->vlan[i].members;

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "door.h"
 #include "esp_log.h"
 #include "packet.h"
 
@@ -56,7 +57,9 @@ bool agent_apply(agent_t *a)
 {
     agent_store_t *c = &a->c;
     if (!a->apply || !c->have) return true;
-    int n = sw_apply(&c->want, c->table);
+    // Every setting is read again once a minute; in between the chip is only asked whether it has started anew, as after a power cut.
+    if (!a->ready && a->checks++ % 12 && sw_kept()) return true;
+    int n = door_apply(&c->want, c->table);
     if (n < 0) {
         ESP_LOGW(TAG, "the switch did not take the config; trying again");
         if (a->ready) a->error = "the switch did not take it";

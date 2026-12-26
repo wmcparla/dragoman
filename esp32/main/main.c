@@ -4,6 +4,7 @@
 #include <sys/time.h>
 
 #include "agent.h"
+#include "door.h"
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -210,7 +211,7 @@ static int inform(uint8_t *buf, device_t *d)
     static tree_t tree;
     tree_read(&tree);
     js_init(&j, (char *)buf + PKT_HEADER, OUT_SIZE);
-    if (!payload(&j, &agent, d, &sw, &memory, &tree)) {
+    if (!payload(&j, &agent, d, &sw, &memory, &tree, door_open())) {
         ESP_LOGE(TAG, "status does not fit");
         return 10;
     }
@@ -271,6 +272,7 @@ void app_main(void)
     chip = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(bus && chip ? ESP_OK : ESP_ERR_NO_MEM);
     tree_start(d.mac);
+    door_start(d.mac, d.hostname);
     bool found = false, blinking = false;
     int refused = 0;                   // times in a row that the switch answered and did not do as told
     for (;;) {
