@@ -1,8 +1,8 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
 > **Read-only, and a starting point.** It shows a switch in the UniFi controller; it never changes the switch. It has
-> shown two real Netgear GS348T (issue #109). **No TP-Link and no other Netgear model has run it**: it is built on the
-> standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
+> shown two real Netgear GS348T (issue #109) and a Cisco Catalyst 3560V2 (issue #139). **No TP-Link and no other Netgear
+> model has run it**: it is built on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
 > switch.
 
 `DEVICE_BACKEND=snmp` reads any managed switch that answers SNMPv2c with the standard MIBs: TP-Link Omada and JetStream,
@@ -16,6 +16,11 @@ Turn SNMP on with a **read-only** community of your own (not `public`), accepted
 switch can do that. In an Omada controller the setting is in the site's SNMP settings; on a Netgear it is in the web
 interface under System, SNMP. SNMPv2c sends the community in clear text, so keep it on a management network. SNMPv3 is not
 supported yet.
+
+**Before turning LLDP on, check the PoE ports.** The topology needs LLDP on the switch, everything else works without it. On
+a Catalyst 3560V2, whose ports give at most 15.4 W (802.3af), `lldp run` put a UniFi U7 Pro (802.3at) that had run on such a port into a
+restart loop. It ended with `no lldp run`; turning off only `lldp transmit` on that port did not help (issue #139). An access point
+that needs more than its port can give may do the same on other switches.
 
 ## Running it
 
@@ -74,6 +79,11 @@ Reported by @TechieOllie in issue #109, from two GS348T that a modified dragoman
 
 ## Proven, and not
 
+On a Cisco Catalyst WS-C3560V2-48PS (IOS 15.0(2)SE11), with UniFi Network 10.6.111 on a UniFi Express 7 and dragoman 0.21.0,
+reported by @AKASGamingYT in issue #139: the port map (48 ports and 4 SFP as `US48PRO2`), port states, speeds, traffic, clients,
+spanning tree, uptime, the uplink found by itself, and the LLDP neighbours while LLDP was on. This IOS does not have the VLAN tables, so VLANs are
+not compared. The controller offered an update to 7.6.11.17272 until `DEVICE_VERSION` was set to that version.
+
 On two Netgear GS348T (software 1.0.0.16 and 1.0.0.43), with UniFi Network 11.1.65 on a Cloud Gateway Fiber: port states,
 speeds, traffic, clients, the LLDP neighbours in the topology, and the VLANs, read back after a change (issue #109). They ran
 a modified dragoman based on 0.18.0, which reads the switch through this backend. The neighbours need the fix of
@@ -83,4 +93,4 @@ On a RouterOS 7.25.3 CHR: ports, traffic, clients with their VLAN, spanning tree
 Network 10.6.109 lab controller. On a vQFX with Junos 19.4R1: interfaces, traffic and uptime. A wrong community is
 reported as such.
 
-Not proven: every TP-Link, other Netgear models and firmware, and link aggregation.
+Not proven: every TP-Link, other Netgear and Cisco models and firmware, and link aggregation.
