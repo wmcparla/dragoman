@@ -23,10 +23,11 @@ INVALID = "                 ^\n% Invalid input detected at '^' marker.\n"
 
 def interface(**more):
     """A port's `member` is what `vlan participation` set, `tag` what `vlan tagging` did: two settings, so a VLAN can be tagged on a
-    port that is not in it. The access and trunk settings are kept in every mode, and count only in their own."""
+    port that is not in it. The access and trunk settings are kept in every mode, and count only in their own. `storm` is the storm
+    control that is on, `threshold` what is set for it, on or off."""
     return {"on": True, "name": "", "mode": "General", "pvid": 1, "accept": "Admit all", "member": {1: "include"}, "tag": set(),
             "access": 1, "native": 1, "allowed": "All", "stp": True, "edgeport": False, "autoedge": True, "protected": False,
-            "storm": {}, **more}
+            "storm": {}, "threshold": {}, **more}
 
 
 def fresh(poe=()):
@@ -221,9 +222,17 @@ class EdgeSwitch:
         elif re.fullmatch(r"(no )?switchport protected 0", cmd):
             p["protected"] = on
         elif m := re.fullmatch(r"storm-control (broad|multi|uni)cast (level|rate) (\d+)", cmd):
-            p["storm"][m[1]] = (m[2], int(m[3]))
+            p["threshold"][m[1]] = (m[2], int(m[3]))        # 1.12.2 does not switch it on with that, whatever the reference says
+            if m[1] in p["storm"]:
+                p["storm"][m[1]] = p["threshold"][m[1]]
         elif m := re.fullmatch(r"no storm-control (broad|multi|uni)cast (level|rate)", cmd):
-            p["storm"].pop(m[1], None)
+            p["threshold"].pop(m[1], None)
+            if m[1] in p["storm"]:
+                p["storm"][m[1]] = ("level", 5)
+        elif m := re.fullmatch(r"(no )?storm-control (broad|multi|uni)cast", cmd):
+            p["storm"].pop(m[2], None)
+            if on:
+                p["storm"][m[2]] = p["threshold"].get(m[2], ("level", 5))
         elif re.fullmatch(r"(no )?port lacpmode", cmd) and "lacp" in p:
             p["lacp"] = on
         elif re.fullmatch(r"(no )?port-channel static", cmd) and "static" in p:
@@ -301,17 +310,24 @@ Intf      Type   Mode      Mode       Status     Status Trap    Mode   Mode
                               if link[n] and not ports[n]["lag"])
                     + "".join(f"3/{n:<7} Forwarding        Designated\n" for n in lags if lag_up[n]))
         if cmd == "show spanning-tree summary":
-            return (f"\nSpanning Tree Adminmode........... {'Enabled' if self.run['stp'] else 'Disabled'}\n"
+            return (f"\nSpanning Tree Admin Mode.......... {'Enabled' if self.run['stp'] else 'Disabled'}\n"
                     "Spanning Tree Version............. IEEE 802.1s\nBPDU Guard Mode................... Disabled\n")
         if m := re.fullmatch(r"show spanning-tree interface detailed (0|3)/(\d+)", cmd):
             return self._tree((ports if m[1] == "0" else lags)[int(m[2])])
         if cmd == "show storm-control all":
             def cells(p):
-                return " ".join(f"{'Enable' if k in p['storm'] else 'Disable':<7} "
-                                f"{'{1}%'.format(*p['storm'].get(k, ('level', 5))) if p['storm'].get(k, ('level',))[0] == 'level' else p['storm'][k][1]:<8}"
-                                for k in ("broad", "multi", "uni"))
-            return ("\n        Bcast   Bcast    Mcast   Mcast    Ucast   Ucast\n Intf   Mode    Level    Mode    Level    Mode    Level\n"
-                    "------  ------- -------- ------- -------- ------- --------\n" + "".join(f"0/{n:<5} {cells(p)}\n" for n, p in ports.items()))
+                out = ""
+                for k in ("broad", "multi", "uni"):
+                    unit, value = p["threshold"].get(k, ("level", 5))
+                    out += f"{'Enable' if k in p['storm'] else 'Disable':<7} {f'{value}%' if unit == 'level' else value:<8} None       "
+                return out
+            return ("""
+       Bcast   Bcast    Bcast      Mcast   Mcast    Mcast      Ucast   Ucast    Ucast      Flow
+ Intf  Mode    Level    Action     Mode    Level    Action     Mode    Level    Action     Mode
+------ ------- -------- ---------- ------- -------- ---------- ------- -------- ---------- ------
+""" + "".join(f"0/{n:<4} {cells(p)}Disable\n" for n, p in ports.items()))
+        if m := re.fullmatch(r"show running-config interface (0/|lag )(\d+)", cmd):
+            return self._running(m[1] + m[2], (ports if m[1] == "0/" else lags)[int(m[2])])
         if m := re.fullmatch(r"show interfaces cos-queue 0/(\d+)", cmd):
             return (f"\nInterface...................................... 0/{m[1]}\nInterface Shaping Rate......................... {ports[int(m[1])]['shape']}\n"
                     "WRED Decay Exponent............................ 9\n\nQueue Id  Min. Bandwidth  Max. Bandwidth  Scheduler Type\n"
@@ -370,6 +386,13 @@ Intf    Name            Min  Link   Mode Type Ports  Timeout       Speed     Act
             out += "" if inside[n] else line + "\n"
         return out
 
+    @staticmethod
+    def _running(name, p):
+        """Isolation is seen only here: 1.12.2 says "Protected Port: False" of an isolated port (issue #83). Nothing for a port as it
+        left the factory."""
+        lines = [f"description '{p['name']}'"] * bool(p["name"]) + ["switchport protected 0"] * p["protected"]
+        return "\n".join(["", f"interface {name}", *lines, "exit", ""]) if lines else ""
+
     def _switchport(self, port, p):
         if self.hides and p["mode"] != "General":
             p = {**interface(), **{k: p[k] for k in ("mode", "access", "native", "allowed")}}
@@ -390,7 +413,7 @@ General Mode Forbidden VLANs: {','.join(never)}
 Trunking Mode Native VLAN: {p['native']}{' (default)' if p['native'] == 1 else ''}
 Trunking Mode Native VLAN tagging: Disable
 Trunking Mode VLANs Enabled: {allowed}
-Protected Port: {p['protected']}
+Protected Port: False
 
 """
 
