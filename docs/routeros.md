@@ -1,7 +1,8 @@
 # MikroTik backend
 
-> **A starting point: reading is proven on one physical switch, writing on a virtual MikroTik only.** A CRS326-24S+2Q+
-> (RouterOS 7.25.2) runs it with `ROUTEROS_READ_ONLY=1` on a UDM Beast (Network 10.5.67). Everything that changes the
+> **A starting point: reading is proven on physical switches, writing on a virtual MikroTik only.** A CRS326-24S+2Q+
+> (RouterOS 7.25.2) runs it with `ROUTEROS_READ_ONLY=1` on a UDM Beast (Network 10.5.67), and so do a CRS304, two CRS305
+> and a CRS309 on a UDM Pro (Network 11.1.61). Everything that changes the
 > switch ran against a CHR (RouterOS 7.25.3) and a UniFi Network 10.6.109 lab controller. Start read-only or in dry run, on
 > a switch whose loss you can afford and that you can reach another way (serial console, or WinBox by MAC address), and
 > report what you see.
@@ -156,11 +157,13 @@ The controller links switches by their LLDP chassis ID, which the agent reads fr
 later). An older RouterOS gives only the MAC the LLDP frames come from. On UniFi switches that is one above the chassis ID
 (seen on a USW Aggregation and a US-8), so there the agent reports the MAC one below when the switch has also learned it.
 
-Set `DEVICE_MAC` to the chassis ID the switch itself sends in its LLDP frames: the MAC the UniFi switches next to it
-already list as an LLDP neighbour (on the switches tried it was the bridge's MAC where `admin-mac` is set, otherwise the
-management port's). A UniFi switch is drawn under a device by that chassis ID. With another `DEVICE_MAC` the adopted
-switch still sits under the UniFi switch the agent reports as its uplink, but the UniFi switches on the other side keep
-pointing at the old LLDP neighbour and do not move under it.
+A UniFi switch behind the MikroTik is drawn under it only when `DEVICE_MAC` is the chassis ID the MikroTik sends in its own
+LLDP frames, which is the MAC the UniFi switches next to it list as an LLDP neighbour (on the switches tried, the bridge's
+MAC where `admin-mac` is set, otherwise the management port's). With another `DEVICE_MAC` the MikroTik still sits under its
+own uplink, but the switches behind it keep pointing at the unknown neighbour. The price is a MAC without a Ubiquiti prefix,
+which `docs/deploy.md` advises against: Network 11.1.61 accepts it, recent Protect releases refuse such devices, and
+Network may follow. Without UniFi switches behind the MikroTik, keep the Ubiquiti prefix. Choose before adopting: a changed
+`DEVICE_MAC` is a new device, to be adopted again.
 
 ## Proven, and not
 
@@ -180,6 +183,11 @@ SFP+ ports, counters, MAC table and temperature; a bond of two ports made by han
 port; and its place in the topology, between the UniFi switches at both ends. With `ROUTEROS_READ_EVERY=30` a reading took
 its one 650 MHz core to 46% at most. The controller did not list the pending device under a model code it does not know
 (`CRS326`).
+
+Also with `ROUTEROS_READ_ONLY=1`, reported by their owner on Network 11.1.61: a CRS304-4XG (RouterOS 7.19.4) and two
+CRS305-1G-4S+ (7.21.2) presented as a USW Flex XG, and a CRS309-1G-8S+ (7.19.4) as a USW Pro Aggregation. All were adopted
+and placed under their UniFi uplink, with neighbours read the way of RouterOS before 7.23; the CRS304, with renamed ports,
+was drawn between the UniFi switches at both ends.
 
 Not proven: any change to a physical switch, hardware offload after one (check the `H` flag in
 `/interface/bridge/port/print` after the first apply), and PoE. IGMP snooping and loop protection were set, but no multicast traffic or loop was put through them.

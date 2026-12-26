@@ -23,7 +23,7 @@ your UniFi gear.
 | **Cisco Catalyst 3850** | Show and change: **working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
 | **OpenWrt**, Realtek RTL9302D | Show and change: **working** | One real switch, in daily use | [switch](docs/switch.md) |
 | **OpenWrt**, other switches | Show and change: starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
-| **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: a real CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
+| **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | Show and change: starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
