@@ -923,6 +923,27 @@ admin, SSH v2, HTTPS, NETCONF and RESTCONF. NETCONF answers within seconds; REST
 minutes after `restconf`. The 3850-12XS may come up as stack member 2 (ports `Te2/0/x`). On the 3850-24T's
 C3850-NM-2-10G uplink module only slots 3 and 4 are 10G (`Te1/1/3`, `Te1/1/4`); slots 1 and 2 are 1G.
 
+## Catalyst 3650
+
+> **No 3650 has run this.** It should work because the 3650 runs the same IOS-XE releases as the 3850, up to 16.12, with the same commands; only the
+> ports differ. Start with `CISCO_APPLY=0` and read what the agent would send. A report of a real one is welcome.
+
+`examples/catalyst-3650-48.env` is for one with 48 ports. The uplinks are built in, and their names depend on the model, so take them from
+`show interfaces status`:
+
+| Model | Ports besides Gi1/0/1-48 | `CISCO_PORTS` |
+|---|---|---|
+| 48TS, 48PS, 48FS | four 1G SFP cages | `Gi1/0/1-48,Gi1/1/1-4` |
+| 48TD, 48PD, 48FD | two of the cages are 10G | probably `Gi1/0/1-48,Gi1/1/1-2,Te1/1/3-4`, as on a 3850's 2x10G module |
+| 48TQ, 48PQ, 48FQ | four 10G SFP+ cages | `Gi1/0/1-48,Te1/1/1-4` |
+
+- **IOS-XE 16.12** is what the agent was proven with. Older releases may lack the RESTCONF models it reads ("Telemetry").
+- **A gigabit cage** (`Gi1/1/1`) is reported as SFP, and no speed or duplex is sent to it.
+- **PoE is left alone.** On a 48PS, 48PD, 48FS and the like the ports keep powering what they power, but UniFi shows no PoE and cannot switch it off.
+- **Multigigabit ports** (12X48 and 48FQM models) are named `Te1/0/N` and are reported as SFP+ cages, which they are not.
+- In a stack, `Gi2/0/1` and so on belong to the second switch. UniFi's 48-port model has 52 ports, so map one switch's.
+- `US48PRO2` (USW Pro 48) has the same 48 ports and four cages. It is not in the list of models tried with a controller in `docs/testing.md`; an SNMP user runs it (issue #139).
+
 ## Results
 
 - First push to a fresh 3850-24T: 207 lines in 8.5 s, no IOS errors. A change in the controller (port name, an

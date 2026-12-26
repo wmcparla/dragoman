@@ -21,6 +21,7 @@ your UniFi gear.
 | Switch | What it can do | What it has run on | Guide |
 |---|---|---|---|
 | **Cisco Catalyst 3850** | Show and change: **working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
+| **Cisco Catalyst 3650** | Show and change: starting point | No real switch; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **OpenWrt**, Realtek RTL9302D | Show and change: **working** | One real switch, in daily use | [switch](docs/switch.md) |
 | **OpenWrt**, other switches | Show and change: starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
 | **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
@@ -78,7 +79,7 @@ and take a backup. This example is for MikroTik RouterOS.
    cp mikrotik.env switch.env
    ```
 
-   For another switch, copy its file instead: `switch-a.env` (Catalyst), `mikrotik-swos.env`, `tplink.env`, `juniper.env`,
+   For another switch, copy its file instead: `switch-a.env` or `catalyst-3650-48.env` (Catalyst), `mikrotik-swos.env`, `tplink.env`, `juniper.env`,
    `icx.env`, `edgeswitch.env`, `sg350.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`.
 
 2. Edit the files:

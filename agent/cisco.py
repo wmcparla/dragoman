@@ -56,6 +56,7 @@ import webread
 log = logging.getLogger("dragoman.cisco")
 
 GE_CAPS, SFP_CAPS = 1048623, 1048928   # what a real US24PRO reports for a gigabit and an SFP+ port
+SFP_1G_CAPS = 1048608                  # by the same bits, a gigabit cage (docs/switch.md, "Which ports")
 
 
 def ios_error(line):
@@ -76,6 +77,11 @@ def expand_ports(spec):
         kind, prefix, a, b = m.group(1), m.group(2), int(m.group(3)), int(m.group(4) or m.group(3))
         out += [f"{full[kind]}{prefix}{n}" for n in range(a, b + 1)]
     return out
+
+
+def gigabit_cage(name):
+    """A gigabit SFP cage: the uplinks of a 3850 or 3650 are in slot 1 (Gi1/1/1), its copper ports in slot 0 (Gi1/0/1)."""
+    return bool(re.fullmatch(r"GigabitEthernet\d+/[1-9]\d*/\d+", name))
 
 
 def parse_cfg(text):
@@ -261,7 +267,10 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
             lines += vlan_lines(native, tagged) + (["no switchport voice vlan"] if claimed("lldp-med") else [])
             lines += cisco_stp.port_lines(master, bool(tagged))
         lines += cisco_site.port_lines(p) + site_if.get(ifname, [])
-        if ifname.startswith("GigabitEthernet"):
+        if gigabit_cage(ifname):       # the module sets the speed, and IOS need not take `speed auto` there
+            if p.get("autoneg") == "disabled" and p.get("speed"):
+                notes.append(f"port {idx}: speed {p['speed']} not translated on {ifname}, an SFP cage; left as is")
+        elif ifname.startswith("GigabitEthernet"):
             if p.get("autoneg") == "disabled" and p.get("speed"):
                 if p["speed"] in ("10", "100", "1000"):
                     lines += [f"speed {p['speed']}", "duplex full" if p.get("duplex") == "enabled" else "duplex half"]
@@ -536,16 +545,17 @@ class CiscoBackend(Backend):
             i = ifs.get(name)
             s = i["stats"] if i else {}
             up = bool(i and i["up"])
-            sfp = name.startswith("TenGigabitEthernet")
+            slow = gigabit_cage(name)
+            sfp = slow or name.startswith("TenGigabitEthernet")
             mt = macs.get(name, [])
             cap = lambda k: _int(s.get(k))
             rows.append({
                 "port_idx": idx, "name": name, "enable": i["admin_up"] if i else True, "up": up,
-                "media": "SFP+" if sfp else "GE",
+                "media": "SFP" if slow else "SFP+" if sfp else "GE",
                 # The negotiated speed; the interface's nominal one only when the negotiation is not reported.
                 "speed": ((i["speed"] or mbps(i["speed_bps"])) if up else 0) if i else 0,
                 "full_duplex": i["full_duplex"] if i else True, "autoneg": not sfp,
-                "speed_caps": SFP_CAPS if sfp else GE_CAPS,
+                "speed_caps": SFP_1G_CAPS if slow else SFP_CAPS if sfp else GE_CAPS,
                 "port_caps": 0, "is_uplink": False, "flowctrl_rx": bool(i and i["flowctrl"]),
                 "flowctrl_tx": bool(i and i["flowctrl"]), "jumbo": bool(i and i["mtu"] > 1500),
                 **self._dot1x_fields(idx, name, applied),
