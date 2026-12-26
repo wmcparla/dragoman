@@ -600,6 +600,7 @@ class Refusing(Case):
         s.run["in"][10][4] = "U"
         self.assertIs(self.apply(self.same()), lifecycle.HELD)
         self.assertIn("UniFi has no setting for what ports [4] do (also untagged in VLAN [10])", self.log)
+        self.assertNotIn("set these in the controller", self.log)
         self.assertIn("dry run: would send vlan.cgi", self.log)
         with self.assertNoLogs("dragoman", "INFO"):          # once, not at every check
             self.assertIs(b._reconcile(), lifecycle.HELD)
@@ -609,6 +610,14 @@ class Refusing(Case):
         self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
         self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
         self.assertNotIn("UniFi has no setting", self.log)
+        self.assertIn("set these in the controller", self.log)
+
+    def test_both_hints_when_only_some_of_it_can_be_set(self):
+        s, _ = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
+        s.run["in"][10][4] = "U"
+        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertIn("UniFi has no setting for what ports [4] do", self.log)
+        self.assertIn("set these in the controller", self.log)
 
     def test_a_tag_only_port_keeps_its_pvid(self):
         """Its PVID means nothing, but a switch may be managed in that VLAN (issue #93)."""
