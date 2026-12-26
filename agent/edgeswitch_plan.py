@@ -277,8 +277,8 @@ def steps(now, to, make=(), drop=(), known=frozenset()):
 def _uplink(mapped, want, live, now, uplink, up, management):
     if not uplink:
         return ["EDGESWITCH_UPLINK is not set, and the agent writes only when it knows the uplink for sure"]
-    if uplink not in up:
-        return [f"port {uplink} (EDGESWITCH_UPLINK) has no link, so it is not the port that leads to the agent"]
+    if no := portcfg.no_link(uplink, up, "EDGESWITCH_UPLINK"):
+        return no
     w, l, out = want.ports[uplink], live.ports[uplink], []
     if not w.enabled:
         out.append(f"port {uplink} is the uplink and would be disabled")
@@ -298,7 +298,7 @@ def _uplink(mapped, want, live, now, uplink, up, management):
         out.append(f"port {uplink} is the uplink and would have to leave {s.mode} mode: do that on the switch")
     if w.stp != l.stp:
         out.append(f"port {uplink} is the uplink and its spanning tree would be switched {'on' if w.stp else 'off'}")
-    return out
+    return out + portcfg.powerless(want, live, uplink)
 
 
 def refusals(mapped, want, live, now, uplink, up, management):

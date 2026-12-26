@@ -106,6 +106,11 @@ def parse_system_cfg_kv(text):
     return kv
 
 
+def ports_up(traffic_json):
+    """The ports with a link."""
+    return {int(t["port"]) for t in traffic_json or [] if "port" in t and str(t.get("link") or "DOWN").upper() != "DOWN"}
+
+
 def parse_port_table(ports_json, traffic_json, l2_entries=None):
     """Build UniFi port_table rows from /ports.json, /traffic.json, and optional /l2.json entries.
 
@@ -281,21 +286,20 @@ def _used_vlans(cfg):
     return vids
 
 
-def plan_commands(want, live, *, uplink=None, protect=frozenset(), mgmt_vlan=1, sfp_ports=frozenset()):
+def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(), mgmt_vlan=1, sfp_ports=frozenset()):
     """Compute (commands, refusals) to move RTLPlayground from `live` to `want`.
 
-    Refuses the entire config when any protected port would change (using portcfg.protected()), when uplink would
-    be disabled or lose its PoE, native VLAN or management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
+    Refuses the entire config when any protected port would change (using portcfg.protected()), when uplink has no link (`up` are
+    the ports with one), when it would be disabled or lose its PoE, native VLAN or management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
     """
     refusals = portcfg.protected(want, live, set(protect or ()), "RTLP_PROTECT")
     sfp = set(sfp_ports or ())
 
     if uplink:
+        refusals += portcfg.no_link(uplink, up, "RTLP_UPLINK") + portcfg.powerless(want, live, uplink)
         wp, lp = want.ports[uplink], live.ports[uplink]
         if not wp.enabled and lp.enabled and uplink not in sfp:
             refusals.append(f"refusing to disable uplink port {uplink}")
-        if wp.poe is False and lp.poe:
-            refusals.append(f"refusing to turn off PoE on uplink port {uplink}")
         if wp.native != lp.native:
             refusals.append(f"refusing to change native VLAN of uplink port {uplink} ({lp.native} -> {wp.native})")
         if mgmt_vlan and mgmt_vlan != lp.native:
