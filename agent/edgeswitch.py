@@ -29,8 +29,9 @@ log = logging.getLogger("dragoman.edgeswitch")
 PORT = r"0/\d+"                     # slot 0 has the ports; 3/N are aggregations, 4/N and 5/N the switch itself
 LAG = r"3/\d+"
 # What a model's ports can be held to, all of them full duplex. An ES-16-XG takes `speed 10` and `speed 100` too, and never answers.
-ONLY = {"ES-16-XG": {1000, 10000}}
-XG_CAPS = 1048576 + 256 + 32         # 10G and 1000 full, and automatic (docs/protocol.md)
+# Its cages and its copper ports. `speed 2.5G` is in the text of its firmware 1.12.2, not in the command reference.
+ONLY = {"ES-16-XG": ({1000, 2500, 10000}, {1000, 10000})}
+XG_CAPS = 1048576 + 256 + 32         # 10G and 1000 full, and automatic (docs/protocol.md); a cage also has 64, 2.5G
 ROLES = {"root": "root", "master": "root", "designated": "designated", "alternate": "alternate", "backup": "backup"}
 STATES = {"forwarding": "forwarding", "learning": "learning", "discarding": "discarding"}
 PORTS, DESCRIPTIONS, STATUS, LAGS, SWITCHPORT = ("show port all", "show interfaces description", "show interfaces status all",
@@ -72,7 +73,7 @@ class Writer(Cli):
                          r"|switchport trunk allowed vlan (?:all|\d+(?:,\d+)*)|(?:addport|deleteport) 3/\d+|(?:no )?port lacpmode"
                          r"|(?:no )?port-channel static|(?:no )?spanning-tree(?: port mode| edgeport| auto-edge)?"
                          r"|spanning-tree mst priority 0 \d+|poe opmode (?:auto|shutdown)"
-                         r"|speed (?:10|100|1000|10G|40G) (?:full|half)-duplex|auto-negotiate|traffic-shape \d+|no traffic-shape"
+                         r"|speed (?:10|100|1000|2\.5G|10G|40G) (?:full|half)-duplex|auto-negotiate|traffic-shape \d+|no traffic-shape"
                          r"|(?:no )?switchport protected 0|(?:no )?set igmp(?: \d+)?|clear counters(?: 0/\d+)?|reload"
                          r"|storm-control (?:broad|multi|uni)cast (?:level|rate) \d+|no storm-control (?:broad|multi|uni)cast (?:level|rate)"
                          r"|(?:no )?storm-control (?:broad|multi|uni)cast"
@@ -356,9 +357,9 @@ def storms(text):
 
 
 def held(mode):
-    """The speed a port is held to, as plan.State has it, from the Physical Mode of `show port all`: "Auto", "Auto D", "10G Full"."""
-    m = re.match(r"(\d+)(G?) (Full|Half)", mode, re.I)
-    return f"{int(m[1]) * (1000 if m[2] else 1)} {m[3].lower()}" if m else ""
+    """The speed a port is held to, as plan.State has it, from the Physical Mode of `show port all`: "Auto", "Auto D", "10G Full", "2.5G Full"."""
+    m = re.match(r"(\d+(?:\.\d+)?)(G?) (Full|Half)", mode, re.I)
+    return f"{round(float(m[1]) * (1000 if m[2] else 1))} {m[3].lower()}" if m else ""
 
 
 def shaping(text):
@@ -562,7 +563,7 @@ def rows(mapped, found, named, sfp, count, table_, trees, model, modules):
         _, role, state = trees.get(name, (True, None, None))
         more = dict(modules.get(name, {})) if name in sfp else {}
         if model == "ES-16-XG":
-            more.update({"speed_caps": XG_CAPS}, **{} if name in sfp else {"media": "10GE"})
+            more.update({"speed_caps": XG_CAPS + 64} if name in sfp else {"speed_caps": XG_CAPS, "media": "10GE"})
         out.append(polled.row(idx, named.get(name) or name, i["up"], i["speed"], name in sfp, i["full"], i["enabled"],
                               table_.get(name, []), count.get(name),
                               **polled.stp_fields(role if state else None, state, 0, False, i["up"]), **more))
@@ -592,7 +593,7 @@ class EdgeSwitchBackend(CliWriteBackend):
         self._ids = frozenset()              # the VLANs of the switch
         self._mute = self._told_mute = set()     # interfaces whose spanning tree is not known, and those the log named
         self._unread = 0                     # readings in a row without an answer that an unfinished change needs
-        self._only = None                    # the speeds a port can be held to, None: any of plan.SPEEDS
+        self._only = {}                      # {port: the speeds it can be held to}; one left out: any of plan.SPEEDS but 2500
         self._channels = None                # the port-channels of the switch, empty ones too
         if not self.read_only:
             self.limits.update(max_vlan_count=plan.MAX_VLANS, max_aggregate_sessions=6)
@@ -657,7 +658,9 @@ class EdgeSwitchBackend(CliWriteBackend):
                       + tuple(SNOOP_VLAN.format(v) for v in sorted(self._ids)) * snooping + tuple(each.values()), CONFIG[:2])
         found, named = ports(a[PORTS]), names(a[DESCRIPTIONS], a[STATUS])
         self._map(found)
-        self._only = ONLY.get(machine(a["show version"]))
+        fibre = cages(found, a["show version"], a[STATUS])
+        cage, copper = ONLY.get(machine(a["show version"]), (None, None))
+        self._only = {p: cage if p in fibre else copper for p in found} if cage else {}
         trees, whole = {p: tree(a[c]) for p, c in each.items()}, bridge(a[STP_SUMMARY], a[STP_ACTIVE])
         if each:
             self._mute = {p for p in each if trees[p] is None}
@@ -809,7 +812,8 @@ class EdgeSwitchBackend(CliWriteBackend):
         if lifeline:
             notes.append(f"port {i}: speed {words} is NOT set, as this is the uplink and a wrong one would cut the agent off: set it on the switch")
             return has
-        if p.speed and (p.speed[0] not in plan.SPEEDS or self._only and not (p.speed[1] and p.speed[0] in self._only)):
+        only = self._only.get(self.ports[i - 1])
+        if p.speed and (p.speed[0] not in (only or plan.SPEEDS.keys() - {2500}) or only and not p.speed[1]):
             notes.append(f"port {i}: speed {words} is not one this port has; left as it is")
             return has
         if p.speed:

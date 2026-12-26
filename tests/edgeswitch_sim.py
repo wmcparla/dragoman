@@ -216,7 +216,7 @@ class EdgeSwitch:
             p["lag"] = int(m[2]) if m[1] == "addport" else 0
             if m[1] == "deleteport":
                 p.update(copy.deepcopy(self.leaves))
-        elif (m := re.fullmatch(r"speed (10|100|1000|10G) (full|half)-duplex", cmd)) and "speed" in p:
+        elif (m := re.fullmatch(r"speed (10|100|1000|2\.5G|10G) (full|half)-duplex", cmd)) and "speed" in p:
             p["speed"] = f"{m[1]} {m[2].capitalize()}"
         elif cmd == "auto-negotiate" and "speed" in p:
             p["speed"] = ""

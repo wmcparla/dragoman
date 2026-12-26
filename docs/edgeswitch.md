@@ -130,8 +130,9 @@ A port whose mode cannot do what UniFi asks is put in general mode, except the u
 writes a `WARNING` with every port it holds to a speed. It **never changes the speed of the uplink**, nor of a port in an aggregation with it,
 whatever UniFi says: set that on the switch. Name other ports you need in `EDGESWITCH_PROTECT`. The switch has 10, 100, 1000, 10000 and 40000
 Mbit/s, not all of them on every port; one that a port refuses is taken back like any other change. **The ports of an ES-16-XG do 1 and
-10 Gbit/s only**: its command line takes 10 and 100 Mbit/s too, but then stops answering. The agent sends neither, leaves the port as it is,
-and tells UniFi that these ports have the two speeds.
+10 Gbit/s, its SFP+ ports 2.5 Gbit/s as well**, for modules of that speed. Its command line takes 10 and 100 Mbit/s too, but then stops
+answering. The agent sends neither, leaves the port as it is, and tells UniFi which speeds each port has. The command for 2.5 Gbit/s is from the text of
+firmware 1.12.2. On other models the agent does not set 2.5 Gbit/s.
 
 **Rate limits.** UniFi does not let you enter more than 1000 Mbit/s. The switch has whole percents of the line rate only, so the least on a 10 Gbit/s link is 100 Mbit/s. The agent takes the
 nearest one and logs what it became; from 99.5% on there is no limit. When the link comes up at another speed the share is worked out again,
@@ -231,6 +232,6 @@ name, a disabled port, an aggregation of two ports, spanning tree off and an edg
 IGMP snooping, a forced speed and a rate limit. It was also
 upgraded in place from 0.17.1 and from 0.18.0-rc.1; the upgrade itself changed nothing on the switch.
 
-Not proven on a real switch: changing spanning tree, whether an egress limit or storm control holds the traffic to it, taking a change back, any other
+Not proven on a real switch: changing spanning tree, 2.5 Gbit/s set by the agent and a link with a 2.5 Gbit/s module, whether an egress limit or storm control holds the traffic to it, taking a change back, any other
 model, a port-channel with members, ports in access and trunk mode, PoE, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.
