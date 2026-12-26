@@ -712,6 +712,23 @@ class Breaking(Case):
             theirs(s)
             self.assertEqual((now, s.saves), (theirs_too, 0))               # the agent's own changes are undone, theirs are not
 
+    def test_somebody_else_changes_a_port_the_agent_changed(self):
+        def theirs(s):
+            s.run["names"][77] = "theirs"
+            if s.kind == "v1":
+                s.run["in"][77], s.run["pvid"][2] = {2: "U"}, 77
+            else:
+                s.run["type"][2] = ("Access", 77, set(), set())
+        after = {kind: [] for kind in KINDS}
+        for s, _, result, saving in self.each(theirs):
+            if not saving:
+                self.assertIsNone(result)
+                after[s.kind].append(s.run["pvid"][2] if s.kind == "v1" else s.run["type"][2][1])
+        for kind, natives in after.items():
+            with self.subTest(kind):
+                # Port 2 had 10 and the agent wrote 20. In the form that did so, a wrong value counts as the form's doing.
+                self.assertEqual((natives.count(10), set(natives), natives[-1]), (1, {10, 77}, 77))
+
     def test_a_change_between_reading_and_writing(self):
         s, b = self.start()
         b.read_config()
