@@ -36,5 +36,6 @@ struct config;
 // Makes the chip hold `c`: writes what differs and reads it back. Returns how many settings it wrote, -1 if it failed. `known` are the VLANs that may be in its
 // table from before (0 ends the list), to be removed if they are not in `c`.
 int sw_apply(const struct config *c, const uint16_t *known);
-void sw_blink(bool on);                // the port lights, for Locate
+typedef enum { LIGHTS_NORMAL = 0, LIGHTS_OFF = 2, LIGHTS_ON = 3 } lights_t;   // 1 should blink, but lights them steadily
+bool sw_lights(lights_t how);          // all port lights, for Locate
 bool sw_restart(void);                 // as if the power had been cut; links drop for a few seconds

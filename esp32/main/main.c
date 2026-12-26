@@ -305,12 +305,16 @@ void app_main(void)
             d.mem_used = d.mem_total - heap_caps_get_free_size(MALLOC_CAP_8BIT);
             memory_update(&memory, &sw, d.uptime);
             state_save();
-            if (agent.apply && agent.locating != blinking) sw_blink(blinking = agent.locating);
+            if (blinking && !agent.locating && sw_lights(LIGHTS_NORMAL)) blinking = false;
             wait = inform(buf, &d);
         }
         for (; wait > 0; wait--) {
             esp_task_wdt_reset();
             if (agent.apply && wait % 5 == 0 && found && !agent_apply(&agent)) found = false;   // so a power cut is made good in seconds
+            if (agent.apply && agent.locating && found) {
+                blinking = true;
+                sw_lights(wait % 2 ? LIGHTS_ON : LIGHTS_OFF);
+            }
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
