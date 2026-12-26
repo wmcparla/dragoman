@@ -445,6 +445,19 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
         self.assertFalse(b._reapply)
 
+    def test_a_dry_run_configures_nothing(self):
+        fake = FakeIOS()
+        with mock.patch.dict(os.environ, {"CISCO_APPLY": "0"}):
+            b = self.backend(fake)
+        logging.disable(logging.NOTSET)
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(lab_cfg()))
+        self.assertIn("(dry run)", "\n".join(logs.output))   # there was something to send
+        self.assertIn("show running-config", fake.typed)
+        self.assertNotIn("configure terminal", fake.typed)
+        self.assertEqual(fake.sent, [])
+        self.assertFalse(os.path.exists(b.applied_file))
+
     def test_a_dry_run_keeps_listing_what_it_would_send_after_a_drift_check(self):
         # A dry run's drift check pushes nothing: the repair memory must not make a later apply say "nothing to
         # change" while the switch still differs.
