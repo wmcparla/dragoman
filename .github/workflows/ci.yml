@@ -1,5 +1,5 @@
 # Unit tests, a check of the Python packages against known vulnerabilities (pip-audit), the agent image
-# (docs/deploy.md) and the on-switch agent (switch/, docs/switch.md) on every push and pull request, and weekly so an
+# (docs/deploy.md), the on-switch agent (switch/, docs/switch.md) and the ESP32 firmware (esp32/) on every push and pull request, and weekly so an
 # advisory published later still fails a run; the image for linux/amd64 and linux/arm64. Only a tag
 # v<major>.<minor>.<patch> publishes it, to this repository's GitHub container registry, and attaches the on-switch
 # binaries to that tag's release. Actions are pinned by commit, with their release in a comment.
@@ -63,6 +63,27 @@ jobs:
           NETNS_TESTS: "1"
       - name: Build for every processor
         run: ./build.sh dist
+
+  # The firmware for an ESP32 on an unmanaged switch (esp32/, docs/esp32.md): the build and its tests on the runner.
+  esp32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: espressif/idf:v5.5.7@sha256:aa17bee083eb2dddc80b9e42303da1b37c2339cec539fcb38ebf32c5c3e5cafe
+    defaults:
+      run:
+        shell: bash
+        working-directory: esp32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: . "$IDF_PATH/export.sh" && idf.py set-target esp32 && idf.py build
+      - name: Tests, and the packets read by the container agent's code
+        run: |
+          . "$IDF_PATH/export.sh"
+          bash test/run.sh | tee /tmp/run.log
+          python test/check.py "$(tail -1 /tmp/run.log)"
 
   # A tag's release gets the switch binaries and their checksums. A job of its own, so that write access to the repository
   # is never held while the tests run.

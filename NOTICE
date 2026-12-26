@@ -173,3 +173,16 @@ Copyright Ruckus / CommScope; published without an open licence.
 tests/fixtures/fastiron/poe-0830.txt and poe-0870.txt quote a few lines of the sample output of `show inline power` in the
 FastIron Administration Guide 08.0.30 ("Displaying PoE operational status") and the FastIron Command Reference 08.0.70
 ("show inline power"), as the format agent/fastiron.py has to read.
+
+Realtek switch driver (rtl8367c, as published in OpenWrt trees and in
+https://github.com/shiroichiheisen/Realtek-Unmanaged-Switch-Arduino-Library)
+----------------------------------------------------------------------------
+Copyright Realtek Semiconductor Corp.
+
+Taken for esp32/ (no code): the register numbers, the layout of the counters and tables and the meaning of the chip ID, rewritten in
+esp32/main/rtl8370.c and checked on one switch.
+
+RTL8XXX-Switch (https://github.com/tomazas/RTL8XXX-Switch)
+----------------------------------------------------------
+Taken for docs/esp32.md (no code): that the chip answers on the wires of its settings memory at 0xB8, the byte order there, and the format of the memory's contents.
+Its copy of another TL-SG108's memory was compared with ours and is not included.
