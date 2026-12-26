@@ -84,12 +84,17 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(portcfg.expand_ports("ether1-3,sfp-sfpplus1-2"),
                          ["ether1", "ether2", "ether3", "sfp-sfpplus1", "sfp-sfpplus2"])
         self.assertEqual(portcfg.expand_ports("ge-0/0/0-1, xe-0/1/0"), ["ge-0/0/0", "ge-0/0/1", "xe-0/1/0"])
-        # RouterOS lets every port take any name; a bare name is one interface, not an error
-        self.assertEqual(portcfg.expand_ports("ether5,uplink,macmini,workstation,racksw"),
-                         ["ether5", "uplink", "macmini", "workstation", "racksw"])
-        for bad in ("", "ether3-1", "ether1,ether1", "ether1 ether2", 'ether1";x1', "ether1-9999", "1uplink"):
+        for bad in ("", "ether", "ether3-1", "ether1,ether1", "ether1 ether2", 'ether1";x1', "ether1-9999", "1uplink"):
             with self.assertRaises(ValueError, msg=bad):
                 portcfg.expand_ports(bad)
+
+    def test_expand_ports_with_bare_names(self):
+        """RouterOS lets a port be renamed: a name without a number is one interface."""
+        self.assertEqual(portcfg.expand_ports("ether5,uplink,mac-mini,sfp-sfpplus1-2", bare=True),
+                         ["ether5", "uplink", "mac-mini", "sfp-sfpplus1", "sfp-sfpplus2"])
+        for bad in ("", "ether1-", "uplink-", "uplink,uplink", "up link", 'uplink";x', "1uplink", "ether3-1"):
+            with self.assertRaises(ValueError, msg=bad):
+                portcfg.expand_ports(bad, bare=True)
 
 
 class DiffTest(unittest.TestCase):

@@ -460,7 +460,7 @@ class RouterOSBackend(PolledBackend):
     def __init__(self, state_dir, mac=None):
         self.read_only = os.environ.get("ROUTEROS_READ_ONLY", "0") == "1"
         self.read_every = int(os.environ.get("ROUTEROS_READ_EVERY", "0"))
-        super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"]),
+        super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"], bare=True),
                          int(os.environ.get("ROUTEROS_UPLINK", "0") or 0), os.environ.get("ROUTEROS_APPLY", "0") == "1" and not self.read_only,
                          os.environ.get("ROUTEROS_REPIN", "0") == "1", "ROUTEROS_REPIN")
         self.bridge = os.environ.get("ROUTEROS_BRIDGE", "bridge")

@@ -255,10 +255,10 @@ def seed_state(port, features=()):
                            keepalive=port.loop if "loop-protection" in features else None)
 
 
-def expand_ports(spec):
-    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. A name
-    without a trailing number ("uplink") is one interface: RouterOS lets a port be renamed to any name. Raises
-    ValueError for anything else, a repeated name included."""
+def expand_ports(spec, bare=False):
+    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. With `bare` a
+    name without a trailing number ("uplink") is one interface too: RouterOS lets a port be renamed, Junos does not.
+    Raises ValueError for anything else, a repeated name included."""
     out = []
     for part in spec.split(","):
         p = part.strip()
@@ -268,7 +268,7 @@ def expand_ports(spec):
             if not first <= last < first + 128:
                 raise ValueError(f"{p!r} is not a rising range of at most 128 ports")
             out += [f"{m[1]}{n}" for n in range(first, last + 1)]
-        elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_./:\-]*", p):
+        elif bare and re.fullmatch(r"[A-Za-z](?:[A-Za-z0-9_./:\-]*[A-Za-z0-9_])?", p):   # "ether1-" is half a range
             out.append(p)
         else:
             raise ValueError(f"{p!r} is not an interface or a range of them")

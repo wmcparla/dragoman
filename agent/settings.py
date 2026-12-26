@@ -117,6 +117,10 @@ def port_list(v):
     portcfg.expand_ports(v)
 
 
+def routeros_ports(v):
+    portcfg.expand_ports(v, bare=True)
+
+
 def port_numbers(v):
     portcfg.port_numbers(v)
 
@@ -303,7 +307,7 @@ SPEC = [
     Setting("ROUTEROS_USER", None, "routeros", None, "Its login (`docs/routeros.md` has the group it needs).",
             required=True),
     Setting("ROUTEROS_PW", None, "routeros", None, "Its password. Keep it in an env file.", secret=True, required=True),
-    Setting("ROUTEROS_PORTS", None, "routeros", port_list,
+    Setting("ROUTEROS_PORTS", None, "routeros", routeros_ports,
             "Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`.", required=True),
     Setting("ROUTEROS_BRIDGE", "bridge", "routeros", None, "The bridge those ports are in."),
     Setting("ROUTEROS_APPLY", "0", "routeros", flag, "`1` applies the translated config; `0` only logs what differs."),
@@ -579,7 +583,7 @@ def validate(env):
             errors.append(str(exc))
     if backend in ("routeros", "junos"):
         up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend == "routeros" else ("JUNOS_UPLINK", "JUNOS_PORTS")
-        count = len(portcfg.expand_ports(env[ports]))
+        count = len(portcfg.expand_ports(env[ports], bare=backend == "routeros"))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
     if backend == "routeros" and env.get("ROUTEROS_READ_ONLY") == "1":
