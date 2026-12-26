@@ -239,8 +239,7 @@ def parse_poe_status(poe_json):
 def parse_config(ports_json, vlanlist_json, vlans_by_id):
     """Build a portcfg.Config from RTLPlayground's live JSON responses.
 
-    Note: `Port.poe` is intentionally left None to match `portcfg.parse()`, which never sets it; PoE comparison,
-    holding, protection, and writes are handled in `RtlPlaygroundBackend`.
+    `Port.poe` stays None here: `RtlPlaygroundBackend.read_config()` fills it in from /poe.json.
     """
     native = {}
     tagged = {}
@@ -328,6 +327,11 @@ def plan_commands(want, live, *, uplink=None, protect=frozenset(), mgmt_vlan=1, 
         if vid in live_vids and _format_vlan_members(vid, live) and not _format_vlan_members(vid, want):
             refusals.append(f"refusing to remove all ports from VLAN {vid}")
 
+    # The PVID cannot be taken away, so a port without an untagged VLAN would never read back as wanted.
+    for idx, p in sorted(want.ports.items()):
+        if p.native is None and idx in live.ports and live.ports[idx].native is not None:
+            refusals.append(f"port {idx} would have no untagged VLAN, which RTLPlayground cannot do")
+
     if refusals:
         return [], refusals
 
@@ -366,7 +370,13 @@ def plan_commands(want, live, *, uplink=None, protect=frozenset(), mgmt_vlan=1, 
                 # cmd_parser.c clears port_names[p][0] when `port <p> name` has no argument.
                 commands.append(f"port {idx} name")
 
-    # 4. Delete removed VLANs (VLAN 1 and mgmt_vlan are guarded above)
+    # 4. PoE
+    for idx, p in sorted(want.ports.items()):
+        have = live.ports.get(idx)
+        if have and None not in (p.poe, have.poe) and p.poe != have.poe:
+            commands.append(f"poe port {idx} {'on' if p.poe else 'off'}")
+
+    # 5. Delete removed VLANs (VLAN 1 and mgmt_vlan are guarded above)
     for vid in sorted(live_vids - want_vids):
         if vid not in keep_vids:
             commands.append(f"vlan {vid} d")
