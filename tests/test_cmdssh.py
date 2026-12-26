@@ -171,11 +171,11 @@ class FakeBackend:
                       {"port_idx": 2, "is_uplink": True, "enable": True}]
         self.rc = mock.Mock()
         self.uplink = None
-        self.applied = []
+        self.reloads = 0
         self.pins = pin.Pins(state_dir, repin=False)
 
-    def apply(self, text):
-        self.applied.append(text)
+    def reloaded(self):
+        self.reloads += 1
 
 
 class DeviceAuthTest(unittest.TestCase):
@@ -388,21 +388,20 @@ class CiscoCommandsTest(unittest.TestCase):
         with open(self.backend.applied_file, "w") as fh:
             json.dump({"global": []}, fh)
         self.cmd.allow_reload = True
-        self.cmd.last_cfg = "switch.stp.status=enabled\n"
         self.assertTrue(self.cmd.reboot({"reboot_type": "soft"}))
         self.assertTrue(self.ios.reloaded)
         self.assertEqual(self.ios.lines[-3:], ["reload", "no", "\r"])
         self.assertTrue(os.path.exists(self.backend.applied_file))   # kept: the push compares with the switch
         self.cmd.tick()
-        self.assertEqual(self.backend.applied, [])          # not before the switch had time to boot
+        self.assertEqual(self.backend.reloads, 0)           # not before the switch had time to boot
         self.cmd.reapply_at = time.time() - 1
         self.backend.rc.get.side_effect = OSError("502")
         self.cmd.tick()
-        self.assertEqual(self.backend.applied, [])          # RESTCONF not answering yet: try again later
+        self.assertEqual(self.backend.reloads, 0)           # RESTCONF not answering yet: try again later
         self.backend.rc.get.side_effect = None
         self.cmd.reapply_at = time.time() - 1
         self.cmd.tick()
-        self.assertEqual(self.backend.applied, ["switch.stp.status=enabled\n"])
+        self.assertEqual(self.backend.reloads, 1)
         self.assertIsNone(self.cmd.reapply_at)
 
     def test_console_proxies_to_the_ios_cli(self):

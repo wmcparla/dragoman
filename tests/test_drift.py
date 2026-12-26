@@ -486,6 +486,41 @@ class BackendTest(unittest.TestCase):
         self.assertTrue(os.path.exists(b.applied_file))
         self.assertFalse(b._reapply)
 
+    def restarted(self):
+        """A backend whose switch the agent has reloaded with lab_cfg() on it, and which answers again."""
+        b = self.backend(FakeIOS())
+        b.apply(lab_cfg())
+        fake = FakeIOS()   # up again without any of it
+        b._connect = self.backend(fake)._connect
+        b.rc.get = lambda path: {}
+        b.cmd.reapply_at = time.time() - 1
+        return b, fake
+
+    def test_the_config_is_pushed_after_the_agents_own_reload(self):
+        b, fake = self.restarted()
+        b.tick()
+        self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
+        self.assertIsNone(b.cmd.reapply_at)
+
+    def test_a_config_from_before_a_forget_or_adoption_is_not_pushed_after_the_reload(self):
+        for policy in ("apply", "hold"):
+            for event in ("forgotten", "adopted"):
+                with self.subTest(event, policy=policy), mock.patch.dict(os.environ, {"FIRST_PUSH": policy}):
+                    b, fake = self.restarted()
+                    getattr(b, event)()
+                    held = b.first.held
+                    b.tick()
+                    self.assertEqual(fake.typed, [])
+                    self.assertEqual(b.first.held, held)
+
+    def test_a_push_after_the_reload_that_breaks_off_is_tried_again(self):
+        b, fake = self.restarted()
+        with mock.patch.object(b, "apply", return_value=None):
+            b.tick()
+        self.assertEqual(fake.typed, [])
+        b.tick()
+        self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
+
     def test_push_after_an_unseen_boot_does_not_hide_it(self):
         # Switch and agent came back together; the startup apply pushed one change before the first uptime read.
         # The switch runs its startup config, so everything is pushed again.

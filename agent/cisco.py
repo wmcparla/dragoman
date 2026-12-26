@@ -797,7 +797,7 @@ class CiscoBackend(Backend):
     def apply(self, system_cfg):
         """Push what the switch's running config lacks of the controller's config. Returns what _send returns,
         True when nothing was sent, or None when the switch could not be read (nothing was sent)."""
-        self._cfg = self.cmd.last_cfg = system_cfg
+        self._cfg = system_cfg
         live = None
         if self.mgmt is None:   # how the switch is managed decides what may be written (cisco_mgmt.py): read first
             try:
@@ -954,6 +954,13 @@ class CiscoBackend(Backend):
                         if line in old.get("global", []) and line not in record.get("global", []):
                             record["global"] = list(record.get("global", [])) + [line]
         return record
+
+    def reloaded(self):
+        """The switch answers again after the agent's own reload (cisco_cmd.py): tick() pushes the config the controller
+        has for it by now, if any, until a push gets through."""
+        if self._cfg:
+            log.info("restart: %s answers again; pushing the controller's config", self.host)
+            self._reapply = True
 
     def forgotten(self):
         self._cfg = None
