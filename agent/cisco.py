@@ -468,6 +468,7 @@ class CiscoBackend(Backend):
         self.blocklist = blocklist.Blocklist(state_dir)   # the controller's blocked clients (blocked_sta)
         self._own = None   # the switch's own MAC addresses, read once when a client is blocked
         self._sys, self._sys_t, self._lldp = {}, 0, []
+        self._unread = set()   # what the last try did not read (_best_effort)
         self._lags = lagmirror.members_from_record(self._applied(), self.ports)
         self._rows, self.table_stale, self._mac_last, self._mac_failed = None, False, {}, False
         self._stale_since = 0
@@ -693,53 +694,65 @@ class CiscoBackend(Backend):
         self.system()
         return self._lldp
 
+    def _best_effort(self, what, read, otherwise=None):
+        """read(), or `otherwise` when that fails: logged once, and again when it works."""
+        try:
+            value = read()
+        except Exception as exc:   # an answer the parser does not know is a failed read, not the end of the inform
+            if what not in self._unread:
+                log.info("%s of %s not read (%s: %s)", what, self.host, type(exc).__name__, exc)
+            self._unread.add(what)
+            return otherwise
+        if what in self._unread:
+            log.info("%s of %s read again", what, self.host)
+            self._unread.remove(what)
+        return value
+
     def _read_lldp(self):
         out = []
-        try:
-            d = self.rc.get("Cisco-IOS-XE-lldp-oper:lldp-entries")
-            for intf in d.get("Cisco-IOS-XE-lldp-oper:lldp-entries", {}).get("lldp-intf-details", []):
-                if intf.get("if-name") not in self.ports:
+        d = self.rc.get("Cisco-IOS-XE-lldp-oper:lldp-entries")
+        for intf in d.get("Cisco-IOS-XE-lldp-oper:lldp-entries", {}).get("lldp-intf-details", []):
+            if intf.get("if-name") not in self.ports:
+                continue
+            idx = self.ports.index(intf["if-name"]) + 1
+            for n in intf.get("lldp-neighbor-details", []):
+                mac = n.get("chassis-id", "").replace(".", "")
+                if n.get("chassis-id-type") != "chassis-mac" or len(mac) != 12:
                     continue
-                idx = self.ports.index(intf["if-name"]) + 1
-                for n in intf.get("lldp-neighbor-details", []):
-                    mac = n.get("chassis-id", "").replace(".", "")
-                    if n.get("chassis-id-type") != "chassis-mac" or len(mac) != 12:
-                        continue
-                    out.append({"chassis_id": ":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper(),
-                                "is_wired": True, "local_port_idx": idx, "local_port_name": f"Port {idx}",
-                                "port_descr": n.get("port-desc", ""), "port_id": n.get("port-id", "")})
-        except Exception:
-            pass
+                out.append({"chassis_id": ":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper(),
+                            "is_wired": True, "local_port_idx": idx, "local_port_name": f"Port {idx}",
+                            "port_descr": n.get("port-desc", ""), "port_id": n.get("port-id", "")})
         return out
 
+    def _read_uptime(self):
+        d = self.rc.get("Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardware/device-system-data")
+        d = d.get("Cisco-IOS-XE-device-hardware-oper:device-system-data", {})
+        if not (d.get("boot-time") and d.get("current-time")):
+            return {}
+        # Both times come from the switch's clock, which may be wrong; their difference is not.
+        return {"uptime": drift.uptime(d)}
+
+    def _read_cpu(self):
+        c = self.rc.get("Cisco-IOS-XE-process-cpu-oper:cpu-usage/cpu-utilization")
+        return {"cpu": str(c.get("Cisco-IOS-XE-process-cpu-oper:cpu-utilization", {}).get("five-seconds", ""))}
+
+    def _read_memory(self):
+        m = self.rc.get("Cisco-IOS-XE-memory-oper:memory-statistics")
+        for st in m.get("Cisco-IOS-XE-memory-oper:memory-statistics", {}).get("memory-statistic", []):
+            if st.get("name") == "Processor":
+                return {"mem_total": int(st["total-memory"]), "mem_used": int(st["used-memory"])}
+        return {}
+
     def system(self):
-        """Uptime, CPU and memory from the Catalyst, cached for a minute (best effort)."""
+        """Uptime, CPU and memory from the Catalyst, cached for a minute. What cannot be read is left out."""
         if time.time() - self._sys_t < 60:
             return self._sys
-        self._lldp = self._read_lldp()
-        sys = {}
-        try:
-            d = self.rc.get("Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardware/device-system-data")
-            d = d.get("Cisco-IOS-XE-device-hardware-oper:device-system-data", {})
-            if d.get("boot-time") and d.get("current-time"):
-                # Both times come from the switch's clock, which may be wrong; their difference is not.
-                sys["uptime"] = drift.uptime(d)
-                if self.boot.observe(sys["uptime"]):
-                    self._rebooted(sys["uptime"])
-        except Exception:
-            pass
-        try:
-            c = self.rc.get("Cisco-IOS-XE-process-cpu-oper:cpu-usage/cpu-utilization")
-            sys["cpu"] = str(c.get("Cisco-IOS-XE-process-cpu-oper:cpu-utilization", {}).get("five-seconds", ""))
-        except Exception:
-            pass
-        try:
-            m = self.rc.get("Cisco-IOS-XE-memory-oper:memory-statistics")
-            for st in m.get("Cisco-IOS-XE-memory-oper:memory-statistics", {}).get("memory-statistic", []):
-                if st.get("name") == "Processor":
-                    sys["mem_total"], sys["mem_used"] = int(st["total-memory"]), int(st["used-memory"])
-        except Exception:
-            pass
+        self._lldp = self._best_effort("LLDP neighbours", self._read_lldp, self._lldp)
+        sys = self._best_effort("uptime (a restart of the switch goes unnoticed without it)", self._read_uptime, {})
+        if "uptime" in sys and self.boot.observe(sys["uptime"]):
+            self._rebooted(sys["uptime"])
+        sys |= self._best_effort("CPU load", self._read_cpu, {})
+        sys |= self._best_effort("memory use", self._read_memory, {})
         self._sys, self._sys_t = sys, time.time()
         return sys
 
