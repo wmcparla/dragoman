@@ -259,6 +259,7 @@ class Reading(unittest.TestCase):
                          [(True, 10000, True, "SFP+", "forwarding"), (True, 10000, True, "SFP+", "discarding"),
                           (False, 0, False, "SFP+", "disabled"), (True, 1000, True, "10GE", "disabled"),
                           (True, 100, True, "10GE", "forwarding"), (True, 10000, True, "10GE", "forwarding")])
+        self.assertEqual({r["speed_caps"] for r in rows}, {1048576 + 256 + 32})      # 1 and 10 Gbit/s, cages and copper
         self.assertEqual([r["mac_table_count"] for r in rows[:5]], [1, 0, 2, 0, 0])   # the aggregation's on its first port
         self.assertEqual((rows[0]["name"], rows[1]["name"], rows[0]["rx_bytes"]), ("nas", "0/2", 765022677409544))
         self.assertNotIn("rx_errors", rows[0])
