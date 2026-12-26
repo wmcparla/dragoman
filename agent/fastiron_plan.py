@@ -7,6 +7,7 @@ configured: a port that is untagged in no other VLAN is untagged there. Older re
 from typing import NamedTuple, Optional
 
 import cliwrite
+import portcfg
 
 
 class State(NamedTuple):
@@ -155,8 +156,8 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
         out.append("the switch does not say which VLAN is its default one")
     if not uplink:
         out.append("FASTIRON_UPLINK is not set, and the agent writes only when it knows the uplink for sure")
-    elif uplink not in up:
-        out.append(f"port {uplink} (FASTIRON_UPLINK) has no link, so it is not the port that leads to the agent")
+    elif no := portcfg.no_link(uplink, up, "FASTIRON_UPLINK"):
+        out += no
     else:
         w, l = want.ports[uplink], live.ports[uplink]
         if not w.enabled:
@@ -166,6 +167,7 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
         for field, words in (("guard", "BPDU guard"), ("loop", "loop protection"), ("isolated", "port isolation")):
             if getattr(w, field) and not getattr(l, field):
                 out.append(f"port {uplink} is the uplink and would get {words}, which can cut the agent off")
+        out += portcfg.powerless(want, live, uplink)
         if l.stp and not w.stp:
             out.append(f"port {uplink} is the uplink and would leave spanning tree")
         lost = (l.tagged - w.tagged) & (addressed or l.tagged)

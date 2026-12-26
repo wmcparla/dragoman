@@ -56,7 +56,7 @@ LLDP, so the controller shows no clients or traffic rates for it.
 A change runs at once, but the switch forgets it at a restart until it is saved. So:
 
 - the uplink (`TPLINK_UPLINK`) is never disabled and its untagged VLAN never changed: a config that asks for it is refused
-  whole, with the reason in the log;
+  whole, with the reason in the log. So is every config while that port has no link, as the number is then wrong;
 - a port in `TPLINK_PROTECT` is never changed at all, in the same way;
 - ports are added to VLANs first, then their PVID moves, then they leave the old VLANs;
 - the settings are read back. When they are right they are saved, otherwise the old ones are written back;

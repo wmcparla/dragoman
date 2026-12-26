@@ -229,6 +229,18 @@ def protected(want, live, ports, setting):
     return [f"port {i} is in {setting} and would change ({'; '.join(w)})" for i, w in sorted(changes.items())]
 
 
+def no_link(uplink, up, setting):
+    """Why nothing is sent when the uplink `setting` names has no link: the agent would then guard the wrong port. `up` are the
+    ports with a link."""
+    return [] if uplink in up else [f"port {uplink} ({setting}) has no link, so it is not the port that leads to the agent"]
+
+
+def powerless(want, live, uplink):
+    """Why the uplink's PoE is not switched off: the device there may be what connects the agent."""
+    return [f"port {uplink} is the uplink and its PoE would be switched off"] \
+        if want.ports[uplink].poe is False and live.ports[uplink].poe else []
+
+
 def seed_state(port, features=()):
     """A Port as seed.port_state, for writing the switch's settings into the controller. Aggregation is not seeded."""
     storm, units = {}, set()

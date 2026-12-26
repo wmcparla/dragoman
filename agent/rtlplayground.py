@@ -41,7 +41,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._poe_status = {}
         self._poe_budget = 0
         self._live = None            # read_config()'s last answer
-        self._sfp_ports = frozenset()
+        self._sfp_ports = self._up = frozenset()
         self._mgmt_vlan = 1
         self._port_ids = []
         self.features = frozenset() if self.read_only else frozenset({"vlan-access", "vlan-tagging"})
@@ -97,6 +97,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
 
     def read_config(self):
         ports = self.client.ports()
+        self._up = client_mod.ports_up(self.client.traffic())
         vlanlist = self.client.vlanlist()
         self._read_poe()
         self._sfp_ports = frozenset(int(p["port"]) for p in (ports or []) if p.get("isSFP"))
@@ -162,6 +163,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         return client_mod.plan_commands(
             want, live,
             uplink=self.uplink,
+            up=self._up,
             protect=self.protect,
             mgmt_vlan=self._mgmt_vlan,
             sfp_ports=self._sfp_ports,

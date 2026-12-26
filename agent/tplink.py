@@ -120,9 +120,9 @@ class Raw:
         ids, plain, tagged = (numbers(vlan, k) for k in ("vids", "untagMbrs", "tagMbrs"))
         names = strings(vlan, "names")
         self.pvids, self.lags = numbers(pvid, "pvids"), numbers(vlan, "lagIds")
-        self.state, self.speed, self.flow = (numbers(port, k)[:self.count] for k in ("state", "spd_cfg", "fc_cfg"))
+        self.state, self.speed, self.flow, self.actual = (numbers(port, k)[:self.count] for k in ("state", "spd_cfg", "fc_cfg", "spd_act"))
         if not len(ids) == len(plain) == len(tagged) == len(names) or \
-                any(len(x) != self.count for x in (self.pvids, self.lags, self.state, self.speed, self.flow)):
+                any(len(x) != self.count for x in (self.pvids, self.lags, self.state, self.speed, self.flow, self.actual)):
             raise ValueError("the switch's lists do not fit together: not an Easy Smart switch this backend knows")
         self.vlans = {v: (n, u, t) for v, n, u, t in zip(ids, names, plain, tagged)}
 
@@ -156,7 +156,8 @@ def target(want):
 
 def refusals(want, live, raw, uplink, protect=frozenset()):
     """Why `want` must not be sent, in words; empty when it may be."""
-    out, w, have = [], want.ports[uplink], live.ports[uplink]
+    out = portcfg.no_link(uplink, {i for i, speed in enumerate(raw.actual, start=1) if speed in SPEEDS}, "TPLINK_UPLINK")
+    w, have = want.ports[uplink], live.ports[uplink]
     if not w.enabled:
         out.append(f"port {uplink} is the uplink and would be disabled")
     if w.native != have.native:

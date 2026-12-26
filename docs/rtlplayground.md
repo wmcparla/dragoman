@@ -58,7 +58,7 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
 - Refuses the whole config if any port in `RTLP_PROTECT` would change (VLANs, enable, name, or PoE)
 - Refuses disabling the copper uplink, turning its PoE off, changing its native VLAN, or removing `mgmt_vlan` from it, and
   does not power-cycle it
-- Sends nothing when `RTLP_UPLINK` or `RTLP_PROTECT` names a port the switch does not have
+- Sends nothing when `RTLP_UPLINK` or `RTLP_PROTECT` names a port the switch does not have, or `RTLP_UPLINK` one without a link
 - Reads the whole config back for up to 20 s after a change. If a command failed or something differs, it puts the old
   settings back (a VLAN it had deleted comes back without its name). If the change cut the agent off, it cannot:
   turn the switch off and on, which brings its saved settings back

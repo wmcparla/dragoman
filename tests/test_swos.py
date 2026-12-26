@@ -241,6 +241,14 @@ class SwosTest(unittest.TestCase):
                 self.assertIs(self.apply({**same(), 1: port}), False)
                 self.assertEqual(self.switch.posts, [])
 
+    def test_an_uplink_without_a_link_is_the_wrong_port(self):
+        self.start()
+        self.b.uplink = 3
+        with self.assertLogs("dragoman.swos", "INFO") as logs:
+            self.assertIs(self.apply({**same(), 2: access(4)}), False)
+        self.assertIn("port 3 (SWOS_UPLINK) has no link", "\n".join(logs.output))
+        self.assertEqual(self.switch.posts, [])
+
     def test_a_protected_port_is_never_changed(self):
         for change in ({3: access(4)}, {3: {**access(2), "status": "disabled"}}, {3: {**access(2), "name": "Desk"}},
                        {3: {**access(2), "stp.port_mode": "disabled"}}, {1: {"@4": "exclude"}}):
