@@ -48,6 +48,8 @@ on a management network).
 - Refuses the whole config if any port in `RTLP_PROTECT` would change (VLANs, enable, name, or PoE)
 - Refuses disabling the copper uplink, changing its native VLAN, or removing `mgmt_vlan` from it
 - Refuses removing all ports from VLAN 1 or `mgmt_vlan`
+- Refuses an enabled port without an untagged VLAN: on this switch a port always has a PVID. A port disabled in UniFi keeps its VLANs
+- PoE counts for the first push: while it differs from UniFi, the config is held (`docs/seed.md`)
 - Not translated (dropped with a note in `fit()`): edge ports, BPDU guard, per-port STP disable, LAG, loop protection, port isolation, empty VLANs
 - **Persistence:** `save_config()` is not called automatically yet, so changes sent with `RTLP_APPLY=1` live in RAM until saved from the RTLPlayground web UI (a reboot reverts them)
 

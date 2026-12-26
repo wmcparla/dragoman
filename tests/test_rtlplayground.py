@@ -16,6 +16,7 @@ import urllib.parse
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
 
 import backend
+import lifecycle
 import portcfg
 import rtlplayground
 import rtlplayground_client as client_mod
@@ -26,7 +27,7 @@ SAMPLE_INFO = {
     "ip_gateway": "192.168.1.1",
     "ip_netmask": "255.255.255.0",
     "ip_source": "dhcp",
-    "mac_address": "78:D8:00:31:B8:97",
+    "mac_address": "02:00:00:00:00:01",
     "hostname": "poe-sw-52",
     "sw_ver": "v0.1.0",
     "hw_ver": "MOKERLINK_POE_2G040210GSM",
@@ -352,7 +353,7 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
 
     def test_apply_before_first_tick_preserves_existing_vlan20(self):
         # Regression test for wmcparla review #1: main() calls apply() before first tick().
-        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         self.assertEqual(b.ports, [])
         system_cfg = "\n".join([
             "switch.vlan.1.id=1",
@@ -376,7 +377,7 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
 
     def test_protected_poe_refuses_entire_config_before_vlan_writes(self):
         os.environ["RTLP_PROTECT"] = "1"
-        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         system_cfg = "\n".join([
             "switch.vlan.1.id=1",
             "switch.vlan.1.status=enabled",
@@ -397,8 +398,53 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertFalse(b.apply(system_cfg))
         self.assertEqual(self.state.cmds, [])
 
+    # What the mock switch runs, as the controller would say it.
+    MATCHING = "\n".join([
+        "switch.vlan.1.id=1", "switch.vlan.2.id=20", "switch.vlan.2.port.6.mode=tagged",
+        *(f"switch.port.{i}.pvid=1" for i in range(1, 7)),
+        "switch.port.1.name=Camera1", "switch.port.6.name=Uplink", "switch.port.3.status=disabled", "switch.port.3.poe=shutdown",
+    ]) + "\n"
+
+    def test_first_push_is_held_while_only_poe_differs(self):
+        for apply in ("1", "0"):
+            os.environ.update({"FIRST_PUSH": "hold", "RTLP_APPLY": apply})
+            with self.subTest(apply=apply), tempfile.TemporaryDirectory() as state:
+                b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD)
+                self.assertTrue(b.first.held)
+                self.assertEqual(self.state.cmds, [])
+                self.assertTrue(b.apply(self.MATCHING))
+                self.assertFalse(b.first.held)
+                self.assertEqual(self.state.cmds, [])
+
+    def test_dry_run_shows_a_poe_change(self):
+        os.environ["RTLP_APPLY"] = "0"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertTrue(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"))
+        self.assertIn("would run: poe port 1 off", "\n".join(said.output))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_poe_the_controller_does_not_mention_is_left_alone(self):
+        self.state.poe["ports"][0]["admin"] = False
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        self.assertTrue(b.apply(self.MATCHING))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_a_port_without_an_untagged_vlan_is_refused_before_anything_is_sent(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        cfg = self.MATCHING.replace("switch.port.2.pvid=1\n", "") + "switch.vlan.2.port.2.mode=tagged\n"
+        self.assertFalse(b.apply(cfg))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_a_port_disabled_in_unifi_keeps_its_vlans(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        cfg = self.MATCHING.replace("switch.port.2.pvid=1\n", "") + "switch.port.2.status=disabled\n"
+        self.assertTrue(b.apply(cfg))
+        self.assertEqual(self.state.cmds, ["port 2 off"])
+
     def test_fit_drops_unsupported_settings_with_notes(self):
-        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         b.read_config()
         want = portcfg.Config(
             ports={
@@ -418,7 +464,7 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertTrue(len(notes) >= 4)
 
     def test_l2_hex_pagination_and_apply_with_poe(self):
-        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         rows, sys_info, _, env = b.read_state()
         self.assertEqual(len(rows), 6)
         self.assertEqual(sys_info["hostname"], "poe-sw-52")
@@ -458,7 +504,7 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         os.environ["RTLP_READ_ONLY"] = "1"
         os.environ["RTLP_APPLY"] = "0"
         os.environ["RTLP_UPLINK"] = ""
-        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         b.tick()
         self.assertEqual(b.poe_ports(), {})
         self.assertEqual(b.poe_budget(), 0)

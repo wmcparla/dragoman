@@ -53,7 +53,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._poe_status = {}
         self._poe_budget = 0
         self._poe_up = False
-        self._poe_kv = {}
+        self._live = None            # read_config()'s last answer
         self._sfp_ports = frozenset()
         self._mgmt_vlan = 1
         self._port_ids = []
@@ -77,14 +77,16 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._poe_up = up
         return poe_json
 
-    def _poe_diffs(self):
-        """Return list of (port, want_mode, live_mode) where controller PoE differs from switch."""
-        if not self.poe_enabled or not self._poe_status or not self._poe_kv:
-            return []
-        running = {p: s.get("poe_mode") for p, s in self._poe_status.items()}
-        wanted = backend.poe_modes(self._poe_kv, self._poe_status)
-        return [(p, want_mode, running.get(p)) for p, want_mode in sorted(wanted.items())
-                if running.get(p) != want_mode]
+    def _asked_poe(self, notes):
+        """{port: power on or off} as the controller's config has it. A port it says nothing about is left out."""
+        kv = client_mod.parse_system_cfg_kv(self._cfg)
+        out = {}
+        for i, mode in backend.poe_modes(kv, [i for i in self._poe_status if f"switch.port.{i}.poe" in kv]).items():
+            if mode in ("auto", "off"):
+                out[i] = mode == "auto"
+            else:
+                notes.append(f"port {i}: PoE {mode} is not supported; left as it is")
+        return out
 
     def read_state(self):
         info = self.client.information()
@@ -110,6 +112,10 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             vid = int(v["id"])
             vlans_by_id[vid] = self.client.vlan(vid)
         cfg = client_mod.parse_config(ports, vlanlist, vlans_by_id)
+        if self.poe_enabled:
+            cfg = cfg._replace(ports={i: p._replace(poe=self._poe_status[i]["poe_mode"] == "auto" if i in self._poe_status else None)
+                                      for i, p in cfg.ports.items()})
+        self._live = cfg
         self._port_ids = sorted(cfg.ports)
         self.ports = self._port_ids
         return cfg
@@ -132,10 +138,14 @@ class RtlPlaygroundBackend(polled.PolledBackend):
                 i in self._sfp_ports and want.ports[i] is p for i in want.ports
             ))
 
-        adjusted = {}
+        asked, adjusted = self._asked_poe(notes), {}
         for idx, p in want.ports.items():
             enabled = True if idx in self._sfp_ports else p.enabled
             name = client_mod.sanitize_port_name(p.name)
+            have = self._live.ports.get(idx) if self._live else None
+            if have and not p.enabled and p.native is None:
+                # UniFi sends a disabled port without VLANs, but on this switch a port always has a PVID.
+                p = p._replace(native=have.native, tagged=have.tagged)
             adjusted[idx] = p._replace(
                 enabled=enabled,
                 name=name,
@@ -145,6 +155,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
                 lag=None,
                 loop=False,
                 isolated=False,
+                poe=asked.get(idx, have.poe if have else None),
             )
         # RTLPlayground only stores VLANs that have at least one member port.
         used_vids = client_mod._used_vlans(want._replace(ports=adjusted))
@@ -160,19 +171,13 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         )
 
     def _plan(self, want, live):
-        cmds, refusals = client_mod.plan_commands(
+        return client_mod.plan_commands(
             want, live,
             uplink=self.uplink,
             protect=self.protect,
             mgmt_vlan=self._mgmt_vlan,
             sfp_ports=self._sfp_ports,
         )
-        for port, want_mode, live_mode in self._poe_diffs():
-            if port in self.protect:
-                refusals.append(f"port {port} is in RTLP_PROTECT and PoE would change ({live_mode} -> {want_mode})")
-        if refusals:
-            return [], refusals
-        return cmds, []
 
     def _reconcile(self, drift=False):
         if not self.ports:   # main() calls apply() on saved config before the first tick()
@@ -181,11 +186,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             except polled.ERRORS as exc:
                 log.info("rtlplayground: cannot read %s (%s)", self.host, exc)
                 return None
-        result = super()._reconcile(drift)
-        if result is True and self.apply_enabled and self.poe_enabled and self._poe_diffs():
-            if not self.apply_poe(self._poe_kv):
-                return False
-        return result
+        return super()._reconcile(drift)
 
     def refused(self, want, live):
         _, refusals = self._plan(want, live)
@@ -197,8 +198,6 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             log.info("rtlplayground: dry run refused: %s", r)
         for c in cmds:
             log.info("rtlplayground: dry run would run: %s", c)
-        for port, want_mode, live_mode in self._poe_diffs():
-            log.info("rtlplayground: dry run would set PoE port %d: %s -> %s", port, live_mode, want_mode)
 
     def push(self, want, live):
         cmds, refusals = self._plan(want, live)
@@ -206,7 +205,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             for r in refusals:
                 log.info("rtlplayground: push refused: %s", r)
             return False
-        if not cmds and not self._poe_diffs():
+        if not cmds:
             return True
         for c in cmds:
             log.info("rtlplayground: running: %s", c)
@@ -217,14 +216,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         if diffs:
             log.info("rtlplayground: verify mismatch after push: %s", diffs)
             return False
-        if self.poe_enabled and self._poe_diffs():
-            if not self.apply_poe(self._poe_kv):
-                return False
         return True
-
-    def apply(self, system_cfg):
-        self._poe_kv = client_mod.parse_system_cfg_kv(system_cfg)
-        return super().apply(system_cfg)
 
     # --- PoE hooks (backend.py) ---------------------------------------------------------------------------------
     def poe_ports(self):
@@ -237,19 +229,6 @@ class RtlPlaygroundBackend(polled.PolledBackend):
 
     def poe_status(self):
         return dict(self._poe_status) if (not self.read_only and self.poe_enabled) else {}
-
-    def set_poe_mode(self, port, mode):
-        if not self.poe_enabled or not self.apply_enabled or port not in self._poe_status:
-            return False
-        if port in self.protect:
-            log.info("rtlplayground: refusing PoE change on protected port %d", port)
-            return False
-        if mode not in ("auto", "off"):
-            log.info("rtlplayground: unsupported PoE mode %r on port %d", mode, port)
-            return False
-        self.client.run_cmd(f"poe port {port} {'on' if mode == 'auto' else 'off'}")
-        self._read_poe()
-        return True
 
     def power_cycle(self, port):
         if not self.poe_enabled or not self.apply_enabled or port not in self._poe_status:
