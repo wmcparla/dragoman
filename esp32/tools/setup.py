@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Writes the ESP32's settings: Wi-Fi network, controller and uplink port (docs/esp32.md).
 
-    setup.py --ssid <network> --url http://<controller's address>:8080/inform --uplink <front port, 1 to 8> --port <serial port>
+    setup.py --ssid <network> --url http://<controller's address>:8080/inform --uplink <front port, 1 to 8> --port <serial port> [--apply]
 
 Run it in ESP-IDF's environment. It asks for the Wi-Fi password, or takes it from WIFI_PASSWORD. --image <file> makes the partition without writing
-it to a board. The settings are not encrypted on the board: whoever holds it can read the password."""
+it to a board. --apply lets the controller change the switch; without it the switch is only shown. The settings are not encrypted on the board: whoever holds it can read the password."""
 import argparse
 import getpass
 import ipaddress
@@ -30,6 +30,7 @@ def main():
     ap.add_argument("--ssid", required=True)
     ap.add_argument("--url", required=True, type=url)
     ap.add_argument("--uplink", required=True, type=int, choices=range(1, 9))
+    ap.add_argument("--apply", action="store_true")
     out = ap.add_mutually_exclusive_group(required=True)
     out.add_argument("--port")
     out.add_argument("--image")
@@ -37,7 +38,7 @@ def main():
     password = os.environ.get("WIFI_PASSWORD") or getpass.getpass("Wi-Fi password: ")
     if not 1 <= len(a.ssid.encode()) <= 32 or not 8 <= len(password.encode()) <= 64:
         sys.exit("the network's name has 1 to 32 characters and its password 8 to 64")
-    rows = [("ssid", "string", a.ssid), ("password", "string", password), ("url", "string", a.url), ("uplink", "u8", str(a.uplink))]
+    rows = [("ssid", "string", a.ssid), ("password", "string", password), ("url", "string", a.url), ("uplink", "u8", str(a.uplink)), ("apply", "u8", str(int(a.apply)))]
     with tempfile.TemporaryDirectory() as d:
         table, image = os.path.join(d, "settings.csv"), a.image or os.path.join(d, "settings.bin")
         with open(table, "w") as f:

@@ -10,6 +10,7 @@
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -27,9 +28,10 @@ static int pin_sda, pin_scl;
 static sw_state_t sw;
 static memory_t memory;
 static agent_t agent;
-static struct { char ssid[33], password[65], url[URL_MAX]; uint8_t uplink; } settings;
+static struct { char ssid[33], password[65], url[URL_MAX]; uint8_t uplink, apply; } settings;
 
 void random_bytes(void *out, size_t n) { esp_fill_random(out, n); }
+void pause_ms(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
 // The bus: open-drain, about 20 kHz (at 50 kHz a read failed over the clip).
 static void half(void) { esp_rom_delay_us(25); }
@@ -99,33 +101,45 @@ static bool settings_load(void)        // what tools/setup.py wrote
     if (nvs_flash_init_partition("settings") != ESP_OK || nvs_open_from_partition("settings", "settings", NVS_READONLY, &h) != ESP_OK) return false;
     bool ok = nvs_get_str(h, "ssid", settings.ssid, &a) == ESP_OK && nvs_get_str(h, "password", settings.password, &b) == ESP_OK &&
               nvs_get_str(h, "url", settings.url, &c) == ESP_OK && nvs_get_u8(h, "uplink", &settings.uplink) == ESP_OK;
+    if (nvs_get_u8(h, "apply", &settings.apply) != ESP_OK) settings.apply = 0;
     nvs_close(h);
     return ok && settings.ssid[0] && settings.uplink >= 1 && settings.uplink <= SW_PORTS;
 }
 
-static void state_load(void)
+static bool load(const char *name, void *to, size_t size)
 {
     nvs_handle_t h;
-    size_t n = sizeof agent.s;
-    bool ok = nvs_open("dragoman", NVS_READONLY, &h) == ESP_OK;
-    if (ok) {
-        ok = nvs_get_blob(h, "state", &agent.s, &n) == ESP_OK && n == sizeof agent.s && agent_state_ok(&agent.s);
-        nvs_close(h);
-    }
-    if (!ok) agent_reset(&agent);
+    size_t n = size;
+    if (nvs_open("dragoman", NVS_READONLY, &h) != ESP_OK) return false;
+    bool ok = nvs_get_blob(h, name, to, &n) == ESP_OK && n == size;
+    nvs_close(h);
+    return ok;
 }
 
-static void state_save(void)
+static bool save(const char *name, const void *from, size_t size)
 {
     nvs_handle_t h;
     esp_err_t e = nvs_open("dragoman", NVS_READWRITE, &h);
     if (e == ESP_OK) {
-        e = nvs_set_blob(h, "state", &agent.s, sizeof agent.s);
+        e = nvs_set_blob(h, name, from, size);
         if (e == ESP_OK) e = nvs_commit(h);
         nvs_close(h);
     }
-    if (e == ESP_OK) agent.dirty = false;
-    else ESP_LOGE(TAG, "state not saved: %s", esp_err_to_name(e));
+    if (e != ESP_OK) ESP_LOGE(TAG, "%s not saved: %s", name, esp_err_to_name(e));
+    return e == ESP_OK;
+}
+
+static void state_load(void)
+{
+    if (!load("state", &agent.s, sizeof agent.s) || !agent_state_ok(&agent.s)) agent_reset(&agent);
+    else if (!load("config", &agent.c, sizeof agent.c)) memset(&agent.c, 0, sizeof agent.c);
+    agent_start(&agent);
+}
+
+static void state_save(void)           // the config first: a state that names a version must not be older than the config it names
+{
+    if (agent.store_dirty && save("config", &agent.c, sizeof agent.c)) agent.store_dirty = false;
+    if (agent.dirty && save("state", &agent.s, sizeof agent.s)) agent.dirty = false;
 }
 
 static int inform(uint8_t *buf, device_t *d)
@@ -150,7 +164,12 @@ static int inform(uint8_t *buf, device_t *d)
         return 10;
     }
     int wait = agent_handle(&agent, (char *)buf + PKT_HEADER);
-    if (agent.dirty) state_save();
+    state_save();
+    if (agent.restart) {
+        ESP_LOGI(TAG, "restart asked for");
+        sw_restart();
+        esp_restart();
+    }
     return wait;
 }
 
@@ -169,6 +188,8 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(10000));
     }
     agent.home_url = settings.url;
+    agent.apply = settings.apply;
+    agent.uplink = settings.uplink;
     wifi_start(settings.ssid, settings.password);
     state_load();
     uint8_t *buf = heap_caps_malloc(BUF_SIZE, MALLOC_CAP_8BIT);
@@ -182,12 +203,15 @@ void app_main(void)
                   .boot_id = boot_id, .guest_token = token, .uplink = settings.uplink};
     ESP_ERROR_CHECK(esp_read_mac(d.mac, ESP_MAC_WIFI_STA));
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));   // a hang of a minute restarts the board; the switch carries on by itself
-    bool found = false;
+    bool found = false, blinking = false;
     for (;;) {
         // A switch that does not answer is not reported at all: the controller then shows it as disconnected, which is right.
         int wait = 10;
         if (!found && !(found = sw_init(CONFIG_DRAGOMAN_SDA, CONFIG_DRAGOMAN_SCL))) {
             ESP_LOGW(TAG, "no RTL8370B answers: is the switch powered and the clip on?");
+        } else if (!agent_apply(&agent)) { // before anything else: a switch that lost power runs open until it has its config back
+            found = false;
+            wait = 2;
         } else if (!sw_read(&sw)) {
             ESP_LOGW(TAG, "switch not read");
             found = false;
@@ -204,10 +228,13 @@ void app_main(void)
             d.mem_total = heap_caps_get_total_size(MALLOC_CAP_8BIT);
             d.mem_used = d.mem_total - heap_caps_get_free_size(MALLOC_CAP_8BIT);
             memory_update(&memory, &sw, d.uptime);
+            state_save();
+            if (agent.apply && agent.locating != blinking) sw_blink(blinking = agent.locating);
             wait = inform(buf, &d);
         }
         for (; wait > 0; wait--) {
             esp_task_wdt_reset();
+            if (agent.apply && wait % 5 == 0 && found && !agent_apply(&agent)) found = false;   // so a power cut is made good in seconds
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
