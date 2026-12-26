@@ -740,6 +740,12 @@ class More(Writing):
 
 
 class Planning(unittest.TestCase):
+    def test_isolation_in_the_running_config_of_a_real_switch(self):
+        text = "\n!Current Configuration:\n!\ninterface  0/4\nspeed 10G full-duplex\n{}exit\n"        # 1.12.2, issue #83
+        self.assertTrue(edgeswitch.isolated(text.format("switchport protected 0\n")))
+        self.assertFalse(edgeswitch.isolated(text.format("description 'switchport protected 0'\n")))
+        self.assertFalse(edgeswitch.isolated(""))
+
     def test_both_spellings_of_the_spanning_tree_switch(self):
         for words in ("Spanning Tree Adminmode...........", "Spanning Tree Admin Mode.........."):    # the reference's, 1.12.2's
             for said, on in (("Enabled", True), ("Disabled", False)):
