@@ -1,0 +1,146 @@
+Attributes for Slot  1
+    Radio Type................................... RADIO_TYPE_80211ac-5
+    Radio Subband................................ RADIO_SUBBAND_ALL
+    Administrative State ........................ ADMIN_ENABLED
+    Operation State ............................. UP
+    Mesh Radio Role ............................. ACCESS
+    Radio Role .................................. Client Serving (Remote)
+    Radio Role Op................................ None
+    DualRadio Mode Op............................ None
+    DualRadio Mode .............................. None
+    CellId ...................................... 0
+
+    Station Configuration
+      Configuration ............................. AUTOMATIC
+      Number Of WLANs ........................... 1
+      Medium Occupancy Limit .................... 100
+      CFP Period ................................ 4
+      CFP MaxDuration ........................... 60
+      BSSID ..................................... 02:00:00:00:04:00
+      Operation Rate Set 
+        6000 Kilo Bits........................... SUPPORTED
+        9000 Kilo Bits........................... SUPPORTED
+        12000 Kilo Bits.......................... MANDATORY
+        18000 Kilo Bits.......................... SUPPORTED
+        24000 Kilo Bits.......................... MANDATORY
+        36000 Kilo Bits.......................... SUPPORTED
+        48000 Kilo Bits.......................... SUPPORTED
+        54000 Kilo Bits.......................... SUPPORTED
+      MCS Set 
+        MCS 0.................................... SUPPORTED
+        MCS 1.................................... SUPPORTED
+        MCS 2.................................... SUPPORTED
+        MCS 3.................................... SUPPORTED
+        MCS 4.................................... SUPPORTED
+        MCS 5.................................... SUPPORTED
+        MCS 6.................................... SUPPORTED
+        MCS 7.................................... SUPPORTED
+        MCS 8.................................... SUPPORTED
+        MCS 9.................................... SUPPORTED
+        MCS 10................................... SUPPORTED
+        MCS 11................................... SUPPORTED
+        MCS 12................................... SUPPORTED
+        MCS 13................................... SUPPORTED
+        MCS 14................................... SUPPORTED
+        MCS 15................................... SUPPORTED
+        MCS 16................................... SUPPORTED
+        MCS 17................................... SUPPORTED
+        MCS 18................................... SUPPORTED
+        MCS 19................................... SUPPORTED
+        MCS 20................................... SUPPORTED
+        MCS 21................................... SUPPORTED
+        MCS 22................................... SUPPORTED
+        MCS 23................................... SUPPORTED
+        MCS 24................................... DISABLED
+        MCS 25................................... DISABLED
+        MCS 26................................... DISABLED
+        MCS 27................................... DISABLED
+        MCS 28................................... DISABLED
+        MCS 29................................... DISABLED
+        MCS 30................................... DISABLED
+        MCS 31................................... DISABLED
+      802.11ac MCS Set 
+        Nss=1: MCS 0-9 .......................... SUPPORTED
+        Nss=2: MCS 0-9 .......................... SUPPORTED
+        Nss=3: MCS 0-9 .......................... SUPPORTED
+        Nss=4: MCS 0-9 .......................... DISABLED
+      Beacon Period ............................. 100
+      Fragmentation Threshold ................... 2346
+      Multi Domain Capability Implemented ....... TRUE
+      Multi Domain Capability Enabled ........... TRUE
+      Country String ............................ FR
+
+    Multi Domain Capability
+      Configuration ............................. AUTOMATIC
+      First Chan Num ............................ 36
+      Number Of Channels ........................ 4
+
+    MAC Operation Parameters 
+      Configuration ............................. AUTOMATIC
+      Fragmentation Threshold ................... 2346
+      Packet Retry Limit ........................ 64
+
+    Tx Power 
+      Num Of Supported Power Levels ............. 6
+      Tx Power Level 1 .......................... 17 dBm
+      Tx Power Level 2 .......................... 14 dBm
+      Tx Power Level 3 .......................... 11 dBm
+      Tx Power Level 4 .......................... 8 dBm
+      Tx Power Level 5 .......................... 5 dBm
+      Tx Power Level 6 .......................... 2 dBm
+      Tx Power Configuration .................... AUTOMATIC
+      Current Tx Power Level .................... 1
+      Tx Power Assigned By ...................... DTPC
+
+    Phy OFDM parameters
+      Configuration ............................. AUTOMATIC
+      Current Channel ........................... 100
+      Channel Assigned By ....................... DCA
+      Extension Channel ......................... ABOVE, S40 ABOVE
+      Channel Width.............................. 80MHz
+      Allowed Channel List....................... 36,40,44,48,52,56,60,64,100,
+        ......................................... 104,108,112,116,132,136,140
+      TI Threshold .............................. -50
+      DCA Channel List........................... Global
+      Legacy Tx Beamforming Configuration ....... CUSTOMIZED
+      Legacy Tx Beamforming ..................... ENABLED
+      Antenna Type............................... INTERNAL_ANTENNA
+      Internal Antenna Gain (in .5 dBi units).... 8
+      Diversity.................................. DIVERSITY_ENABLED
+      802.11n Antennas
+         A....................................... ENABLED
+         B....................................... ENABLED
+         C....................................... ENABLED
+         D....................................... ENABLED
+
+    Performance Profile Parameters
+      Configuration ............................. AUTOMATIC
+      Interference threshold..................... 10 %
+      Noise threshold............................  -70 dBm
+      RF utilization threshold................... 80 %
+      Data-rate threshold........................ 1000000 bps
+      Client threshold........................... 12 clients
+      Coverage SNR threshold..................... 16 dB
+      Coverage exception level................... 25 %
+      Client minimum exception level............. 3 clients
+    Rogue Containment Information
+    Containment Count............................ 0
+
+    CleanAir Management Information
+        CleanAir Capable......................... Yes
+        CleanAir Management Administration St.... Enabled
+        CleanAir Management Operation State...... Up
+        Rapid Update Mode........................ Off
+        Spectrum Expert connection............... Enabled
+          CleanAir NSI Key....................... 00000000000000000000000000000000
+          Spectrum Expert Connections counter.... 0
+        CleanAir Sensor State.................... Configured
+
+    Radio Extended Configurations
+      Beacon period.............................. 100 milliseconds
+      Beacon range............................... AUTO
+      Multicast buffer........................... AUTO
+      Multicast data-rate........................ AUTO
+      RX SOP threshold........................... DEFAULT
+      CCA threshold.............................. AUTO
+AMSDU Max Length................................. unknown

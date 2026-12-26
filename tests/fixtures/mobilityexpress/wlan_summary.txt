@@ -1,0 +1,5 @@
+Number of WLANs.................................. 1
+
+WLAN ID  WLAN Profile Name / SSID                                                  Status    Interface Name
+-------  -------------------------------------                                    --------  --------------------
+1        Lab / Lab                                                                Enabled   management            

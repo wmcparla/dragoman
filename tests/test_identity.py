@@ -100,4 +100,4 @@ class Identity(unittest.TestCase):
             with open(path) as fh:
                 for model in re.findall(r"^DEVICE_MODEL=(\S+)", fh.read(), re.M):
                     with self.subTest(path=os.path.basename(path)):
-                        self.assertIn(model, identity._FAMILY_OF)
+                        self.assertIn(model, [*identity._FAMILY_OF, *identity.ACCESS_POINTS])

@@ -1,0 +1,185 @@
+Client MAC Address............................... 02:00:00:00:09:06
+Client Username ................................. N/A
+Client Webauth Username ......................... N/A
+Hostname: ....................................... 
+Device Type: .................................... Unclassified
+AP MAC Address................................... 02:00:00:00:04:00
+AP Name.......................................... AP-South          
+AP radio slot Id................................. 1  
+Client State..................................... Associated     
+User Authenticated by ........................... None
+Client User Group................................ 
+Client NAC OOB State............................. Access
+Wireless LAN Id.................................. 1  
+Wireless LAN Network Name (SSID)................. Lab
+Wireless LAN Profile Name........................ Lab
+WLAN Profile check for roaming................... Disabled
+Hotspot (802.11u)................................ Not Supported
+Connected For ................................... 8001 secs
+BSSID............................................ 02:00:00:00:04:0f  
+Channel.......................................... 100
+IP Address....................................... 192.0.2.24
+Gateway Address.................................. 192.0.2.21
+Netmask.......................................... 255.255.255.0
+IPv6 Address..................................... fe80::1
+IPv6 Address..................................... fd63:c2f2:6e2e:4ed2:5:fd1b:142b:d0fc
+IPv6 Address..................................... fd63:c2f2:6e2e:4ed2:10d3:4af9:1f6f:8453
+Association Id................................... 1  
+Authentication Algorithm......................... Open System
+Reason Code...................................... 1  
+Client IPSK-TAG.................................. N/A
+Status Code...................................... 0  
+Session Timeout.................................. 0  
+Client CCX version............................... No CCX support
+QoS Level........................................ Silver
+Avg data Rate.................................... 0
+Burst data Rate.................................. 0
+Avg Real time data Rate.......................... 0
+Burst Real Time data Rate........................ 0
+Avg Uplink data Rate............................. 0
+Burst Uplink data Rate........................... 0
+Avg Uplink Real time data Rate................... 0
+Burst Uplink Real Time data Rate................. 0
+802.1P Priority Tag.............................. disabled
+Security Group Tag............................... Unknown(0)
+KTS CAC Capability............................... No
+Qos Map Capability............................... No
+WMM Support...................................... Enabled
+  APSD ACs.......................................  BK  BE  VI  VO 
+Current Rate..................................... m7 ss1
+Supported Rates.................................. 6.0,9.0,12.0,18.0,24.0,36.0,
+    ............................................. 48.0,54.0
+Mobility State................................... Local
+Mobility Move Count.............................. 0
+Security Policy Completed........................ Yes
+Policy Manager State............................. RUN
+Pre-auth IPv4 ACL Name........................... none
+Pre-auth IPv4 ACL Applied Status................. Unavailable
+Pre-auth IPv6 ACL Name........................... none
+Pre-auth IPv6 ACL Applied Status................. Unavailable
+Pre-auth Flex IPv4 ACL Name...................... none
+Pre-auth Flex IPv4 ACL Applied Status............ Unavailable
+Pre-auth Flex IPv6 ACL Name...................... none
+Pre-auth Flex IPv6 ACL Applied Status............ Unavailable
+Pre-auth redirect URL............................ none
+Audit Session ID................................. 000000000000000000000000
+AAA Role Type.................................... none
+Acct Interim Interval............................ 0
+Local Policy Applied............................. none
+IPv4 ACL Name.................................... none
+AAA FlexConnect ACL Applied Status............... Unavailable
+IPv4 ACL Applied Status.......................... Unavailable
+IPv6 ACL Name.................................... none
+IPv6 ACL Applied Status.......................... Unavailable
+Post-auth Flex IPv6 ACL Name..................... none
+Post-auth Flex IPv6 ACL Applied Status........... Unavailable
+Layer2 ACL Name.................................. none
+Layer2 ACL Applied Status........................ Unavailable
+mDNS Status...................................... Disabled
+mDNS Profile Name................................ none
+No. of mDNS Services Advertised.................. 0
+Policy Type...................................... WPA2
+Authentication Key Management.................... PSK
+Encryption Cipher................................ CCMP-128 (AES)
+Protected Management Frame ...................... No
+Management Frame Protection...................... No
+EAP Type......................................... Unknown
+FlexConnect Data Switching....................... Local
+FlexConnect Dhcp Status.......................... Local
+FlexConnect Vlan Based Central Switching......... No
+FlexConnect Authentication....................... Central
+FlexConnect Central Association.................. No
+FlexConnect VLAN NAME............................ Unavailable
+Quarantine VLAN.................................. 0
+Access VLAN...................................... 10
+Local Bridging VLAN.............................. 0
+Client Capabilities:
+      Radio Capability........................... 802.11n
+      CF Pollable................................ Not implemented
+      CF Poll Request............................ Not implemented
+      Short Preamble............................. Implemented
+      PBCC....................................... Not implemented
+      Channel Agility............................ Not implemented
+      Listen Interval............................ 20
+      Fast BSS Transition........................ Not implemented
+      11v BSS Transition......................... Implemented
+Non-Operable Channels............................ None
+Non-Prefer Channels.............................. None
+Client Wifi Direct Capabilities:
+      WFD capable................................ No
+      Manged WFD capable......................... No
+      Cross Connection Capable................... No
+      Support Concurrent Operation............... No
+Fast BSS Transition Details:
+DNS Server details:
+      DNS server IP ............................. 192.0.2.22
+      DNS server IP ............................. 192.0.2.23
+Assisted Roaming Prediction List details:
+
+
+ Client Dhcp Required:     False
+Allowed (URL)IP Addresses
+-------------------------
+
+AVC Profile Name: ............................... none
+OpenDns Profile Name: ........................... none
+Fastlane Client: ................................ No
+Max DSCP: ....................................... 0
+Nas Identifier: ................................. Cisco-WLC
+Client Statistics:
+      Number of Bytes Received................... 12734616
+      Number of Bytes Sent....................... 197424530
+      Total Number of Bytes Sent................. 197424530
+      Total Number of Bytes Recv................. 12734616
+      Number of Bytes Sent (last 90s)............ 64587
+      Number of Bytes Recv (last 90s)............ 83801
+      Number of Packets Received................. 66056
+      Number of Packets Sent..................... 234923
+      Number of Interim-Update Sent.............. 0
+      Number of EAP Id Request Msg Timeouts...... 0
+      Number of EAP Id Request Msg Failures...... 0
+      Number of EAP Request Msg Timeouts......... 0
+      Number of EAP Request Msg Failures......... 0
+      Number of EAP Key Msg Timeouts............. 0
+      Number of EAP Key Msg Failures............. 0
+      Number of Data Retries..................... 2270
+      Number of RTS Retries...................... 0
+      Number of Duplicate Received Packets....... 188
+      Number of Decrypt Failed Packets........... 0
+      Number of Mic Failured Packets............. 0
+      Number of Mic Missing Packets.............. 0
+      Number of RA Packets Dropped............... 209
+      Number of Policy Errors.................... 0
+      Radio Signal Strength Indicator............ -49 dBm
+      Signal to Noise Ratio...................... 45 dB
+      Client Detected as Inactive................ No
+Client RBACL Statistics:
+      Number of RBACL Allowed Packets............ 0
+      Number of RBACL Denied Packets............. 0
+Client Rate Limiting Statistics:
+      Number of Data Packets Received............ 0
+      Number of Data Rx Packets Dropped.......... 0
+      Number of Data Bytes Received.............. 0
+      Number of Data Rx Bytes Dropped............ 0
+      Number of Realtime Packets Received........ 0
+      Number of Realtime Rx Packets Dropped...... 0
+      Number of Realtime Bytes Received.......... 0
+      Number of Realtime Rx Bytes Dropped........ 0
+      Number of Data Packets Sent................ 0
+      Number of Data Tx Packets Dropped.......... 0
+      Number of Data Bytes Sent.................. 0
+      Number of Data Tx Bytes Dropped............ 0
+      Number of Realtime Packets Sent............ 0
+      Number of Realtime Tx Packets Dropped...... 0
+      Number of Realtime Bytes Sent.............. 0
+      Number of Realtime Tx Bytes Dropped........ 0
+Nearby AP Statistics:
+      AP-South(slot 0)
+        antenna0: 8007 secs ago.................. -45 dBm
+        antenna1: 8007 secs ago.................. -53 dBm
+      AP-South(slot 1)
+        antenna0: 8002 secs ago.................. -48 dBm
+        antenna1: 8002 secs ago.................. -54 dBm
+      AP-North(slot 0)
+        antenna0: 8007 secs ago.................. -75 dBm
+        antenna1: 8007 secs ago.................. -75 dBm

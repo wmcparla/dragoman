@@ -1,0 +1,106 @@
+Number Of Slots.................................. 3 
+AP Name.......................................... AP-North
+MAC Address...................................... 02:00:00:00:01:02
+  Slot ID........................................ 0
+  Radio Type..................................... RADIO_TYPE_80211abgn
+  Current TX/RX Band............................. 80211 2.4G band
+  Sub-band Type.................................. All
+  Noise Information
+    Noise Profile................................ PASSED
+    Channel 1....................................  -84 dBm
+    Channel 2....................................  -92 dBm
+    Channel 3....................................  -94 dBm
+    Channel 4....................................  -90 dBm
+    Channel 5....................................  -92 dBm
+    Channel 6....................................  -86 dBm
+    Channel 7....................................  -92 dBm
+    Channel 8....................................  -84 dBm
+    Channel 9....................................  -91 dBm
+    Channel 10...................................  -89 dBm
+    Channel 11...................................  -88 dBm
+    Channel 12...................................  -92 dBm
+    Channel 13...................................  -94 dBm
+  Interference Information
+    Interference Profile......................... PASSED
+    Channel 1....................................  -81 dBm @ 11 % busy
+    Channel 2....................................  -61 dBm @  4 % busy
+    Channel 3.................................... -128 dBm @  0 % busy
+    Channel 4.................................... -128 dBm @  0 % busy
+    Channel 5.................................... -128 dBm @  0 % busy
+    Channel 6....................................  -77 dBm @  7 % busy
+    Channel 7.................................... -128 dBm @  0 % busy
+    Channel 8.................................... -128 dBm @  0 % busy
+    Channel 9.................................... -128 dBm @  0 % busy
+    Channel 10................................... -128 dBm @  0 % busy
+    Channel 11...................................  -82 dBm @  6 % busy
+    Channel 12................................... -128 dBm @  0 % busy
+    Channel 13................................... -128 dBm @  0 % busy
+    Rogue Histogram (20/40/80/160)
+    ............................................. 
+    Channel 1....................................  2/ 0/ 0/ 0
+    Channel 2....................................  0/ 0/ 0/ 0
+    Channel 3....................................  0/ 0/ 0/ 0
+    Channel 4....................................  0/ 0/ 0/ 0
+    Channel 5....................................  0/ 0/ 0/ 0
+    Channel 6....................................  1/ 0/ 0/ 0
+    Channel 7....................................  0/ 0/ 0/ 0
+    Channel 8....................................  0/ 0/ 0/ 0
+    Channel 9....................................  0/ 0/ 0/ 0
+    Channel 10...................................  0/ 0/ 0/ 0
+    Channel 11...................................  2/ 1/ 0/ 0
+    Channel 12...................................  0/ 0/ 0/ 0
+    Channel 13...................................  0/ 0/ 0/ 0
+  Load Information
+    Load Profile................................. PASSED
+    Receive Utilization.......................... 0 %
+    Transmit Utilization......................... 0 %
+    Channel Utilization.......................... 9 %
+    Attached Clients............................. 8 clients
+  Coverage Information
+    Coverage Profile............................. PASSED
+    Failed Clients............................... 0 clients
+  Client Signal Strengths
+    RSSI -100 dbm................................ 0 clients
+    RSSI  -92 dbm................................ 0 clients
+    RSSI  -84 dbm................................ 0 clients
+    RSSI  -76 dbm................................ 0 clients
+    RSSI  -68 dbm................................ 0 clients
+    RSSI  -60 dbm................................ 4 clients
+    RSSI  -52 dbm................................ 4 clients
+  Client Signal To Noise Ratios
+    SNR    0 dB.................................. 0 clients
+    SNR    5 dB.................................. 0 clients
+    SNR   10 dB.................................. 0 clients
+    SNR   15 dB.................................. 0 clients
+    SNR   20 dB.................................. 0 clients
+    SNR   25 dB.................................. 0 clients
+    SNR   30 dB.................................. 0 clients
+    SNR   35 dB.................................. 3 clients
+    SNR   40 dB.................................. 1 clients
+    SNR   45 dB.................................. 4 clients
+  Nearby APs
+    AP 02:00:00:00:04:00 slot 0..................  -62 dBm on   6  20MHz (192.0.2.19)  AP-South
+  Radar Information
+    DFS stats on serving radio................... 0
+    DFS stats on RHL radio....................... 0
+    DFS stats triggered.......................... 0
+    Cumulative stats on serving radio............ 0
+    Cumulative stats on RHL radio................ 0
+    Cumulative stats triggered................... 0
+  Channel Assignment Information
+    Current Channel Average Energy...............  -80 dBm
+    Previous Channel Average Energy..............  -80 dBm
+    Channel Change Count......................... 2
+    Last Channel Change Time..................... Fri Dec 25 14:22:35 2026
+    Recommended Best Channel..................... 11
+  RF Parameter Recommendations
+    Power Level.................................. 1
+    RTS/CTS Threshold............................ 2347
+    Fragmentation Threshold...................... 2346
+    Antenna Pattern.............................. 0
+
+  Persistent Interference Devices
+  Class Type                 Channel  DC (%%)  RSSI (dBm)  Last Update Time
+  -------------------------  -------  ------  ----------  ------------------------
+  Microwave Oven             0        15      -63         Thu Dec 24 13:43:01 2026   
+  All third party trademarks are the property of their respective owners.

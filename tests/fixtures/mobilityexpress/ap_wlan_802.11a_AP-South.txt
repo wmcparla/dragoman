@@ -1,0 +1,10 @@
+Site Name...................................... default-group
+Site Description................................. <none>
+Slot-Id.......................................... 1
+
+
+WLAN ID          Interface          BSSID                             ATF Override         ATF Policy ID         ATF Policy Name
+
+-------         -----------        --------------------------       --------------         --------------       --------------
+
+1               management           02:00:00:00:04:0f                      n/a             n/a                      n/a
