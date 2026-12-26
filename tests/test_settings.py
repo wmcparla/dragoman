@@ -95,7 +95,7 @@ class DocsMatchCode(unittest.TestCase):
         self.assertEqual(block, settings.markdown_table(), "run python3 tools/env-table.py")
 
     def test_docs_name_only_real_settings(self):
-        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|JUNOS|FASTIRON|EDGESWITCH|SNMP|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
+        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|SNMP|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
         paths = [os.path.join(DOCS, fn) for fn in os.listdir(DOCS) if fn.endswith(".md")]
         paths.append(os.path.join(tests.util.ROOT, "README.md"))
         for path in paths:
@@ -153,7 +153,7 @@ class Validate(unittest.TestCase):
                "HEARTBEAT_MAX_AGE": "5"}
         errs = "\n".join(self.errors(env))
         for name in ("DEVICE_SSH_PORT='70000': must be 1-65535",
-                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, tplink, horaco, junos, fastiron, edgeswitch, snmp",
+                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, tplink, horaco, rtlplayground, junos, fastiron, edgeswitch, snmp",
                      "DEVICE_MAC='01:00:5e:00:00:01': is a multicast", "DEVICE_IP='controller': must be an IPv4",
                      "INFORM_URL='controller:8080'", "DEVICE_SYSID='0xeb36': must be a whole number",
                      "HEARTBEAT_MAX_AGE='5': must be at least 30"):

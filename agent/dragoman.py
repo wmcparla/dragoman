@@ -803,6 +803,9 @@ def main():
     elif kind == "horaco":
         from horaco import HoracoBackend
         ports = HoracoBackend(STATE_DIR, mac=MAC)
+    elif kind == "rtlplayground":
+        from rtlplayground import RtlPlaygroundBackend
+        ports = RtlPlaygroundBackend(STATE_DIR, mac=MAC)
     elif kind == "junos":
         from junos import JunosBackend
         ports = JunosBackend(STATE_DIR, mac=MAC)

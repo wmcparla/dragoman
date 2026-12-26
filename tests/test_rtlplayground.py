@@ -1,0 +1,477 @@
+"""Unit tests for the RTLPlayground backend (agent/rtlplayground.py and agent/rtlplayground_client.py).
+
+Runs completely offline using pure parser/planner tests plus an in-process mock HTTP server speaking
+RTLPlayground's JSON + POST /login + POST /cmd protocol.
+"""
+
+import http.server
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.parse
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
+
+import backend
+import portcfg
+import rtlplayground
+import rtlplayground_client as client_mod
+
+
+SAMPLE_INFO = {
+    "ip_address": "192.168.1.52",
+    "ip_gateway": "192.168.1.1",
+    "ip_netmask": "255.255.255.0",
+    "ip_source": "dhcp",
+    "mac_address": "78:D8:00:31:B8:97",
+    "hostname": "poe-sw-52",
+    "sw_ver": "v0.1.0",
+    "hw_ver": "MOKERLINK_POE_2G040210GSM",
+    "pcb_ver": "2M-PCB49-V1.1",
+    "uptime": "0x00001234",
+    "chip_temp": "44.5C",
+}
+
+SAMPLE_PORTS = [
+    {"port": 1, "name": "Camera1", "isSFP": False, "enabled": True, "mtu": "0x05ee"},
+    {"port": 2, "name": "", "isSFP": False, "enabled": True, "mtu": "0x05ee"},
+    {"port": 3, "name": "", "isSFP": False, "enabled": False, "mtu": "0x05ee"},
+    {"port": 4, "name": "", "isSFP": False, "enabled": True, "mtu": "0x05ee"},
+    {"port": 5, "name": "", "isSFP": True, "enabled": False, "mtu": "0x05ee"},
+    {"port": 6, "name": "Uplink", "isSFP": True, "enabled": True, "sfp_vendor": "FS",
+     "sfp_model": "SFP-10G-SR", "sfp_serial": "ABC123", "sfp_temp": "0x2a80", "mtu": "0x05ee"},
+]
+
+SAMPLE_TRAFFIC = [
+    {"port": 1, "link": "1000M", "txG": "0x100", "txB": "0x0", "rxG": "0x200", "rxB": "0x1", "macs": "0x1"},
+    {"port": 2, "link": "2.5G", "txG": "0x50", "txB": "0x0", "rxG": "0x80", "rxB": "0x0", "macs": "0x2"},
+    {"port": 3, "link": "DOWN", "txG": "0x0", "txB": "0x0", "rxG": "0x0", "rxB": "0x0", "macs": "0x0"},
+    {"port": 4, "link": "DOWN", "txG": "0x0", "txB": "0x0", "rxG": "0x0", "rxB": "0x0", "macs": "0x0"},
+    {"port": 5, "link": "DOWN", "txG": "0x0", "txB": "0x0", "rxG": "0x0", "rxB": "0x0", "macs": "0x0"},
+    {"port": 6, "link": "10G", "txG": "0x900", "txB": "0x0", "rxG": "0xa00", "rxB": "0x0", "macs": "0x5"},
+]
+
+SAMPLE_POE = {
+    "up": True,
+    "budget": 65,
+    "ports": [
+        {"port": 1, "admin": True, "on": True, "class": 3, "v2": 106, "ma": 150, "e": 12, "wd": 0},
+        {"port": 2, "admin": True, "on": False, "class": 255, "v2": 0, "ma": 0, "e": 0, "wd": 0},
+        {"port": 3, "admin": False, "on": False, "class": 255, "v2": 0, "ma": 0, "e": 0, "wd": 0},
+        {"port": 4, "admin": True, "on": False, "class": 255, "v2": 0, "ma": 0, "e": 0, "wd": 0},
+    ],
+}
+
+# Page 1 ends with unprefixed hex "001a" (26 decimal); page 2 starts at idx=27.
+SAMPLE_L2_PAGE1 = [
+    {"vlan": "001", "mac": "aa:bb:cc:dd:ee:01", "type": "l", "port": 1, "lag": 0, "idx": "001a"},
+]
+SAMPLE_L2_PAGE2 = [
+    {"vlan": "014", "mac": "aa:bb:cc:dd:ee:02", "type": "l", "port": 6, "lag": 0, "idx": "0020"},
+]
+
+
+class _MockState:
+    def __init__(self):
+        self.password = "secret"
+        self.token = "tok123"
+        self.cmds = []
+        self.ports = json.loads(json.dumps(SAMPLE_PORTS))
+        self.mgmt_vlan = 1
+        self.vlans = {
+            1: {"untagged_members": [1, 2, 3, 4, 5, 6], "tagged_members": [], "name": "default", "pvid": [1, 2, 3, 4, 5, 6]},
+            20: {"untagged_members": [], "tagged_members": [6], "name": "cam", "pvid": []},
+        }
+        self.poe = json.loads(json.dumps(SAMPLE_POE))
+        self.require_auth = True
+
+
+def _make_handler(state):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def _authed(self):
+            if not state.require_auth:
+                return True
+            cookie = self.headers.get("Cookie") or ""
+            return f"session={state.token}" in cookie
+
+        def _send_json(self, obj, code=200):
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if not self._authed():
+                self.send_response(302)
+                self.send_header("Location", "login.html")
+                self.end_headers()
+                return
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/information.json":
+                self._send_json(SAMPLE_INFO)
+            elif parsed.path == "/ports.json":
+                self._send_json(state.ports)
+            elif parsed.path == "/traffic.json":
+                self._send_json(SAMPLE_TRAFFIC)
+            elif parsed.path == "/poe.json":
+                self._send_json(state.poe)
+            elif parsed.path == "/vlanlist.json":
+                self._send_json({
+                    "mgmt": state.mgmt_vlan,
+                    "vlan": [{"id": k, "name": v["name"]} for k, v in sorted(state.vlans.items())],
+                })
+            elif parsed.path == "/vlan.json":
+                vid = int(qs["vid"][0])
+                self._send_json(state.vlans.get(vid, {"untagged_members": [], "tagged_members": [], "name": "", "pvid": []}))
+            elif parsed.path == "/l2.json":
+                idx = int(qs.get("idx", ["0"])[0])
+                if idx == 0:
+                    self._send_json(SAMPLE_L2_PAGE1)
+                elif idx == 0x1b:
+                    self._send_json(SAMPLE_L2_PAGE2)
+                else:
+                    self._send_json([])
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length).decode("utf-8", errors="replace")
+            if self.path == "/login":
+                params = urllib.parse.parse_qs(body)
+                if params.get("pwd", [""])[0] == state.password:
+                    self.send_response(302)
+                    self.send_header("Location", "index.html")
+                    self.send_header("Set-Cookie", f"session={state.token}; SameSite=Strict")
+                    self.end_headers()
+                else:
+                    self.send_response(302)
+                    self.send_header("Location", "login.html")
+                    self.end_headers()
+                return
+            if not self._authed():
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path == "/cmd":
+                cmd = body.strip()
+                state.cmds.append(cmd)
+                self._apply_cmd(cmd)
+                out = b"OK\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def _apply_cmd(self, cmd):
+            parts = cmd.split()
+            if parts[0] == "port" and len(parts) >= 3:
+                p = int(parts[1])
+                for row in state.ports:
+                    if row["port"] == p:
+                        if parts[2] in ("on", "off") and not row.get("isSFP"):
+                            row["enabled"] = parts[2] == "on"
+                        elif parts[2] == "name":
+                            row["name"] = parts[3] if len(parts) >= 4 else ""
+            elif parts[0] == "poe" and parts[1] == "port" and len(parts) >= 4:
+                p = int(parts[2])
+                for row in state.poe["ports"]:
+                    if row["port"] == p:
+                        if parts[3] == "on":
+                            row["admin"] = True
+                        elif parts[3] == "off":
+                            row["admin"] = False
+                            row["on"] = False
+            elif parts[0] == "vlan" and len(parts) >= 3:
+                vid = int(parts[1])
+                if parts[2] == "d":
+                    state.vlans.pop(vid, None)
+                    return
+                untagged, tagged = [], []
+                for tok in parts[2:]:
+                    if tok.endswith("t"):
+                        tagged.append(int(tok[:-1]))
+                    else:
+                        untagged.append(int(tok))
+                existing_pvid = state.vlans.get(vid, {}).get("pvid", [])
+                state.vlans[vid] = {"untagged_members": untagged, "tagged_members": tagged, "name": "", "pvid": existing_pvid}
+            elif parts[0] == "pvid" and len(parts) == 3:
+                p, vid = int(parts[1]), int(parts[2])
+                for v in state.vlans.values():
+                    if p in v["pvid"]:
+                        v["pvid"].remove(p)
+                if vid in state.vlans and p not in state.vlans[vid]["pvid"]:
+                    state.vlans[vid]["pvid"].append(p)
+
+    return Handler
+
+
+class TestRtlPlaygroundParsers(unittest.TestCase):
+    def test_port_table_uses_polled_row_and_omits_fake_bytes(self):
+        rows = client_mod.parse_port_table(SAMPLE_PORTS, SAMPLE_TRAFFIC, SAMPLE_L2_PAGE1 + SAMPLE_L2_PAGE2)
+        self.assertEqual(len(rows), 6)
+        self.assertNotIn("rx_bytes", rows[0])
+        self.assertNotIn("tx_bytes", rows[0])
+        self.assertEqual(rows[0]["speed"], 1000)
+        self.assertEqual(rows[0]["rx_packets"], 0x200)
+        self.assertEqual(rows[0]["tx_packets"], 0x100)
+        self.assertEqual(rows[0]["rx_errors"], 1)
+        self.assertEqual(rows[0]["mac_table_count"], 1)
+        self.assertEqual(rows[0]["mac_table"], [{"mac": "aa:bb:cc:dd:ee:01", "vlan": 1}])
+        self.assertEqual(rows[1]["speed"], 2500)
+        self.assertEqual(rows[1]["media"], "2P5GE")
+        self.assertFalse(rows[2]["up"])
+        self.assertFalse(rows[2]["enable"])
+        # Empty SFP+ cage (port 5) must stay enable=True with sfp_found=False.
+        self.assertTrue(rows[4]["enable"])
+        self.assertFalse(rows[4]["sfp_found"])
+        # Populated SFP+ cage (port 6)
+        self.assertEqual(rows[5]["media"], "SFP+")
+        self.assertTrue(rows[5]["sfp_found"])
+        self.assertEqual(rows[5]["speed"], 10000)
+        self.assertEqual(rows[5]["sfp_vendor"], "FS")
+        self.assertEqual(rows[5]["sfp_temperature"], "42.5")
+        self.assertEqual(rows[5]["mac_table"], [{"mac": "aa:bb:cc:dd:ee:02", "vlan": 20}])
+
+    def test_system_and_env(self):
+        sys_info = client_mod.parse_system_info(SAMPLE_INFO)
+        self.assertEqual(sys_info["uptime"], 0x1234)
+        self.assertEqual(sys_info["hostname"], "poe-sw-52")
+        self.assertEqual(sys_info["pcb"], "2M-PCB49-V1.1")
+        env = client_mod.parse_environment(SAMPLE_INFO)
+        self.assertEqual(env["general_temperature"], 44)
+        self.assertFalse(env["overheating"])
+
+    def test_poe_status_scaling(self):
+        status, budget, up = client_mod.parse_poe_status(SAMPLE_POE)
+        self.assertTrue(up)
+        self.assertEqual(budget, 65)
+        self.assertEqual(status[1]["poe_mode"], "auto")
+        self.assertTrue(status[1]["poe_enable"])
+        self.assertEqual(status[1]["poe_voltage"], "53.00")
+        self.assertEqual(status[1]["poe_current"], "150")
+        self.assertEqual(status[1]["poe_power"], "7.95")
+        self.assertEqual(status[1]["poe_class"], "Class 3")
+        self.assertEqual(status[3]["poe_mode"], "off")
+        self.assertFalse(status[3]["poe_enable"])
+        self.assertEqual(status[3]["poe_power"], "0.00")
+
+    def test_plan_refuses_uplink_mgmt_vlan_vlan1_and_protected_name(self):
+        live = portcfg.Config(
+            ports={
+                1: portcfg.Port(enabled=True, name="Cam1", native=1),
+                6: portcfg.Port(enabled=True, native=1, tagged=frozenset({20, 99})),
+            },
+            vlans=frozenset({1, 20, 99}),
+        )
+        # Protected port name change must be refused whole.
+        want_name = live._replace(ports={**live.ports, 1: live.ports[1]._replace(name="Renamed")})
+        cmds, refs = client_mod.plan_commands(want_name, live, uplink=6, protect={1}, sfp_ports={6})
+        self.assertEqual(cmds, [])
+        self.assertTrue(any("RTLP_PROTECT" in r for r in refs))
+        # Emptying VLAN 1 must be refused.
+        want_no_v1 = live._replace(ports={
+            1: live.ports[1]._replace(native=20),
+            6: live.ports[6]._replace(native=20, tagged=frozenset({99})),
+        })
+        cmds, refs = client_mod.plan_commands(want_no_v1, live, uplink=6, sfp_ports={6})
+        self.assertEqual(cmds, [])
+        self.assertTrue(any("VLAN 1" in r for r in refs))
+        # Removing management VLAN from uplink tagged set
+        want_bad_mgmt = live._replace(ports={**live.ports, 6: live.ports[6]._replace(tagged=frozenset({20}))})
+        cmds, refs = client_mod.plan_commands(want_bad_mgmt, live, uplink=6, mgmt_vlan=99, sfp_ports={6})
+        self.assertEqual(cmds, [])
+        self.assertTrue(any("management VLAN 99" in r for r in refs))
+
+    def test_plan_clears_port_name_and_skips_sfp_disable(self):
+        live = portcfg.Config(
+            ports={
+                1: portcfg.Port(enabled=True, name="OldName", native=1),
+                6: portcfg.Port(enabled=True, native=1, tagged=frozenset({20})),
+            },
+            vlans=frozenset({1, 20, 99}),
+        )
+        want = portcfg.Config(
+            ports={
+                1: portcfg.Port(enabled=False, name=None, native=30),
+                6: portcfg.Port(enabled=False, native=1, tagged=frozenset({30})),
+            },
+            vlans=frozenset({1, 30}),
+        )
+        cmds, refs = client_mod.plan_commands(want, live, uplink=6, mgmt_vlan=99, sfp_ports={6})
+        self.assertEqual(refs, [])
+        self.assertIn("vlan 30 1 6t", cmds)
+        self.assertIn("pvid 1 30", cmds)
+        self.assertIn("port 1 off", cmds)
+        self.assertIn("port 1 name", cmds)
+        self.assertNotIn("port 6 off", cmds)
+        self.assertIn("vlan 20 d", cmds)
+        self.assertNotIn("vlan 99 d", cmds)
+
+
+class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
+    def setUp(self):
+        self.state = _MockState()
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(self.state))
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.tmp = tempfile.TemporaryDirectory()
+        self._env_backup = dict(os.environ)
+        os.environ.update({
+            "RTLP_HOST": "127.0.0.1",
+            "RTLP_PORT": str(self.port),
+            "RTLP_PW": "secret",
+            "RTLP_UPLINK": "6",
+            "RTLP_APPLY": "1",
+            "RTLP_POE": "1",
+            "RTLP_READ_ONLY": "0",
+            "FIRST_PUSH": "apply",
+        })
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+        os.environ.clear()
+        os.environ.update(self._env_backup)
+
+    def test_apply_before_first_tick_preserves_existing_vlan20(self):
+        # Regression test for wmcparla review #1: main() calls apply() before first tick().
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        self.assertEqual(b.ports, [])
+        system_cfg = "\n".join([
+            "switch.vlan.1.id=1",
+            "switch.vlan.1.status=enabled",
+            "switch.vlan.2.id=20",
+            "switch.vlan.2.status=enabled",
+            "switch.vlan.3.id=40",
+            "switch.vlan.3.status=enabled",
+            "switch.port.1.pvid=1",
+            "switch.port.2.pvid=1",
+            "switch.port.3.pvid=1",
+            "switch.port.4.pvid=1",
+            "switch.port.5.pvid=1",
+            "switch.port.6.pvid=1",
+            "switch.vlan.2.port.6.mode=tagged",
+            "switch.vlan.3.port.6.mode=tagged",
+        ])
+        self.assertTrue(b.apply(system_cfg))
+        self.assertNotIn("vlan 20 d", self.state.cmds)
+        self.assertIn("vlan 40 6t", self.state.cmds)
+
+    def test_protected_poe_refuses_entire_config_before_vlan_writes(self):
+        os.environ["RTLP_PROTECT"] = "1"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        system_cfg = "\n".join([
+            "switch.vlan.1.id=1",
+            "switch.vlan.1.status=enabled",
+            "switch.vlan.2.id=20",
+            "switch.vlan.2.status=enabled",
+            "switch.vlan.3.id=40",
+            "switch.vlan.3.status=enabled",
+            "switch.port.1.pvid=1",
+            "switch.port.1.poe=shutdown",
+            "switch.port.2.pvid=1",
+            "switch.port.3.pvid=1",
+            "switch.port.4.pvid=1",
+            "switch.port.5.pvid=1",
+            "switch.port.6.pvid=1",
+            "switch.vlan.2.port.6.mode=tagged",
+            "switch.vlan.3.port.6.mode=tagged",
+        ])
+        self.assertFalse(b.apply(system_cfg))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_fit_drops_unsupported_settings_with_notes(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b.read_config()
+        want = portcfg.Config(
+            ports={
+                1: portcfg.Port(enabled=True, native=1, edge="enabled", guard=True, stp=False, isolated=True),
+                6: portcfg.Port(enabled=False, native=1),
+            },
+            vlans=frozenset({1, 50}),
+        )
+        notes = []
+        fitted = b.fit(want, notes)
+        self.assertEqual(fitted.ports[1].edge, "auto")
+        self.assertFalse(fitted.ports[1].guard)
+        self.assertTrue(fitted.ports[1].stp)
+        self.assertFalse(fitted.ports[1].isolated)
+        self.assertTrue(fitted.ports[6].enabled)
+        self.assertEqual(fitted.vlans, frozenset({1}))
+        self.assertTrue(len(notes) >= 4)
+
+    def test_l2_hex_pagination_and_apply_with_poe(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        rows, sys_info, _, env = b.read_state()
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(sys_info["hostname"], "poe-sw-52")
+        self.assertEqual(env["general_temperature"], 44)
+        self.assertEqual(rows[0]["mac_table_count"], 1)
+        self.assertEqual(rows[5]["mac_table_count"], 1)
+        self.assertEqual(b.poe_budget(), 65)
+        self.assertEqual(set(b.poe_ports()), {1, 2, 3, 4})
+        self.assertEqual(b.poe_ports()[1], backend.POE_8023AF | backend.POE_8023AT)
+
+        system_cfg = "\n".join([
+            "switch.vlan.1.id=1",
+            "switch.vlan.1.status=enabled",
+            "switch.vlan.2.id=30",
+            "switch.vlan.2.status=enabled",
+            "switch.port.1.pvid=1",
+            "switch.port.2.pvid=30",
+            "switch.port.2.name=Cam 2",
+            "switch.port.2.poe=shutdown",
+            "switch.port.3.pvid=1",
+            "switch.port.3.status=disabled",
+            "switch.port.3.poe=shutdown",
+            "switch.port.4.pvid=1",
+            "switch.port.5.pvid=1",
+            "switch.port.6.pvid=1",
+            "switch.vlan.2.port.6.mode=tagged",
+        ])
+        self.assertTrue(b.apply(system_cfg))
+        self.assertIn("vlan 30 2 6t", self.state.cmds)
+        self.assertIn("pvid 2 30", self.state.cmds)
+        self.assertIn("port 2 name Cam_2", self.state.cmds)
+        self.assertIn("poe port 2 off", self.state.cmds)
+        self.assertTrue(b.power_cycle(1))
+        self.assertIn("poe port 1 reset", self.state.cmds)
+
+    def test_read_only_hides_poe_and_works_without_uplink(self):
+        os.environ["RTLP_READ_ONLY"] = "1"
+        os.environ["RTLP_APPLY"] = "0"
+        os.environ["RTLP_UPLINK"] = ""
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="78:d8:00:31:b8:97")
+        b.tick()
+        self.assertEqual(b.poe_ports(), {})
+        self.assertEqual(b.poe_budget(), 0)
+        self.assertEqual(b.poe_status(), {})
+
+    def test_wrong_password_backs_off(self):
+        c = client_mod.Client("127.0.0.1", port=self.port, password="wrong")
+        with self.assertRaises(client_mod.AuthError):
+            c.login()
+        with self.assertRaises(client_mod.AuthError) as ctx:
+            c.login()
+        self.assertIn("backing off", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

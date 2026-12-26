@@ -230,6 +230,14 @@ the two differ or when the code reads a variable that is not in it.
 | `HORACO_READ_ONLY` | `0` | horaco | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `HORACO_STP` | `0` | horaco | `1` lets the controller set spanning tree: on or off, the bridge priority and edge ports. The switch passes nothing on for half a minute when it starts (`docs/horaco.md`, "Spanning tree"). |
 | `HORACO_ALLOW_REBOOT` | `0` | horaco | `1` lets the controller's Restart restart the switch. |
+| `RTLP_HOST` | required | rtlplayground | The switch's management address. |
+| `RTLP_PORT` | `80` | rtlplayground | The port of its web page (HTTP). |
+| `RTLP_PW` | required | rtlplayground | Its web UI password. It travels in clear text; keep it in an env file. |
+| `RTLP_UPLINK` | unset | rtlplayground | Port number of the uplink: its untagged VLAN and link are never changed. |
+| `RTLP_PROTECT` | unset | rtlplayground | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole. |
+| `RTLP_POE` | `1` | rtlplayground | `1` reads and controls PoE via `/poe.json` and `poe port`; `0` ignores PoE. |
+| `RTLP_APPLY` | `0` | rtlplayground | `1` applies the translated config via `POST /cmd`; `0` only logs what it would send. |
+| `RTLP_READ_ONLY` | `0` | rtlplayground | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `JUNOS_HOST` | required | junos | The switch's management address. |
 | `JUNOS_PORT` | `22` | junos | The SSH port that answers NETCONF (22, or 830). |
 | `JUNOS_USER` | required | junos | Its login (`docs/junos.md` has the class it needs). |
