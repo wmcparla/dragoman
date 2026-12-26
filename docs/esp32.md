@@ -144,13 +144,16 @@ of 1000 bytes were sent in at front port 1 and counted at the others:
 
 **Spanning tree:** a switch with ustpd at the other end of the cable proposed, was answered and took the answer, and this switch took its port to it as the root port half a second after
 spanning tree came on. UniFi shows the right root and port 8 as the root port. After a Restart from UniFi the port forwarded again within 25 seconds. Packets were sent and received on a port
-that is shut. In made-up networks of 7 switches with cables coming and going, 400 of them, there was no loop but the one kind above. **A real loop of cables has not been tried.**
+that is shut. In made-up networks of 7 switches with cables coming and going, 400 of them, there was no loop but the one kind above. With a cable from port 4 to port 6 this switch kept 4
+open and shut 6 as a backup port, and traffic to the network stayed at a few packets a second.
 
 The other two storm limits, isolation, a limit of 100 Mbit/s (100.4 measured) and whether frames leave with a tag were tested the same way with MicroPython. The switch at the other end of the
 cable saw a port go off and on and settle on 100 Mbit/s.
 
-Not tried: traffic between real devices, more than one port in use, a power cut of the whole switch, whether Locate shows on the lights, other hardware versions, Network 11, and the ESP32 inside the
-case on the switch's own power.
+**A power cut** of the switch for some ten seconds, with the board still on USB: the port to the network forwarded again 12 seconds after its link was back, and U9 had not changed.
+
+Not tried: traffic between real devices, more than one port in use, a power cut that takes the board along, whether Locate shows on the lights, other hardware versions, Network 11, and the
+ESP32 inside the case on the switch's own power.
 
 ## Registers
 
