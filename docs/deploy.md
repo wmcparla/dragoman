@@ -12,7 +12,7 @@ repository's GitHub container registry for every `v*` tag (`.github/workflows/ci
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
 folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
-`icx.env`, `edgeswitch.env` or `snmp.env`.
+`icx.env`, `edgeswitch.env`, `sg350.env` or `snmp.env`.
 
 ## The image
 
@@ -137,7 +137,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T, `docs/snmp.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, `docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T, `docs/snmp.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -262,6 +262,18 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_READ_ONLY` | `0` | fastiron | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing without `FASTIRON_APPLY=1` (`docs/fastiron.md`, "PoE"). |
 | `FASTIRON_REPIN` | `0` | fastiron | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
+| `SG350_HOST` | required | sg350 | The switch's management address. |
+| `SG350_PORT` | `22` | sg350 | Its SSH port. |
+| `SG350_USER` | required | sg350 | Its login (`docs/sg350.md`). |
+| `SG350_PW` | required | sg350 | Its password. Keep it in an env file. |
+| `SG350_ENABLE_PW` | unset | sg350 | The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file. |
+| `SG350_PORTS` | `auto` | sg350 | `auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `gi1-24,te1-4` or `gi1/0/1-24`. The agent logs the map it uses. |
+| `SG350_UPLINK` | unset | sg350 | UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `SG350_PROTECT` | unset | sg350 | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/sg350.md`, "Where the agent may run"). |
+| `SG350_APPLY` | `0` | sg350 | `1` applies the translated config, on firmware 2; `0` only logs what it would send. |
+| `SG350_SAVE` | `1` | sg350 | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
+| `SG350_READ_ONLY` | `0` | sg350 | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
+| `SG350_REPIN` | `0` | sg350 | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `EDGESWITCH_HOST` | required | edgeswitch | The switch's management address. |
 | `EDGESWITCH_PORT` | `22` | edgeswitch | Its SSH port. |
 | `EDGESWITCH_USER` | required | edgeswitch | Its login (`docs/edgeswitch.md`). |

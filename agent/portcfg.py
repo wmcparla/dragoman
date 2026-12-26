@@ -161,8 +161,20 @@ def as_said(want, live, text, notes):
                                 for i, p in want.ports.items()})
 
 
+def ranges(vlans):
+    """VLAN ids as a switch lists them: "1,10,20-29"."""
+    out = []
+    for v in sorted(vlans):
+        if out and out[-1][1] == v - 1:
+            out[-1][1] = v
+        else:
+            out.append([v, v])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
 def _vlans(value):
-    return value if value == ALL else ",".join(map(str, sorted(value))) or "none"
+    """In words. A trunk may allow all VLANs but a few: thousands."""
+    return value if value == ALL else (ranges(value) if len(value) > 20 else ",".join(map(str, sorted(value)))) or "none"
 
 
 def diff(want, live):

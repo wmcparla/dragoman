@@ -54,7 +54,9 @@ class Cli:
     switch talks; `prompt` has the host as its first group and ">" or "#" as its second."""
     allowed = prompt = pager = refused = None   # patterns; `allowed` must match a whole command, or it is not sent
     enters = None                               # commands that open a mode: after one the prompt has to be another one
+    may_end = MAY_END                           # what the last line ends in when it may be a prompt or a question
     no_pager = ""                               # the command that turns paging off for this session
+    login = None                                # (user, password), for a switch that asks for them inside the session
     enable_setting = docs = ""                  # for the message about an `enable` that asks for a password
 
     def __init__(self, proc, enable_password="", timeout=TIMEOUT):
@@ -65,7 +67,7 @@ class Cli:
         """Read until found(clean text) is true; its value and the text."""
         paged = before = at = 0          # pager lines answered, those in the lines before `at`, and where the last line starts
         while True:
-            if MAY_END.search(clean(self.buf[at:], self.pager)) and (hit := found(text := clean(self.buf, self.pager))):
+            if self.may_end.search(clean(self.buf[at:], self.pager)) and (hit := found(text := clean(self.buf, self.pager))):
                 self.buf = ""
                 return hit, text
             pages = before + len(self.pager.findall(self.buf, at))
@@ -173,6 +175,7 @@ class CliBackend(PolledBackend):
                                  agent_path=None, connect_timeout=SSH_TIMEOUT, login_timeout=SSH_TIMEOUT, **LEGACY) as conn:
             async with conn.create_process(term_type="vt100", term_size=(200, 0), errors="replace") as proc:
                 session = cli(proc, self.enable_password)
+                session.login = self.user, self.password
                 await session.start()
                 yield session
 

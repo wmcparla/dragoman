@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -146,6 +146,12 @@ def edgeswitch_list(v):
         edgeswitch.expand(v)
 
 
+def sg350_list(v):
+    if v != "auto":
+        import sg350
+        sg350.expand(v)
+
+
 def readable_file(v):
     if not os.path.isfile(v) or not os.access(v, os.R_OK):
         raise ValueError("is not a readable file in the container (mount it)")
@@ -160,13 +166,14 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
-            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear "
+            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, "
+            "`docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear "
             "and others, read-only but for the GS348T, `docs/snmp.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
@@ -436,6 +443,32 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Cisco 350 and 550 series backend
+    Setting("SG350_HOST", None, "sg350", host, "The switch's management address.", required=True),
+    Setting("SG350_PORT", "22", "sg350", integer(1, 65535), "Its SSH port."),
+    Setting("SG350_USER", None, "sg350", None, "Its login (`docs/sg350.md`).", required=True),
+    Setting("SG350_PW", None, "sg350", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("SG350_ENABLE_PW", None, "sg350", None,
+            "The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file.", secret=True,
+            empty_ok=True),
+    Setting("SG350_PORTS", "auto", "sg350", sg350_list,
+            "`auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `gi1-24,te1-4` or `gi1/0/1-24`. The agent "
+            "logs the map it uses."),
+    Setting("SG350_UPLINK", None, "sg350", integer(0),
+            "UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. "
+            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+    Setting("SG350_PROTECT", None, "sg350", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/sg350.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("SG350_APPLY", "0", "sg350", flag,
+            "`1` applies the translated config, on firmware 2; `0` only logs what it would send."),
+    Setting("SG350_SAVE", "1", "sg350", flag,
+            "`0` never saves a change on the switch: turning it off and on undoes everything the agent did."),
+    Setting("SG350_READ_ONLY", "0", "sg350", flag,
+            "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
+    Setting("SG350_REPIN", "0", "sg350", flag,
+            "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
+            "afterwards."),
     # Ubiquiti EdgeSwitch backend
     Setting("EDGESWITCH_HOST", None, "edgeswitch", host, "The switch's management address.", required=True),
     Setting("EDGESWITCH_PORT", "22", "edgeswitch", integer(1, 65535), "Its SSH port."),
@@ -496,7 +529,7 @@ SPEC = [
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
+          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
           "snmp": "snmp", "image": "health check"}
 
 
@@ -610,14 +643,14 @@ def validate(env):
             errors.append("RTLP_UPLINK: required with RTLP_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("RTLP_READ_ONLY") == "1":
             errors.append("RTLP_APPLY=1: not possible with RTLP_READ_ONLY=1")
-    for name in ("EDGESWITCH", "FASTIRON"):
+    for name in ("EDGESWITCH", "FASTIRON", "SG350"):
         if backend == name.lower() and env.get(f"{name}_APPLY") == "1":
             if not int(env.get(f"{name}_UPLINK") or 0):
                 errors.append(f"{name}_UPLINK: required with {name}_APPLY=1 (nothing on the switch undoes a change that cuts "
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
-    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"):
+    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp"):
         can = OPTIONAL.get(backend, frozenset())
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:

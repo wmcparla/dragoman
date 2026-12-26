@@ -109,6 +109,8 @@ at the top. These exist and need somebody with the hardware:
   comes first.
 - **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing has run on one ICX7250, changing on a simulated switch only. A report of a
   change on a real one, on a port that does not matter, comes first, then link aggregation and port speeds.
+- **Cisco SG350** and the rest of the 350 and 550 series (`docs/sg350.md`): written from the command reference, run on a simulated switch only. A
+  read-only report from a real one comes first.
 - **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): VLANs and most port settings work on one ES-16-XG. Reports from other models come first,
   then spanning tree, link aggregation and PoE (`EDGESWITCH_POE`).
 - **RTLPlayground** (`docs/rtlplayground.md`): showing has run on two real switches, changing on a mock only. A dry run comes first, then

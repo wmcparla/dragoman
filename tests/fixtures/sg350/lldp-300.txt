@@ -1,0 +1,21 @@
+System capability legend:
+B - Bridge; R - Router; W - Wlan Access Point; T - telephone;
+D - DOCSIS Cable Device; H - Host; r - Repeater;
+TP - Two Ports MAC Relay; S - S-VLAN; C - C-VLAN; O - Other
+
+  Port        Device ID        Port ID       System Name    Capabilities  TTL  
+--------- ----------------- ------------- ----------------- ------------ ----- 
+gi10      02:00:00:00:00:01 02:00:00:00:0                        O       3482  
+                            0:01                                               
+gi21      02:00:00:00:00:02      Gi0      building-north-ac      B        105  
+                                          cess-ap-03.exampl                    
+                                          e.net                                
+gi22      02:00:00:00:00:03 02:00:00:00:0 building-north-ac      B        118  
+                            0:03          cess-ap-01.exampl                    
+                                          e.net                                
+gi23      02:00:00:00:00:04      Gi0      building-north-ac      B        105  
+                                          cess-ap-04.exampl                    
+                                          e.net                                
+gi24      02:00:00:00:00:05      Gi0      building-north-ac      B        114  
+                                          cess-ap-02.exampl                    
+                                          e.net 

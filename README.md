@@ -30,6 +30,7 @@ your UniFi gear.
 | **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only | [fastiron](docs/fastiron.md) |
 | **RTLPlayground** (RTL8372/RTL8373) | Show and change: starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
 | **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
+| **Cisco SG350**, 350 and 550 series | Show and change: starting point | A simulated switch only; no real switch | [sg350](docs/sg350.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T, a Cisco Catalyst 3560V2; no TP-Link | [snmp](docs/snmp.md) |
 
@@ -54,7 +55,7 @@ Not listed? See [Help wanted](#help-wanted).
   host only you can reach.
 - **It starts in dry run.** It logs what it would change and changes nothing until you turn that on.
 - **Have another way into the switch**, such as its serial console, before you let it make changes. OpenWrt, RouterOS and
-  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, RTLPlayground, EdgeSwitch and ICX can't, so read "Where the agent may run"
+  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, RTLPlayground, EdgeSwitch, ICX and SG350 can't, so read "Where the agent may run"
   in their guides. Manage a Catalyst through its management port.
 
 It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some switches with other versions, as their guides say.
@@ -78,7 +79,7 @@ and take a backup. This example is for MikroTik RouterOS.
    ```
 
    For another switch, copy its file instead: `switch-a.env` (Catalyst), `mikrotik-swos.env`, `tplink.env`, `juniper.env`,
-   `icx.env`, `edgeswitch.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`.
+   `icx.env`, `edgeswitch.env`, `sg350.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`.
 
 2. Edit the files:
    - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
@@ -123,34 +124,34 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 What you can set from UniFi. The show-only switches are left out.
 
-| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper | EdgeSwitch | ICX | RTLPlayground |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | ✅ |
-| Port speed | ✅ | ✅ | – | – | – | some | – | ✅ | – | – |
-| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | some | ✅ | ✅ | ✅ | – |
-| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ | – |
-| Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ | – |
-| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | some | – | ✅ | – | – |
-| IGMP snooping | ✅ | ✅ | ✅ | – | – | some | – | ✅ | ✅ | – |
-| Port isolation | ✅ | ✅ | – | – | – | some | – | ✅ | ✅ | – |
-| Port mirroring | ✅ | ✅ | – | – | – | some | – | – | – | – |
-| Storm control | ✅ | ✅ | – | – | – | some | – | ✅ | – | – |
-| Egress rate limits | ✅ | ✅ | – | – | – | some | – | ✅ | – | – |
-| Jumbo frames | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| DHCP snooping | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| Port security | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| Blocked clients | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – | – | – | – |
-| ACL rules by MAC address | ✅ | – | – | – | – | – | – | – | – | – |
-| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – | – | – |
-| QoS profiles | opt-in | – | – | – | – | – | – | – | – | – |
-| PoE | untested | – | untested | – | – | – | – | untested | untested | untested |
-| Reset port counters | ✅ | ✅ | ✅ | – | – | some | ✅ | ✅ | ✅ | – |
-| Restart the switch | opt-in | opt-in | opt-in | – | – | some | opt-in | opt-in | – | – |
+| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper | EdgeSwitch | ICX | RTLPlayground | SG350 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port speed | ✅ | ✅ | – | – | – | some | – | ✅ | – | – | – |
+| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | some | ✅ | ✅ | ✅ | – | ✅ |
+| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ | – | ✅ |
+| Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ | – | – |
+| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | some | – | ✅ | – | – | – |
+| IGMP snooping | ✅ | ✅ | ✅ | – | – | some | – | ✅ | ✅ | – | – |
+| Port isolation | ✅ | ✅ | – | – | – | some | – | ✅ | ✅ | – | ✅ |
+| Port mirroring | ✅ | ✅ | – | – | – | some | – | – | – | – | – |
+| Storm control | ✅ | ✅ | – | – | – | some | – | ✅ | – | – | – |
+| Egress rate limits | ✅ | ✅ | – | – | – | some | – | ✅ | – | – | – |
+| Jumbo frames | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| DHCP snooping | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| Port security | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| Blocked clients | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| ACL rules by MAC address | ✅ | – | – | – | – | – | – | – | – | – | – |
+| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – | – | – | – |
+| QoS profiles | opt-in | – | – | – | – | – | – | – | – | – | – |
+| PoE | untested | – | untested | – | – | – | – | untested | untested | untested | – |
+| Reset port counters | ✅ | ✅ | ✅ | – | – | some | ✅ | ✅ | ✅ | – | ✅ |
+| Restart the switch | opt-in | opt-in | opt-in | – | – | some | opt-in | opt-in | – | – | – |
 
 ✅ built in · **some** on the models and firmwares its guide names · **opt-in** off until you turn it on in the settings · **untested** written, never run on a switch · – not
 available
