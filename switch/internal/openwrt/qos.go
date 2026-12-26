@@ -95,7 +95,7 @@ func number(m map[string]string, key string, limit int) (n int, ok bool, err err
 }
 
 // filters is the flower filters of one policy, without their preference: what it matches, for IPv4 and IPv6 where it is
-// about IP, then the queue. sameAs are the destination ports of later policies that differ in nothing else.
+// about IP, then the queue. dports are its destination ports and those of the policies after it that differ in nothing else.
 func (p QoSPolicy) filters(dports []portSpan) ([][]string, error) {
 	known := func(m map[string]string, keys ...string) error {
 		for _, k := range slices.Sorted(maps.Keys(m)) {

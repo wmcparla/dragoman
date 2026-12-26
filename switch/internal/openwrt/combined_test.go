@@ -23,7 +23,7 @@ func TestRoutingOverAnAggregatedUplink(t *testing.T) {
 	if p := ManagementProblem(append(sections, l3.Network...), show, "lan24"); p != "" {
 		t.Error(p)
 	}
-	batch, err := Batch(append(sections, l3.Network...))
+	batch, err := batchOf(append(sections, l3.Network...))
 	if err != nil || strings.Contains(batch, "'lan24:") || !strings.Contains(batch, "'bond1:t'") {
 		t.Errorf("the routed VLAN is not on the bond: %v", err)
 	}

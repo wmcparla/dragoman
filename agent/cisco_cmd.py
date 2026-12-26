@@ -29,7 +29,6 @@ import asyncssh
 import cisco_portstate
 from cisco_dot1x import mask
 from cisco_num import ascii_int
-from backend import dispatch
 
 log = logging.getLogger("dragoman.cisco")
 
@@ -118,8 +117,8 @@ class IOS:
 
 
 class Commands:
-    """Hooked into CiscoBackend: command(), reboot(), tick() and console(). command() runs backend.dispatch(),
-    which calls the hooks below (locate, power_cycle, port_recovery, clear_counters) and logs the rest."""
+    """Hooked into CiscoBackend: reboot(), tick(), console(), and the hooks its command() dispatches to (locate, power_cycle,
+    port_recovery, clear_counters)."""
 
     def __init__(self, backend):
         self.b = backend
@@ -134,9 +133,6 @@ class Commands:
         return IOS(self.b.host, self.b.user, self.b.password, self.b.pins, self.ssh_port)
 
     # --- controller messages ------------------------------------------------------------------------
-    def command(self, reply):
-        dispatch(self, reply)
-
     def locate(self, on):
         asyncio.run(self._locate(on))
 

@@ -1,9 +1,7 @@
 package openwrt
 
-// Ported from tests/test_openwrt.py, case for case, so the Go and Python translators give the same batch for the
-// same system_cfg. The fixtures are the Python tests' own. IGMP snooping, port isolation and MTU are the Go
-// translators' alone (the Python OpenWrt backend has none of them), so these tests read the fixtures without those
-// keys (goOnly); multicast_test.go, isolation_test.go and mtu_test.go cover them.
+// VLANs, port state and spanning tree. The fixtures are read without the keys for IGMP snooping, port isolation and MTU
+// (elsewhere): multicast_test.go, isolation_test.go and mtu_test.go cover those.
 
 import (
 	"os"
@@ -18,8 +16,8 @@ import (
 
 const fixtures = "../../../tests/fixtures"
 
-// goOnly is the key prefixes only the Go translators read.
-var goOnly = []string{"switch.multicast.", "switch.vlan.1.igmp_", "switch.vlan.1.forward_unknown_multicast",
+// elsewhere is the prefixes of keys that have tests of their own.
+var elsewhere = []string{"switch.multicast.", "switch.vlan.1.igmp_", "switch.vlan.1.forward_unknown_multicast",
 	"switch.jumboframes", "switch.mtu"}
 
 // cfgWith is a fixture system_cfg with lines added, and the lines starting with any drop prefix removed; the later
@@ -40,16 +38,16 @@ func cfgWith(t *testing.T, name string, extra []string, drop ...string) Cfg {
 }
 
 func udm(t *testing.T, extra ...string) Cfg {
-	return cfgWith(t, "system_cfg_us24pro2_udm.txt", extra, goOnly...)
+	return cfgWith(t, "system_cfg_us24pro2_udm.txt", extra, elsewhere...)
 }
 
 func agg(t *testing.T, extra ...string) Cfg {
-	return cfgWith(t, "system_cfg_usaggpro_lab.txt", extra, goOnly...)
+	return cfgWith(t, "system_cfg_usaggpro_lab.txt", extra, elsewhere...)
 }
 
 func render(t *testing.T, cfg Cfg) (string, []string) {
 	t.Helper()
-	batch, notes, err := RenderBatch(cfg, first)
+	batch, notes, err := renderBatch(cfg, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +118,6 @@ func TestQuoteRefusesAQuote(t *testing.T) {
 	if _, err := Quote("a'b"); err == nil {
 		t.Fatal("a quote was accepted")
 	}
-}
-
-func TestStaleNamesOnlyTheAgentsOwnSections(t *testing.T) {
-	batch, _ := render(t, udm(t))
-	eq(t, Stale(batch, []string{"unifi_vlan20", "unifi_vlan999", "unifi_lan1", "wan", "lan"}),
-		[]string{"delete network.unifi_vlan999"})
 }
 
 func TestDefaultPortIsUntaggedVLAN1WithTheRestTagged(t *testing.T) {
@@ -275,7 +267,7 @@ func TestSFPCagesFollowTheNetworksDefault(t *testing.T) {
 }
 
 func TestAVLANIDThatIsNotANumberRefusesTheConfig(t *testing.T) {
-	if _, _, err := RenderBatch(udm(t, "switch.vlan.2.id=x"), first); err == nil {
+	if _, _, err := renderBatch(udm(t, "switch.vlan.2.id=x"), first); err == nil {
 		t.Fatal("a VLAN id x was rendered")
 	}
 }
@@ -410,7 +402,7 @@ func TestSTP(t *testing.T) {
 		}
 	})
 	t.Run("stp status absent is off", func(t *testing.T) {
-		lines, _ := bridge(t, cfgWith(t, "system_cfg_us24pro2_udm.txt", nil, append(goOnly, "switch.stp.status")...))
+		lines, _ := bridge(t, cfgWith(t, "system_cfg_us24pro2_udm.txt", nil, append(elsewhere, "switch.stp.status")...))
 		if !slices.Contains(lines, "unifi_switch.stp='0'") {
 			t.Fatal(lines)
 		}
@@ -456,7 +448,7 @@ func TestSameInputSameText(t *testing.T) {
 func TestEverySectionIsDeletedBeforeItIsSet(t *testing.T) {
 	batch, _ := render(t, udm(t))
 	lines := strings.Split(batch, "\n")
-	for _, name := range Owned(batch) {
+	for _, name := range owned(batch) {
 		del := slices.Index(lines, "delete network."+name)
 		set := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "set network."+name+"=") })
 		if del < 0 || del+1 != set {
@@ -467,7 +459,7 @@ func TestEverySectionIsDeletedBeforeItIsSet(t *testing.T) {
 
 func TestOwnedSections(t *testing.T) {
 	batch, _ := render(t, udm(t))
-	names := Owned(batch)
+	names := owned(batch)
 	eq(t, len(names), 26+1+8) // port devices, the bridge, eight networks
 	if !slices.Contains(names, "unifi_switch") {
 		t.Fatal(names)
@@ -477,12 +469,6 @@ func TestOwnedSections(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
-}
-
-func TestARemovedNetworkIsStale(t *testing.T) {
-	before, _ := render(t, udm(t))
-	after, _ := render(t, udm(t, "switch.vlan.8.status=disabled"))
-	eq(t, Stale(after, Owned(before)), []string{"delete network.unifi_vlan80"})
 }
 
 func TestBridgeComesAfterItsPortsAndBeforeItsVLANs(t *testing.T) {
@@ -521,17 +507,16 @@ func TestA12PortAggFixture(t *testing.T) {
 	}
 }
 
-// TestSameBatchAsPython compares the whole batch with the Python translators' output for the same fixture, kept in
-// testdata/ (tests/test_openwrt.py checks the same files against agent/openwrt_network.py). To regenerate after a
-// deliberate change to both: render each fixture with agent/openwrt_network.render and write the batch text.
-func TestSameBatchAsPython(t *testing.T) {
+// TestWholeBatch compares the whole batch with the one kept in testdata/. After a deliberate change, write what it prints there
+// and read the difference.
+func TestWholeBatch(t *testing.T) {
 	for _, name := range []string{"system_cfg_us24pro2_udm", "system_cfg_usaggpro_lab"} {
 		t.Run(name, func(t *testing.T) {
 			want, err := os.ReadFile(filepath.Join("testdata", name+".batch"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _ := render(t, cfgWith(t, name+".txt", nil, goOnly...))
+			got, _ := render(t, cfgWith(t, name+".txt", nil, elsewhere...))
 			if got != string(want) {
 				t.Fatalf("batch differs from testdata/%s.batch:\n%s", name, got)
 			}

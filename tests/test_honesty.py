@@ -105,7 +105,7 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertEqual((sim["switch_caps"]["max_custom_ip_acls"], sim["switch_caps"]["max_l3_intf"]), (64, 64))
         self.assertNotIn("max_custom_mac_acls", sim["switch_caps"])
         self.assertNotIn("max_qos_profiles", sim["switch_caps"])
-        self.assertEqual(caps.names("stp_caps", sim["switch_caps"]["stp_caps"]), ["stp-auto-edge", "stp-bpdu-guard"])
+        self.assertEqual(sorted(n for n, (f, v) in caps.FEATURES.items() if f == "stp_caps" and sim["switch_caps"]["stp_caps"] & v == v), ["stp-auto-edge", "stp-bpdu-guard"])
 
 
 class SatisfactionTest(unittest.TestCase):
