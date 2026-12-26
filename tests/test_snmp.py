@@ -26,7 +26,7 @@ def key(oid):
 
 
 class Agent(threading.Thread):
-    """Answers GetBulk over UDP from {OID: int or bytes}."""
+    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}."""
 
     def __init__(self, mib, community="public", spoil=None):
         super().__init__(daemon=True)
@@ -50,8 +50,9 @@ class Agent(threading.Thread):
             _, bind = next(snmp.items(binds[1]))
             after = key(snmp.text_oid(next(snmp.items(bind))[1]))
             found = [(o, v) for k, o, v in self.mib if k > after][:snmp.value(*bulk)]
-            out = b"".join(snmp.tlv(0x30, snmp.ber_oid(o) + (snmp.tlv(4, v) if isinstance(v, bytes) else snmp.tlv(
-                0x46, v.to_bytes(v.bit_length() // 8 + 1)))) for o, v in found)
+            out = b"".join(snmp.tlv(0x30, snmp.ber_oid(o) + (
+                snmp.tlv(4, v) if isinstance(v, bytes) else snmp.ber_oid(v) if isinstance(v, str) else
+                snmp.tlv(0x46, v.to_bytes(v.bit_length() // 8 + 1)))) for o, v in found)
             if len(found) < snmp.value(*bulk):
                 out += snmp.tlv(0x30, snmp.ber_oid("1.3.9") + snmp.tlv(0x82, b""))
             answer = snmp.tlv(0x30, snmp.ber_int(1) + snmp.tlv(4, community[1]) + snmp.tlv(
@@ -77,6 +78,24 @@ def mib():
           f"{D1D}.7.1.2.2.1.2.7.2.0.0.0.0.171": 1, f"{D1D}.7.1.2.2.1.3.7.2.0.0.0.0.171": 4,
           f"{LLDP}.3.7.1.3.55": b"1/0/1", f"{LLDP}.4.1.1.4.0.55.1": 4,
           f"{LLDP}.4.1.1.5.0.55.1": bytes.fromhex("0200000000cc"), f"{LLDP}.4.1.1.7.0.55.1": b"Port 5"}
+    return m
+
+
+def cisco_poe(entity=True):
+    """PoE on ports 1 and 2 as a Catalyst 3560V2 numbers its rows (issue #139: from 1.3, not from 1), port 3 without."""
+    m = {}
+    for n, row, enable, drawn in ((1, 3, 1, 12900), (2, 4, 4, 0)):
+        m |= {f"{snmp.CISCO_PSE}.1.1.{row}": enable, f"{snmp.CISCO_PSE}.6.1.{row}": 15400,
+              f"{snmp.CISCO_PSE}.9.1.{row}": drawn, f"{snmp.CISCO_PSE}.11.1.{row}": 1000 + n if entity else 0,
+              f"{snmp.ALIAS}.{1000 + n}.0": f"{IF}.1.{100 + n}"}
+    return m | {f"{snmp.CISCO_MAIN}.4.1": 74500, f"{snmp.CISCO_MAIN}.5.1": 295500}
+
+
+def standard_poe(*rows):
+    """pethPsePortTable rows (number, admin, detection, class) and a 370 W supply."""
+    m = {f"{snmp.MAIN_PSE}.2.1": 370}
+    for n, admin, detect, kind in rows:
+        m |= {f"{snmp.PSE}.3.1.{n}": admin, f"{snmp.PSE}.6.1.{n}": detect, f"{snmp.PSE}.10.1.{n}": kind}
     return m
 
 
@@ -142,6 +161,62 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(len(b.table()), 3)
         self.assertIs(b.apply(cfg()), True)
         self.assertIsNone(b.problem())
+
+    def poe(self, tables, **env):
+        patch = mock.patch.dict(os.environ, {"SNMP_POE": "1"} | env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        b = self.backend(mib() | tables)
+        b.tick()
+        self.assertIsNone(b.problem())
+        return b
+
+    def test_poe_of_a_catalyst(self):
+        b = self.poe(cisco_poe())
+        self.assertEqual((b.poe_ports(), b.poe_budget()), ({1: 1, 2: 1}, 370))
+        self.assertEqual([(s["poe_mode"], s["poe_good"], s["poe_power"]) for _, s in sorted(b.poe_status().items())],
+                         [("auto", True, "12.90"), ("off", False, "0.00")])
+
+    def test_poe_of_a_catalyst_with_both_tables(self):
+        """As the 3560V2 of issue #139 answers: status, class and budget in the standard tables, no watts in Cisco's main one."""
+        tables = cisco_poe() | {f"{snmp.MAIN_PSE}.2.1": 370, f"{snmp.PSE}.3.1.3": 1, f"{snmp.PSE}.6.1.3": 3, f"{snmp.PSE}.10.1.3": 5,
+                                f"{snmp.PSE}.3.1.4": 1, f"{snmp.PSE}.6.1.4": 2, f"{snmp.PSE}.10.1.4": 1}
+        b = self.poe({k: v for k, v in tables.items() if not k.startswith(snmp.CISCO_MAIN)})
+        self.assertEqual(b.poe_budget(), 370)
+        self.assertEqual([(s["poe_good"], s["poe_class"], s["poe_power"]) for _, s in sorted(b.poe_status().items())],
+                         [(True, "Class 4", "12.90"), (False, "Unknown", "0.00")])
+
+    def test_poe_follows_the_port_map(self):
+        self.assertEqual(sorted(self.poe(cisco_poe(), SNMP_PORTS="103,102,101").poe_ports()), [2, 3])
+        self.assertEqual(sorted(self.poe(cisco_poe(), SNMP_PORTS="103,101").poe_ports()), [2])
+
+    def test_poe_rows_that_name_no_port_are_not_guessed(self):
+        with self.assertLogs("dragoman.snmp") as logs:
+            b = self.poe(cisco_poe(entity=False))
+        self.assertEqual((b.poe_ports(), b.poe_budget()), ({}, 0))
+        self.assertIn("PoE: 0 of the switch's 2 PoE ports matched", "\n".join(logs.output))
+
+    def test_poe_of_the_standard_table(self):
+        rows = ((1, 3, 5), (1, 4, 1), (2, 1, 1))      # delivering to class 4; a fault; off
+        for first in (1, 101):     # numbered as bridge ports, and as interfaces
+            b = self.poe(standard_poe(*((first + n, *r) for n, r in enumerate(rows))))
+            self.assertEqual(b.poe_budget(), 370)
+            self.assertEqual([(s["poe_mode"], s["poe_good"], s["poe_class"]) for _, s in sorted(b.poe_status().items())],
+                             [("auto", True, "Class 4"), ("auto", False, "Unknown"), ("off", False, "Unknown")])
+
+    def test_a_refused_device_is_not_powered(self):
+        """Detected and compliant, but given nothing: as an access point in a restart loop between two tries."""
+        b = self.poe(cisco_poe() | {f"{snmp.CISCO_PSE}.9.1.3": 0, f"{snmp.CISCO_PSE}.3.1.3": 1, f"{snmp.CISCO_PSE}.4.1.3": 1})
+        self.assertFalse(b.poe_status()[1]["poe_good"])
+
+    def test_poe_plus_only_when_the_switch_gives_more(self):
+        self.assertEqual(self.poe(cisco_poe() | {f"{snmp.CISCO_PSE}.6.1.3": 30000}).poe_ports(), {1: 3, 2: 3})
+
+    def test_no_poe_without_the_setting_or_the_tables(self):
+        b = self.backend(mib() | cisco_poe())
+        b.tick()
+        self.assertEqual(b.poe_ports(), {})
+        self.assertEqual((self.poe({}).poe_ports(), self.poe({}).poe_budget()), ({}, 0))
 
     def test_port_choice(self):
         ifs = {"type": {"1": 6, "2": 53, "10": 6, "9": 117}}

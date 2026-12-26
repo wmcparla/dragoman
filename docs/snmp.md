@@ -47,9 +47,27 @@ If that is not the order on the front of the switch, or a management port is in 
 | spanning-tree state and cost | BRIDGE-MIB |
 | neighbours in the topology | LLDP-MIB |
 | uptime | SNMPv2-MIB |
+| PoE, with `SNMP_POE=1` | POWER-ETHERNET-MIB, CISCO-POWER-ETHERNET-EXT-MIB |
 
-A table the switch does not have leaves its part empty. PoE, temperature, CPU and duplex are not read. A port counts as
+A table the switch does not have leaves its part empty. Temperature, CPU and duplex are not read. A port counts as
 SFP+ when it runs at 10G or its name says so.
+
+## PoE
+
+`SNMP_POE=1` shows which ports have PoE, which of them power a device, and the switch's budget. UniFi then also offers PoE Off and
+Power Cycle, and cannot leave them out. **They do nothing**, though the controller accepts them: that is why it is off by default.
+
+The watts of each port come from Cisco's own table; the standard one does not have them, so other brands show 0 W. Ports are shown as
+802.3af, or as PoE+ when Cisco's table names more than 15.4 W for any port.
+
+The switch has to say which port a PoE reading belongs to: Cisco through ENTITY-MIB, others by numbering them as their interfaces or
+from 1 without a gap. Where it does not, the agent shows no PoE rather than guess. The log says how many it matched:
+
+    snmp: PoE: 48 of the switch's 48 PoE ports matched to UniFi ports
+
+Not run against a switch yet, but against what one answers: @AKASGamingYT, whose patch this follows, sent the PoE tables of a Catalyst
+3560V2 (issue #139). From those the agent gets all 48 ports, the 370 W budget, and the same five powered ports and 74.5 W as the
+switch's own `show power inline`. That switch gives the watts it set aside for a device, not what the device draws.
 
 ## The controller's settings
 

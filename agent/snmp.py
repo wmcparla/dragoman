@@ -2,7 +2,8 @@
 
 It shows the switch in the controller (ports, traffic, clients, spanning tree, LLDP neighbours) and compares its VLANs
 with the controller's config, but never changes it: how a switch takes a VLAN change over SNMP differs from vendor to
-vendor, and a wrong guess cuts off a network. Only standard MIBs are read: IF-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB.
+vendor, and a wrong guess cuts off a network. Standard MIBs are read: IF-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB, and with
+SNMP_POE=1 POWER-ETHERNET-MIB, plus Cisco's CISCO-POWER-ETHERNET-EXT-MIB for the watts of each port.
 
 SNMPv2c with a small client of its own (GetBulk over UDP, no package needed). The community travels in clear text:
 give the switch a read-only one that answers this host alone.
@@ -15,6 +16,7 @@ import re
 import socket
 import time
 
+import backend
 import polled
 import portcfg
 from polled import PolledBackend
@@ -29,6 +31,14 @@ ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
 IF, IFX = "1.3.6.1.2.1.2.2.1", "1.3.6.1.2.1.31.1.1.1"
 D1D, D1Q, LLDP = "1.3.6.1.2.1.17", "1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1"
 UPTIME = "1.3.6.1.2.1.1.3"
+# PoE: both port tables have the same index, "group.port"
+PSE, MAIN_PSE = "1.3.6.1.2.1.105.1.1.1", "1.3.6.1.2.1.105.1.3.1.1"            # pethPsePortEntry, pethMainPseEntry
+CISCO_PSE, CISCO_MAIN = "1.3.6.1.4.1.9.9.402.1.2.1", "1.3.6.1.4.1.9.9.402.1.3.1"   # cpeExtPsePortEntry, cpeExtMainPseEntry
+POE_COLUMNS = {
+    "admin": f"{PSE}.3", "detect": f"{PSE}.6", "class": f"{PSE}.10",
+    "enable": f"{CISCO_PSE}.1", "max": f"{CISCO_PSE}.6", "drawn": f"{CISCO_PSE}.9", "entity": f"{CISCO_PSE}.11"}
+ALIAS = "1.3.6.1.2.1.47.1.3.2.1.2"     # entAliasMappingIdentifier, by entity and logical entity: "ifIndex.N" of a port
+AF_MOST = 15400        # mW, the most an 802.3af port gives
 PORT_COLUMNS = {
     "descr": f"{IF}.2", "type": f"{IF}.3", "admin": f"{IF}.7", "oper": f"{IF}.8", "speed": f"{IFX}.15",
     "name": f"{IFX}.1", "alias": f"{IFX}.18"}
@@ -208,6 +218,27 @@ def pick(ifs, spec):
     return out
 
 
+def poe_rows(tables, ports, base, entities):
+    """{UniFi port: index in the PoE tables}, or {} when the switch does not say which port a row is.
+
+    Cisco names the hardware of each row, and ENTITY-MIB its interface. The standard table only has a number: it is taken as
+    the ifIndex, or as the bridge port when the numbers run from 1 without a gap. The order of the rows proves nothing."""
+    keys = {**tables["admin"], **tables["enable"]}
+    index = {i: n for n, i in enumerate(ports, start=1)}
+    if any(tables["entity"].values()):
+        found = {index.get(entities.get(e)): k for k, e in tables["entity"].items() if k in keys}
+    else:
+        number = {k: k.rpartition(".")[2] for k in keys}
+        if set(number.values()) <= set(index) and len(set(number.values())) == len(number):
+            found = {index[n]: k for k, n in number.items()}
+        elif sorted(map(int, number.values())) == list(range(1, len(keys) + 1)):
+            found = {index.get(base.get(int(n))): k for k, n in number.items()}
+        else:
+            found = {}
+    found.pop(None, None)
+    return found
+
+
 def vlans_of(tables, base):
     """({bridge port: {VLAN ids}}, {bridge port: {VLAN ids sent untagged}}, all VLAN ids), from the static VLAN table,
     or the current one where a switch has no static table."""
@@ -235,6 +266,8 @@ class SnmpBackend(PolledBackend):
                          apply, False, "")
         self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
         self._ifs = {}
+        self.poe = os.environ.get("SNMP_POE", "0") == "1"
+        self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
 
     def _ports(self):
         """The interface table; the port map is made from it once, and logged so it can be checked."""
@@ -280,8 +313,53 @@ class SnmpBackend(PolledBackend):
                 else "alternate"
             rows.append(polled.row(idx, name, up, mbps, sfp, True, ifs["admin"].get(i) != 2, macs.get(i, []), c,
                                    **polled.stp_fields(role, s, cost.get(str(p), 0), False, up)))
+        if self.poe:
+            self._read_poe(base)
         ticks = next(iter(self.client.walk(UPTIME).values()), None)
         return rows, {} if ticks is None else {"uptime": ticks // 100}, self._neighbours(ifs, base), {}
+
+    # --- PoE ----------------------------------------------------------------------------------------------------------
+    def _read_poe(self, base):
+        tables = {k: self.client.walk(oid) for k, oid in POE_COLUMNS.items()}
+        keys = {**tables["admin"], **tables["enable"]}
+        entities = {}
+        if any(tables["entity"].values()):
+            for key, row in self.client.walk(ALIAS).items():
+                oid = text_oid(row) if isinstance(row, bytes) and row else ""
+                if oid.startswith(f"{IF}.1."):
+                    entities[int(key.split(".")[0])] = oid.rpartition(".")[2]
+        found = poe_rows(tables, self.ports, base, entities)
+        said = "the switch reports no PoE ports" if not keys else \
+            f"{len(found)} of the switch's {len(keys)} PoE ports matched to UniFi ports"
+        if said != self._poe_said:
+            self._poe_said = said
+            log.info("snmp: PoE: %s", said)
+        self._poe = {n: self._reading(tables, k) for n, k in found.items()}
+        self._poe_plus = any(mw > AF_MOST for k in ("max", "drawn") for mw in tables[k].values())
+        watts = sum(self.client.walk(f"{MAIN_PSE}.2").values())
+        if not watts:   # Cisco's own table, in mW: used and remaining
+            watts = sum(sum(self.client.walk(f"{CISCO_MAIN}.{c}").values()) for c in (4, 5)) // 1000
+        self._budget = watts
+
+    @staticmethod
+    def _reading(tables, key):
+        """One port. A device that was only detected, or refused, is not powered."""
+        watts = tables["drawn"].get(key, 0) / 1000
+        detect = tables["detect"].get(key)
+        on = detect == 3 if detect is not None else watts > 0       # 3: deliveringPower
+        off = tables["admin"].get(key) == 2 or tables["enable"].get(key) == 4
+        kind = tables["class"].get(key, 0)      # 1 is class 0
+        return {"poe_mode": "off" if off else "auto", "poe_enable": on, "poe_good": on,
+                "poe_class": f"Class {kind - 1}" if on and kind else "Unknown", "poe_power": f"{watts if on else 0:.2f}"}
+
+    def poe_ports(self):
+        return dict.fromkeys(self._poe, backend.POE_8023AF | (backend.POE_8023AT if self._poe_plus else 0))
+
+    def poe_budget(self):
+        return self._budget if self._poe else 0
+
+    def poe_status(self):
+        return self._poe
 
     def _macs(self, base):
         """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one."""
