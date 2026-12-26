@@ -244,17 +244,22 @@ def seed_state(port, features=()):
 
 
 def expand_ports(spec):
-    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. Raises
+    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. A name
+    without a trailing number ("uplink") is one interface: RouterOS lets a port be renamed to any name. Raises
     ValueError for anything else, a repeated name included."""
     out = []
     for part in spec.split(","):
-        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9_./:\-]*?)([0-9]{1,4})(?:-([0-9]{1,4}))?", part.strip())
-        if not m:
-            raise ValueError(f"{part.strip()!r} is not an interface or a range of them")
-        first, last = int(m[2]), int(m[3] or m[2])
-        if not first <= last < first + 128:
-            raise ValueError(f"{part.strip()!r} is not a rising range of at most 128 ports")
-        out += [f"{m[1]}{n}" for n in range(first, last + 1)]
+        p = part.strip()
+        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9_./:\-]*?)([0-9]{1,4})(?:-([0-9]{1,4}))?", p)
+        if m:
+            first, last = int(m[2]), int(m[3] or m[2])
+            if not first <= last < first + 128:
+                raise ValueError(f"{p!r} is not a rising range of at most 128 ports")
+            out += [f"{m[1]}{n}" for n in range(first, last + 1)]
+        elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_./:\-]*", p):
+            out.append(p)
+        else:
+            raise ValueError(f"{p!r} is not an interface or a range of them")
     if len(set(out)) != len(out):
         raise ValueError("an interface is named twice")
     return out

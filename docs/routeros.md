@@ -49,7 +49,8 @@ After an adoption the controller's first config is held until it matches the swi
 agent writes the switch's port settings into the controller so that it does (`docs/seed.md`).
 
 The port list takes a range on the last number of a name. The four lanes of a QSFP+ cage are `qsfpplus1-1-4`; one lane
-alone cannot be named, since `qsfpplus1-1` reads as a range.
+alone cannot be named, since `qsfpplus1-1` reads as a range. A name without a number is one interface, so renamed ports
+go in as they are: `ROUTEROS_PORTS=ether5,uplink,macmini,workstation,racksw` is five ports.
 
 ## Read-only
 
@@ -154,6 +155,12 @@ After replacing the certificate, start the agent once with `ROUTEROS_REPIN=1`.
 The controller links switches by their LLDP chassis ID, which the agent reads from `/ip/neighbor/lldp` (RouterOS 7.23 and
 later). An older RouterOS gives only the MAC the LLDP frames come from. On UniFi switches that is one above the chassis ID
 (seen on a USW Aggregation and a US-8), so there the agent reports the MAC one below when the switch has also learned it.
+
+Set `DEVICE_MAC` to the chassis ID the switch itself sends in its LLDP frames: the MAC the UniFi switches next to it
+already list as an LLDP neighbour (on the switches tried it was the bridge's MAC where `admin-mac` is set, otherwise the
+management port's). A UniFi switch is drawn under a device by that chassis ID. With another `DEVICE_MAC` the adopted
+switch still sits under the UniFi switch the agent reports as its uplink, but the UniFi switches on the other side keep
+pointing at the old LLDP neighbour and do not move under it.
 
 ## Proven, and not
 

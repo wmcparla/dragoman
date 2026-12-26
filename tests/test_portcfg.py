@@ -84,7 +84,10 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(portcfg.expand_ports("ether1-3,sfp-sfpplus1-2"),
                          ["ether1", "ether2", "ether3", "sfp-sfpplus1", "sfp-sfpplus2"])
         self.assertEqual(portcfg.expand_ports("ge-0/0/0-1, xe-0/1/0"), ["ge-0/0/0", "ge-0/0/1", "xe-0/1/0"])
-        for bad in ("", "ether", "ether3-1", "ether1,ether1", "ether1 ether2", 'ether1";x1', "ether1-9999"):
+        # RouterOS lets every port take any name; a bare name is one interface, not an error
+        self.assertEqual(portcfg.expand_ports("ether5,uplink,macmini,workstation,racksw"),
+                         ["ether5", "uplink", "macmini", "workstation", "racksw"])
+        for bad in ("", "ether3-1", "ether1,ether1", "ether1 ether2", 'ether1";x1', "ether1-9999", "1uplink"):
             with self.assertRaises(ValueError, msg=bad):
                 portcfg.expand_ports(bad)
 
