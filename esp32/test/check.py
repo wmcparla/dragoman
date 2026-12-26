@@ -20,6 +20,7 @@ for name, macs in (("small", 3), ("big", 128)):
     assert rows[7]["speed"] == 1000 and rows[1]["speed"] == 100 and not rows[2]["enable"] and rows[7]["rx_bytes"] == 2**32
     assert sum(r["mac_table_count"] for r in rows) == macs == sum(len(r["mac_table"]) for r in rows), name
     assert m["uptime_str"] == "1d1h1m1s" and m["switch_caps"]["feature_caps"] == 0 and m["state"] == 2
+    assert (m["root_switch"], rows[2]["stp_state"], rows[7]["stp_role"], rows[1]["stp_pathcost"]) == ("02:09:09:09:09:09", "disabled", "root", 200000)
     print(name, "read by dragoman:", len(body), "bytes,", macs, "addresses")
 c = identity.common("02:11:22:33:44:ff", "192.0.2.98", 1798243200, 90061)
 for k in ("anon_id", "hash_id", "service_mac", "connect_request_port", "uptime_str"):
@@ -45,9 +46,11 @@ def compare(text, what):
     want, _ = portcfg.parse(text, 8)
     monitors = {i for i, p in want.ports.items() if p.mirror}
     members = {v: m for v, m, _ in got["vlans"]}
+    assert bool(got["stp"]) == want.stp and got["priority"] == (0x8000 if want.priority is None else want.priority), (what, got["priority"], want.priority)
     for i, w in want.ports.items():
         g, bit = got["ports"][i - 1], 1 << (i - 1)
         assert (g["enabled"], g["isolated"], g["egress"], g["mirror"] + 1) == (w.enabled, w.isolated, w.egress, w.mirror or 0), (what, i, g, w)
+        assert (bool(g["tree"]), ("auto", "enabled", "disabled")[g["edge"]], bool(g["guard"])) == (w.stp, w.edge, w.guard), (what, i, g, w)
         assert (g["speed"], g["half"]) == ((w.speed[0], not w.speed[1] and w.speed[0] < 1000) if w.speed else (0, 0)), (what, i, g, w)
         if got["vlans"] and i not in monitors:
             assert g["native"] == (w.native or 0), (what, i, g, w)
@@ -63,7 +66,8 @@ print("recorded configs:", len(names), "refused:", {k: v for k, v in said.items(
 random.seed(1)
 refused = 0
 for n in range(1500):
-    lines, slots = [], random.sample(range(1, 12), random.randint(0, 5))
+    lines = random.sample(["switch.stp.status=" + random.choice(["enabled", "disabled"]), "switch.stp.priority=" + random.choice(["4096", "32768", "0", "5", "x"])], random.randint(0, 2))
+    slots = random.sample(range(1, 12), random.randint(0, 5))
     ids = random.sample([1, 2, 10, 20, 30, 4000, 4094], len(slots))
     for s, v in zip(slots, ids):
         lines += [f"switch.vlan.{s}.id={v}", f"switch.vlan.{s}.mode={random.choice(['tagged', 'exclude'])}"]
@@ -75,7 +79,8 @@ for n in range(1500):
             if s == own or random.random() < .4:
                 lines.append(f"switch.vlan.{s}.port.{p}.mode={'untagged' if s == own or random.random() < .01 else random.choice(['tagged', 'exclude'])}")
         for key, values, odds in (("status", ["disabled", "enabled"], .2), ("isolation", ["enabled", "disabled"], .3), ("egress_rate_limit_kbps", ["64", "100000", "0", "x"], .3),
-                                  ("pvid", ids or ["1"], .03), ("opmode", ["switch"], .3), ("name", ["a=b", "Port 1"], .3)):
+                                  ("pvid", ids or ["1"], .03), ("opmode", ["switch"], .3), ("name", ["a=b", "Port 1"], .3), ("stp.port_mode", ["enabled", "disabled"], .3),
+                                  ("stp.edge", ["auto", "enabled", "disabled"], .5), ("stp.bpdu_guard", ["enabled", "disabled"], .3)):
             if random.random() < odds and (p, key) != (8, "status"):
                 lines.append(f"switch.port.{p}.{key}={random.choice(values)}")
         if random.random() < .2:

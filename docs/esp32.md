@@ -16,11 +16,11 @@ It appears as a UniFi Switch 8 (`US8`) with its ports, link speeds, traffic, err
 | Isolation | isolated ports do not reach each other |
 | Egress rate limit | in steps of 8 kbit/s |
 | Storm control for broadcast, multicast and unknown unicast | in frames a second; limits in percent are not offered |
+| Spanning tree | rapid spanning tree, with the switch's priority, and per port: edge port, BPDU guard, or no part in it ("Spanning tree", below) |
 | Mirroring | one, both directions. The port that shows the copy carries nothing else |
 | Locate, Restart | the port lights blink; the chip starts anew and the links drop for about three seconds |
 
-Not there: spanning tree, link aggregation, loop protection, IGMP snooping, 802.1X, ACL rules, and anything the other end of a link would have to be asked. **Without spanning tree a loop
-of cables brings the network down**, as with any unmanaged switch.
+Not there: link aggregation, loop protection by keepalive, IGMP snooping, 802.1X and ACL rules.
 
 ## What is in the switch
 
@@ -55,7 +55,8 @@ The switch keeps its own power supply, the ESP32 has USB. Pin 1 of U9 is at the 
 2. Power the switch. Pin 8 against pin 4 must read about 3.3 V. **If it reads 5 V, stop.** Unplug it.
 3. Connect the three wires, keep both boards off metal, power the switch, then plug in the ESP32. A board lying on metal shorted a USB port here.
 
-**Read U9 before anything else** and keep the copy: with it, the switch's settings can be put back. This firmware never writes to U9. MicroPython can read it:
+**Read U9 before anything else and keep the copy.** This firmware never means to write to U9, but U9 is not protected: whoever speaks on the wires while the chip loads from it can damage
+it. An earlier version did, 57 bytes of it, and the switch could not start any more until they had been put back from the copy. Since then the firmware listens before it speaks. MicroPython can read U9:
 
     from machine import Pin, SoftI2C
     i2c = SoftI2C(scl=Pin(22, Pin.OPEN_DRAIN, Pin.PULL_UP), sda=Pin(21, Pin.OPEN_DRAIN, Pin.PULL_UP), freq=20000)
@@ -106,10 +107,28 @@ With `--apply`:
 
 Its messages are sealed but not compressed (flags `0x09`), about 7 KB with a few addresses learned; Network 10.6.109 takes that. At most 128 addresses are reported.
 
+## Spanning tree
+
+The ESP32 cannot send a packet through the switch: it has two control wires. But the chip has a processor of its own, an 8051 with a network port, which the TL-SG108 leaves switched
+off. The ESP32 loads a program of 1600 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
+a mailbox of registers, and decides nothing. The decisions are made on the ESP32 (`main/stp.c`, IEEE 802.1D-2004). U9 is not written: without power the program is gone and is loaded again.
+
+- When spanning tree comes on, after a power cut too, all ports in it are shut until the program is loaded and the tree stands: some ten seconds, and for a device
+  without spanning tree three more. **Before that, from the moment the switch has power until the board has started and put its config back, every port is open.**
+- If the board stops, the ports stay as they are.
+- A port that hears its own packets, because of a loop behind it in a switch without spanning tree, is kept shut while it does. UniFi shows that as a loop. The standard has no answer to it.
+- BPDU guard shuts a port to all traffic when a spanning tree packet comes in, until its link goes down or its setting changes.
+- **The other switch may have BPDU guard on the port that leads to this one, and will then shut it**, because a switch that speaks spanning tree has appeared there. Switch it off for that port
+  first. If UniFi manages the other switch and its automatic edge detection is on, that takes two settings on the port: BPDU guard off and edge off. With edge on auto, UniFi takes the ESP32 for
+  a device at the end of the line and turns both back on in the config it sends, though the port's own setting still says off.
+- Two gaps in the standard are closed: an agreement that names another root than ours is not taken, and a root port that becomes designated asks before it stays open. Both led to loops of some
+  tenths of a second in `test/stp_test.c`. One is left, as in every switch that follows the standard: when the root is lost, old news of it can go round for some seconds and close a
+  loop meanwhile.
+
 ## Proven, and not
 
 On a TL-SG108 4.20 with an ESP32-D0WD-V3, against Network 10.6.109: adopted over inform, Connected over Wi-Fi with no other computer, the link and counters of the port in use, Forget and
-a new adoption, still adopted after a restart, Restart from UniFi, and the config put back after a reset of the chip. It has run for minutes at a time, not days.
+a new adoption, still adopted after a restart, Restart from UniFi, and the config put back after a reset of the chip. It has run for six hours at a time, not days.
 
 **Changes, with one cable plugged in.** The chip has a packet generator, and an empty port can be told that it has a link. So the settings were made in UniFi, and then 121,600 broadcasts a second
 of 1000 bytes were sent in at front port 1 and counted at the others:
@@ -122,6 +141,10 @@ of 1000 bytes were sent in at front port 1 and counted at the others:
 | 5, 7 | network A | 1000 a second |
 | 6 | mirror of port 1 | all of it, 973 Mbit/s |
 | 8, the uplink | neither network | nothing |
+
+**Spanning tree:** a switch with ustpd at the other end of the cable proposed, was answered and took the answer, and this switch took its port to it as the root port half a second after
+spanning tree came on. UniFi shows the right root and port 8 as the root port. After a Restart from UniFi the port forwarded again within 25 seconds. Packets were sent and received on a port
+that is shut. In made-up networks of 7 switches with cables coming and going, 400 of them, there was no loop but the one kind above. **A real loop of cables has not been tried.**
 
 The other two storm limits, isolation, a limit of 100 Mbit/s (100.4 measured) and whether frames leave with a tag were tested the same way with MicroPython. The switch at the other end of the
 cable saw a port go off and on and settle on 100 Mbit/s.
@@ -148,7 +171,10 @@ and high byte, then the value's low byte and high byte. When reading, the direct
 | `0x038C` + 2 × port | egress limit in 8 kbit/s, `0x1FFFF` for none |
 | `0x0A40` to `0x0A43` | storm limits on, by port: broadcast, multicast, unknown unicast, unknown multicast. Which meter: `0x0A44`, `0x0A4C`, `0x0A54`, `0x0A5C`. The meters: `0x1400`, and `0x1440` for frames instead of bits |
 | `0x121C`, `0x12FB` | mirror: from, to, both directions; the same port as a bit |
-| `0x1322` | write 1 to start the chip anew, which loads U9 again |
+| `0x1322` | write 1 to start the chip anew, which loads U9 again; bit 4 holds its processor |
+| `0xE000` on | the processor's program memory, a byte each, while bit 1 of `0x1336` is set; bit 5 of `0x130C` turns the processor on |
+| `0x0A00` | port states, two bits each: 1 shut, 2 learning, 3 open |
+| `0x0800`, `0x1219`, `0x121A`, `0x131C` | spanning tree packets to the processor, which is port 10; the tag that says the port; its link |
 | `0x0001` to `0x000D` + `0x20` × port, `0x1312` + port | packet generator (it stops only with a restart of the chip) and a link by force, for tests |
 | `0x0A39` | write 1 to forget all learned addresses |
 

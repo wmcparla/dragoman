@@ -9,7 +9,7 @@
 #include "cJSON.h"
 
 static uint16_t regs[0x10000];
-static int glitch, dead, unlocked, writes_elsewhere, applying;
+static int glitch, dead, bad_ports, unlocked, writes_elsewhere, applying;
 static uint16_t vlans[4096][3], phy[8][32];
 static struct { uint8_t mac[6]; int port, vlan, at; } fdb[200];
 static int fdbs;
@@ -20,6 +20,12 @@ bool bus_init(int a, int b) { return true; }
 static uint64_t count(int port, int off) { return port == 7 ? 0x100000000ULL + off * 1000 : 0; }
 
 void pause_ms(int ms) {}
+static int held;
+void bus_quiet(void) { assert(held); }
+void bus_lock(void) { held++; }
+void bus_unlock(void) { assert(held-- > 0); }
+void chip_lock(void) { assert(!held); }
+void chip_unlock(void) { assert(!held); }
 
 static void power_up(void)             // as the real switch starts (docs/esp32.md)
 {
@@ -79,11 +85,11 @@ bool bus_write(uint16_t r, uint16_t v)
     case 0x1F00: {
         uint16_t *q = &phy[regs[0x1F02] >> 5 & 7][regs[0x1F02] & 31];
         assert(v == 1 || (v == 3 && applying));
-        if (v == 1) regs[0x1F04] = *q;
+        if (v == 1) regs[0x1F04] = bad_ports ? 0xBAD0 : *q;
         else *q = (regs[0x1F02] & 31) ? regs[0x1F03] : regs[0x1F03] & ~0x0200;
         break; }
     case 0x0501: case 0x1F02: case 0x1D15: regs[r] = v; break;
-    case 0x1322: if (applying) { power_up(); break; } // fall through
+    case 0x1322: if (applying) { power_up(); bad_ports -= bad_ports > 0; break; } // fall through
     default:
         if (applying) regs[r] = v;
         else writes_elsewhere++;
@@ -134,6 +140,7 @@ static void check_chip(const config_t *c)
         else if (id && in_list(c, id, in, &w) && in_list(c, id, out, &u)) want = u ? 1 : 2;
         assert(sent(in, tags[t], out) == want);
     }
+    for (int p = 0; p < 8; p++) assert((regs[0x8A2 + p] >> 8 & 7) == (c->stp ? 3 : 7));   // the chip's own port gets trapped packets only
     assert((regs[0x121C] & 0x0FFF) == (monitor < 0 ? 0 : 0x0600 | monitor << 4 | c->port[monitor].mirror));
     assert(regs[0x12FB] == (monitor < 0 ? 0 : 1 << c->port[monitor].mirror));
     static const uint16_t on[] = {0xA40, 0xA41, 0xA42}, meter[] = {0xA44, 0xA4C, 0xA54};
@@ -160,13 +167,14 @@ static void random_config(config_t *c)
     static const int ids[] = {1, 2, 3, 20, 4000, 4094};
     memset(c, 0, sizeof *c);
     c->vlans = rand() % 7;
+    c->stp = rand() % 2;
     for (int i = 0; i < c->vlans; i++) {
         c->vlan[i].id = ids[i];
         c->vlan[i].members = rand();
     }
     for (int p = 0; p < 8; p++) {
         port_cfg_t *q = &c->port[p];
-        *q = (port_cfg_t){.enabled = rand() % 5, .isolated = !(rand() % 3), .mirror = -1, .egress = rand() % 3 ? 0 : 1 + rand() % 2000000};
+        *q = (port_cfg_t){.enabled = rand() % 5, .tree = rand() % 2, .isolated = !(rand() % 3), .mirror = -1, .egress = rand() % 3 ? 0 : 1 + rand() % 2000000};
         q->speed = (int[]){0, 0, 0, 10, 100, 1000}[rand() % 6];
         q->half = q->speed && q->speed < 1000 && rand() % 2;
         for (int k = 0; k < 3; k++) q->storm[k] = rand() % 4 ? 0 : 1 + rand() % 400000;
@@ -223,7 +231,16 @@ static void test_apply(void)
         }
         before = c;
     }
-    assert(sw_restart() && regs[0x7A8] == 0);
+    for (int i = 0; i < 50; i++) {     // also when the chip does not hear it at first
+        regs[0x7A8] = 1;
+        glitch = 6;
+        bool done = sw_restart();
+        glitch = 0;
+        assert(done == (regs[0x7A8] == 0) && (done || regs[0x7A8] == 1));
+    }
+    bad_ports = 3;                     // ports that come up stuck, twice
+    assert(sw_apply(&c, NULL) < 0 && sw_restart() && !bad_ports && regs[0x7A8] == 0);
+    assert(sw_apply(&c, NULL) >= 0);
     printf("20000 random configs, %d noisy tries repeated\n", failures);
     applying = 0;
 }
@@ -291,11 +308,11 @@ static int dump(const char *path)      // a config as check.py compares it
     if (no) return printf("{\"no\": \"%s\"}\n", no), 0;
     printf("{\"vlans\": [");
     for (int i = 0; i < c.vlans; i++) printf("%s[%d, %d, %d]", i ? ", " : "", c.vlan[i].id, c.vlan[i].members, c.vlan[i].untagged);
-    printf("], \"ports\": [");
+    printf("], \"stp\": %d, \"priority\": %d, \"ports\": [", c.stp, c.priority);
     for (int p = 0; p < 8; p++) {
         const port_cfg_t *q = &c.port[p];
-        printf("%s{\"enabled\": %d, \"isolated\": %d, \"native\": %d, \"speed\": %d, \"half\": %d, \"mirror\": %d, \"egress\": %u, \"storm\": [%u, %u, %u]}", p ? ", " : "", q->enabled,
-               q->isolated, q->native, q->speed, q->half, q->mirror, q->egress, q->storm[0], q->storm[1], q->storm[2]);
+        printf("%s{\"enabled\": %d, \"isolated\": %d, \"native\": %d, \"speed\": %d, \"half\": %d, \"mirror\": %d, \"egress\": %u, \"storm\": [%u, %u, %u], \"tree\": %d, \"edge\": %d, \"guard\": %d}", p ? ", " : "", q->enabled,
+               q->isolated, q->native, q->speed, q->half, q->mirror, q->egress, q->storm[0], q->storm[1], q->storm[2], q->tree, q->edge, q->guard);
     }
     puts("]}");
     return 0;
@@ -401,7 +418,8 @@ int main(int argc, char **argv)
         }
         json_t j;
         js_init(&j, out + PKT_HEADER, 24 * 1024);
-        assert(payload(&j, &a, &d, &sw, &mem));
+        static tree_t tree = {.on = true, .state = {2, 2, 0, 1, 2, 2, 2, 2}, .role = {2, 2, 3, 2, 2, 2, 2, 1}, .cost = {20000, 200000, 20000, 20000, 20000, 20000, 20000, 20000}, .root = {0x10, 0, 2, 9, 9, 9, 9, 9}};
+        assert(payload(&j, &a, &d, &sw, &mem, &tree));
         printf("status %zu bytes, %d addresses\n", j.len, sw.macs);
         n = pkt_seal((uint8_t *)out, sizeof out, j.len, mac, K);
         FILE *f = fopen(big ? "big.bin" : "small.bin", "wb");

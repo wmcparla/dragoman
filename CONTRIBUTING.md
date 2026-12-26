@@ -24,6 +24,7 @@ The ESP32 firmware (`esp32/`, `docs/esp32.md`) needs ESP-IDF 5.5, from `esp32/`:
 
     idf.py build
     python test/check.py "$(bash test/run.sh | tail -1)"
+    bash carrier/build.sh     # only after a change to carrier/carrier.c; needs SDCC
 
 That is what CI runs (the pip-audit steps check the pinned Python packages against published advisories), and it
 needs no switch and no controller (`docs/testing.md`). To try the agent against a controller, use a throwaway one in Docker

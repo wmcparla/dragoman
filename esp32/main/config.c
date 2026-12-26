@@ -68,7 +68,8 @@ const char *config_parse(config_t *c, const char *text, int uplink)
     memset(said, 0, sizeof said);
     memset(raw, 0, sizeof raw);
     for (int i = 0; i <= SLOTS; i++) slot[i].on = true;
-    for (int p = 0; p < SW_PORTS; p++) c->port[p] = (port_cfg_t){.enabled = true, .mirror = -1};
+    for (int p = 0; p < SW_PORTS; p++) c->port[p] = (port_cfg_t){.enabled = true, .mirror = -1, .tree = true};
+    c->priority = 0x8000;
     bool fixed[SW_PORTS] = {0};
     int speed[SW_PORTS] = {0}, source[SW_PORTS] = {0};
 
@@ -90,6 +91,11 @@ const char *config_parse(config_t *c, const char *text, int uplink)
             }
             continue;
         }
+        if (!strcmp(name, "switch.stp.status")) c->stp = !strcmp(v, "enabled");
+        if (!strcmp(name, "switch.stp.priority")) {
+            long x = whole(v, 0, 61440);
+            if (x >= 0 && x % 4096 == 0) c->priority = x;
+        }
         if (strncmp(name, "switch.port.", 12)) continue;
         char *rest;
         long p = strtol(name + 12, &rest, 10) - 1;
@@ -99,6 +105,9 @@ const char *config_parse(config_t *c, const char *text, int uplink)
         if (!strcmp(rest, "status")) q->enabled = strcmp(v, "disabled") != 0;
         else if (!strcmp(rest, "isolation")) q->isolated = !strcmp(v, "enabled");
         else if (!strcmp(rest, "pvid")) raw[p].pvid = (x = whole(v, 1, 4094)) < 0 ? 0 : x;
+        else if (!strcmp(rest, "stp.port_mode")) q->tree = strcmp(v, "disabled") != 0;
+        else if (!strcmp(rest, "stp.edge")) q->edge = !strcmp(v, "enabled") ? EDGE_YES : !strcmp(v, "disabled") ? EDGE_NO : EDGE_AUTO;
+        else if (!strcmp(rest, "stp.bpdu_guard")) q->guard = !strcmp(v, "enabled");
         else if (!strcmp(rest, "autoneg")) fixed[p] = !strcmp(v, "disabled");
         else if (!strcmp(rest, "speed")) speed[p] = whole(v, 1, 1000000);
         else if (!strcmp(rest, "duplex")) q->half = !strcmp(v, "disabled");

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "rtl8370.h"
+#include "stp.h"
 
 #define CFG_VLANS 32
 
@@ -17,11 +18,15 @@ typedef struct {
     int8_t mirror;                     // the port whose traffic is copied to this one, from 0; -1: none
     uint32_t egress;                   // kbit/s; 0: no limit
     uint32_t storm[STORM_KINDS];       // frames a second; 0: no limit
+    bool tree, guard;                  // takes part in spanning tree; BPDU guard
+    uint8_t edge;                      // stp_edge_t
 } port_cfg_t;
 
 typedef struct config {
     port_cfg_t port[SW_PORTS];
     struct { uint16_t id; uint8_t members, untagged; } vlan[CFG_VLANS];   // a bit for each port
+    bool stp;                          // spanning tree
+    uint16_t priority;                 // and this switch's in it
     uint8_t vlans;                     // 0: the switch does not look at VLANs
 } config_t;
 

@@ -6,6 +6,7 @@
 #include "config.h"
 #include "json_out.h"
 #include "rtl8370.h"
+#include "tree.h"
 
 #define URL_MAX 128
 
@@ -25,7 +26,7 @@ typedef struct {
     config_t want;
     uint16_t table[2 * CFG_VLANS + 1]; // the VLANs that may be in the chip's table, 0 at the end
 } agent_store_t;
-#define STORE_LAYOUT 1
+#define STORE_LAYOUT 2             // another one: the config is asked for again, with what has come to be offered since
 
 typedef struct {
     agent_state_t s;
@@ -36,6 +37,7 @@ typedef struct {
     char owed[40];                     // the cfgversion of a config that is not on the switch (yet); empty: none
     bool ready;                        // that config is c.want: once it is on the switch, it is reported
     const char *error;                 // why it is not on the switch, for the controller
+    bool unknown;                      // what the chip holds is not known: it is to start anew before the first config
     bool restart;                      // the controller asked for one
     bool locating;
     const char *home_url;              // where a forgotten device goes back to
@@ -62,4 +64,4 @@ bool agent_apply(agent_t *a);          // puts the config on the switch, or back
 bool agent_state_ok(const agent_state_t *s);
 int agent_handle(agent_t *a, const char *json);   // acts on one answer; returns the seconds to the next inform
 void memory_update(memory_t *m, const sw_state_t *sw, int64_t uptime);
-bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *sw, const memory_t *m);
+bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *sw, const memory_t *m, const tree_t *t);

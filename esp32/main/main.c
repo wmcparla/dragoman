@@ -14,6 +14,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "packet.h"
@@ -25,6 +26,7 @@ static const char *TAG = "main";
 #define OUT_SIZE (24 * 1024)
 
 static int pin_sda, pin_scl;
+static SemaphoreHandle_t bus, chip;    // for one transfer; for a whole job
 static sw_state_t sw;
 static memory_t memory;
 static agent_t agent;
@@ -34,6 +36,11 @@ void random_bytes(void *out, size_t n) { esp_fill_random(out, n); }
 void pause_ms(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
 // The bus: open-drain, about 20 kHz (at 50 kHz a read failed over the clip).
+void bus_lock(void) { xSemaphoreTakeRecursive(bus, portMAX_DELAY); }
+void bus_unlock(void) { xSemaphoreGiveRecursive(bus); }
+void chip_lock(void) { xSemaphoreTake(chip, portMAX_DELAY); }
+void chip_unlock(void) { xSemaphoreGive(chip); }
+
 static void half(void) { esp_rom_delay_us(25); }
 static void sda(int v) { gpio_set_level(pin_sda, v); }
 static void scl(int v) { gpio_set_level(pin_scl, v); half(); }
@@ -62,6 +69,27 @@ static uint8_t receive(bool more)
     return b;
 }
 
+// The chip reads its settings from U9 over these same wires when it gets power or starts anew. Whoever speaks meanwhile spoils what it loads, and can even write into U9:
+// that happened here, and the chip then read its damaged settings for ever. So before every transfer the wires have to be found at rest, and after any sign of life on
+// them nothing is sent for two seconds.
+enum { QUIET_US = 2000000, REST_US = 40 };   // the chip's own clock is 9 us long
+static int64_t quiet_until;
+
+void bus_quiet(void) { quiet_until = esp_timer_get_time() + QUIET_US; }
+
+static bool at_rest(int us)
+{
+    for (int64_t end = esp_timer_get_time() + us; esp_timer_get_time() < end;)
+        if (!gpio_get_level(pin_scl) || !gpio_get_level(pin_sda)) return false;
+    return true;
+}
+
+static bool may_speak(void)
+{
+    if (!at_rest(REST_US)) bus_quiet();
+    return esp_timer_get_time() >= quiet_until;
+}
+
 static void begin(void) { sda(1); scl(1); sda(0); half(); scl(0); }
 static void end(void) { sda(0); half(); scl(1); sda(1); half(); }
 
@@ -69,28 +97,62 @@ bool bus_init(int data, int clk)
 {
     pin_sda = data, pin_scl = clk;
     gpio_config_t c = {.pin_bit_mask = 1ULL << data | 1ULL << clk, .mode = GPIO_MODE_INPUT_OUTPUT_OD, .pull_up_en = GPIO_PULLUP_ENABLE};
-    gpio_set_level(data, 1);
-    gpio_set_level(clk, 1);
-    if (gpio_config(&c) != ESP_OK) return false;
-    vTaskDelay(pdMS_TO_TICKS(10));
-    return gpio_get_level(data) && gpio_get_level(clk);   // both rest high while the switch has power
+    static bool ready;
+    xSemaphoreTakeRecursive(bus, portMAX_DELAY);
+    if (!ready) {
+        gpio_set_level(data, 1);
+        gpio_set_level(clk, 1);
+        ready = gpio_config(&c) == ESP_OK;
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (esp_reset_reason() == ESP_RST_POWERON) bus_quiet();   // the switch may have got its power at the same moment
+    }
+    bool high = ready && at_rest(2000);
+    if (ready && !high) {
+        // A restart of this board in the middle of a transfer leaves the chip, or U9, holding the data line until it has been clocked to its end. Only then: the data line
+        // low and the clock high, and both without a move for 20 ms. Wires that move are the chip's, and are left alone.
+        bool stuck = true;
+        for (int64_t end = esp_timer_get_time() + 20000; stuck && esp_timer_get_time() < end;) stuck = gpio_get_level(clk) && !gpio_get_level(data);
+        if (stuck) {
+            for (int i = 0; i < 40 && !gpio_get_level(data); i++) scl(0), scl(1);
+            begin();
+            end();
+            high = at_rest(2000);
+        } else {
+            bus_quiet();
+        }
+    }
+    if (!high) ESP_LOGW(TAG, "wires: data %d, clock %d", gpio_get_level(data), gpio_get_level(clk));
+    xSemaphoreGiveRecursive(bus);
+    return high;
 }
 
 bool bus_read(uint16_t reg, uint16_t *v)
 {
+    xSemaphoreTakeRecursive(bus, portMAX_DELAY);
+    if (!may_speak()) {
+        xSemaphoreGiveRecursive(bus);
+        return false;
+    }
     begin();
     bool ok = send(0xB9) & send(reg) & send(reg >> 8);
     uint8_t lo = receive(true), hi = receive(false);
     end();
+    xSemaphoreGiveRecursive(bus);
     *v = lo | hi << 8;
     return ok;
 }
 
 bool bus_write(uint16_t reg, uint16_t v)
 {
+    xSemaphoreTakeRecursive(bus, portMAX_DELAY);
+    if (!may_speak()) {
+        xSemaphoreGiveRecursive(bus);
+        return false;
+    }
     begin();
     bool ok = send(0xB8) & send(reg) & send(reg >> 8) & send(v) & send(v >> 8);
     end();
+    xSemaphoreGiveRecursive(bus);
     return ok;
 }
 
@@ -145,8 +207,10 @@ static void state_save(void)           // the config first: a state that names a
 static int inform(uint8_t *buf, device_t *d)
 {
     json_t j;
+    static tree_t tree;
+    tree_read(&tree);
     js_init(&j, (char *)buf + PKT_HEADER, OUT_SIZE);
-    if (!payload(&j, &agent, d, &sw, &memory)) {
+    if (!payload(&j, &agent, d, &sw, &memory, &tree)) {
         ESP_LOGE(TAG, "status does not fit");
         return 10;
     }
@@ -167,7 +231,7 @@ static int inform(uint8_t *buf, device_t *d)
     state_save();
     if (agent.restart) {
         ESP_LOGI(TAG, "restart asked for");
-        sw_restart();
+        if (!sw_restart()) ESP_LOGW(TAG, "the switch chip did not start anew");
         esp_restart();
     }
     return wait;
@@ -203,16 +267,28 @@ void app_main(void)
                   .boot_id = boot_id, .guest_token = token, .uplink = settings.uplink};
     ESP_ERROR_CHECK(esp_read_mac(d.mac, ESP_MAC_WIFI_STA));
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));   // a hang of a minute restarts the board; the switch carries on by itself
+    bus = xSemaphoreCreateRecursiveMutex();
+    chip = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(bus && chip ? ESP_OK : ESP_ERR_NO_MEM);
+    tree_start(d.mac);
     bool found = false, blinking = false;
+    int refused = 0;                   // times in a row that the switch answered and did not do as told
     for (;;) {
         // A switch that does not answer is not reported at all: the controller then shows it as disconnected, which is right.
         int wait = 10;
         if (!found && !(found = sw_init(CONFIG_DRAGOMAN_SDA, CONFIG_DRAGOMAN_SCL))) {
             ESP_LOGW(TAG, "no RTL8370B answers: is the switch powered and the clip on?");
+        } else if (agent.apply && agent.unknown && !sw_restart()) {
+            ESP_LOGW(TAG, "the switch chip did not start anew");
         } else if (!agent_apply(&agent)) { // before anything else: a switch that lost power runs open until it has its config back
             found = false;
             wait = 2;
-        } else if (!sw_read(&sw)) {
+            if (++refused == 5) {
+                ESP_LOGW(TAG, "the switch chip is stuck; starting it anew");
+                sw_restart();
+                refused = 0;
+            }
+        } else if (agent.unknown = false, refused = 0, tree_config(agent.apply && agent.c.have ? &agent.c.want : NULL), !sw_read(&sw)) {
             ESP_LOGW(TAG, "switch not read");
             found = false;
             wait = 2;

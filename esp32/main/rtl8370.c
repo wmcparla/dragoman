@@ -9,6 +9,9 @@ bool bus_init(int sda, int scl);
 bool bus_read(uint16_t reg, uint16_t *value);
 bool bus_write(uint16_t reg, uint16_t value);
 void pause_ms(int ms);
+void bus_lock(void);                   // nobody else on the wires between the steps of one lookup: what another register gives would end up in its answer
+void bus_unlock(void);
+void bus_quiet(void);                  // from now on nobody speaks for the time the chip needs to start
 
 enum {
     R_TABLE_CTRL = 0x0500, R_TABLE_ADDR = 0x0501, R_TABLE_STATUS = 0x0502, R_TABLE_DATA = 0x0520,
@@ -79,30 +82,38 @@ static void phy_address(int port, int reg)
 
 static uint16_t phy_rd(int port, int reg)
 {
+    bus_lock();
     phy_address(port, reg);
     wr(R_PHY_CMD, 1);
     wait_clear(R_PHY_BUSY, 0xFFFF);
-    return rd_sure(R_PHY_DATA);
+    uint16_t v = rd_sure(R_PHY_DATA);
+    bus_unlock();
+    if (v == 0xBAD0) failed = true;    // the chip's own word for a port that does not answer. Seen after a restart of the chip; another one helps (main.c)
+    return v;
 }
 
 static void phy_wr(int port, int reg, uint16_t v)
 {
+    bus_lock();
     phy_address(port, reg);
     wr(R_PHY_WRITE, v);
     wr(R_PHY_CMD, 3);
     wait_clear(R_PHY_BUSY, 0xFFFF);
+    bus_unlock();
 }
 
 // A counter: `off` is its place in the port's block, `words` its length, both in 16-bit words. Writing the address latches the values.
 static uint64_t counter(int port, int off, int words)
 {
     off += 0x7C * port;
+    bus_lock();
     wr(R_MIB_ADDR, (off >> 2) + 1);    // an address written twice is not read again, so go by way of another
     wr(R_MIB_ADDR, off >> 2);
     wait_clear(R_MIB_CTRL, 1);
     uint16_t reg = R_MIB_DATA + (words == 4 ? 3 : (off + 1) % 4);
     uint64_t v = 0;
     while (words--) v = v << 16 | rd_sure(reg--);
+    bus_unlock();
     return v;
 }
 
@@ -131,15 +142,17 @@ static void read_macs(sw_state_t *out)
 {
     out->macs = 0;
     for (int addr = 0; out->macs < SW_MACS && !failed;) {
+        bus_lock();
         wait_clear(R_TABLE_STATUS, 0x2000);
         wr(R_TABLE_ADDR, addr);
         wr(R_TABLE_CTRL, 3 << 4 | 4);  // the next learned address from here on
         wait_clear(R_TABLE_STATUS, 0x2000);
         uint16_t s = rd_sure(R_TABLE_STATUS), d[5];
+        for (int i = 0; i < 5; i++) d[i] = rd_sure(R_TABLE_DATA + i);
+        bus_unlock();
         if (!(s & 0x1000)) return;     // none
         int at = (s & 0x7FF) | (s & 0x4000) >> 3 | (s & 0x800) << 1;
         if (at < addr) return;         // back at the start
-        for (int i = 0; i < 5; i++) d[i] = rd_sure(R_TABLE_DATA + i);
         sw_mac_t *m = &out->mac[out->macs];
         for (int i = 0; i < 3; i++) m->mac[2 * i] = d[2 - i] >> 8, m->mac[2 * i + 1] = d[2 - i];
         int port = ((d[4] >> 8) & 7) | (d[3] >> 15) << 3;
@@ -150,7 +163,7 @@ static void read_macs(sw_state_t *out)
     }
 }
 
-bool sw_init(int sda, int scl)
+static bool init(int sda, int scl)
 {
     if (!bus_init(sda, scl)) return false;
     failed = false;
@@ -162,7 +175,7 @@ bool sw_init(int sda, int scl)
     return ok && !failed;
 }
 
-bool sw_read(sw_state_t *out)
+static bool read_all(sw_state_t *out)
 {
     failed = false;
     memset(out, 0, sizeof *out);
@@ -190,16 +203,20 @@ static void vlan_hold(int id, uint8_t members, uint8_t untagged)
     const uint16_t want[3] = {members | untagged << 8, members ? 0x4000 : 0, 0};   // 0x4000: the VLAN learns addresses of its own
     uint16_t have[3];
     for (int turn = 0; turn < 2 && !failed; turn++) {
+        bus_lock();
         table_ready();
         wr(R_TABLE_ADDR, id);
         wr(R_TABLE_CTRL, 3);
         table_ready();
         for (int i = 0; i < 3; i++) have[i] = rd_sure(R_TABLE_DATA + i);
+        bus_unlock();
         if (!memcmp(have, want, sizeof want)) return;
         if (turn) break;
+        bus_lock();
         for (int i = 0; i < 3; i++) wr(R_TABLE_WRITE + i, want[i]);
         wr(R_TABLE_ADDR, id);
         wr(R_TABLE_CTRL, 8 | 3);
+        bus_unlock();
         changed++;
     }
     failed = true;
@@ -224,7 +241,7 @@ static void phy_hold(int port, const port_cfg_t *p)
     if ((phy_rd(port, 0) & 0x0800) != (want & 0x0800) || (phy_rd(port, 4) & 0x01E0) != slow || (phy_rd(port, 9) & 0x0300) != giga) failed = true;
 }
 
-int sw_apply(const config_t *c, const uint16_t *known)
+static int apply(const config_t *c, const uint16_t *known)
 {
     uint8_t isolated = 0, limited[STORM_KINDS] = {0};
     uint16_t natives[SW_PORTS], accept = 0, mirror = 0, from = 0;
@@ -250,7 +267,7 @@ int sw_apply(const config_t *c, const uint16_t *known)
         const port_cfg_t *q = &c->port[p];
         uint16_t away = q->isolated ? isolated & ~(1 << p) : 0;   // isolated ports do not reach each other
         if (mirror && q->mirror < 0) away &= ~(1 << ((mirror >> 4) & 15));   // the chip would not copy to a port that is kept away
-        hold(R_ISOLATION + p, 0x07FF, 0x07FF & ~away);
+        hold(R_ISOLATION + p, 0x07FF, (c->stp ? 0x03FF : 0x07FF) & ~away);   // with spanning tree, port 10 is the chip's own processor (tree.c)
         uint32_t rate = q->egress ? q->egress >> 3 : 0x1FFFF;     // in steps of 8 kbit/s
         if (q->egress && !rate) rate = 1;
         if (rate > 0x1FFFF) rate = 0x1FFFF;
@@ -301,19 +318,61 @@ int sw_apply(const config_t *c, const uint16_t *known)
 
 void sw_blink(bool on)
 {
+    chip_lock();
     failed = false;
     for (int group = 0; group < 3; group++) hold(R_LIGHTS + 2 * group, 0xFFFF, on ? 0x5555 : 0);
+    chip_unlock();
 }
 
 bool sw_restart(void)
 {
-    failed = false;
-    bus_write(R_RESET, 1);             // the chip may be gone before it acknowledges
-    pause_ms(2000);
-    for (int i = 0; i < 100; i++) {
+    enum { MARK = R_MEMBERS + 4 * 20 + 3 };   // a set of members that nothing uses: a restart clears it
+    bool done = false;
+    chip_lock();
+    for (int tries = 0; tries < 5 && !done; tries++) {
         failed = false;
-        if (rd_sure(R_VLAN_ON) == 0 && !failed) return true;
-        pause_ms(100);
+        wr(MARK, 0x0155);
+        if (failed || rd_sure(MARK) != 0x0155) continue;
+        bus_lock();
+        bus_write(R_RESET, 1);         // the chip may be gone before it acknowledges, so whether it heard shows in the mark
+        bus_quiet();
+        bus_unlock();
+        pause_ms(2100);
+        for (int i = 0; i < 20 && !done; i++) {
+            failed = false;
+            done = rd_sure(MARK) == 0 && !failed;
+            for (int p = 0; p < SW_PORTS && done; p++) {
+                phy_rd(p, 0);          // and the ports are to answer
+                done = !failed;
+            }
+            if (!done) pause_ms(100);
+        }
     }
-    return false;
+    chip_unlock();
+    failed = false;
+    return done;
+}
+
+bool sw_init(int sda, int scl)
+{
+    chip_lock();
+    bool ok = init(sda, scl);
+    chip_unlock();
+    return ok;
+}
+
+bool sw_read(sw_state_t *out)
+{
+    chip_lock();
+    bool ok = read_all(out);
+    chip_unlock();
+    return ok;
+}
+
+int sw_apply(const config_t *c, const uint16_t *known)
+{
+    chip_lock();
+    int n = apply(c, known);
+    chip_unlock();
+    return n;
 }
