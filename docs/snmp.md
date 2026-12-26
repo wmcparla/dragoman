@@ -65,9 +65,10 @@ from 1 without a gap. Where it does not, the agent shows no PoE rather than gues
 
     snmp: PoE: 48 of the switch's 48 PoE ports matched to UniFi ports
 
-Not run against a switch yet, but against what one answers: @AKASGamingYT, whose patch this follows, sent the PoE tables of a Catalyst
-3560V2 (issue #139). From those the agent gets all 48 ports, the 370 W budget, and the same five powered ports and 74.5 W as the
-switch's own `show power inline`. That switch gives the watts it set aside for a device, not what the device draws.
+Run on one switch: @AKASGamingYT, whose patch this follows, tried it on a Catalyst 3560V2 (issue #139). UniFi showed all 48 ports as
+802.3af, the 370 W budget, and the same five powered ports and 74.5 W as the switch's own `show power inline`, with the class of each
+device. The watts are what that switch set aside for a device, not what the device draws: on every port it reports the same number as
+allocated and as consumed. The number can still change while a device is connected, when the device asks for another amount over LLDP.
 
 ## The controller's settings
 
