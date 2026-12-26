@@ -190,6 +190,7 @@ bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *s
     js_str(j, "cfgversion", st->cfgversion);
     js_str(j, "cfgversion_effective", st->cfgversion);
     js_str(j, "cfgversion_saved", st->cfgversion);
+    if (a->owed[0] && a->error) js_str(j, "commit_errors", a->error);
     // agent/identity.py's for this model
     js_str(j, "architecture", "armv7l");
     js_int(j, "board_rev", 8);
@@ -214,16 +215,18 @@ bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *s
     js_bool(j, "locating", a->locating);
     js_bool(j, "dualboot", true);
     js_int(j, "total_max_power", 0);
-    // Nothing can be changed from the controller, so nothing is offered.
     js_int(j, "hw_caps", 0);
     js_int(j, "fw_caps", 2);
     js_int(j, "fw2_caps", 0);
     js_int(j, "fw3_caps", 0);
-    static const char *const caps[] = {"feature_caps", "feature_caps2", "stp_caps", "storm_control_caps", "vlan_caps", "igmp_snoop_caps",
-                                       "max_mirror_sessions", "etherlight_caps", "max_class_maps", "max_l3_intf", "max_qos_profiles",
-                                       "max_reserved_routes", "max_static_routes"};
+    // What the controller offers for this switch, with --apply: isolation (4), storm control in frames a second (8) and egress limits (32); networks as
+    // access (2) and tagged (4); one mirror. Without it, nothing. Port off and forced speeds are offered for every switch.
+    const struct { const char *name; int with; } caps[] = {
+        {"feature_caps", 4 | 8 | 32}, {"vlan_caps", 2 | 4}, {"max_mirror_sessions", 1}, {"feature_caps2", 0}, {"stp_caps", 0}, {"storm_control_caps", 0},
+        {"igmp_snoop_caps", 0}, {"etherlight_caps", 0}, {"max_class_maps", 0}, {"max_l3_intf", 0}, {"max_qos_profiles", 0}, {"max_reserved_routes", 0},
+        {"max_static_routes", 0}};
     js_open(j, "switch_caps", '{');
-    for (unsigned i = 0; i < sizeof caps / sizeof *caps; i++) js_int(j, caps[i], 0);
+    for (unsigned i = 0; i < sizeof caps / sizeof *caps; i++) js_int(j, caps[i].name, a->apply ? caps[i].with : 0);
     js_close(j, '}');
     js_open(j, "sys_stats", '{');
     js_int(j, "mem_total", d->mem_total);

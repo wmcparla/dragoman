@@ -9,6 +9,6 @@ if [ ! -f "$OUT/libmbed.a" ]; then
   ar rcs "$OUT/libmbed.a" "$OUT"/*.o
 fi
 gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all -Istub -I"$C" -I"$M/include" \
-  test.c ../main/{agent,json_out,packet,payload,rtl8370}.c "$C/cJSON.c" "$OUT/libmbed.a" -lm -o "$OUT/test"
+  test.c ../main/{agent,config,json_out,packet,payload,rtl8370}.c "$C/cJSON.c" "$OUT/libmbed.a" -lm -o "$OUT/test"
 (cd "$OUT" && ./test)
 echo "$OUT"

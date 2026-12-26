@@ -1,5 +1,5 @@
-// The switch chip (Realtek RTL8370B family, ID 0x6368) over the two wires of its settings memory. Nothing here changes a setting:
-// the only registers written are the ones that say what to look up.
+// The switch chip (Realtek RTL8370B family, ID 0x6368) over the two wires of its settings memory. sw_apply() and the two below it change the running
+// chip; the rest writes only the registers that say what to look up. The settings memory itself is never written: without power the changes are gone.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -29,3 +29,10 @@ typedef struct {
 bool sw_init(int sda, int scl);        // false: no such chip answers
 bool sw_read(sw_state_t *out);         // false: a reading failed; *out is then not to be used
 unsigned sw_retries(void);
+
+struct config;
+// Makes the chip hold `c`: writes what differs and reads it back. Returns how many settings it wrote, -1 if it failed. `known` are the VLANs that may be in its
+// table from before (0 ends the list), to be removed if they are not in `c`.
+int sw_apply(const struct config *c, const uint16_t *known);
+void sw_blink(bool on);                // the port lights, for Locate
+bool sw_restart(void);                 // as if the power had been cut; links drop for a few seconds

@@ -1,0 +1,164 @@
+#include "config.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { int id, mode; bool on; } slot_t;   // switch.vlan.<slot>
+enum { NONE, UNTAGGED, TAGGED };
+#define SLOTS 64
+
+// A whole number and nothing else, within lo to hi; -1 for anything else.
+static long whole(const char *s, long lo, long hi)
+{
+    char *end;
+    if (*s < '0' || *s > '9') return -1;
+    long v = strtol(s, &end, 10);
+    return *end || v < lo || v > hi ? -1 : v;
+}
+
+// Matches a line's name against a pattern in which each '#' stands for a number, put into n[].
+static bool match(const char *name, const char *pattern, int *n)
+{
+    for (; *pattern; pattern++) {
+        if (*pattern != '#') {
+            if (*name++ != *pattern) return false;
+            continue;
+        }
+        if (*name < '0' || *name > '9') return false;
+        char *end;
+        long v = strtol(name, &end, 10);
+        *n++ = v > 100000 ? 100000 : v;
+        name = end;
+    }
+    return !*name;
+}
+
+static int mode_of(const char *v) { return !strcmp(v, "untagged") ? UNTAGGED : !strcmp(v, "tagged") ? TAGGED : NONE; }
+
+// One "name=value" line of `text` into name and value; the rest of the text, or NULL at its end.
+static const char *next(const char *text, char *name, size_t ncap, char *value, size_t vcap)
+{
+    while (*text) {
+        size_t len = strcspn(text, "\n"), eq = 0;
+        const char *line = text;
+        text += len + (text[len] == '\n');
+        while (eq < len && line[eq] != '=') eq++;
+        if (eq == len || eq >= ncap) continue;
+        size_t n = len - eq - 1;
+        if (n && line[len - 1] == '\r') n--;
+        if (n >= vcap) n = vcap - 1;   // only names are that long, and they are not used here
+        memcpy(name, line, eq);
+        name[eq] = 0;
+        memcpy(value, line + eq + 1, n);
+        value[n] = 0;
+        return text;
+    }
+    return NULL;
+}
+
+const char *config_parse(config_t *c, const char *text, int uplink)
+{
+    static slot_t slot[SLOTS + 1];
+    static uint8_t said[SLOTS + 1][SW_PORTS];   // mode + 1 where a port has a mode of its own
+    static struct { bool mirror, storm, rate; int pvid; } raw[SW_PORTS];
+    char name[64], v[64];
+    int n[2];
+    memset(c, 0, sizeof *c);
+    memset(slot, 0, sizeof slot);
+    memset(said, 0, sizeof said);
+    memset(raw, 0, sizeof raw);
+    for (int i = 0; i <= SLOTS; i++) slot[i].on = true;
+    for (int p = 0; p < SW_PORTS; p++) c->port[p] = (port_cfg_t){.enabled = true, .mirror = -1};
+    bool fixed[SW_PORTS] = {0};
+    int speed[SW_PORTS] = {0}, source[SW_PORTS] = {0};
+
+    for (const char *t = text; (t = next(t, name, sizeof name, v, sizeof v));) {
+        if (strncmp(name, "switch.", 7)) continue;
+        if (match(name, "switch.vlan.#.id", n) || match(name, "switch.vlan.#.mode", n) || match(name, "switch.vlan.#.status", n) ||
+            match(name, "switch.vlan.#.port.#.mode", n)) {
+            if (n[0] < 1 || n[0] > SLOTS) return "more networks than this switch takes";
+            slot_t *s = &slot[n[0]];
+            const char *last = strrchr(name, '.') + 1;
+            if (!strcmp(last, "id")) {
+                if ((s->id = whole(v, 1, 4094)) < 0) return "a VLAN id is not a number from 1 to 4094";
+            } else if (!strcmp(last, "status")) {
+                s->on = !strcmp(v, "enabled");
+            } else if (match(name, "switch.vlan.#.mode", n)) {
+                s->mode = mode_of(v);
+            } else if (match(name, "switch.vlan.#.port.#.mode", n) && n[1] >= 1 && n[1] <= SW_PORTS) {
+                said[n[0]][n[1] - 1] = mode_of(v) + 1;
+            }
+            continue;
+        }
+        if (strncmp(name, "switch.port.", 12)) continue;
+        char *rest;
+        long p = strtol(name + 12, &rest, 10) - 1;
+        if (p < 0 || p >= SW_PORTS || *rest++ != '.') continue;
+        port_cfg_t *q = &c->port[p];
+        long x;
+        if (!strcmp(rest, "status")) q->enabled = strcmp(v, "disabled") != 0;
+        else if (!strcmp(rest, "isolation")) q->isolated = !strcmp(v, "enabled");
+        else if (!strcmp(rest, "pvid")) raw[p].pvid = (x = whole(v, 1, 4094)) < 0 ? 0 : x;
+        else if (!strcmp(rest, "autoneg")) fixed[p] = !strcmp(v, "disabled");
+        else if (!strcmp(rest, "speed")) speed[p] = whole(v, 1, 1000000);
+        else if (!strcmp(rest, "duplex")) q->half = !strcmp(v, "disabled");
+        else if (!strcmp(rest, "egress_rate_limit_kbps")) q->egress = (x = whole(v, 1, 100000000)) < 0 ? 0 : x;
+        else if (!strcmp(rest, "opmode")) raw[p].mirror = !strcmp(v, "mirror");
+        else if (!strcmp(rest, "mirror_port")) source[p] = whole(v, 1, SW_PORTS);
+        else if (!strcmp(rest, "stormctrl.status")) raw[p].storm = !strcmp(v, "enabled");
+        else if (!strcmp(rest, "stormctrl.type")) raw[p].rate = !strcmp(v, "rate");
+        else if (!strncmp(rest, "stormctrl.", 10)) {
+            int kind = !strcmp(rest + 10, "bcast") ? STORM_BROADCAST : !strcmp(rest + 10, "mcast") ? STORM_MULTICAST : !strcmp(rest + 10, "ucast") ? STORM_UNICAST : -1;
+            if (kind >= 0) q->storm[kind] = (x = whole(v, 1, 100000000)) < 0 ? 0 : x;
+        }
+    }
+
+    int mirrors = 0;
+    uint8_t monitors = 0;
+    for (int p = 0; p < SW_PORTS; p++) {
+        port_cfg_t *q = &c->port[p];
+        if (fixed[p] && speed[p] != 10 && speed[p] != 100 && speed[p] != 1000) return "a port is set to a speed it does not have";
+        q->speed = fixed[p] ? speed[p] : 0;
+        q->half = q->half && q->speed && q->speed < 1000;
+        if (raw[p].storm && !raw[p].rate) return "storm control in percent: this switch counts frames a second";
+        if (!raw[p].storm) memset(q->storm, 0, sizeof q->storm);
+        if (!raw[p].mirror) continue;
+        if (source[p] < 1 || source[p] == p + 1) return "a mirror names no other port";
+        if (mirrors++) return "more than one mirror";
+        q->mirror = source[p] - 1;
+        monitors |= 1 << p;
+    }
+    for (int i = 1; i <= SLOTS; i++) {
+        if (!slot[i].id || !slot[i].on) continue;
+        if (c->vlans == CFG_VLANS) return "more networks than this switch takes";
+        int at = c->vlans++;
+        c->vlan[at].id = slot[i].id;
+        for (int p = 0; p < SW_PORTS; p++) {
+            int mode = said[i][p] ? said[i][p] - 1 : slot[i].mode;
+            if (mode == UNTAGGED && c->port[p].native && !raw[p].pvid) return "two networks without a tag on one port";
+            if (mode == UNTAGGED) c->port[p].native = slot[i].id;
+            if (mode == TAGGED) c->vlan[at].members |= 1 << p;
+        }
+    }
+    if (c->vlans) {
+        for (int p = 0; p < SW_PORTS; p++) {
+            if (raw[p].pvid) c->port[p].native = raw[p].pvid;
+            if (monitors >> p & 1) c->port[p].native = 0;
+            bool found = !c->port[p].native;
+            for (int i = 0; i < c->vlans; i++) {
+                if (c->vlan[i].id != c->port[p].native) continue;
+                c->vlan[i].members |= 1 << p;
+                c->vlan[i].untagged |= 1 << p;
+                found = true;
+            }
+            if (!found) return "a port's own network is not among the networks";
+        }
+        for (int i = 0; i < c->vlans; i++) c->vlan[i].members &= ~monitors;   // it shows the copy and nothing else
+    }
+    uint8_t up = 0, bit = 1 << (uplink - 1);
+    for (int i = 0; i < c->vlans; i++) up |= c->vlan[i].members;
+    if (!c->port[uplink - 1].enabled) return "it would switch the uplink port off";
+    if (monitors & bit) return "it would make the uplink port a mirror";
+    if (c->vlans && !(up & bit)) return "it would leave the uplink port without a network";
+    return NULL;
+}

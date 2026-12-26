@@ -108,7 +108,7 @@ at the top. These exist and need somebody with the hardware:
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
 - **Unmanaged switches with an ESP32** (`docs/esp32.md`) is an experiment on one TL-SG108. The chip's ID and a copy of its settings memory from other cheap switches
-  come first, then changing ports and VLANs.
+  come first, then reports from days of use with real devices.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,
   and has run on one Realtek RTL9302D only. The output of `dragoman-switch -probe` from any other is the first thing it
   needs; then what each feature really does there. The container's OpenWrt translators (`docs/openwrt.md`) are not in use.
