@@ -131,7 +131,7 @@ writes a `WARNING` with every port it holds to a speed. It **never changes the s
 whatever UniFi says: set that on the switch. Name other ports you need in `EDGESWITCH_PROTECT`. The switch has 10, 100, 1000, 10000 and 40000
 Mbit/s, not all of them on every port; one that a port refuses is taken back like any other change.
 
-**Rate limits.** The switch has whole percents of the line rate only, so the least on a 10 Gbit/s link is 100 Mbit/s. The agent takes the
+**Rate limits.** UniFi does not let you enter more than 1000 Mbit/s. The switch has whole percents of the line rate only, so the least on a 10 Gbit/s link is 100 Mbit/s. The agent takes the
 nearest one and logs what it became; from 99.5% on there is no limit. When the link comes up at another speed the share is worked out again,
 which can take up to 10 minutes. Without a link the agent reckons with 1 Gbit/s.
 
@@ -201,12 +201,12 @@ On a real ES-16-XG with firmware 1.12.2, adopted by a UniFi OS console as a `USX
   A client with tagged and untagged interfaces reached them. The commands the agent sent and the running config after them agree;
 - **changed, with 0.20.0**: a port's name, a port off and on, IGMP snooping of a network, a port held to 1000 Mbit/s and back to automatic,
   an egress limit, Reset Stats, saving, and Restart, after which the changes were still there;
-- **failed, with 0.20.0**: isolation and storm control. The agent did not see its isolation on the switch, and storm control was set but not
-  switched on. It called both undone, and left them. That is corrected, and the correction has run on the simulated switch only.
+- **changed, with 0.21.0-rc.1**: isolation, with two clients that could not ping each other afterwards, and storm control in percent, in
+  packets per second, and off again. Up to 0.20.0 both fail, and the agent leaves them on the switch although it says they are undone.
 
 The parsers read whole recordings correctly:
 
-- from that ES-16-XG on 1.12.2: `show interfaces switchport` (every port in general mode, VLAN 1 only), `show interface
+- from that ES-16-XG on 1.12.2: `show running-config interface` of an isolated port, `show storm-control all`, `show interfaces switchport` (every port in general mode, VLAN 1 only), `show interface
   counters`, `show mac-addr-table`, `show lldp remote-device all`, `show spanning-tree interface detailed` of two ports with a link,
   and the two `show fiber-ports optics` commands;
 - from an ES-16-XG on 1.7.4, published by the Ansible project (`NOTICE`): `show interfaces status all`, `show interfaces
@@ -228,7 +228,6 @@ name, a disabled port, an aggregation of two ports, spanning tree off and an edg
 IGMP snooping, a forced speed and a rate limit. It was also
 upgraded in place from 0.17.1 and from 0.18.0-rc.1; the upgrade itself changed nothing on the switch.
 
-Not proven on a real switch: isolation (also whether isolated ports really do not reach each other), storm control, changing spanning tree,
-whether an egress limit holds the traffic to it, taking a change back, any other
+Not proven on a real switch: changing spanning tree, whether an egress limit or storm control holds the traffic to it, taking a change back, any other
 model, a port-channel with members, ports in access and trunk mode, PoE, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.
