@@ -15,7 +15,7 @@ import portcfg
 
 MAX_VID, MAX_VLANS, MAX_MEMBERS = 4093, 255, 8
 BRIDGE, SNOOPING, VLAN = "bridge", "snooping", "vlan"
-SPEEDS = {10: "10", 100: "100", 1000: "1000", 10000: "10G", 40000: "40G"}
+SPEEDS = {10: "10", 100: "100", 1000: "1000", 2500: "2.5G", 10000: "10G", 40000: "40G"}
 GROUP = 0                       # the protected ports group that UniFi's port isolation uses
 ACCEPT = {"all": "all", "tagged": "vlanonly", "untagged": "admituntaggedonly"}
 EDGE = {"enabled": ["spanning-tree edgeport"], "auto": ["no spanning-tree edgeport", "spanning-tree auto-edge"],

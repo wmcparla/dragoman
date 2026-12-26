@@ -578,6 +578,18 @@ class More(Writing):
             self.assertEqual((ports[16]["speed"], ports[16]["name"]), ("", f"at {speed} {duplex}"))
         self.assertFalse([c for c in self.sw.typed if c.startswith("speed")])
 
+    def test_2500_in_a_cage_of_an_es_16_xg_only(self):
+        b, ports = self.ready(), self.sw.run["ports"]
+        asked = {"autoneg": "disabled", "speed": "2500", "duplex": "enabled"}
+        for _ in range(2):           # the second time it reads back as set
+            with self.assertLogs("dragoman", "INFO") as logs:
+                self.assertTrue(b.apply(config({5: asked, 16: asked}, NETS[:1])))
+            self.assertIn("port 16: speed 2500 Mbit/s full duplex is not one this port has", "\n".join(logs.output))
+            self.assertEqual((ports[5]["speed"], ports[16]["speed"]), ("2.5G Full", ""))
+        self.assertEqual([c for c in self.sw.typed if c.startswith("speed")], ["speed 2.5G full-duplex"])
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertEqual(ports[5]["speed"], "")
+
     def test_the_speed_of_every_port_beside_the_uplink_is_left_alone(self):
         ports = self.sw.run["ports"]
         ports[12]["lag"], ports[13]["lag"], self.sw.up = 2, 2, {12, 13}
