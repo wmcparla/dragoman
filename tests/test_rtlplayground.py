@@ -254,6 +254,7 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
         self.assertEqual(sys_info["hostname"], "poe-sw-52")
         self.assertEqual(sys_info["pcb"], "2M-PCB49-V1.1")
         env = client_mod.parse_environment(SAMPLE_INFO)
+        self.assertTrue(env["has_temperature"])
         self.assertEqual(env["general_temperature"], 44)
         self.assertFalse(env["overheating"])
 

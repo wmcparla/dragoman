@@ -206,7 +206,7 @@ def parse_environment(info_json):
     if not m:
         return {}
     temp = float(m.group(0))
-    return {"general_temperature": int(round(temp)), "overheating": temp >= 85.0}
+    return {"has_temperature": True, "general_temperature": int(round(temp)), "overheating": temp >= 85.0}
 
 
 def parse_poe_status(poe_json):
