@@ -13,6 +13,8 @@
 
 bool bus_read(uint16_t reg, uint16_t *value);
 bool bus_write(uint16_t reg, uint16_t value);
+void bus_lock(void);                   // this task's transfers are short and have to be in time: it does not queue again for each of them
+void bus_unlock(void);
 
 static const char *TAG = "tree";
 enum {
@@ -215,16 +217,19 @@ static void run(void *arg)
             ESP_LOGI(TAG, "on, priority %u", have.priority);
         }
         take_ports();
+        bus_lock();
         for (int p = 0; p < SW_PORTS && !failed; p++) {
             uint16_t s = rd(R_LINK + p);
             if (!failed) stp_link(&stp, p, s & 0x10, (const int[]){10, 100, 1000, 0}[s & 3], s & 4);
         }
         if (!failed) fetch(&seen);
+        bus_unlock();
         while (now - second >= 1000) {
             stp_second(&stp);
             second += 1000;
         }
         // The states before the packets: a packet may say that a port is shut.
+        bus_lock();
         uint16_t next = states();
         if (next != set || rd(R_STATES) != next) {
             uint16_t both = 0;         // shut what is to be shut before anything is opened
@@ -239,6 +244,7 @@ static void run(void *arg)
         if (forget) wr(R_FORGET, forget);
         post();
         uint16_t b = rd(box(BEAT));
+        bus_unlock();
         if (b != beat && b >> 8 == 0xA5) beat = b, beat_at = now;
         if (now - beat_at > SILENT_MS) {
             ESP_LOGW(TAG, "the program in the switch chip is gone; starting again");

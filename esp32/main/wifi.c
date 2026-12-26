@@ -44,6 +44,14 @@ bool wifi_address(char ip[16], char mask[16], char gateway[16])
     return true;
 }
 
+bool wifi_ip(uint8_t ip[4])
+{
+    esp_netif_ip_info_t i;
+    if (!up || esp_netif_get_ip_info(netif, &i) != ESP_OK || !i.ip.addr) return false;
+    memcpy(ip, &i.ip.addr, 4);
+    return true;
+}
+
 static esp_err_t on_http(esp_http_client_event_t *e)
 {
     // The time for the status message comes from the controller's answers, so the board needs no time server.

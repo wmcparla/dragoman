@@ -17,10 +17,11 @@ It appears as a UniFi Switch 8 (`US8`) with its ports, link speeds, traffic, err
 | Egress rate limit | in steps of 8 kbit/s |
 | Storm control for broadcast, multicast and unknown unicast | in frames a second; limits in percent are not offered |
 | Spanning tree | rapid spanning tree, with the switch's priority, and per port: edge port, BPDU guard, or no part in it ("Spanning tree", below) |
+| 802.1X: MAC Address, or closed (Force Unauthorized) | each device is asked about at a RADIUS server, which may name its network ("802.1X", below). Not the ways in which a device logs in |
 | Mirroring | one, both directions. The port that shows the copy carries nothing else |
 | Locate, Restart | all port lights go on and off, a second each; the chip starts anew and the links drop for about three seconds |
 
-Not there: link aggregation, loop protection by keepalive, IGMP snooping, 802.1X and ACL rules.
+Not there: link aggregation, loop protection by keepalive, IGMP snooping, 802.1X with a login and ACL rules.
 
 ## What is in the switch
 
@@ -82,7 +83,7 @@ once. While it applies, a new adoption is refused, because the key a device answ
  Until it is, it reports an address that nothing uses, because a controller that can reach the reported one tries to adopt over
 SSH, which this agent does not have.
 
-**Security:** the Wi-Fi password and the key from the controller are on the board unencrypted, and the board is inside a box anybody can carry off. Use a network for such devices,
+**Security:** the Wi-Fi password, the key from the controller and the RADIUS secrets are on the board unencrypted, and the board is inside a box anybody can carry off. Use a network for such devices,
 and let the ESP32 reach only the controller's port 8080.
 
 ## What it does
@@ -125,6 +126,28 @@ a mailbox of registers, and decides nothing. The decisions are made on the ESP32
   tenths of a second in `test/stp_test.c`. One is left, as in every switch that follows the standard: when the root is lost, old news of it can go round for some seconds and close a
   loop meanwhile.
 
+## 802.1X
+
+By address only (MAC authentication): the setting **MAC Address** of a port. A config with a port on Credentials or Multiple Credentials is refused, because those need the device's own packets
+carried to the server, and what passes through the switch's processor is too small for them. **An address can be copied, so this is order, not security.**
+
+The chip does the keeping out (`main/door.c`): on a guarded port it drops the frames of every address that is not marked in its table, notes the address, and takes the mark off when the address
+turns up on another port. The board reads who knocked, asks (`main/radius.c`) and marks who may in (`main/access.c`). The rules are those of [dragoman on OpenWrt](switch.md):
+
+- The server is asked with the address as name and password, twelve upper-case digits, as UniFi's own RADIUS server has it. An answer without a right Message-Authenticator is ignored.
+- A network the server names takes the place of the port's own ones, untagged. **A port is in one network at a time:** a device that belongs in another one than who is there already stays out.
+- A refused device goes to the fallback network, if there is one, and gives way to one that is let in. It is asked about again every minute, or every five in the fallback network.
+- No server answers: a new device waits, and who is in stays in, also over a restart of the board. Only a session the server gave an end is over then.
+- Unplugging ends it, however short.
+- Where nobody is let in the port passes nothing at all, but it can still be sent broadcasts.
+- The uplink is never guarded, and spanning tree works on a guarded port.
+
+**What to expect:** a device usually gets in some four seconds after its first packet, at times nine, and what it sends until then is lost. The server is asked over Wi-Fi. At most 16 devices on a port are remembered.
+
+**Known gaps:** after a power cut every port is open until the board has put its config back, guarded ones too. On a port where somebody is in, one frame of an address let in on *another* guarded
+port passes before the chip takes the mark off. Somebody on a guarded port can send with the address of a device elsewhere, and the switch then looks for that device on his port until it speaks
+again, as with any switch that learns addresses.
+
 ## Proven, and not
 
 On a TL-SG108 4.20 with an ESP32-D0WD-V3, against Network 10.6.109: adopted over inform, Connected over Wi-Fi with no other computer, the link and counters of the port in use, Forget and
@@ -147,6 +170,11 @@ spanning tree came on. UniFi shows the right root and port 8 as the root port. A
 that is shut. In made-up networks of 7 switches with cables coming and going, 400 of them, there was no loop but the one kind above. With a cable from port 4 to port 6 this switch kept 4
 open and shut 6 as a backup port, and traffic to the network stayed at a few packets a second.
 
+**802.1X**, set in UniFi, with the packet generator as the devices and a small RADIUS server on the board itself, 34 steps, 50 broadcasts each: none of a device's came out before it was let
+in, all 50 after, in the network the server named and in no other. Refused, belonging elsewhere, on a closed port, after 50 ms without a link: none. Without a server, and right after a
+restart of the board, who was in stayed in. The questions were also put to FreeRADIUS 3.2.7, which took them and whose answers were read right; `test/access_test.c` plays 400 made-up
+mornings with forged answers and silent servers.
+
 The other two storm limits, isolation, a limit of 100 Mbit/s (100.4 measured) and whether frames leave with a tag were tested the same way with MicroPython. The switch at the other end of the
 cable saw a port go off and on and settle on 100 Mbit/s.
 
@@ -156,7 +184,7 @@ cable saw a port go off and on and settle on 100 Mbit/s.
 the packet rule was off, the device's SSDP announcements did come out, six every 50 seconds. No ping to the other device was lost while the setting changed. Between isolated ports none came
 out either.
 
-Not tried: throughput between real devices, a power cut that takes the board along, whether the lights blink since the chip's own blinking turned out to light them steadily, other hardware
+Not tried: 802.1X with a real device on the port and with the server on another machine, throughput between real devices, a power cut that takes the board along, whether the lights blink since the chip's own blinking turned out to light them steadily, other hardware
 versions, Network 11, and the ESP32 inside the case on the switch's own power.
 
 ## Registers
@@ -180,12 +208,14 @@ and high byte, then the value's low byte and high byte. When reading, the direct
 | `0x121C`, `0x12FB` | mirror: from, to, both directions; the same port as a bit |
 | `0x1322` | write 1 to start the chip anew, which loads U9 again; bit 4 holds its processor |
 | `0xE000` on | the processor's program memory, a byte each, while bit 1 of `0x1336` is set; bit 5 of `0x130C` turns the processor on |
+| `0x0A81`, `0x0A84` | 802.1X by address: ports it is on; what happens to strangers, two bits each, 0 drops them. An entry of table 4 lets its address in with bit 14 of its fifth word |
+| `0x1106` | ports that lost their link, kept until a one is written |
 | `0x0A00` | port states, two bits each: 1 shut, 2 learning, 3 open |
 | `0x0800`, `0x1219`, `0x121A`, `0x131C` | spanning tree packets to the processor, which is port 10; the tag that says the port; its link |
 | `0x0001` to `0x000D` + `0x20` × port, `0x1312` + port | packet generator (it stops only with a restart of the chip) and a link by force, for tests |
 | `0x06D5` | ports that the packet rules work on; U9 loads one rule, for 239.255.255.250 |
 | `0x1C15` | bit 4: flood 239.255.255.0/24 inside the VLAN |
 | `0x1B08`, `0x1B0A`, `0x1B0C` | port lights by force, two bits each: 2 off, 3 on. 1 should blink and lights them steadily |
-| `0x0A39` | write 1 to forget all learned addresses |
+| `0x0A36`, `0x0A39` | write a port's bit to forget its learned addresses; 1 to forget all |
 
 `main/rtl8370.c` has the details. An isolated port gets no mirror copy either, so the firmware leaves the port with the copy out of the isolation.
