@@ -1,9 +1,8 @@
 """HTTP client and pure parsers/planners for RTLPlayground switches (RTL8372/RTL8373).
 
 Speaks RTLPlayground's native JSON endpoints (/information.json, /ports.json, /traffic.json, /vlanlist.json,
-/vlan.json?vid=N, /l2.json?idx=N, /poe.json, /config), POST /login (pwd=<password>), POST /cmd (plain-text CLI
-command), and multipart POST /config (persist running config to flash). Pure functions handle parsing and command
-planning so tests run without a switch.
+/vlan.json?vid=N, /l2.json?idx=N, /poe.json), POST /login (pwd=<password>) and POST /cmd (plain-text CLI command).
+Pure functions handle parsing and command planning so tests run without a switch.
 """
 
 import http.client
@@ -95,18 +94,6 @@ def _extract_cookie(set_cookie_headers):
         if m:
             return m.group(1)
     return None
-
-
-def _multipart_config(text):
-    boundary = "----dragomanrtlplaygroundcfg"
-    body = (
-        f"--{boundary}\r\n"
-        'Content-Disposition: form-data; name="config"; filename="config.txt"\r\n'
-        "Content-Type: text/plain\r\n\r\n"
-        f"{text}\r\n"
-        f"--{boundary}--\r\n"
-    ).encode("utf-8")
-    return f"multipart/form-data; boundary={boundary}", body
 
 
 def parse_system_cfg_kv(text):
@@ -210,9 +197,8 @@ def parse_environment(info_json):
 
 
 def parse_poe_status(poe_json):
-    """Parse /poe.json into ({port_idx: readings}, budget_w, up)."""
+    """Parse /poe.json into ({port_idx: readings}, budget_w)."""
     data = poe_json or {}
-    up = bool(data.get("up"))
     budget = int(data.get("budget") or 0)
     out = {}
     for entry in data.get("ports") or []:
@@ -233,7 +219,7 @@ def parse_poe_status(poe_json):
             "poe_voltage": f"{volts:.2f}",
             "poe_current": str(ma if powered else 0),
         }
-    return out, budget, up
+    return out, budget
 
 
 def parse_config(ports_json, vlanlist_json, vlans_by_id):
@@ -299,15 +285,17 @@ def plan_commands(want, live, *, uplink=None, protect=frozenset(), mgmt_vlan=1, 
     """Compute (commands, refusals) to move RTLPlayground from `live` to `want`.
 
     Refuses the entire config when any protected port would change (using portcfg.protected()), when uplink would
-    be disabled or lose its native VLAN / management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
+    be disabled or lose its PoE, native VLAN or management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
     """
     refusals = portcfg.protected(want, live, set(protect or ()), "RTLP_PROTECT")
     sfp = set(sfp_ports or ())
 
-    if uplink and uplink in want.ports and uplink in live.ports:
+    if uplink:
         wp, lp = want.ports[uplink], live.ports[uplink]
         if not wp.enabled and lp.enabled and uplink not in sfp:
             refusals.append(f"refusing to disable uplink port {uplink}")
+        if wp.poe is False and lp.poe:
+            refusals.append(f"refusing to turn off PoE on uplink port {uplink}")
         if wp.native != lp.native:
             refusals.append(f"refusing to change native VLAN of uplink port {uplink} ({lp.native} -> {wp.native})")
         if mgmt_vlan and mgmt_vlan != lp.native:
@@ -414,6 +402,8 @@ class Client:
             status = resp.status
             location = resp.getheader("Location") or ""
             set_cookies = resp.headers.get_all("Set-Cookie") or []
+        except http.client.HTTPException as exc:   # an answer cut short, for one: no OSError by itself
+            raise HttpError(f"{method} {path}: {type(exc).__name__}: {exc}") from None
         finally:
             conn.close()
 
@@ -440,6 +430,8 @@ class Client:
             resp.read()
             location = resp.getheader("Location") or ""
             set_cookies = resp.headers.get_all("Set-Cookie") or []
+        except http.client.HTTPException as exc:
+            raise HttpError(f"POST /login: {type(exc).__name__}: {exc}") from None
         finally:
             conn.close()
         cookie = _extract_cookie(set_cookies)
@@ -455,12 +447,6 @@ class Client:
             raise HttpError(f"GET {path} returned HTTP {status}")
         return json.loads(raw.decode("utf-8", errors="replace"))
 
-    def get_text(self, path):
-        status, raw, _, _ = self._request("GET", path)
-        if status != 200:
-            raise HttpError(f"GET {path} returned HTTP {status}")
-        return raw.decode("utf-8", errors="replace").split("\x00", 1)[0]
-
     def run_cmd(self, cmd):
         body = (cmd.strip() + "\n").encode("utf-8")
         status, raw, _, _ = self._request("POST", "/cmd", body=body, content_type="text/plain")
@@ -468,12 +454,6 @@ class Client:
         if status != 200:
             raise HttpError(f"POST /cmd {cmd!r} failed (HTTP {status}): {text.strip()}")
         return text
-
-    def save_config(self, cfg_text):
-        ctype, body = _multipart_config(cfg_text)
-        status, _, _, _ = self._request("POST", "/config", body=body, content_type=ctype)
-        if status != 200:
-            raise HttpError(f"POST /config failed (HTTP {status})")
 
     def information(self):
         return self.get_json("/information.json")
@@ -520,6 +500,3 @@ class Client:
                 break
             idx = nxt
         return entries
-
-    def config_text(self):
-        return self.get_text("/config")

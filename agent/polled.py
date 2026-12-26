@@ -228,6 +228,19 @@ class PolledBackend(Backend, abc.ABC):
             log.info("translator: applied to %s, read back over a new connection", self.host)
         return result
 
+    def differs(self, want, seconds):
+        """What still differs from `want` after so many seconds, in words; empty once the switch reads back as it."""
+        end, left = time.monotonic() + seconds, "never read back"
+        while time.monotonic() < end:
+            try:
+                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
+                if not left:
+                    return ""
+            except ERRORS as exc:
+                left = str(exc)
+            time.sleep(2)
+        return left
+
     def _dry_run(self, want, live):
         log.info("translator: dry run, nothing sent to %s", self.host)
         no = [] if self.read_only else self.refused(want, live)

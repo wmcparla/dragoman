@@ -320,7 +320,7 @@ class TplinkBackend(PolledBackend):
         try:
             with self.web.visit() as get:
                 self._send(get, ops)
-            left = self._differs(want)
+            left = self.differs(want, CONFIRM)
         except polled.ERRORS as exc:
             left = f"a write failed: {exc}"
         if not left:
@@ -344,19 +344,6 @@ class TplinkBackend(PolledBackend):
         log.info("translator: saved on %s", self.host)
         return True
 
-    def _differs(self, want):
-        """What still differs from `want` after CONFIRM seconds, in words; empty once the switch reads back as it."""
-        end, left = time.monotonic() + CONFIRM, "never read back"
-        while time.monotonic() < end:
-            try:
-                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
-                if not left:
-                    return ""
-            except polled.ERRORS as exc:
-                left = str(exc)
-            time.sleep(2)
-        return left
-
     def _undo(self, live, raw):
         """False once the switch runs its settings from before the push again, None when that is not known."""
         try:
@@ -365,7 +352,7 @@ class TplinkBackend(PolledBackend):
         except polled.ERRORS as exc:
             log.info("translator: %s did not take the old settings back (%s)", self.host, exc)
         # Without what UniFi cannot express, an odd port would count as different from itself.
-        left = "" if self._same(raw) else self._differs(live)
+        left = "" if self._same(raw) else self.differs(live, CONFIRM)
         if left:
             log.info("WARNING: the old settings of %s are not confirmed (%s). Nothing was saved: turning the switch off "
                      "and on brings them back", self.host, left)
