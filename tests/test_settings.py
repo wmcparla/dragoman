@@ -1,5 +1,6 @@
 """The settings check (agent/settings.py), the docs' settings table, the heartbeat and the image's health check."""
 
+import importlib
 import io
 import json
 import os
@@ -71,6 +72,22 @@ class OtherBackends(unittest.TestCase):
             self.assertEqual(len(errors), 1, errors)
             self.assertIn(word, errors[0])
             self.assertNotIn("s3cret", errors[0])
+
+
+class Withholding(unittest.TestCase):
+    CLASSES = {"routeros": "RouterOSBackend", "swos": "SwosBackend", "tplink": "TplinkBackend", "horaco": "HoracoBackend",
+               "rtlplayground": "RtlPlaygroundBackend", "junos": "JunosBackend", "fastiron": "FastIronBackend",
+               "edgeswitch": "EdgeSwitchBackend", "snmp": "SnmpBackend", "gs348t": "GS348TBackend"}
+
+    def test_the_check_allows_what_each_backend_can_withhold(self):
+        for name, cls in self.CLASSES.items():
+            with self.subTest(name):
+                optional = getattr(importlib.import_module(name), cls).optional
+                self.assertEqual(settings.OPTIONAL.get(name, frozenset()), optional)
+
+    def test_a_horaco_can_withhold_what_its_guide_names(self):
+        off = "lacp,isolation,storm-control,egress-rate-limit,igmp-snooping"
+        self.assertEqual(settings.validate(dict(HORACO, DEVICE_FEATURES_OFF=off)), ([], []))
 
 
 class DocsMatchCode(unittest.TestCase):

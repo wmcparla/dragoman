@@ -189,7 +189,8 @@ SPEC = [
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
             "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
-            "MikroTik, ICX and EdgeSwitch `igmp-snooping`, the others nothing.",
+            "MikroTik, ICX and EdgeSwitch `igmp-snooping`; a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` "
+            "and `igmp-snooping`; the others nothing.",
             empty_ok=True),
     Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
@@ -499,6 +500,16 @@ def _shown(setting, value):
     return "(hidden)" if setting.secret else repr(value)
 
 
+# What the backends on polled.PolledBackend can withhold: their `optional` (tests/test_settings.py compares), here because
+# importing one reads its settings before they are checked.
+OPTIONAL = {
+    "routeros": frozenset({"igmp-snooping"}),
+    "fastiron": frozenset({"igmp-snooping"}),
+    "edgeswitch": frozenset({"igmp-snooping"}),
+    "horaco": frozenset({"lacp", "isolation", "storm-control", "egress-rate-limit", "igmp-snooping"}),
+}
+
+
 def validate(env):
     """(errors, warnings): lists of one-line messages for the environment `env` (a mapping)."""
     errors, warnings = [], []
@@ -601,11 +612,11 @@ def validate(env):
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
     if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"):
-        off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
-                     - ({"igmp-snooping"} if backend in ("routeros", "fastiron", "edgeswitch") else set()))
+        can = OPTIONAL.get(backend, frozenset())
+        off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:
             errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
-                          + ("igmp-snooping" if backend in ("routeros", "fastiron", "edgeswitch") else "nothing"))
+                          f"{', '.join(sorted(can)) or 'nothing'}")
     if backend == "snmp":
         if env.get("GS348T_APPLY") == "1":
             if env.get("GS348T_CONTROL") != "1":
