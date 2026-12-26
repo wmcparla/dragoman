@@ -11,7 +11,8 @@ repository's GitHub container registry for every `v*` tag (`.github/workflows/ci
 `switch-b.env` hold each one's settings, `secrets/` its login (`secrets/switch-a.env.example` shows the form). Copy
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
-folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `juniper.env`, `icx.env` or `snmp.env`.
+folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
+`icx.env`, `edgeswitch.env` or `snmp.env`.
 
 ## The image
 
@@ -91,7 +92,7 @@ Wherever the agent listens on 22 itself, the container needs
 the host's own.
 
 A real-hardware backend also needs a route to the switch's management address (`CISCO_HOST`: HTTPS for RESTCONF and
-SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST` and `HORACO_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
+SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `HORACO_HOST` and `RTLP_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
 `SNMP_HOST`: UDP 161) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
 its management port (GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it): nothing the agent writes is
 on that path. Managed in band (through an SVI), the agent does not offer routing on it and keeps SSH and HTTPS to
@@ -104,7 +105,7 @@ to the settings file. Never put them in `compose.yaml`, the image or a build arg
 
 | Setting | What |
 |---|---|
-| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `HORACO_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
+| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
 | `FASTIRON_ENABLE_PW`, `EDGESWITCH_ENABLE_PW` | an ICX's or an EdgeSwitch's `enable` password, if it asks for one |
 | `SNMP_COMMUNITY` | the switch's read-only SNMP community |
 | `CONTROLLER_API_KEY` or `CONTROLLER_PASS` | the controller's API key or admin password (only with `CONTROLLER_URL`) |
@@ -136,7 +137,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only, `docs/snmp.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T, `docs/snmp.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |

@@ -996,16 +996,15 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
 - Link aggregation (OpenWrt main with kernel 6.18.68, controller 10.6.109): made in UniFi on two ports with a Linux bond at the other
   end, both links were bundled; with either cable out at both ends 40 of 40 pings came through, and it was bundled again 2 s
   after. The trap for LACP frames was refused, as there is no chip, and is not needed there.
-- Changing link aggregations (2026-12-24, the same with nine e1000 ports, netifd 2026.12.23), pings every 100 ms for 45 to 50 s. "Before" is
-  0.13.1, which restarted the network for each change:
+- Changing link aggregations (2026-12-24, the same with nine e1000 ports, netifd 2026.12.23), pings every 100 ms for 45 to 50 s:
 
-  | Change in UniFi | Ports that lost their link, before | now | Longest silence through a port outside, before | now | Through the aggregation itself, before | now |
-  |---|---|---|---|---|---|---|
-  | Make one | all 9 | its 2 | 9.8 s | none | 9.8 s | 5.3 s |
-  | Make a second | all 9 | its 2 | 10.0 s | none | first: 10.0 s, second: 10.0 s | first: none, second: 5.3 s |
-  | Add a member | all 9 | that 1 | 10.0 s | none | 10.0 s | none |
-  | Remove a member | all 9 | that 1 | 10.1 s | none | 10.1 s | none |
-  | Remove one of two | all 9 | its 2 | 11.0 s | none | the other: 11.0 s | the other: none |
+  | Change in UniFi | Ports that lost their link | Longest silence through a port outside | Through the aggregation itself |
+  |---|---|---|---|
+  | Make one | its 2 | none | 5.3 s |
+  | Make a second | its 2 | none | first: none, second: 5.3 s |
+  | Add a member | that 1 | none | none |
+  | Remove a member | that 1 | none | none |
+  | Remove one of two | its 2 | none | the other: none |
 
   With one reload instead of two, the control, the kernel said "Device is in use and cannot be enslaved" and the bond had no members.
   - Rolled back with the controller cut off, a new one and a removed one: the config file was the old one byte for byte, no ping through a port outside was lost.
@@ -1080,9 +1079,8 @@ port that is full, and full speed (the sending host was the limit).
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.
 - **Every switch but that one**: other Realtek families and boards, gigabit ports, 1G cages, other processors.
-- Loop protection against a real loop on the switch. Up to 0.10.0 it could not work: the agent never saw its probe on a
-  port of a bridge. Since then a looped port of a Linux bridge is shut, reported and opened again. On the switch, the trap
-  is in the chip and passes frames to the CPU, but no port was looped.
+- Loop protection against a real loop on the switch. A looped port of a Linux bridge is shut, reported and opened again. On the
+  switch, the trap is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.
 - Link aggregation with an LACP partner through a switch chip, and changing one there while it carries traffic. The members had no link.
 - An SFP module with diagnostics: the fields are the standard's (SFF-8472), read from made-up pages.

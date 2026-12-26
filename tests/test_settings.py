@@ -134,10 +134,12 @@ def env_file(path):
 class Examples(unittest.TestCase):
     def test_example_settings_pass_the_check(self):
         examples = os.path.join(tests.util.ROOT, "examples")
-        secrets = {"CISCO_USER": "admin", "CISCO_PW": "x"}
-        for name in ("switch-a.env", "switch-b.env"):
-            env = dict(env_file(os.path.join(examples, name)), **secrets)
-            self.assertEqual(settings.validate(env), ([], []), name)
+        secrets = {"CISCO_USER": "admin"}
+        for name in sorted(n for n in os.listdir(examples) if n.endswith(".env")):
+            env = env_file(os.path.join(examples, name))
+            secret = {s.name: "x" for s in settings.SPEC if s.secret and s.required and s.scope == env["DEVICE_BACKEND"]}
+            with self.subTest(name):
+                self.assertEqual(settings.validate(env | secret | (secrets if env["DEVICE_BACKEND"] == "cisco" else {})), ([], []))
         self.assertEqual(set(env_file(os.path.join(examples, "secrets", "switch-a.env.example"))),
                          {"CISCO_USER", "CISCO_PW"})
 

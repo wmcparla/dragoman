@@ -1,9 +1,8 @@
 """The contract between the agent and a switch backend (README.md, docs/protocol.md "Backends").
 
-The agent (dragoman.py) speaks UniFi's protocol; a backend drives one switch. Five exist: the simulated switch
-(dragoman.Ports), a Cisco Catalyst (cisco.CiscoBackend), MikroTik RouterOS (routeros.RouterOSBackend), Juniper Junos
-(junos.JunosBackend) and read-only SNMP (snmp.SnmpBackend); the last three share polled.PolledBackend. A new one subclasses Backend or PolledBackend,
-implements the abstract methods, and overrides whichever of the others its hardware can do. A method left at its default here claims nothing and does nothing, and says so in the log.
+The agent (dragoman.py) speaks UniFi's protocol; a backend drives one switch. docs/backends.md lists them.
+A new one subclasses Backend or PolledBackend, implements the abstract methods, and overrides whichever of the others its
+hardware can do. A method left at its default here claims nothing and does nothing, and says so in the log.
 
 What the controller is told the switch can do comes from the backend alone:
 

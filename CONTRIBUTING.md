@@ -1,9 +1,7 @@
 # Contributing
 
-Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. The Juniper and
-SNMP backends have run on virtual switches only, the MikroTik RouterOS and Horaco ones have only read a real one, and the Brocade and
-Ruckus ICX, SwOS Lite and TP-Link Easy Smart ones have run on one switch each: they are starting points for somebody with
-the hardware to finish.
+Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. Most backends are starting points
+for somebody with the hardware to finish: the README's table says what each has run on.
 This page is what a change needs to be merged.
 
 ## Setting up
@@ -69,18 +67,28 @@ they are what the protocol docs record.
 
 | Path | What |
 |---|---|
-| `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class every backend subclasses, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `routeros.py` (MikroTik, `docs/routeros.md`), `swos.py` (MikroTik SwOS Lite, `docs/swos.md`), `tplink.py` (TP-Link Easy Smart, `docs/tplink.md`), `horaco.py` and `horaco_more.py` (Horaco, `docs/horaco.md`), `junos.py` (Juniper, `docs/junos.md`), `fastiron.py` (Brocade and Ruckus ICX, `docs/fastiron.md`) and `snmp.py` (read-only, `docs/snmp.md`; `gs348t.py` lets it change a Netgear GS348T, `docs/gs348t.md`) on `polled.py` and `portcfg.py` (the base all but the Catalyst share: `docs/backends.md`), `accesspoint.py` (an access point's inform: `docs/accesspoint.md`), `clishell.py` and `cliwrite.py` (reading and changing a switch over its command line), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `webread.py` (size limit and no redirects for the APIs it asks), `redact.py` |
+| `agent/` | The container's agent and its image: the list below |
 | `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators, the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file. `cmd/dragoman-guestshell`, `internal/iosxe` and `guestshell/` are the Guest Shell experiment (`docs/guestshell.md`) |
 | `esp32/` | Firmware for an ESP32 wired to an unmanaged TP-Link TL-SG108, in C for ESP-IDF (`docs/esp32.md`). `test/run.sh` tests it on a PC |
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `lab-stack.py` (the simulated stack against a throwaway controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
-| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `swos.md`, `tplink.md`, `horaco.md`, `junos.md`, `fastiron.md`, `snmp.md`, `gs348t.md`, `switch.md`, `guestshell.md`, `esp32.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend), `accesspoint.md` (showing an access point) |
+| `docs/` | a guide for each switch, and `deploy.md` (running the container), `protocol.md` (what UniFi and the agent say to each other), `backends.md` (adding a backend), `accesspoint.md` (showing an access point), `seed.md` (the first push), `testing.md` |
 | `examples/` | `one-switch.yaml` (the README's quick start), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `.github/workflows/lab-stack.yml` | `tools/lab-stack.py` on a GitHub runner, started by hand (`docs/testing.md`, "Stack test") |
 | `NOTICE` | material taken from other projects, with their licences |
 | `CONTRIBUTING.md`, `SECURITY.md` | how to contribute; how to report a vulnerability |
+
+In `agent/`, each module says at its top what it does:
+
+- **the agent**: `dragoman.py` (main loop, simulated switch), `settings.py` (every setting, checked at start), `inform.py` (packet
+  format), `identity.py` (what each UniFi model says of itself), `lifecycle.py`, `oneoff.py` (locate, restart, upgrade), `sshd.py` and
+  `devauth.py` (adoption, device SSH), `seed.py` and `controller_api.py` (the first push), `healthcheck.py`;
+- **what backends build on**: `backend.py` (the interface), `polled.py` and `portcfg.py` (the base all but the Catalyst share),
+  `capabilities.py` (what the controller is told the switch can do), `clishell.py` and `cliwrite.py` (a switch with a command line),
+  `accesspoint.py`, `webread.py`, `pin.py` (the switch's certificate and host key), `blocklist.py`, `mactimes.py`, `rates.py`, `redact.py`;
+- **the backends**: `docs/backends.md` lists them with their modules.
 
 ## Adding a backend
 
@@ -100,8 +108,10 @@ at the top. These exist and need somebody with the hardware:
   comes first.
 - **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing has run on one ICX7250, changing on a simulated switch only. A report of a
   change on a real one, on a port that does not matter, comes first, then link aggregation and port speeds.
-- **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): one ES-16-XG has been shown and had its VLANs set. Reports of the other changes, on a
-  port that does not matter, come first, then reports from other models, then PoE.
+- **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): VLANs and most port settings work on one ES-16-XG. Reports from other models come first,
+  then spanning tree, link aggregation and PoE (`EDGESWITCH_POE`).
+- **RTLPlayground** (`docs/rtlplayground.md`): showing has run on two real switches, changing on a mock only. A dry run comes first, then
+  a change on a port that does not matter.
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`), so far on two Netgear GS348T. That model can be
   changed too, as an option (`docs/gs348t.md`). Reports from other models come first. Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
