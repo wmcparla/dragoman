@@ -196,5 +196,4 @@ none of its code is here). The simulated switch was also adopted by a self-hoste
 took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
 
-Not proven: changing a real switch, any other model, and FastIron 09 and 10. Up to 0.16.0 every rate the controller showed for that switch was 0, because it was
-read less often than the controller hears from the agent; read before every inform, the rates follow the traffic.
+Not proven: changing a real switch, any other model, and FastIron 09 and 10.

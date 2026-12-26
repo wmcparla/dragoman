@@ -4,8 +4,7 @@
 It speaks the inform protocol (inform.py) like a real switch: it reports in with the default key until the
 controller adopts it, takes the authkey and config the controller sends (setparam), then keeps reporting what its
 backend reads: made-up but plausible port counters from the simulated switch here, a real switch's from
-cisco.py, routeros.py, swos.py, tplink.py, horaco.py, junos.py, fastiron.py, edgeswitch.py or snmp.py (DEVICE_BACKEND). This
-module itself touches no hardware.
+the module DEVICE_BACKEND names (docs/backends.md). This module itself touches no hardware.
 
 The payload copies the fields a real USW-Pro-24-PoE sends (captured from a live switch and decoded with
 tools/decode-pcap.py); every identifying value is invented. State (key, cfgversion, the controller's

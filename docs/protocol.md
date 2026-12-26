@@ -473,8 +473,8 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 | `poe_ports()`, `poe_budget()`, `poe_status()`, `set_poe_mode(port, mode)` | which ports have PoE and their `poe_caps`, the budget in watts, per-port readings (mode, power on, class, W, V, mA), and setting a mode (`auto`, `off`, `pasv24`, `passthrough`) |
 
 A port not in `poe_ports()` reports `port_poe: false` and `poe_caps: 0`, so the controller offers no PoE controls
-and no power cycle for it; `total_max_power` is `poe_budget()` (0 without PoE). Only the RouterOS backend has PoE on a switch, with `ROUTEROS_POE` set (`docs/routeros.md`).
-The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
+and no power cycle for it; `total_max_power` is `poe_budget()` (0 without PoE). Which backends have PoE on a switch is
+in the README's feature table. The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
 powered devices on half its connected ports, a steady draw each, power given to the lowest port numbers first
 while the budget lasts, and a port whose device has no power (PoE off, a power cycle, over budget) reports its
 link down.

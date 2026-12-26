@@ -14,7 +14,7 @@ through their native JSON endpoints and `POST /cmd` CLI interface.
     RTLP_UPLINK=6
     RTLP_APPLY=0
 
-`RTLP_PW` goes in the secrets file (`RTLPlayground` uses a password-only login over plain HTTP; use a dedicated password
+`examples/rtlplayground.env` has these and the rest. `RTLP_PW` goes in the secrets file (`RTLPlayground` uses a password-only login over plain HTTP; use a dedicated password
 on a management network).
 
 | Variable | Default | Meaning |
@@ -27,6 +27,16 @@ on a management network).
 | `RTLP_POE` | `1` | `1` reads and controls PoE via `/poe.json` and `poe port` |
 | `RTLP_APPLY` | `0` | `1` sends commands via `POST /cmd`; `0` logs a dry run |
 | `RTLP_READ_ONLY` | `0` | `1` hides VLAN/PoE capabilities and never changes the switch |
+
+## Where the agent may run
+
+> **After a lockout, only turning the switch off and on brings it back**, and only if the change was not saved on its web page. By
+> itself the agent protects **only the uplink's link, PoE and untagged VLAN, and the VLAN the switch is managed in on it**. Every
+> other port, and every other tagged VLAN, is the controller's to change.
+
+So the machine that runs the agent, and everything between it and the switch, must reach the switch through the uplink: not on another
+port of this switch. The same goes for the UniFi controller, and for anything else you cannot afford to lose. If one of them has to be
+on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
 
 ## What it reads
 

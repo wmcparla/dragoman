@@ -19,9 +19,9 @@ Whoever adopts dragoman runs the switch, as far as the backend can change it. Wh
   to another controller or key. The controller itself is trusted: whoever runs it runs the switch.
 - **The host is trusted.** Whoever controls the container's host can read the switch's login, the inform key and, if
   you set one, the controller API key.
-- **The path to the switch** depends on the backend. The Catalyst, RouterOS, Juniper and ICX backends pin the switch's
-  identity on first use, so the first connection is the one to make on a network you trust. TP-Link Easy Smart and
-  Horaco switches take their password in clear text, and SNMPv2c sends its community the same way: keep those on a
+- **The path to the switch** depends on the backend. The Catalyst, RouterOS, Juniper, ICX and EdgeSwitch backends pin the switch's
+  identity on first use, so the first connection is the one to make on a network you trust. TP-Link Easy Smart,
+  Horaco and RTLPlayground switches take their password in clear text, and SNMPv2c sends its community the same way: keep those on a
   management network.
 
 `docs/protocol.md` ("Adoption", "Lifecycle", "Device SSH") has the details.

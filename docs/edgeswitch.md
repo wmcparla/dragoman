@@ -165,8 +165,9 @@ A config is refused whole, with the reason in the log, when
 ## PoE
 
 Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: nobody has run it on a switch with PoE. The controller then
-shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. It is not done on the uplink or on a
-port in `EDGESWITCH_PROTECT`.
+shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. Power Cycle is
+not done on the uplink or on a port in `EDGESWITCH_PROTECT`. **PoE Off is done on the uplink**: if this switch powers the device there and the
+agent is behind it, name the port in `EDGESWITCH_PROTECT`.
 
 **Passive 24 V is never switched on by the agent**, as it can damage a device that does not expect it. A port that has it keeps it while
 UniFi says Auto. Switched off in UniFi and on again, it comes back as Auto (802.3af/at): set passive 24 V on the switch.
@@ -204,7 +205,7 @@ On a real ES-16-XG with firmware 1.12.2, adopted by a UniFi OS console as a `USX
 - **changed, with 0.20.0**: a port's name, a port off and on, IGMP snooping of a network, a port held to 1000 Mbit/s and back to automatic,
   an egress limit, Reset Stats, saving, and Restart, after which the changes were still there;
 - **changed, with 0.21.0-rc.1**: isolation, with two clients that could not ping each other afterwards, and storm control in percent, in
-  packets per second, and off again. Up to 0.20.0 both fail, and the agent leaves them on the switch although it says they are undone.
+  packets per second, and off again.
 
 The parsers read whole recordings correctly:
 

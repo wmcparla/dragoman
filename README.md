@@ -54,7 +54,7 @@ Not listed? See [Help wanted](#help-wanted).
   host only you can reach.
 - **It starts in dry run.** It logs what it would change and changes nothing until you turn that on.
 - **Have another way into the switch**, such as its serial console, before you let it make changes. OpenWrt, RouterOS and
-  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, EdgeSwitch and ICX can't, so read "Where the agent may run"
+  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, RTLPlayground, EdgeSwitch and ICX can't, so read "Where the agent may run"
   in their guides. Manage a Catalyst through its management port.
 
 It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some switches with other versions, as their guides say.
@@ -78,7 +78,7 @@ and take a backup. This example is for MikroTik RouterOS.
    ```
 
    For another switch, copy its file instead: `switch-a.env` (Catalyst), `mikrotik-swos.env`, `tplink.env`, `juniper.env`,
-   `icx.env`, `edgeswitch.env`, `horaco.env` or `snmp.env`.
+   `icx.env`, `edgeswitch.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`.
 
 2. Edit the files:
    - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
