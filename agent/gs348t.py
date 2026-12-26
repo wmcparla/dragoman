@@ -167,8 +167,8 @@ def refusals(want, live, raw, uplink, up, protect, most, mgmt=""):
     out = []
     if uplink not in want.ports:
         return ["SNMP_UPLINK does not name the uplink port"]
-    if uplink not in up:
-        return [f"port {uplink} (SNMP_UPLINK) has no link, so it is not the port that leads to the agent"]
+    if no := portcfg.no_link(uplink, up, "SNMP_UPLINK"):
+        return no
     w, have = want.ports[uplink], live.ports[uplink]
     if not w.enabled:
         out.append(f"port {uplink} is the uplink and would be turned off")

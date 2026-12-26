@@ -167,6 +167,9 @@ class Writing(unittest.TestCase):
         self.refused(b, off, "has no link")
         self.refused(self.backend(FASTIRON_PROTECT="5-6", FASTIRON_UPLINK="1"), config({5: {"name": "x"}}), "FASTIRON_PROTECT")
 
+    def test_the_uplink_keeps_its_poe(self):
+        self.refused(self.poe(), config({13: {"poe": "shutdown"}}), "is the uplink and its PoE would be switched off")
+
     def test_the_uplink_keeps_the_vlans_the_switch_has_an_address_in(self):
         b = self.ready()
         self.assertTrue(b.apply(config({13: {"@2": "tagged", "@3": "tagged"}})))

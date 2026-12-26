@@ -225,6 +225,14 @@ class TplinkTest(unittest.TestCase):
                 self.assertIs(self.apply({**same(), 8: port}), False)
                 self.assertEqual(self.switch.changes, [])
 
+    def test_an_uplink_without_a_link_is_the_wrong_port(self):
+        self.start()
+        self.b.uplink = 2
+        with self.assertLogs("dragoman.tplink", "INFO") as logs:
+            self.assertIs(self.apply({**same(), 3: access(3)}), False)
+        self.assertIn("port 2 (TPLINK_UPLINK) has no link", "\n".join(logs.output))
+        self.assertEqual(self.switch.changes, [])
+
     def test_a_protected_port_is_never_changed(self):
         for change in ({3: access(3)}, {3: {**access(1), "status": "disabled"}}, {8: {}}):
             with self.subTest(change):

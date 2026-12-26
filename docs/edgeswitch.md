@@ -76,7 +76,7 @@ the switch before every inform, about every 15 to 35 seconds as the controller a
 ## Where the agent may run
 
 > **After a lockout, only turning the switch off and on brings it back.** By itself the agent protects **only the uplink**: its
-> link, its untagged VLAN and the VLAN the switch is managed in. Every other port is the controller's to change.
+> link, its PoE, its untagged VLAN and the VLAN the switch is managed in. Every other port is the controller's to change.
 
 So the machine that runs the agent, the UniFi controller, and everything between them and the switch must reach the switch through
 the uplink (`EDGESWITCH_UPLINK`), in a VLAN that stays on it. If one of them has to be on another port, name that port in
@@ -166,9 +166,8 @@ A config is refused whole, with the reason in the log, when
 ## PoE
 
 Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: nobody has run it on a switch with PoE. The controller then
-shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. Power Cycle is
-not done on the uplink or on a port in `EDGESWITCH_PROTECT`. **PoE Off is done on the uplink**: if this switch powers the device there and the
-agent is behind it, name the port in `EDGESWITCH_PROTECT`.
+shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. Neither is
+done on the uplink or on a port in `EDGESWITCH_PROTECT`.
 
 **Passive 24 V is never switched on by the agent**, as it can damage a device that does not expect it. A port that has it keeps it while
 UniFi says Auto. Switched off in UniFi and on again, it comes back as Auto (802.3af/at): set passive 24 V on the switch.

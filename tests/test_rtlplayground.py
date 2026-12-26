@@ -302,7 +302,7 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
         )
         # Protected port name change must be refused whole.
         want_name = live._replace(ports={**live.ports, 1: live.ports[1]._replace(name="Renamed")})
-        cmds, refs = client_mod.plan_commands(want_name, live, uplink=6, protect={1}, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want_name, live, uplink=6, up={1, 6}, protect={1}, sfp_ports={6})
         self.assertEqual(cmds, [])
         self.assertTrue(any("RTLP_PROTECT" in r for r in refs))
         # Emptying VLAN 1 must be refused.
@@ -310,12 +310,12 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
             1: live.ports[1]._replace(native=20),
             6: live.ports[6]._replace(native=20, tagged=frozenset({99})),
         })
-        cmds, refs = client_mod.plan_commands(want_no_v1, live, uplink=6, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want_no_v1, live, uplink=6, up={1, 6}, sfp_ports={6})
         self.assertEqual(cmds, [])
         self.assertTrue(any("VLAN 1" in r for r in refs))
         # Removing management VLAN from uplink tagged set
         want_bad_mgmt = live._replace(ports={**live.ports, 6: live.ports[6]._replace(tagged=frozenset({20}))})
-        cmds, refs = client_mod.plan_commands(want_bad_mgmt, live, uplink=6, mgmt_vlan=99, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want_bad_mgmt, live, uplink=6, up={1, 6}, mgmt_vlan=99, sfp_ports={6})
         self.assertEqual(cmds, [])
         self.assertTrue(any("management VLAN 99" in r for r in refs))
 
@@ -334,7 +334,7 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
             },
             vlans=frozenset({1, 30}),
         )
-        cmds, refs = client_mod.plan_commands(want, live, uplink=6, mgmt_vlan=99, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want, live, uplink=6, up={1, 6}, mgmt_vlan=99, sfp_ports={6})
         self.assertEqual(refs, [])
         self.assertIn("vlan 30 1 6t", cmds)
         self.assertIn("pvid 1 30", cmds)
@@ -515,8 +515,16 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
             self.assertFalse(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"))
-        self.assertIn("refusing to turn off PoE on uplink port 1", said.output[-1])
+        self.assertIn("port 1 is the uplink and its PoE would be switched off", said.output[-1])
         self.assertFalse(b.power_cycle(1))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_an_uplink_without_a_link_is_the_wrong_port(self):
+        os.environ["RTLP_UPLINK"] = "3"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertFalse(b.apply(self.MOVED))
+        self.assertIn("port 3 (RTLP_UPLINK) has no link", "\n".join(said.output))
         self.assertEqual(self.state.cmds, [])
 
     def test_a_refused_adoption_names_the_real_setting(self):

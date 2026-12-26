@@ -188,6 +188,14 @@ class Writing(unittest.TestCase):
         self.refused(b, config({5: {"status": "disabled"}}), "has no link")
         self.refused(self.backend(EDGESWITCH_PROTECT="5-6", EDGESWITCH_UPLINK="6"), config({5: {"name": "x"}}), "EDGESWITCH_PROTECT")
 
+    def test_the_uplink_keeps_its_poe(self):
+        self.sw = EdgeSwitch(poe=range(1, 14))
+        self.addCleanup(self.sw.close)
+        on = {n: {"poe": "auto"} for n in range(1, 14)}
+        b = self.backend(EDGESWITCH_POE="1")
+        self.assertTrue(b.apply(config(on, NETS[:1])))
+        self.refused(b, config({**on, 13: {"poe": "shutdown"}}, NETS[:1]), "is the uplink and its PoE would be switched off")
+
     def test_the_uplink_keeps_the_management_vlan(self):
         b = self.ready()
         self.assertTrue(b.apply(config({13: {"@2": "tagged", "@3": "tagged"}})))

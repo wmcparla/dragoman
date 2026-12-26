@@ -141,7 +141,7 @@ A config is refused whole, with the reason in the log, when
 - the switch does not run FastIron 08.0.95. Before 08.0.80 a port with tagged and untagged VLANs is set up in another way (`dual-mode`);
   09 and 10 were not looked at;
 - the agent does not know the uplink for sure: `FASTIRON_UPLINK` is not set, or that port has no link;
-- it would switch the uplink off, change its untagged VLAN, take a VLAN from it in which the switch has an address, take it out of spanning
+- it would switch the uplink or its PoE off, change its untagged VLAN, take a VLAN from it in which the switch has an address, take it out of spanning
   tree, or put BPDU guard, loop protection or isolation on it; or it would change a port in `FASTIRON_PROTECT`;
   When no VLAN on the switch has an address (`router-interface`, `management-vlan`), the agent cannot tell which one it is managed in and
   takes none from the uplink. So **after you delete a network in UniFi, nothing more is applied** until you take that VLAN off the uplink on
