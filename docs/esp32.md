@@ -10,7 +10,7 @@ It appears as a UniFi Switch 8 (`US8`) with its ports, link speeds, traffic, err
 
 | In UniFi | On the switch |
 |---|---|
-| Networks: native and tagged, per port | VLANs in the chip. A frame of a network the port is not in is dropped |
+| Networks: native and tagged, per port | VLANs in the chip. A frame of a network the port is not in is dropped. U9 loads a packet rule that breaks this for one address, 239.255.255.250 (SSDP, how devices announce themselves); with `--apply` the firmware turns the rule off |
 | Port off | the port's own circuitry is switched off |
 | Speed held to 10, 100 or 1000 Mbit/s | only that speed is offered to the other end, so both settle on the same duplex |
 | Isolation | isolated ports do not reach each other |
@@ -18,7 +18,7 @@ It appears as a UniFi Switch 8 (`US8`) with its ports, link speeds, traffic, err
 | Storm control for broadcast, multicast and unknown unicast | in frames a second; limits in percent are not offered |
 | Spanning tree | rapid spanning tree, with the switch's priority, and per port: edge port, BPDU guard, or no part in it ("Spanning tree", below) |
 | Mirroring | one, both directions. The port that shows the copy carries nothing else |
-| Locate, Restart | the port lights blink; the chip starts anew and the links drop for about three seconds |
+| Locate, Restart | all port lights go on and off, a second each; the chip starts anew and the links drop for about three seconds |
 
 Not there: link aggregation, loop protection by keepalive, IGMP snooping, 802.1X and ACL rules.
 
@@ -152,8 +152,12 @@ cable saw a port go off and on and settle on 100 Mbit/s.
 
 **A power cut** of the switch for some ten seconds, with the board still on USB: the port to the network forwarded again 12 seconds after its link was back, and U9 had not changed.
 
-Not tried: traffic between real devices, more than one port in use, a power cut that takes the board along, whether Locate shows on the lights, other hardware versions, Network 11, and the
-ESP32 inside the case on the switch's own power.
+**Two real devices**, one alone in a network of its own: of the other's packets, 60 in 110 seconds, none came out of its port, and none of the 517 multicast packets from the network. Before
+the packet rule was off, the device's SSDP announcements did come out, six every 50 seconds. No ping to the other device was lost while the setting changed. Between isolated ports none came
+out either.
+
+Not tried: throughput between real devices, a power cut that takes the board along, whether the lights blink since the chip's own blinking turned out to light them steadily, other hardware
+versions, Network 11, and the ESP32 inside the case on the switch's own power.
 
 ## Registers
 
@@ -179,6 +183,9 @@ and high byte, then the value's low byte and high byte. When reading, the direct
 | `0x0A00` | port states, two bits each: 1 shut, 2 learning, 3 open |
 | `0x0800`, `0x1219`, `0x121A`, `0x131C` | spanning tree packets to the processor, which is port 10; the tag that says the port; its link |
 | `0x0001` to `0x000D` + `0x20` × port, `0x1312` + port | packet generator (it stops only with a restart of the chip) and a link by force, for tests |
+| `0x06D5` | ports that the packet rules work on; U9 loads one rule, for 239.255.255.250 |
+| `0x1C15` | bit 4: flood 239.255.255.0/24 inside the VLAN |
+| `0x1B08`, `0x1B0A`, `0x1B0C` | port lights by force, two bits each: 2 off, 3 on. 1 should blink and lights them steadily |
 | `0x0A39` | write 1 to forget all learned addresses |
 
 `main/rtl8370.c` has the details. An isolated port gets no mirror copy either, so the firmware leaves the port with the copy out of the isolation.

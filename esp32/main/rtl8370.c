@@ -18,7 +18,7 @@ enum {
     R_MIB_DATA = 0x1000, R_MIB_ADDR = 0x1004, R_MIB_CTRL = 0x1005,
     R_MISC = 0x000E, R_EGRESS = 0x038C, R_PORT_VLAN = 0x0700, R_MEMBERS = 0x0728, R_VLAN_ON = 0x07A8, R_VLAN_INGRESS = 0x07A9, R_VLAN_ACCEPT = 0x07AA,
     R_ISOLATION = 0x08A2, R_STORM_ON = 0x0A40, R_STORM_METER = 0x0A44, R_MIRROR = 0x121C, R_MIRROR_FROM = 0x12FB, R_RESET = 0x1322, R_METER = 0x1400,
-    R_METER_FRAMES = 0x1440, R_LIGHTS = 0x1B08, R_TABLE_WRITE = 0x0510,
+    R_METER_FRAMES = 0x1440, R_RULES = 0x06D5, R_FLOODED = 0x1C15, R_LIGHTS = 0x1B08, R_TABLE_WRITE = 0x0510,
     R_CHIP_ID = 0x1300, R_PORT_STATUS = 0x1352, R_MAGIC = 0x13C2,
     R_OCP_PAGE = 0x1D15, R_PHY_CMD = 0x1F00, R_PHY_BUSY = 0x1F01, R_PHY_ADDR = 0x1F02, R_PHY_WRITE = 0x1F03, R_PHY_DATA = 0x1F04,
 };
@@ -248,6 +248,10 @@ static int apply(const config_t *c, const uint16_t *known)
     int kinds = 0, index[SW_PORTS];
     failed = false;
     changed = 0;
+    // U9 loads a packet rule that sends 239.255.255.250, how devices announce themselves (SSDP), to every port, whatever the VLAN. Without the rule
+    // the chip still floods 239.255.255.0/24, but inside the VLAN.
+    hold(R_FLOODED, 0x0010, 0x0010);
+    hold(R_RULES, 0x07FF, 0);
     for (int p = 0; p < SW_PORTS; p++) {
         const port_cfg_t *q = &c->port[p];
         if (q->isolated) isolated |= 1 << p;
@@ -316,12 +320,14 @@ static int apply(const config_t *c, const uint16_t *known)
     return failed ? -1 : changed;
 }
 
-void sw_blink(bool on)
+bool sw_lights(lights_t how)
 {
     chip_lock();
     failed = false;
-    for (int group = 0; group < 3; group++) hold(R_LIGHTS + 2 * group, 0xFFFF, on ? 0x5555 : 0);
+    for (int group = 0; group < 3; group++) hold(R_LIGHTS + 2 * group, 0xFFFF, how * 0x5555);
+    bool done = !failed;
     chip_unlock();
+    return done;
 }
 
 bool sw_restart(void)

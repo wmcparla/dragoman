@@ -34,7 +34,7 @@ static void power_up(void)             // as the real switch starts (docs/esp32.
     memset(regs + 0x1200, 0, 0x90 * 2);
     memset(regs + 0x1400, 0, 0x50 * 2);
     memset(regs + 0x1B00, 0, 0x20 * 2);
-    regs[0x12FB] = 0;
+    regs[0x12FB] = 0, regs[0x06D5] = 0x07FF, regs[0x1C15] = 0x0025;
     for (int p = 0; p < 8; p++) {
         regs[0x000E + 0x20 * p] = 0x48B0, regs[0x08A2 + p] = 0x07FF, regs[0x038C + 2 * p] = 0xFFFF, regs[0x038D + 2 * p] = 1;
         phy[p][0] = 0x1140, phy[p][4] = 0x0DE1, phy[p][9] = 0x0E00;
@@ -200,7 +200,8 @@ static void test_apply(void)
     power_up();
     memset(&c, 0, sizeof c);
     for (int p = 0; p < 8; p++) c.port[p] = (port_cfg_t){.enabled = true, .mirror = -1};
-    assert(sw_apply(&c, NULL) == 0);   // nothing asked for is the switch as it starts
+    assert(sw_apply(&c, NULL) == 2 && regs[0x06D5] == 0 && regs[0x1C15] == 0x0035);   // nothing asked for is the switch as it starts, less the rule that crosses VLANs
+    assert(sw_apply(&c, NULL) == 0);
     check_chip(&c);
     before = c;
     int failures = 0;
