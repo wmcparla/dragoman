@@ -8,6 +8,7 @@ Defaults to dry run (RTLP_APPLY=0): logs what it would send without changing the
 
 import logging
 import os
+import time
 
 import backend
 import polled
@@ -17,21 +18,8 @@ import rtlplayground_client as client_mod
 log = logging.getLogger("dragoman.rtlplayground")
 
 READ_EVERY = 30
-
-
-def _parse_protect(raw):
-    out = set()
-    for part in (raw or "").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        if "-" in part:
-            lo_s, hi_s = part.split("-", 1)
-            lo, hi = int(lo_s), int(hi_s)
-            out.update(range(lo, hi + 1))
-        else:
-            out.add(int(part))
-    return frozenset(out)
+CONFIRM = 20   # seconds a sent config has to read back
+UNDO_TRIES = 3
 
 
 class RtlPlaygroundBackend(polled.PolledBackend):
@@ -45,14 +33,13 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         port = int(os.environ.get("RTLP_PORT", "80"))
         password = os.environ.get("RTLP_PW", "")
         uplink = int(os.environ.get("RTLP_UPLINK") or 0) or None
-        self.protect = _parse_protect(os.environ.get("RTLP_PROTECT", ""))
+        self.protect = portcfg.port_numbers(os.environ.get("RTLP_PROTECT", ""))
         self.read_only = os.environ.get("RTLP_READ_ONLY", "0") == "1"
         apply = os.environ.get("RTLP_APPLY", "0") == "1" and not self.read_only
         self.poe_enabled = os.environ.get("RTLP_POE", "1") == "1" and not self.read_only
         self.client = client_mod.Client(host, port=port, password=password)
         self._poe_status = {}
         self._poe_budget = 0
-        self._poe_up = False
         self._live = None            # read_config()'s last answer
         self._sfp_ports = frozenset()
         self._mgmt_vlan = 1
@@ -63,6 +50,16 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             repin=False, repin_var="RTLP_APPLY",
         )
 
+    def adopt_guard(self, login, url=None):
+        return self.first.refusal(login, url, "RTLP_APPLY") if self.apply_enabled else None
+
+    def _found(self, ids):
+        """The switch says which ports it has."""
+        for name, ports in (("RTLP_UPLINK", {self.uplink} - {None}), ("RTLP_PROTECT", self.protect)):
+            if ports - set(ids):
+                raise ValueError(f"{name} names port {max(ports - set(ids))}: the switch has {len(ids)} ports")
+        self.ports = self._port_ids = ids
+
     def _read_poe(self):
         if not self.poe_enabled:
             return None
@@ -71,10 +68,9 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         except client_mod.HttpError as exc:
             log.info("rtlplayground: /poe.json unavailable (%s); keeping last PoE state", exc)
             return None
-        status, budget, up = client_mod.parse_poe_status(poe_json)
+        status, budget = client_mod.parse_poe_status(poe_json)
         self._poe_status = status
         self._poe_budget = budget
-        self._poe_up = up
         return poe_json
 
     def _asked_poe(self, notes):
@@ -96,8 +92,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._read_poe()
         self._sfp_ports = frozenset(int(p["port"]) for p in (ports or []) if p.get("isSFP"))
         rows = client_mod.parse_port_table(ports, traffic, l2)
-        self._port_ids = [r["port_idx"] for r in rows]
-        self.ports = self._port_ids
+        self._found([r["port_idx"] for r in rows])
         return rows, client_mod.parse_system_info(info), [], client_mod.parse_environment(info)
 
     def read_config(self):
@@ -116,8 +111,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             cfg = cfg._replace(ports={i: p._replace(poe=self._poe_status[i]["poe_mode"] == "auto" if i in self._poe_status else None)
                                       for i, p in cfg.ports.items()})
         self._live = cfg
-        self._port_ids = sorted(cfg.ports)
-        self.ports = self._port_ids
+        self._found(sorted(cfg.ports))
         return cfg
 
     def fit(self, want, notes):
@@ -130,9 +124,6 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         odd("edge port is not translated", lambda p: p.edge != "auto")
         odd("BPDU guard is not translated", lambda p: p.guard)
         odd("STP per-port disable is not translated", lambda p: not p.stp)
-        odd("link aggregation is not translated", lambda p: p.lag is not None)
-        odd("loop protection is not translated", lambda p: p.loop)
-        odd("port isolation is not translated", lambda p: p.isolated)
         odd("SFP+ disable is not supported by RTLPlayground CLI; left enabled",
             lambda p: (not p.enabled) and any(
                 i in self._sfp_ports and want.ports[i] is p for i in want.ports
@@ -152,9 +143,6 @@ class RtlPlaygroundBackend(polled.PolledBackend):
                 edge="auto",
                 guard=False,
                 stp=True,
-                lag=None,
-                loop=False,
-                isolated=False,
                 poe=asked.get(idx, have.poe if have else None),
             )
         # RTLPlayground only stores VLANs that have at least one member port.
@@ -207,16 +195,40 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             return False
         if not cmds:
             return True
+        try:
+            self._run(cmds)
+            left = self.differs(want, CONFIRM)
+        except polled.ERRORS as exc:
+            left = f"a command failed: {exc}"
+        if not left:
+            return True
+        log.info("rtlplayground: NOT CONFIRMED on %s (%s); putting the old settings back", self.host, left)
+        return self._undo(live)
+
+    def _run(self, cmds):
         for c in cmds:
             log.info("rtlplayground: running: %s", c)
             self.client.run_cmd(c)
-        # Verify the WHOLE config after reading back, not just remaining commands.
-        after = self.read_config()
-        diffs = portcfg.diff(want, after)
-        if diffs:
-            log.info("rtlplayground: verify mismatch after push: %s", diffs)
-            return False
-        return True
+
+    def _undo(self, before):
+        """False once the switch runs its settings from before the push again, None when that is not known."""
+        for _ in range(UNDO_TRIES):   # planned from what the switch runs now, so it can start over
+            try:
+                # Without the uplink and RTLP_PROTECT: they keep ports as they were, and this puts them back.
+                cmds, refusals = client_mod.plan_commands(before, self.read_config(), mgmt_vlan=self._mgmt_vlan,
+                                                          sfp_ports=self._sfp_ports)
+                self._run(cmds)
+                left = "; ".join(refusals) or self.differs(before, CONFIRM)
+                break
+            except polled.ERRORS as exc:
+                left = str(exc)
+                time.sleep(2)
+        if left:
+            log.info("WARNING: the old settings of %s are not confirmed (%s). The agent saved nothing: turning the switch "
+                     "off and on brings the saved ones back", self.host, left)
+            return None
+        log.info("rtlplayground: %s runs its settings from before the change again", self.host)
+        return False
 
     # --- PoE hooks (backend.py) ---------------------------------------------------------------------------------
     def poe_ports(self):
@@ -233,8 +245,9 @@ class RtlPlaygroundBackend(polled.PolledBackend):
     def power_cycle(self, port):
         if not self.poe_enabled or not self.apply_enabled or port not in self._poe_status:
             return False
-        if port in self.protect:
-            log.info("rtlplayground: refusing PoE power-cycle on protected port %d", port)
+        if port == self.uplink or port in self.protect:
+            log.info("rtlplayground: refusing PoE power-cycle on port %d: it is %s", port,
+                     "the uplink" if port == self.uplink else "in RTLP_PROTECT")
             return False
         self.client.run_cmd(f"poe port {port} reset")
         self._read_poe()

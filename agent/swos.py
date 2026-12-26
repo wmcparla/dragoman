@@ -18,7 +18,6 @@ import logging
 import os
 import re
 import secrets
-import time
 import urllib.request
 
 import polled
@@ -377,26 +376,13 @@ class SwosBackend(PolledBackend):
             for page, value in ops:
                 log.info("  %s %s", page, encode(value))
                 self.api("POST", page, value)
-            left = self._differs(want)
+            left = self.differs(want, CONFIRM)
         except polled.ERRORS as exc:
             left = f"a write failed: {exc}"
         if not left:
             return True
         log.info("translator: NOT CONFIRMED on %s (%s); writing the old settings back", self.host, left)
         return self._undo(want, live, raw)
-
-    def _differs(self, want):
-        """What still differs from `want` after CONFIRM seconds, in words; empty once the switch reads back as it."""
-        end, left = time.monotonic() + CONFIRM, "never read back"
-        while time.monotonic() < end:
-            try:
-                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
-                if not left:
-                    return ""
-            except polled.ERRORS as exc:
-                left = str(exc)
-            time.sleep(2)
-        return left
 
     def _undo(self, want, live, raw):
         """False once the switch runs its settings from before the push again, None when that is not known."""
@@ -405,7 +391,7 @@ class SwosBackend(PolledBackend):
                 self.api("POST", page, value)
             except polled.ERRORS as exc:
                 log.info("translator: %s did not take %s back (%s)", self.host, page, exc)
-        left = self._differs(live)
+        left = self.differs(live, CONFIRM)
         if left:
             log.info("WARNING: the old settings of %s are not confirmed (%s): check its web page", self.host, left)
             return None

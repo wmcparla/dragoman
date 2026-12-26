@@ -11,6 +11,7 @@ from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
 import lifecycle
+import polled
 import portcfg
 import settings
 import swos
@@ -112,7 +113,7 @@ class SwosTest(unittest.TestCase):
                "SWOS_PW": "secret", "SWOS_UPLINK": "1", "SWOS_PROTECT": protect,
                "SWOS_APPLY": apply, "FIRST_PUSH": first}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(swos, "CONFIRM", 0.3),
-                  mock.patch.object(swos.time, "sleep", lambda s: None)):
+                  mock.patch.object(polled.time, "sleep", lambda s: None)):
             p.start()
             self.addCleanup(p.stop)
         self.b = swos.SwosBackend(tmp.name)
