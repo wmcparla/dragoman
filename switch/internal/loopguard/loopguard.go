@@ -1,4 +1,4 @@
-// Package loopguard shuts ports that must not carry a loop (docs/switch.md, "Loop protection" and "BPDU guard"): with
+// Package loopguard shuts ports that must not carry a loop (docs/switch.md, "Blocked clients, DHCP snooping and loop protection" and "Port security, BPDU guard and edge ports"): with
 // loop protection it sends a probe frame on a port and shuts it when that probe comes back; with BPDU guard it shuts a
 // port that a spanning tree frame, another switch's word, comes in on.
 package loopguard

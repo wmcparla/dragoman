@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// TCRule is one tc filter the agent puts on a port: what netifd cannot express (docs/switch.md, "Mirroring" and
-// "Storm control"). Every rule carries skip_sw, so it exists only if the switch chip took it.
+// TCRule is one tc filter the agent puts on a port: what netifd cannot express (docs/switch.md, "Storm control,
+// mirroring and egress rate limits"). Every rule carries skip_sw, so it exists only if the switch chip took it.
 type TCRule struct {
 	Dev  string   // the port it sits on
 	Hook string   // "ingress" or "egress" of the port's clsact qdisc

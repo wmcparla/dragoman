@@ -7,7 +7,6 @@ configured: a port that is untagged in no other VLAN is untagged there. Older re
 from typing import NamedTuple, Optional
 
 import cliwrite
-import portcfg
 
 
 class State(NamedTuple):

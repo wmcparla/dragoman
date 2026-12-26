@@ -20,7 +20,7 @@ from collections import defaultdict
 
 import dpkt
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "emulator"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent"))
 import inform  # noqa: E402
 from redact import redact  # noqa: E402
 

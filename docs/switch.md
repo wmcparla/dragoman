@@ -22,7 +22,7 @@ That switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board s
 | Runs | in a container beside the controller | on the switch, started by procd |
 | Talks to the switch | over the network, as each backend's switch allows: SSH and RESTCONF (Catalyst), REST, HTTP, NETCONF, SNMP | locally: `uci`, `/proc`, `/sys` |
 | Inform protocol | its own (`agent/inform.py`, `lifecycle.py`) | unifi-emu's `inform.Session` (MIT, `NOTICE`) |
-| Translators | `agent/openwrt_*.py` | a port of them, `switch/internal/openwrt`, with the same output (both test against `switch/internal/openwrt/testdata/*.batch`), plus port isolation, IGMP snooping and MTU, which the Python ones lack |
+| Translators | each backend's own, for its switch | `switch/internal/openwrt`, for UCI |
 | Adoption | over SSH (it runs an SSH server) or over inform | over inform only |
 | Features | each backend's doc (`docs/cisco.md` has the most) | VLANs, port enable, forced speed, bridge STP, LLDP, port isolation, IGMP snooping, jumbo frames, broadcast storm control, port mirroring, egress rate limits, blocked clients, DHCP snooping, port security, loop protection, BPDU guard, edge ports (patched ustpd), voice VLAN over LLDP-MED, a backup uplink, port names, Reset Stats, Restart, PoE (untested on hardware) |
 
@@ -205,7 +205,7 @@ then shows that address for the switch.
 
 ## Config apply
 
-Each `system_cfg` push is rendered by the translators (`docs/openwrt.md` has what is translated to what) into the
+Each `system_cfg` push is rendered by the translators (the sections below have what is translated to what) into the
 full desired state of the agent's sections, all named `unifi_*`, and compared with `uci show network`. The batch
 holds only what differs: the sections to take over, the agent's sections the config no longer has, and each changed
 section deleted and written whole. A section that is not there yet is not deleted first (`uci batch` would stop at
@@ -267,6 +267,41 @@ makes the apply refuse, naming it; nothing is deleted. Sections that do not clas
 The `macaddr` of a replaced section is carried into the agent's section, and kept from there on later applies, so the
 bridge and ports keep their MAC. `stp` is not carried: the controller's `switch.stp.status` decides it (STP off when
 the controller has it off).
+
+### VLANs
+
+One bridge `switch` with VLAN filtering holds every port, with one `config bridge-vlan` for each VLAN the controller has enabled.
+
+| system_cfg | UCI |
+|---|---|
+| `switch.vlan.N.id`, `status=enabled` | `bridge-vlan` `unifi_vlan<id>` on device `switch`; kept even when no port is in it |
+| `switch.port.P.pvid`, or the network whose mode for the port is `untagged` | `lanP:u*` in that VLAN |
+| a network whose mode for the port is `tagged` | `lanP:t` |
+| `exclude` | the port is not listed |
+
+A network's `mode` is its default for every port (VLAN 1 `untagged`, others `tagged`), and `switch.vlan.N.port.P.mode`
+overrides it. "Allow All" is therefore every network tagged, and "Block All" every network excluded: a port in no VLAN carries
+nothing. A pvid that names a network the controller has not enabled still gets its VLAN section. A VLAN id outside 1-4094 and a
+port the switch does not have are left out with a note.
+
+### Port state
+
+One `config device` per port (`unifi_lanN`).
+
+- `switch.port.N.status=disabled` is `option enabled '0'`; every other port is `enabled '1'`.
+- A forced speed is netifd's `speed`, `duplex` and `autoneg`. Copper above 1 Gbit/s cannot be forced, so it stays `autoneg '1'`
+  with that one speed advertised. Half duplex above 100 Mbit/s becomes full duplex, and a speed the port does not have stays on
+  auto, each with a note. Everything else is `autoneg '1'`, so a port that was forced comes back to auto.
+
+### Spanning tree
+
+| system_cfg | UCI on the bridge |
+|---|---|
+| `switch.stp.status=enabled`, otherwise (also when the line is absent) | `stp '1'` / `stp '0'` |
+| `switch.stp.version` `rstp` or `stp` | `stp_proto` |
+| `switch.stp.priority` | `priority`, multiples of 4096 up to 61440; anything else is left out with a note |
+
+Spanning tree off in the controller is off on the bridge. A Catalyst keeps its own.
 
 ## What is reported
 
@@ -808,7 +843,7 @@ unchanged with every answer is written once. An answer older than a mark that li
 was wrong) is taken again only if its own time is right by the switch's clock, and that has been set from a time server.
 After an inform that fails, the next waits 10 s, doubling to a minute.
 
-The HTTP exchange is written out in `switch/internal/agent/transport.go` rather than taken from Go's `net/http`,
+The HTTP exchange is written out in `switch/internal/exchange/transport.go` rather than taken from Go's `net/http`,
 whose TLS and HTTP/2 code would add about 3 MB to the binary.
 
 ## Building and testing
@@ -827,7 +862,7 @@ well: 2 to 2.5 MB). Many boards have 16 MB of flash in all, 7 to 15.5 MB of it f
 CI runs the same (`.github/workflows/ci.yml`, job `switch`). The tests need no
 switch: ports and features are found on fake `/sys` trees and a model of the driver, the first switch's inform and
 config are compared with what 0.5.0 gave (`testdata/inform-rtl9302d-*.json`, `testdata/rtl9302d-full.txt`), the agent's tests run it against a fake controller (unifi-emu's packet code on the other side) and a model of
-`uci` (`switch/internal/ucisim`), the translators' tests are `tests/test_openwrt.py` ported case for case.
+`uci` (`switch/internal/ucisim`), and the translators' whole output is compared with `switch/internal/openwrt/testdata/*.batch`.
 
 ## Proven on hardware
 

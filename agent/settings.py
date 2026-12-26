@@ -578,7 +578,7 @@ def validate(env):
         except ValueError as exc:
             errors.append(str(exc))
     if backend in ("routeros", "junos"):
-        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend in ("routeros", "fastiron") else ("JUNOS_UPLINK", "JUNOS_PORTS")
+        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend == "routeros" else ("JUNOS_UPLINK", "JUNOS_PORTS")
         count = len(portcfg.expand_ports(env[ports]))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")

@@ -40,7 +40,7 @@ func TestOtherSizes(t *testing.T) {
 		ports int
 	}{{made(8, 1000, 0, 0, 9970), 8}, {made(8, 1000, 2, 1000, 9970), 10}, {made(24, 1000, 4, 1000, 9970), 28},
 		{made(48, 1000, 4, 1000, 12258), 52}} {
-		batch, notes, err := RenderBatch(udm(t, "switch.port.1.speed=2500", "switch.port.1.autoneg=disabled"), c.l)
+		batch, notes, err := renderBatch(udm(t, "switch.port.1.speed=2500", "switch.port.1.autoneg=disabled"), c.l)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestLimitLeavesOutWhatTheSwitchDoesNotDo(t *testing.T) {
 		"switch.dhcp_snoop.status=enabled", "switch.port.8.keepalive=enabled")
 	var notes []string
 	limited := cfg.Limit(Features{}, &notes)
-	batch, _, err := RenderBatch(limited, first)
+	batch, _, err := renderBatch(limited, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +87,8 @@ func TestLimitLeavesOutWhatTheSwitchDoesNotDo(t *testing.T) {
 	// The config itself is untouched, and with every feature nothing is left out.
 	all := Features{Isolation: true, StormControl: true, EgressLimit: true, Mirroring: true, IGMPSnooping: true, Jumbo: true,
 		BlockedClients: true, DHCPSnooping: true, LoopProtection: true, PortSecurity: true}
-	a, _, _ := RenderBatch(cfg, first)
-	b, _, _ := RenderBatch(cfg.Limit(all, nil), first)
+	a, _, _ := renderBatch(cfg, first)
+	b, _, _ := renderBatch(cfg.Limit(all, nil), first)
 	if a != b || !strings.Contains(a, "isolate") {
 		t.Error("Limit changed a config the switch can do")
 	}

@@ -107,8 +107,8 @@ class DispatchTest(unittest.TestCase):
         cmd = cisco_cmd.Commands(mock.Mock())
         cmd.clear_counters = mock.Mock()
         with self.assertLogs("dragoman", "INFO") as logs:
-            cmd.command({"cmd": "cable-test", "port": 1})
-            cmd.command({"cmd": "clear-counters", "port": 2})
+            backend.dispatch(cmd, {"cmd": "cable-test", "port": 1})
+            backend.dispatch(cmd, {"cmd": "clear-counters", "port": 2})
         self.assertIn("cmd cable-test: not supported", "\n".join(logs.output))
         cmd.clear_counters.assert_called_once_with(2)
 

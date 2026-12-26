@@ -26,7 +26,7 @@ func STPPriority(cfg Cfg, notes *[]string) (int, bool) {
 	return n, true
 }
 
-// stpOptions sets the bridge's spanning tree (docs/openwrt.md, "Spanning tree"): stp '1' or '0' as the controller
+// stpOptions sets the bridge's spanning tree (docs/switch.md, "Spanning tree"): stp '1' or '0' as the controller
 // says (absent is off), stp_proto 'rstp' or 'stp', and the priority. Per-port lines are not translated.
 func stpOptions(s *Section, cfg Cfg, notes *[]string) {
 	if cfg.STP["status"] != "enabled" {
