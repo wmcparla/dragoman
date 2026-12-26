@@ -9,7 +9,7 @@ import horaco_more
 import settings
 
 COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "TP-Link": "tplink", "Horaco": "horaco", "Juniper": "junos",
-           "EdgeSwitch": "edgeswitch", "ICX": "fastiron"}
+           "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground"}
 # What a backend claims on some of its switches only: "some" in the README.
 SOME = {"horaco": horaco_more.FEATURES}
 # README row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.

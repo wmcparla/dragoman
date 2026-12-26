@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -156,7 +156,7 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
@@ -370,6 +370,22 @@ SPEC = [
             "`1` lets the controller set spanning tree: on or off, the bridge priority and edge ports. The switch passes nothing on for "
             "half a minute when it starts (`docs/horaco.md`, \"Spanning tree\")."),
     Setting("HORACO_ALLOW_REBOOT", "0", "horaco", flag, "`1` lets the controller's Restart restart the switch."),
+    # RTLPlayground backend
+    Setting("RTLP_HOST", None, "rtlplayground", host, "The switch's management address.", required=True),
+    Setting("RTLP_PORT", "80", "rtlplayground", integer(1, 65535), "The port of its web page (HTTP)."),
+    Setting("RTLP_PW", None, "rtlplayground", None,
+            "Its web UI password. It travels in clear text; keep it in an env file.", secret=True, required=True),
+    Setting("RTLP_UPLINK", None, "rtlplayground", integer(0, 48),
+            "Port number of the uplink: its untagged VLAN and link are never changed.", empty_ok=True),
+    Setting("RTLP_PROTECT", None, "rtlplayground", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole.",
+            empty_ok=True),
+    Setting("RTLP_POE", "1", "rtlplayground", flag,
+            "`1` reads and controls PoE via `/poe.json` and `poe port`; `0` ignores PoE."),
+    Setting("RTLP_APPLY", "0", "rtlplayground", flag,
+            "`1` applies the translated config via `POST /cmd`; `0` only logs what it would send."),
+    Setting("RTLP_READ_ONLY", "0", "rtlplayground", flag,
+            "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
     # Juniper backend
     Setting("JUNOS_HOST", None, "junos", host, "The switch's management address.", required=True),
     Setting("JUNOS_PORT", "22", "junos", integer(1, 65535), "The SSH port that answers NETCONF (22, or 830)."),
@@ -473,7 +489,7 @@ SPEC = [
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
+          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
           "snmp": "snmp", "image": "health check"}
 
 
@@ -572,6 +588,11 @@ def validate(env):
         for name in ("HORACO_STP", "HORACO_ALLOW_REBOOT"):
             if env.get(name) == "1":
                 errors.append(f"{name}=1: not possible with HORACO_READ_ONLY=1")
+    if backend == "rtlplayground" and env.get("RTLP_APPLY") == "1":
+        if not int(env.get("RTLP_UPLINK") or 0):
+            errors.append("RTLP_UPLINK: required with RTLP_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
+        if env.get("RTLP_READ_ONLY") == "1":
+            errors.append("RTLP_APPLY=1: not possible with RTLP_READ_ONLY=1")
     for name in ("EDGESWITCH", "FASTIRON"):
         if backend == name.lower() and env.get(f"{name}_APPLY") == "1":
             if not int(env.get(f"{name}_UPLINK") or 0):
@@ -579,7 +600,7 @@ def validate(env):
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
-    if backend in ("routeros", "swos", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"):
+    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"):
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
                      - ({"igmp-snooping"} if backend in ("routeros", "fastiron", "edgeswitch") else set()))
         if off:
