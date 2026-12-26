@@ -31,7 +31,7 @@ your UniFi gear.
 | **RTLPlayground** (RTL8372/RTL8373) | Show and change: starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
 | **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T; no TP-Link | [snmp](docs/snmp.md) |
+| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T, a Cisco Catalyst 3560V2; no TP-Link | [snmp](docs/snmp.md) |
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).
