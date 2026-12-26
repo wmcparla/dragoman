@@ -129,7 +129,9 @@ A port whose mode cannot do what UniFi asks is put in general mode, except the u
 **Forced speed.** **A speed that the module, the cable or the other end cannot do takes the link down**, and UniFi does not warn of it. The agent
 writes a `WARNING` with every port it holds to a speed. It **never changes the speed of the uplink**, nor of a port in an aggregation with it,
 whatever UniFi says: set that on the switch. Name other ports you need in `EDGESWITCH_PROTECT`. The switch has 10, 100, 1000, 10000 and 40000
-Mbit/s, not all of them on every port; one that a port refuses is taken back like any other change.
+Mbit/s, not all of them on every port; one that a port refuses is taken back like any other change. **The ports of an ES-16-XG do 1 and
+10 Gbit/s only**: its command line takes 10 and 100 Mbit/s too, but then stops answering. The agent sends neither, leaves the port as it is,
+and tells UniFi that these ports have the two speeds.
 
 **Rate limits.** UniFi does not let you enter more than 1000 Mbit/s. The switch has whole percents of the line rate only, so the least on a 10 Gbit/s link is 100 Mbit/s. The agent takes the
 nearest one and logs what it became; from 99.5% on there is no limit. When the link comes up at another speed the share is worked out again,

@@ -22,6 +22,11 @@ The on-switch agent (`switch/`, `docs/switch.md`) needs Go 1.27, from `switch/`:
     gofmt -l . && go vet ./... && go test ./...
     ./build.sh dist     # the release binaries: MIPS and ARM
 
+The ESP32 firmware (`esp32/`, `docs/esp32.md`) needs ESP-IDF 5.5, from `esp32/`:
+
+    idf.py build
+    python test/check.py "$(bash test/run.sh | tail -1)"
+
 That is what CI runs (the pip-audit steps check the pinned Python packages against published advisories), and it
 needs no switch and no controller (`docs/testing.md`). To try the agent against a controller, use a throwaway one in Docker
 (`docs/testing.md`, "Lab controller"), never the one that runs your network.
@@ -66,10 +71,11 @@ they are what the protocol docs record.
 |---|---|
 | `agent/` | The container's agent and its image (`Dockerfile`, `requirements.txt`, `healthcheck.py`): `settings.py` (every setting, checked at start), `inform.py` (packet format), `sshd.py` and `devauth.py` (adoption, device SSH), `dragoman.py` (main loop, simulated backend), `backend.py` (what a backend implements: the abstract class every backend subclasses, controller command dispatch, PoE hooks; `docs/protocol.md`, "Backends"), `capabilities.py` (the capability bits claimed for what a backend honours), `lifecycle.py` (cfgversion after apply, authkey gate, missed Forget, URL checks), `mactimes.py` (MAC learn times), `rates.py` (port byte rates), `oneoff.py` (locate, restart, upgrade), `seed.py` and `controller_api.py` (first push after adoption, seeding the controller: `docs/seed.md`), `cisco.py` (Catalyst backend) with its feature modules `cisco_*.py` (`docs/cisco.md`), `routeros.py` (MikroTik, `docs/routeros.md`), `swos.py` (MikroTik SwOS Lite, `docs/swos.md`), `tplink.py` (TP-Link Easy Smart, `docs/tplink.md`), `horaco.py` and `horaco_more.py` (Horaco, `docs/horaco.md`), `junos.py` (Juniper, `docs/junos.md`), `fastiron.py` (Brocade and Ruckus ICX, `docs/fastiron.md`) and `snmp.py` (read-only, `docs/snmp.md`; `gs348t.py` lets it change a Netgear GS348T, `docs/gs348t.md`) on `polled.py` and `portcfg.py` (the base all but the Catalyst share: `docs/backends.md`), `accesspoint.py` (an access point's inform: `docs/accesspoint.md`), `clishell.py` and `cliwrite.py` (reading and changing a switch over its command line), `openwrt_*.py` (the OpenWrt translators, not yet a backend: `docs/openwrt.md`), `blocklist.py` (the controller's blocked clients), `pin.py` (the switch's certificate and host key, pinned on first use), `webread.py` (size limit and no redirects for the APIs it asks), `redact.py` |
 | `switch/` | The on-switch agent for OpenWrt, in Go (`docs/switch.md`): its translators (a port of `agent/openwrt_*.py`), the inform loop on unifi-emu's `inform.Session`, and `openwrt/` with the init script and an example settings file. `cmd/dragoman-guestshell`, `internal/iosxe` and `guestshell/` are the Guest Shell experiment (`docs/guestshell.md`) |
+| `esp32/` | Firmware for an ESP32 wired to an unmanaged TP-Link TL-SG108, in C for ESP-IDF (`docs/esp32.md`). `test/run.sh` tests it on a PC |
 | `cisco/` | Bootstrapping a Catalyst over its console: `base-config.txt`, `console.py`, `setup-switch.sh` |
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `lab-stack.py` (the simulated stack against a throwaway controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
-| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `swos.md`, `tplink.md`, `horaco.md`, `junos.md`, `fastiron.md`, `snmp.md`, `gs348t.md`, `openwrt.md`, `switch.md`, `guestshell.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend), `accesspoint.md` (showing an access point) |
+| `docs/` | `deploy.md`, `protocol.md`, `cisco.md`, `routeros.md`, `swos.md`, `tplink.md`, `horaco.md`, `junos.md`, `fastiron.md`, `snmp.md`, `gs348t.md`, `openwrt.md`, `switch.md`, `guestshell.md`, `esp32.md`, `seed.md`, `testing.md`, `backends.md` (adding a backend), `accesspoint.md` (showing an access point) |
 | `examples/` | `one-switch.yaml` (the README's quick start), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `.github/workflows/lab-stack.yml` | `tools/lab-stack.py` on a GitHub runner, started by hand (`docs/testing.md`, "Stack test") |
@@ -101,6 +107,8 @@ at the top. These exist and need somebody with the hardware:
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
+- **Unmanaged switches with an ESP32** (`docs/esp32.md`) is an experiment on one TL-SG108. The chip's ID and a copy of its settings memory from other cheap switches
+  come first, then reports from days of use with real devices.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,
   and has run on one Realtek RTL9302D only. The output of `dragoman-switch -probe` from any other is the first thing it
   needs; then what each feature really does there. The container's OpenWrt translators (`docs/openwrt.md`) are not in use.

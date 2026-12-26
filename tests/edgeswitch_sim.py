@@ -47,6 +47,7 @@ class EdgeSwitch:
         self.strike, self.dead, self.typed, self.saves, self.logins, self.t0 = {}, False, [], 0, 0, time.time()
         self.asks, self.enter, self.restarts, self.cleared = True, False, 0, []      # `clear counters` and `reload` ask first
         self.name_limit = 64
+        self.slow = False           # whether the ports do 10 and 100 Mbit/s: those of an ES-16-XG never answer such a `speed`
         self.leaves = {}            # what leaving a port-channel sets on the port, for a firmware that does
         self.hides = False          # general mode's settings are shown only in general mode
         self.loop, ready = asyncio.new_event_loop(), threading.Event()
@@ -100,6 +101,8 @@ class EdgeSwitch:
                 strike = self.strike.get(cmd)
                 if mode[-1] != ">" and not cmd.startswith("show ") and cmd != "terminal length 0":
                     self.typed.append(cmd)
+                if not self.slow and re.match(r"speed 100? ", cmd):
+                    continue
                 if strike == "cut":
                     break
                 if cmd == "reload" and mode[-1] == "#" and not strike:
@@ -213,7 +216,7 @@ class EdgeSwitch:
             p["lag"] = int(m[2]) if m[1] == "addport" else 0
             if m[1] == "deleteport":
                 p.update(copy.deepcopy(self.leaves))
-        elif (m := re.fullmatch(r"speed (100|1000|10G) (full|half)-duplex", cmd)) and "speed" in p:
+        elif (m := re.fullmatch(r"speed (10|100|1000|10G) (full|half)-duplex", cmd)) and "speed" in p:
             p["speed"] = f"{m[1]} {m[2].capitalize()}"
         elif cmd == "auto-negotiate" and "speed" in p:
             p["speed"] = ""
