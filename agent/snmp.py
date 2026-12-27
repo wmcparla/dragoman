@@ -22,6 +22,7 @@ import backend
 import polled
 import portcfg
 import uplink
+from cisco_lagmirror import annotate
 from polled import PolledBackend
 
 log = logging.getLogger("dragoman.snmp")
@@ -34,6 +35,11 @@ ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
 IF, IFX = "1.3.6.1.2.1.2.2.1", "1.3.6.1.2.1.31.1.1.1"
 D1D, D1Q, LLDP = "1.3.6.1.2.1.17", "1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1"
 UPTIME = "1.3.6.1.2.1.1.3"
+# Which aggregation a port is in, by ifIndex: dot3adAggPortAttachedAggID, and for a Catalyst's static channels pagpGroupIfIndex. 0 or
+# the port itself for none.
+LAG_OF, GROUP = "1.2.840.10006.300.43.1.2.1.1.13", "1.3.6.1.4.1.9.9.98.1.1.1.1.8"
+LACP_STATE, PARTNER = "1.2.840.10006.300.43.1.2.1.1.21", "1.2.840.10006.300.43.1.1.1.1.8"    # by port, by aggregation
+BUNDLED = 0x1C         # LacpState: synchronization, collecting and distributing
 ROUTE_HOP, ARP = "1.3.6.1.2.1.4.21.1.7", "1.3.6.1.2.1.4.22.1.2"    # ipRouteNextHop by destination, ipNetToMediaPhysAddress
 GATEWAY_EVERY = 600     # seconds between looks at the switch's default route
 VTP_VLANS = "1.3.6.1.4.1.9.9.46.1.3.1.1"     # vtpVlanEntry, by VTP domain and VLAN: .2 state, .3 type
@@ -320,13 +326,17 @@ class SnmpBackend(PolledBackend):
         counters = {}
         for key, columns in COUNTERS.items():
             counters[key] = next((t for t in map(self.client.walk, columns) if t), {})
-        macs = self._macs(base)
+        macs, channels = self._macs(base), self._channels()
+        for agg, members in channels.items():       # what is behind an aggregation is shown on its first port with a link
+            first = next((n for n in members if ifs["oper"].get(self.ports[n - 1]) == 1), members[0])
+            macs.setdefault(self.ports[first - 1], []).extend(macs.get(agg, []))
+        in_channel = {n: agg for agg, members in channels.items() for n in members}
         state, cost = self.client.walk(f"{D1D}.2.15.1.3"), self.client.walk(f"{D1D}.2.15.1.5")
         port_of, root = {i: p for p, i in base.items()}, next(iter(self.client.walk(f"{D1D}.2.7").values()), 0)
         rows = []
         for idx, i in enumerate(self.ports, start=1):
             up, name = ifs["oper"].get(i) == 1, label(ifs["name"].get(i)) or label(ifs["descr"].get(i))
-            mbps, p = ifs["speed"].get(i, 0), port_of.get(i, 0)
+            mbps, p = ifs["speed"].get(i, 0), port_of.get(i) or port_of.get(in_channel.get(idx), 0)    # its spanning tree is the channel's
             sfp = mbps >= 10000 or bool(re.search(r"sfp|ten|xg|10g", name, re.I))
             c = {k: t[i] for k, t in counters.items() if i in t}
             for way in ("rx", "tx"):
@@ -338,6 +348,7 @@ class SnmpBackend(PolledBackend):
                 else "alternate"
             rows.append(polled.row(idx, name, up, mbps, sfp, True, ifs["admin"].get(i) != 2, macs.get(i, []), c,
                                    **polled.stp_fields(role, s, cost.get(str(p), 0), False, up)))
+        self._show_channels(rows, channels)
         if self.poe:
             self._read_poe(base)
         kind, own = (next(iter(self.client.walk(f"{LLDP}.3.{n}").values()), None) for n in (1, 2))
@@ -346,6 +357,30 @@ class SnmpBackend(PolledBackend):
             self._read_gateway()
         ticks = next(iter(self.client.walk(UPTIME).values()), None)
         return rows, {} if ticks is None else {"uptime": ticks // 100}, self._neighbours(ifs, base), {}
+
+    def _channels(self):
+        """{ifIndex of an aggregation: [its UniFi ports]}. A switch may give each port in none an aggregation of its own: such a one
+        has one port, and is not shown as one."""
+        found = {}
+        for table in (self.client.walk(LAG_OF), self.client.walk(GROUP)):
+            for n, i in enumerate(self.ports, start=1):
+                agg = str(table.get(i, 0))
+                if agg not in ("0", i) and agg not in self.ports:
+                    found.setdefault(agg, set()).add(n)
+        return {agg: sorted(members) for agg, members in sorted(found.items(), key=lambda x: int(x[0]))}
+
+    def _show_channels(self, rows, channels):
+        shown = {k: v for k, v in channels.items() if len(v) > 1}
+        if not shown:
+            return
+        states, partners, live = self.client.walk(LACP_STATE), self.client.walk(PARTNER), {}
+        for lag, (agg, members) in enumerate(shown.items(), start=1):
+            said = {n: states[self.ports[n - 1]] for n in members if states.get(self.ports[n - 1])}
+            partner = partners.get(agg)
+            if said:        # LACP, not a static channel
+                live[lag] = {"bundled": {n for n, s in said.items() if s[0] & BUNDLED == BUNDLED},
+                             "partner": mac(partner) if partner and len(partner) == 6 and any(partner) else None}
+        annotate(rows, dict(enumerate(shown.values(), start=1)), live)
 
     # --- PoE ----------------------------------------------------------------------------------------------------------
     def _read_poe(self, base):

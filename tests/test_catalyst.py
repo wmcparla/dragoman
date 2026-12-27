@@ -109,6 +109,13 @@ class CatalystTest(unittest.TestCase):
         self.assertEqual(self.sw.sets, [])
         self.assertIn("ports [6, 7] are in a link aggregation", "\n".join(logs.output))
 
+    def test_a_channel_as_the_uplink(self):
+        """Ports 6 and 7: one link is enough for changes to go on, none is not."""
+        for down, result in ((("6",), True), (("6", "7"), False)):
+            b = self.make(catalyst_sim.mib() | {f"{catalyst_sim.IF}.8.1010{n}": 2 for n in down}, SNMP_UPLINK="6")
+            self.assertIs(b.apply(config({4: {"access": 4}})), result)
+            self.assertEqual(len(self.sw.sets), int(result))
+
     def test_refusals(self):
         m = catalyst_sim.mib()
         other = {f"{catalyst.DESCR}.0": b"Cisco IOS Software, IOS-XE Software, Catalyst L3 Switch Software"}

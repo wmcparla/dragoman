@@ -17,13 +17,12 @@ import polled
 import portcfg
 import snmp
 from polled import PolledBackend
-from snmp import D1Q, IF, IFX, SnmpBackend, SnmpError, ber_int, ber_oid, tlv
+from snmp import D1Q, IF, IFX, LAG_OF, SnmpBackend, SnmpError, ber_int, ber_oid, tlv
 
 log = logging.getLogger("dragoman.snmp")
 
 EGRESS, UNTAGGED, ROW, VNAME, PVID = f"{D1Q}.3.1.2", f"{D1Q}.3.1.4", f"{D1Q}.3.1.5", f"{D1Q}.3.1.1", f"{D1Q}.5.1.1"
 ADMIN, ALIAS = f"{IF}.7", f"{IFX}.18"
-LAG_OF = "1.2.840.10006.300.43.1.2.1.1.13"   # dot3adAggPortAttachedAggID: 0 for a port in no aggregation
 CONFIRM = 20
 # agentSaveConfig and agentSaveConfigStatus of NETGEAR-SMART-SWITCHING-MIB. The only command of this group that may ever be
 # written: its neighbours reset the switch to factory settings (.2) and restart it (.10).

@@ -121,6 +121,8 @@ class PolledBackend(Backend, abc.ABC):
         self._stale_since, self.table_stale = 0, False
         up = next((r for r in self._rows if r["port_idx"] == self.uplink), None) if self.uplink else \
             self._guess.pick(self._rows, self.gateways, self.kinds)
+        if up and not up["up"] and up.get("lag_member"):        # an aggregation is the uplink as long as one of its links is up
+            up = next((r for r in self._rows if r["up"] and r.get("lag_idx") == up["lag_idx"]), up)
         if up:
             up["is_uplink"] = True
 

@@ -45,6 +45,7 @@ If that is not the order on the front of the switch, or a management port is in 
 | ports: link, speed, disabled, traffic, errors | IF-MIB |
 | clients per port and VLAN | Q-BRIDGE-MIB, else BRIDGE-MIB ("Classic IOS" below) |
 | spanning-tree state and cost | BRIDGE-MIB |
+| aggregated ports | IEEE8023-LAG-MIB, CISCO-PAGP-MIB |
 | neighbours in the topology | LLDP-MIB |
 | uptime | SNMPv2-MIB |
 | PoE, with `SNMP_POE=1` | POWER-ETHERNET-MIB, CISCO-POWER-ETHERNET-EXT-MIB |
@@ -59,13 +60,22 @@ For a Catalyst without IOS XE (2960, 2960-X, 3560, 3750). `snmp-server community
 - **Clients:** this IOS lists only VLAN 1's clients under the plain community, and those of VLAN 4 under `<name>@4`. The agent takes the VLANs
   from CISCO-VTP-MIB and reads each one; the switch accepts these names by itself. A VLAN that does not answer is logged and tried
   again after 10 minutes. With many VLANs they take turns, so a client can show up a little later.
-- **Not seen:** clients behind a port-channel. On an uplink that does not matter, but name the uplink with `SNMP_UPLINK`. Spanning-tree state is
+- **Port-channels** are shown as aggregated ports ("Link aggregation" below). Spanning-tree state is
   that of VLAN 1.
 - **Port VLANs:** read from Cisco's own tables (CISCO-VTP-MIB for trunks, CISCO-VLAN-MEMBERSHIP-MIB for access ports and their voice VLAN). UniFi
   shows them only when the agent may write them into the controller: set `CONTROLLER_URL` and a login ("The controller's settings"
   below). Without it UniFi shows its own default, every VLAN on every port, whatever the switch does. Each VLAN has to be a network in UniFi.
 - **`Fa0`**, the management port, is not mapped.
 - **UniFi access points** are placed by the same client tables, so one in another VLAN than 1 needs them read too.
+
+## Link aggregation
+
+Ports the switch has bundled (LACP, and on a Catalyst also a static or PAgP channel) are shown as an aggregation. UniFi cannot make, change or undo one
+on this backend.
+
+- The clients behind it are shown on its first port with a link.
+- As the uplink, name any of its ports in `SNMP_UPLINK`. While that one has no link, another port of the bundle counts.
+- A port that is set up for a bundle but not taken into it is shown as an ordinary port. `show etherchannel summary` says why.
 
 ## The switch's own MAC
 
@@ -143,4 +153,5 @@ On a RouterOS 7.25.3 CHR: ports, traffic, clients with their VLAN, spanning tree
 Network 10.6.109 lab controller. On a vQFX with Junos 19.4R1: interfaces, traffic and uptime. A wrong community is
 reported as such.
 
-Not proven: every TP-Link, other Netgear and Cisco models and firmware, and link aggregation.
+Not proven: every TP-Link, other Netgear and Cisco models and firmware, and link aggregation: a simulated
+switch's was shown right by Network 10.6.109 and 11.1.65, also with one link down.

@@ -246,6 +246,50 @@ class SnmpTest(unittest.TestCase):
         seeded = b.seeder.seed.call_args[0][0]
         self.assertEqual((seeded[2]["native"], seeded[2]["tagged"]), (4, frozenset({3})))
 
+    def channel(self, *up, lacp=True, **more):
+        """Ports 1 and 2 in port-channel 5001, which has its own bridge port (49), clients and spanning tree; `up` have a link."""
+        m = {k: v for k, v in classic(1, 4).items() if not k.startswith(D1Q)} | fdb(49, 5001, 40, 41)
+        m |= {f"{IF}.8.{100 + n}": 1 if n in up else 2 for n in (1, 2, 3)} | {f"{IF}.3.5001": 53, f"{IFX}.1.5001": b"Po1", f"{IF}.8.5001": 1}
+        m |= {f"{snmp.GROUP}.101": 5001, f"{snmp.GROUP}.102": 5001, f"{snmp.GROUP}.103": 103, f"{D1D}.2.15.1.3.49": 5, f"{D1D}.2.15.1.5.49": 3,
+              f"{D1D}.2.7.0": 49}
+        m = {k: v for k, v in m.items() if k not in (f"{D1D}.1.4.1.2.1", f"{D1D}.1.4.1.2.2")}      # its members have none
+        if lacp:
+            m |= {f"{snmp.LAG_OF}.101": 5001, f"{snmp.LAG_OF}.102": 5001, f"{snmp.LAG_OF}.103": 0, f"{snmp.PARTNER}.5001": bytes([2, 0, 0, 0, 0, 238])}
+            m |= {f"{snmp.LACP_STATE}.{100 + n}": bytes([0xBC if n in up else 0xA0]) for n in (1, 2)}
+        return self.backend(m | more, vlans={4: fdb(49, 5001, 42)})
+
+    def test_a_port_channel_is_shown(self):
+        b = self.channel(1, 2)
+        self.assertEqual(self.clients(b), {1: [(40, 1), (41, 1), (42, 4)]})
+        one, two, three = b.table()
+        self.assertEqual((one["aggregate_num_ports"], one["lag_idx"], two["aggregated_by"], two["lag_idx"], "lag_idx" in three), (2, 1, 1, 1, False))
+        self.assertEqual([(s["member_port"], s["active"]) for s in one["lacp_state"]], [(1, True), (2, True)])
+        self.assertEqual(one["partner_system_id"], "02:00:00:00:00:ee")
+        self.assertEqual((one["stp_role"], two["stp_role"], one["stp_state"]), ("root", "root", "forwarding"))
+        b = self.channel(1, 2, lacp=False)
+        self.clients(b)
+        self.assertEqual(("lacp_state" in b.table()[0], b.table()[1]["aggregated_by"]), (False, 1))
+
+    def test_a_port_channel_with_a_link_down(self):
+        """Its clients and the uplink go to the port that has a link, also when the setting names the other one."""
+        b = self.channel(2)
+        b.uplink = 1
+        self.assertEqual(self.clients(b), {2: [(40, 1), (41, 1), (42, 4)]})
+        self.assertEqual([(r["port_idx"], r["up"]) for r in b.table() if r["is_uplink"]], [(2, True)])
+        self.assertEqual([s["active"] for s in b.table()[0]["lacp_state"]], [False, True])
+        b.uplink = 3        # in no channel
+        self.clients(b)
+        self.assertEqual([r["port_idx"] for r in b.table() if r["is_uplink"]], [3])
+
+    def test_an_aggregation_of_one_port_is_none(self):
+        """Switches that attach every port to an aggregator of its own, and a channel with one port left: its clients are still shown."""
+        b = self.channel(1, 2, **{f"{snmp.GROUP}.102": 102, f"{snmp.LAG_OF}.102": 0})
+        self.assertEqual(self.clients(b), {1: [(40, 1), (41, 1), (42, 4)]})
+        self.assertFalse(any("lag_idx" in r for r in b.table()))
+        b = self.backend(mib() | {f"{snmp.LAG_OF}.{100 + n}": 600 + n for n in (1, 2, 3)})
+        b.tick()
+        self.assertFalse(any("lag_idx" in r for r in b.table()))
+
     def test_the_uplink_it_finds(self):
         """Issue #160: port 1 has an access point with its clients, port 2 the router alone."""
         busy = {k: v for k, v in classic(1).items() if not k.startswith(LLDP)} | {f"{IF}.8.102": 1} | fdb(1, 101, 16, 17, 18) | fdb(2, 102, 32)

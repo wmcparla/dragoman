@@ -20,15 +20,14 @@ import backend
 import polled
 import portcfg
 import snmp
-from gs348t import ADMIN, ALIAS, DESCR, LAG_OF, OBJECT, GS348TBackend, Writer, integer, octets
-from snmp import ACCESS_VLAN, CISCO_PSE, TRUNK, TRUNK_VLANS, VOICE_VLAN, SnmpBackend, SnmpError
+from gs348t import ADMIN, ALIAS, DESCR, OBJECT, GS348TBackend, Writer, integer, octets
+from snmp import ACCESS_VLAN, CISCO_PSE, GROUP, LAG_OF, TRUNK, TRUNK_VLANS, VOICE_VLAN, SnmpBackend, SnmpError
 
 log = logging.getLogger("dragoman.snmp")
 
 ENCAPSULATION, NATIVE, MODE, STATUS = (f"{TRUNK}.{n}" for n in (3, 5, 13, 14))
 DOT1Q, ON, OFF, NO_NEGOTIATION = 4, 1, 2, 5     # vlanTrunkPortEncapsulationType, then vlanTrunkPortDynamicState
 NO_VOICE = 4096
-GROUP = "1.3.6.1.4.1.9.9.98.1.1.1.1.8"          # pagpGroupIfIndex: the port-channel; 0 or the port itself for none
 COPY = "1.3.6.1.4.1.9.9.96.1.1.1.1"             # ccCopyEntry: .3 source, .4 destination, .10 state, .14 row status
 COPY_STATES = {1: "still waiting", 2: "still saving", 3: "", 4: "the switch reports that it failed"}
 FAMILY = re.compile(r"\bC(2960|3560|3750)\w* Software", re.I)
@@ -263,6 +262,8 @@ class CatalystBackend(GS348TBackend):
         if self._stranger:
             return [self._stranger]
         up = {n for n, i in enumerate(self.ports, 1) if self._ifs["oper"].get(i) == 1}
+        for members in self._channels().values():       # a channel leads to the agent as long as one of its links does
+            up |= set(members) if up & set(members) else set()
         return refusals(want, live, self._raw, self.uplink, up, self.protect, self.most)
 
     def _operations(self, want, raw):
