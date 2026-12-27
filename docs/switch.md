@@ -5,8 +5,8 @@ UniFi switch: it informs, is adopted, reports its ports, and turns the controlle
 own `/etc/config/network`. It is a separate program from the Python agent (`agent/`), written in Go so that one
 static binary fits on the switch, and its source is `switch/`, its own Go module.
 
-Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x, RTL839x, RTL930x and RTL931x. **One
-switch has run it**: an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
+Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x, RTL839x, RTL930x and RTL931x. **We know
+of one switch that runs it**: an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
 (UniFi Network 11.2) since 2026-12-23. "Proven on hardware" and "Not proven", below, say what has and has not been
 checked there. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
 what it finds is right on that switch, and has otherwise been checked only on fake switches in the tests and in an OpenWrt
@@ -38,7 +38,7 @@ What it takes depends on what the switch runs. Only the RTL9302D switch has been
 
 | The switch | What it takes |
 |---|---|
-| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **No such switch but one has run it** |
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of one such switch that runs it** |
 | Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
 | Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
 | Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
@@ -64,7 +64,7 @@ For a switch that already runs OpenWrt:
    family has). **That a driver takes a setting does not prove that the chip acts on it**: measure what you rely on, as
    "Proven on hardware" does, and turn off in the settings what does not work.
 6. **PoE.** The agent uses OpenWrt's `realtek-poe` daemon or the kernel's PoE drivers, whichever the switch has
-   ("PoE", below). No switch with PoE has run it.
+   ("PoE", below). We have no report from a switch with PoE yet.
 7. **First run.** Dry run, then apply with the rollback on, as in the README's quick start. Keep another way in, such as the serial console. Test the rollback on purpose before you rely on
    it.
 
@@ -719,7 +719,7 @@ frames to the processor were seen on one ("Proven on hardware").
 
 ## PoE
 
-**No switch with PoE has run this.** It was written from the sources of the two things OpenWrt has for PoE and tried in a
+**We have no report from a switch with PoE yet.** It was written from the sources of the two things OpenWrt has for PoE and tried in a
 virtual machine with a stand-in for the first; try it with a device you can afford to have switched off.
 
 | | realtek-poe | A kernel PSE driver |

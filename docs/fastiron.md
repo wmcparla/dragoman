@@ -1,6 +1,6 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
-> **Warning: writing has never run on a real switch.** Showing runs on one, an ICX7250-24P on FastIron 08.0.95 (#57); changing only ran
+> **Warning: we have no report of writing to a real switch yet.** Showing runs on one, an ICX7250-24P on FastIron 08.0.95 (#57); we ran changing only
 > against a simulated one. It changes nothing until you set `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before
 > you do. If you have another ICX, a report of what it shows is what it needs next.
 
@@ -186,7 +186,7 @@ On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barre
 login, adoption, the port map, links and speeds, clients, traffic totals and, since 0.17.0, traffic rates. The parsers read its
 `show inline power` and `show lldp neighbors detail` right.
 
-PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70); nobody has run it with
+PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70); we have no report of
 `FASTIRON_POE=1` on a real one yet. No sample shows one denied power, or a stack of several units.
 
 Changing has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused

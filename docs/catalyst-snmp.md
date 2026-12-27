@@ -1,6 +1,6 @@
 # Older Cisco Catalysts: changing one from UniFi
 
-> **New, off by default, and never run on a real switch.** It was written from Cisco's MIB documents and has run on a simulated switch only.
+> **New, off by default, and tested on a simulated switch only.** It was written from Cisco's MIB documents, and we have no report from a real switch yet.
 > Try it on ports you can do without, and have another way into the switch, such as its console port.
 
 The `snmp` backend (`docs/snmp.md`) only shows a switch. With `CATALYST_CONTROL=1` the controller can also change a Catalyst 2960, 3560 or 3750
@@ -60,4 +60,4 @@ first agrees with UniFi. That saves everything the switch runs, what was changed
 ## Proven, and not
 
 On a simulated switch: every change above, and that a change that fails at any step is undone. With lab controllers (Network 10.6.109 and 11.1.65)
-and that switch: a VLAN, a trunk and a name set in UniFi reach it. Not proven: any real switch, VTP domains, private VLANs, stacks.
+and that switch: a VLAN, a trunk and a name set in UniFi reach it. Not reported yet: any real switch, VTP domains, private VLANs, stacks.

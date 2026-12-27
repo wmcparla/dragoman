@@ -116,7 +116,7 @@ A bond made by hand is never changed, and shown as an aggregation only with `ROU
 
 ## PoE
 
-> **Written from MikroTik's manual and never run on a switch**, not even a virtual one: a CHR has no PoE. Off by default.
+> **Written from MikroTik's manual and not tested**, not even on a virtual switch: a CHR has no PoE. We have no report from a real one yet. Off by default.
 
 `ROUTEROS_POE=<watts>`, the switch's PoE budget, turns it on: the controller then shows each port's power, and can turn
 PoE on (`auto-on`) or off and power-cycle a port, though never the one in `ROUTEROS_UPLINK`, where Off is logged and not done. Without it the agent neither

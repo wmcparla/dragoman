@@ -165,7 +165,7 @@ A config is refused whole, with the reason in the log, when
 
 ## PoE
 
-Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: nobody has run it on a switch with PoE. The controller then
+Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: we have no report from a switch with PoE yet. The controller then
 shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. Neither is
 done on the uplink or on a port in `EDGESWITCH_PROTECT`.
 

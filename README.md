@@ -18,36 +18,36 @@ your UniFi gear.
 
 ## Does it work with my switch?
 
-| Switch | What it can do | What it has run on | Guide |
+| Switch | What it can do | Reported or tested on | Guide |
 |---|---|---|---|
 | **Cisco Catalyst 3850** | Show and change: **working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
-| **Cisco Catalyst 3650** | Show and change: starting point | No real switch; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
+| **Cisco Catalyst 3650** | Show and change: starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **OpenWrt**, Realtek RTL9302D | Show and change: **working** | One real switch, in daily use | [switch](docs/switch.md) |
 | **OpenWrt**, other switches | Show and change: starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
 | **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | Show and change: starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
 | **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
-| **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only | [fastiron](docs/fastiron.md) |
+| **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only, no report yet | [fastiron](docs/fastiron.md) |
 | **RTLPlayground** (RTL8372/RTL8373) | Show and change: starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
 | **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
-| **Cisco SG350**, 350 and 550 series | Show and change: starting point | A simulated switch only; no real switch | [sg350](docs/sg350.md) |
+| **Cisco SG350**, 350 and 550 series | Show and change: starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear, older Cisco Catalysts**, others with SNMP | Show only: starting point | Two real Netgear GS348T, Cisco Catalysts with classic IOS (3560V2, 2960-X); no TP-Link | [snmp](docs/snmp.md) |
+| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
+| **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | Show: starting point. Change: new, off by default | Showing: a real 3560V2 and three 2960-X. Changing: a simulated switch only, no report yet | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 
-**Have a Cisco SG350 or a Catalyst 3650? Testers wanted.** Both are new and have never run on a real switch. They are in a test version,
+**Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** We have no report from a real switch yet. They are in a test version,
 [`0.23.0-rc.3`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.3), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.3`. It changes nothing
 until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).
 
-**Older Cisco Catalysts** (2960, 3560 and 3750 with classic IOS): the same, also off by default. New in the test version above and never run on a real
-switch ([catalyst-snmp](docs/catalyst-snmp.md)).
-
 **An unmanaged switch:** as an experiment, a TP-Link TL-SG108, which has no management at all, shows up in UniFi with an ESP32 wired to its board, and takes VLANs, spanning tree, 802.1X by MAC
 address, port on or off, speed and storm limits, isolation and a mirror from it. One switch, and you have to open it ([esp32](docs/esp32.md)).
 
+- **Reported or tested on** is what we know of. Others run dragoman without telling us, so "no report yet" does not mean that nobody has tried it. If yours works,
+  or doesn't, [tell us](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
 - **Working** means used on a real network. Each guide says what was proven and what was not.
 - **Starting point** means expect rough edges and missing features. Don't put one on a network you need.
 - **Show only** means nothing you set in UniFi reaches the switch, even though UniFi shows the setting as applied.

@@ -1,6 +1,6 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Warning: writing has never run on a physical switch.** Showing has run on one, an HC-SWTGW218AS on firmware V1.9.1 (issue #93).
+> **Warning: we have no report of writing to a physical switch yet.** Showing has run on one, an HC-SWTGW218AS on firmware V1.9.1 (issue #93).
 > Reading and writing ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
 > set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a dry run on it is what it needs next.
 

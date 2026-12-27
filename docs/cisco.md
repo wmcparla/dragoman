@@ -929,7 +929,7 @@ C3850-NM-2-10G uplink module only slots 3 and 4 are 10G (`Te1/1/3`, `Te1/1/4`); 
 
 ## Catalyst 3650
 
-> **No 3650 has run this.** It should work because the 3650 runs the same IOS-XE releases as the 3850, up to 16.12, with the same commands; only the
+> **We have no report from a 3650 yet.** It should work because the 3650 runs the same IOS-XE releases as the 3850, up to 16.12, with the same commands; only the
 > ports differ. Start with `CISCO_APPLY=0` and read what the agent would send. A report of a real one is welcome.
 
 `examples/catalyst-3650-48.env` is for one with 48 ports. The uplinks are built in, and their names depend on the model, so take them from
