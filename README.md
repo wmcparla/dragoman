@@ -36,9 +36,8 @@ your UniFi gear.
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
 | **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | Show: starting point. Change: new, off by default | Showing: a real 3560V2 and three 2960-X. Changing: one real 2960-X (VLANs, tagging, names) | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 
-**Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** We have no report from a real SG350 or 3650 yet, and one of changing an older Catalyst. They are in a test version,
-[`0.23.0-rc.3`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.3), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.3`. It changes nothing
-until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
+**Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** They are new in 0.23.0. We have no report from a real SG350 or 3650 yet, and
+one of changing an older Catalyst. Nothing is changed until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).
