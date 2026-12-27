@@ -2,6 +2,10 @@
 
 `agent/cisco.py` (`DEVICE_BACKEND=cisco`) puts a Cisco Catalyst behind the agent. Tested on a 3850-24T and a
 3850-12XS on IOS-XE 16.12.07. The Catalyst keeps its own OS; the agent talks to its management port.
+
+> **It needs IOS XE with RESTCONF.** A Catalyst with classic IOS (2960, 2960-X, 3560, 3750 and other older models) has none, and every
+> read ends in `HTTP Error 404`. Use the show-only SNMP backend for those: [`docs/snmp.md`](snmp.md).
+
 An experiment that runs on the switch itself: [`docs/guestshell.md`](guestshell.md).
 
 ## Read

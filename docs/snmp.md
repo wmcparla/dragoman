@@ -1,7 +1,7 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
 > **Read-only, and a starting point.** It shows a switch in the UniFi controller; it never changes the switch. It has
-> shown two real Netgear GS348T (issue #109) and a Cisco Catalyst 3560V2 (issue #139). **No TP-Link and no other Netgear
+> shown two real Netgear GS348T (issue #109), a Cisco Catalyst 3560V2 (issue #139) and a 2960-X (issue #146). **No TP-Link and no other Netgear
 > model has run it**: it is built on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
 > switch.
 
@@ -43,7 +43,7 @@ If that is not the order on the front of the switch, or a management port is in 
 | In the controller | From |
 |---|---|
 | ports: link, speed, disabled, traffic, errors | IF-MIB |
-| clients per port and VLAN | Q-BRIDGE-MIB, else BRIDGE-MIB |
+| clients per port and VLAN | Q-BRIDGE-MIB, else BRIDGE-MIB ("Classic IOS" below) |
 | spanning-tree state and cost | BRIDGE-MIB |
 | neighbours in the topology | LLDP-MIB |
 | uptime | SNMPv2-MIB |
@@ -51,6 +51,24 @@ If that is not the order on the front of the switch, or a management port is in 
 
 A table the switch does not have leaves its part empty. Temperature, CPU and duplex are not read. A port counts as
 SFP+ when it runs at 10G or its name says so.
+
+## Classic IOS
+
+For a Catalyst without IOS XE (2960, 2960-X, 3560, 3750). `snmp-server community <name> RO` is all it needs.
+
+- **Clients:** this IOS lists only VLAN 1's clients under the plain community, and those of VLAN 4 under `<name>@4`. The agent takes the VLANs
+  from CISCO-VTP-MIB and reads each one; the switch accepts these names by itself. A VLAN that does not answer is logged and tried
+  again after 10 minutes. With many VLANs they take turns, so a client can show up a little later.
+- **Not seen:** clients behind a port-channel. On an uplink that does not matter, but name the uplink with `SNMP_UPLINK`. Spanning-tree state is
+  that of VLAN 1.
+- **`Fa0`**, the management port, is not mapped.
+- **UniFi access points** are placed by the same client tables, so one in another VLAN than 1 needs them read too.
+
+## The switch's own MAC
+
+The UniFi devices next to the switch know it by the MAC in its LLDP frames, not by `DEVICE_MAC`. The agent reads that MAC and reports it as the
+switch's `service_mac`, so the controller does not draw a second, unknown switch. `DEVICE_MAC` keeps its Ubiquiti prefix. It needs LLDP on the
+switch. The switch's management address can still be listed as a client.
 
 ## PoE
 
@@ -102,6 +120,10 @@ On a Cisco Catalyst WS-C3560V2-48PS (IOS 15.0(2)SE11), with UniFi Network 10.6.1
 reported by @AKASGamingYT in issue #139: the port map (48 ports and 4 SFP as `US48PRO2`), port states, speeds, traffic, clients,
 spanning tree, uptime, the uplink found by itself, and the LLDP neighbours while LLDP was on. This IOS does not have the VLAN tables, so VLANs are
 not compared. The controller offered an update to 7.6.11.17272 until `DEVICE_VERSION` was set to that version.
+
+On a Cisco Catalyst WS-C2960X-48FPS-L (IOS 15.2(7)E14), reported by u/Traviscat on Reddit (issue #146): the port map, link, speed and the
+clients in VLAN 1. Reading the other VLANs and reporting the switch's own MAC were
+added after that report, and have run on a simulated switch with lab controllers only (Network 10.6.109 and 11.1.65).
 
 On two Netgear GS348T (software 1.0.0.16 and 1.0.0.43), with UniFi Network 11.1.65 on a Cloud Gateway Fiber: port states,
 speeds, traffic, clients, the LLDP neighbours in the topology, and the VLANs, read back after a change (issue #109). They ran

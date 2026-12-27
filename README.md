@@ -33,10 +33,10 @@ your UniFi gear.
 | **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
 | **Cisco SG350**, 350 and 550 series | Show and change: starting point | A simulated switch only; no real switch | [sg350](docs/sg350.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T, a Cisco Catalyst 3560V2; no TP-Link | [snmp](docs/snmp.md) |
+| **TP-Link Omada, Netgear, older Cisco Catalysts**, others with SNMP | Show only: starting point | Two real Netgear GS348T, Cisco Catalysts with classic IOS (3560V2, 2960-X); no TP-Link | [snmp](docs/snmp.md) |
 
 **Have a Cisco SG350 or a Catalyst 3650? Testers wanted.** Both are new and have never run on a real switch. They are in a test version,
-[`0.23.0-rc.1`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.1), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.1`. It changes nothing
+[`0.23.0-rc.2`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.2), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.2`. It changes nothing
 until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting

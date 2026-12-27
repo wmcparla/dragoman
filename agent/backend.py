@@ -170,6 +170,10 @@ class Backend(abc.ABC):
         value drops the agent's made-up field. {} keeps them."""
         return {}
 
+    # The MAC the switch gives its neighbours over LLDP, lower case, if a backend reads it. They do not know DEVICE_MAC, so the
+    # inform carries this one as `service_mac`: without it the controller draws a second, unknown switch (docs/protocol.md, "Informs").
+    chassis = None
+
     def inform(self, body):
         """The finished inform, for a device that is no switch (accesspoint.AccessPoint) to put its own tables in."""
         return body

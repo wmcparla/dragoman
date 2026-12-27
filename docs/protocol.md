@@ -43,6 +43,12 @@ What the controller uses from them, as far as tested:
 - Clients are placed on the deepest switch whose port MAC table holds their MAC.
 - Topology links come from `lldp_table`: an entry whose `chassis_id` is a known device's MAC places this device
   under that one, on `port_id`.
+- An LLDP neighbour is also recognised by a device's `service_mac` (a UniFi switch sends its LLDP frames from that address, its
+  MAC plus one). In the lab (10.6.109 and 11.1.65) a switch whose neighbour knew it by a MAC other than `mac` was drawn twice, as
+  itself and as an unknown switch, without the neighbour's port. With that MAC as `service_mac` it was drawn once, on the right port.
+  `ethernet_table` and a second `if_table` entry did not do that.
+- An access point goes under the switch whose port MAC table holds its MAC. One that was in no table was drawn on its own, also when
+  its LLDP named the switch's `mac` or `service_mac` (11.1.65).
 - Missing three informs (about 45 s) shows the device as disconnected; it is Connected again on the next inform.
 
 ### MAC table times

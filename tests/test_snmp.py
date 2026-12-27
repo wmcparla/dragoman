@@ -4,10 +4,12 @@ import os
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
+import dragoman
 import portcfg
 import snmp
 from snmp import D1D, D1Q, IF, IFX, LLDP
@@ -26,11 +28,14 @@ def key(oid):
 
 
 class Agent(threading.Thread):
-    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}."""
+    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}; `vlans` is {VLAN: such tables}, answered
+    under "community@VLAN" as classic IOS does. Any other community gets no answer."""
 
-    def __init__(self, mib, community="public", spoil=None):
+    def __init__(self, mib, community="public", spoil=None, vlans=None):
         super().__init__(daemon=True)
-        self.mib, self.community, self.spoil = sorted((key(k), k, v) for k, v in mib.items()), community, spoil
+        views = {community: mib, **{f"{community}@{v}": m for v, m in (vlans or {}).items()}}
+        self.views = {c: sorted((key(k), k, v) for k, v in m.items()) for c, m in views.items()}
+        self.spoil, self.asked = spoil, []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
@@ -44,12 +49,13 @@ class Agent(threading.Thread):
                 return
             _, body, _ = snmp.read_tlv(data, 0)
             _, community, pdu = snmp.items(body)
-            if community[1].decode() != self.community:
+            self.asked.append(community[1].decode())
+            if self.asked[-1] not in self.views:
                 continue
             number, _, bulk, binds = snmp.items(pdu[1])
             _, bind = next(snmp.items(binds[1]))
             after = key(snmp.text_oid(next(snmp.items(bind))[1]))
-            found = [(o, v) for k, o, v in self.mib if k > after][:snmp.value(*bulk)]
+            found = [(o, v) for k, o, v in self.views[self.asked[-1]] if k > after][:snmp.value(*bulk)]
             out = b"".join(snmp.tlv(0x30, snmp.ber_oid(o) + (
                 snmp.tlv(4, v) if isinstance(v, bytes) else snmp.ber_oid(v) if isinstance(v, str) else
                 snmp.tlv(0x46, v.to_bytes(v.bit_length() // 8 + 1)))) for o, v in found)
@@ -99,7 +105,32 @@ def standard_poe(*rows):
     return m
 
 
+def fdb(port, i, *macs):
+    """BRIDGE-MIB's forwarding table with MACs 02:00:00:00:00:NN on bridge port `port`, which is interface `i`."""
+    m = {f"{D1D}.1.4.1.2.{port}": i}
+    for n in macs:
+        m |= {f"{D1D}.4.3.1.2.2.0.0.0.0.{n}": port, f"{D1D}.4.3.1.3.2.0.0.0.0.{n}": 3}
+    return m
+
+
+def classic(*vlans):
+    """A Catalyst with classic IOS (issue #146): no Q-BRIDGE-MIB, VLAN 1's clients in the plain table, and the VLANs in
+    CISCO-VTP-MIB, with one that is not Ethernet."""
+    m = {k: v for k, v in mib().items() if not k.startswith(f"{D1D}.7.")} | (fdb(1, 101, 16) if vlans else {})
+    for v in vlans:
+        m |= {f"{snmp.VTP_VLANS}.2.1.{v}": 1, f"{snmp.VTP_VLANS}.3.1.{v}": 2 if v == 1002 else 1}
+    return m
+
+
 class SnmpTest(unittest.TestCase):
+    def clients(self, b):
+        """{UniFi port: [(MAC's last byte, VLAN)]} after a read."""
+        b._read_t = 0
+        with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2):
+            b.tick()
+        return {r["port_idx"]: [(int(m["mac"][-2:], 16), m["vlan"]) for m in r["mac_table"]]
+                for r in b.table() if r["mac_table"]}
+
     def backend(self, tables, **agent):
         a = Agent(tables, **agent)
         self.addCleanup(a.sock.close)
@@ -156,11 +187,55 @@ class SnmpTest(unittest.TestCase):
         self.assertTrue(b.first.held)
 
     def test_a_switch_without_vlan_tables_is_still_shown(self):
-        b = self.backend({k: v for k, v in mib().items() if not k.startswith(D1Q)})
+        b = self.backend(classic())
         b.tick()
         self.assertEqual(len(b.table()), 3)
         self.assertIs(b.apply(cfg()), True)
         self.assertIsNone(b.problem())
+
+    def test_clients_of_every_vlan_on_classic_ios(self):
+        """Bridge port 1 is another interface in VLAN 4, and an address on a port-channel (5001) is on no mapped port."""
+        with mock.patch.object(snmp, "Client", side_effect=snmp.Client) as made:
+            b = self.backend(classic(1, 3, 4, 1002), vlans={3: {f"{D1D}.1.4.1.2.1": 101}, 4: fdb(1, 102, 32, 33) | fdb(9, 5001, 34)})
+            self.assertEqual(self.clients(b), {1: [(16, 1)], 2: [(32, 4), (33, 4)]})
+        self.assertEqual([c.args[2] for c in made.call_args_list], ["public", "public@3", "public@4"])
+
+    def test_the_mac_the_neighbours_know(self):
+        """The switch's LLDP chassis ID goes out as service_mac; without LLDP, or when it is DEVICE_MAC, the agent's own stays."""
+        own = {f"{LLDP}.3.1.0": 4, f"{LLDP}.3.2.0": bytes.fromhex("0200000000EE")}
+        state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
+        for tables, mac, want in ((own, "02:00:00:00:00:01", "02:00:00:00:00:ee"), ({}, "02:00:00:00:00:01", "02:00:00:00:00:02"),
+                                  (own, "02:00:00:00:00:ee", "02:00:00:00:00:ef")):
+            b = self.backend(mib() | tables)
+            b.tick()
+            with mock.patch.object(dragoman, "MAC", mac):
+                self.assertEqual(dragoman.payload(state, b, "192.0.2.2")["service_mac"], want)
+
+    def test_a_vlan_that_does_not_answer_is_left_for_later(self):
+        b = self.backend(classic(1, 3, 4), vlans={4: fdb(1, 102, 32)})
+        with self.assertLogs("dragoman.snmp") as logs:
+            self.assertEqual(self.clients(b), {1: [(16, 1)], 2: [(32, 4)]})
+            self.assertEqual(self.clients(b), {1: [(16, 1)], 2: [(32, 4)]})
+        said = [m for m in logs.output if "VLAN 3" in m]
+        self.assertEqual(len(said), 1)
+        self.assertNotIn("public", said[0])
+        self.assertIsNone(b.problem())
+
+    def test_vlans_that_do_not_fit_in_one_read_take_turns(self):
+        b = self.backend(classic(1, 3, 4), vlans={3: fdb(1, 101, 48), 4: fdb(1, 102, 32)})
+        with mock.patch.object(snmp, "VLAN_BUDGET", 0.005):
+            b._vlan_table = mock.Mock(side_effect=lambda v: time.sleep(0.01) or {})
+            for _ in range(3):
+                self.clients(b)
+        self.assertLessEqual(len(b._vlan_table.call_args_list), 3)
+        self.assertEqual({c.args[0] for c in b._vlan_table.call_args_list}, {3, 4})
+
+    def test_a_vlan_that_is_removed_takes_its_clients_along(self):
+        b = self.backend(classic(1, 4), vlans={4: fdb(1, 102, 32)})
+        self.assertIn(2, self.clients(b))
+        walk = b.client.walk
+        b.client.walk = lambda oid: {} if oid.startswith(snmp.VTP_VLANS) else walk(oid)
+        self.assertEqual(self.clients(b), {1: [(16, 1)]})
 
     def poe(self, tables, **env):
         patch = mock.patch.dict(os.environ, {"SNMP_POE": "1"} | env)
@@ -219,9 +294,10 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual((self.poe({}).poe_ports(), self.poe({}).poe_budget()), ({}, 0))
 
     def test_port_choice(self):
-        ifs = {"type": {"1": 6, "2": 53, "10": 6, "9": 117}}
+        ifs = {"type": {"1": 6, "2": 53, "10": 6, "9": 117, "14002": 6}, "name": {"1": b"Fa0/1", "14002": b"Fa0"}}
         self.assertEqual(snmp.pick(ifs, "auto"), ["1", "9", "10"])
         self.assertEqual(snmp.pick(ifs, "9-10,1"), ["9", "10", "1"])
+        self.assertEqual(snmp.pick(ifs, "1,14002"), ["1", "14002"])
 
     def test_wrong_community_and_nonsense(self):
         for kw, error in (({"community": "other"}, ConnectionError), ({"spoil": lambda a: [b"\x30\x05ab"]}, snmp.SnmpError),

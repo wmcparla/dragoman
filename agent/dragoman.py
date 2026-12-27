@@ -419,6 +419,7 @@ def payload(state, ports, ip):
         **lifecycle.ConfigApply(state).report(),   # cfgversion (only what was applied), commit_errors
         **identity.fields(MODEL),   # bootloader, board revision, manufacturer: a real one's, or a guess
         **identity.common(MAC, ip, now, uptime),
+        **({"service_mac": ports.chassis} if ports.chassis not in (None, MAC) else {}),
         # With DEVICE_IP the container's own network is not the one the controller sees.
         **({} if os.environ.get("DEVICE_IP") else identity.network()),
         "satisfaction": device_satisfaction(table), "satisfaction_reason": 0,
