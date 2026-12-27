@@ -91,6 +91,8 @@ Run on one switch: @AKASGamingYT, whose patch this follows, tried it on a Cataly
 device. The watts are what that switch set aside for a device, not what the device draws: on every port it reports the same number as
 allocated and as consumed. The number can still change while a device is connected, when the device asks for another amount over LLDP.
 
+Also on a Catalyst WS-C2960X-48LPD-L (issue #150): the watts per port and the 370 W budget, ports that only power something included.
+
 ## The controller's settings
 
 Nothing the controller sends reaches the switch. The agent compares it with the switch's port names and disabled ports, and
