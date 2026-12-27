@@ -159,6 +159,18 @@ class Parsing(unittest.TestCase):
         self.assertTrue(rows[0]["is_uplink"])
         self.assertEqual((rows[0]["speed"], rows[0]["full_duplex"]), (1000, True))
 
+    def test_uplink_lldp(self):
+        self.assertEqual(engenius.uplink_lldp(""), [])
+        entry = engenius.uplink_lldp("74:83:c2:31:b8:97", 4)
+        self.assertEqual(entry, [{
+            "chassis_id": "74:83:C2:31:B8:97",
+            "is_wired": True,
+            "local_port_idx": 1,
+            "local_port_name": "eth0",
+            "port_id": "Port 4",
+            "port_descr": "Port 4",
+        }])
+
 
 class InformIntegration(unittest.TestCase):
     def test_backend_produces_valid_ap_inform(self):

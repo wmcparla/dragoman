@@ -23,8 +23,11 @@ Read-only backend (`DEVICE_BACKEND=engenius`, `agent/engenius.py`) that polls an
 | `EPC_TIMEZONE` | no | `America/Los_Angeles` | Timezone header for `/api/v1/user/auth` |
 | `EPC_TLS_VERIFY` | no | `1` | Set `0` to skip TLS verification for a self-signed LAN IP |
 | `EPC_ACTIVE_WINDOW` | no | `300` | Max age in seconds behind AP `last_seen` for a client to be reported as connected |
+| `EPC_UPLINK_MAC` | no | — | Optional upstream switch MAC reported in `lldp_table` for UniFi topology placement |
+| `EPC_UPLINK_PORT` | no | — | Optional upstream switch port number paired with `EPC_UPLINK_MAC` |
 
 ## Proven / not proven
 
 - Proven: live read-only polling against EPC 1.8.8 (`EWS356-FIT` and `EWS276-FIT`): AP discovery, SSIDs, channel utilization, and active client counts matching `information.client_count`.
-- Not proven: adopting/displaying the resulting inform in a live UniFi controller, 6 GHz / Wi-Fi 7 radios, or write/management operations (read-only only).
+- Proven: adoption and live display of 4 APs (`U7PG2`) and their active wireless clients on a UCG Fiber (after creating a matching WLAN scoped to those APs).
+- Not proven: 6 GHz / Wi-Fi 7 radios, or write/management operations (read-only only).

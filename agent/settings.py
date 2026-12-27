@@ -470,6 +470,8 @@ SPEC = [
     Setting("EPC_AP_ID", None, "engenius", None, "Target AP ID on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
     Setting("EPC_AP_NAME", None, "engenius", None, "Target AP name on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
     Setting("EPC_ACTIVE_WINDOW", "300", "engenius", integer(30, 86400), "Seconds behind AP `last_seen` for a client to count as connected."),
+    Setting("EPC_UPLINK_MAC", None, "engenius", mac, "Optional upstream switch MAC address reported in `lldp_table` for UniFi topology placement.", empty_ok=True),
+    Setting("EPC_UPLINK_PORT", None, "engenius", integer(1), "Optional upstream switch port number paired with `EPC_UPLINK_MAC`.", empty_ok=True),
     # SNMP backend (read-only)
     Setting("SNMP_HOST", None, "snmp", host, "The switch's management address.", required=True),
     Setting("SNMP_PORT", "161", "snmp", integer(1, 65535), "Its SNMP port."),

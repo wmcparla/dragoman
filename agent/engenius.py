@@ -356,6 +356,21 @@ def _select_ap(aps, target_mac=None, target_id=None, target_name=None):
     return None
 
 
+def uplink_lldp(uplink_mac, uplink_port=None):
+    """Build an optional single lldp_table entry for UniFi topology placement."""
+    if not uplink_mac:
+        return []
+    port_text = f"Port {uplink_port}" if uplink_port else ""
+    return [{
+        "chassis_id": _norm_mac(uplink_mac).upper(),
+        "is_wired": True,
+        "local_port_idx": 1,
+        "local_port_name": "eth0",
+        "port_id": port_text,
+        "port_descr": port_text,
+    }]
+
+
 class EnGeniusBackend(accesspoint.AccessPoint, polled.PolledBackend):
     label = "engenius"
     docs = "docs/engenius.md"
@@ -373,6 +388,8 @@ class EnGeniusBackend(accesspoint.AccessPoint, polled.PolledBackend):
         self.target_mac = os.environ.get("EPC_AP_MAC", "")
         self.target_id = os.environ.get("EPC_AP_ID", "")
         self.target_name = os.environ.get("EPC_AP_NAME", "")
+        self.uplink_mac = os.environ.get("EPC_UPLINK_MAC", "")
+        self.uplink_port = _parse_int(os.environ.get("EPC_UPLINK_PORT"))
         self.client = EpcClient(url, email, password, time_zone=tz, verify_tls=verify_tls)
         self._org_id = self._hv_id = self._net_id = self._dev_id = None
         super().__init__(state_dir, mac, url, [1], uplink=1, apply=False, repin=False, repin_var="")
@@ -427,7 +444,7 @@ class EnGeniusBackend(accesspoint.AccessPoint, polled.PolledBackend):
             sys_info["uptime"] = int(info["uptime"])
         if info.get("cpu_loading") is not None:
             sys_info["cpu"] = int(info["cpu_loading"])
-        return parse_port_rows(ap), sys_info, [], {}
+        return parse_port_rows(ap), sys_info, uplink_lldp(self.uplink_mac, self.uplink_port), {}
 
     def read_config(self):
         return portcfg.Config(ports={}, priority=None)

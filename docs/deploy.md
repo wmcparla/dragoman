@@ -284,6 +284,8 @@ the two differ or when the code reads a variable that is not in it.
 | `EPC_AP_ID` | unset | engenius | Target AP ID on EPC (alternative to `EPC_AP_MAC`). |
 | `EPC_AP_NAME` | unset | engenius | Target AP name on EPC (alternative to `EPC_AP_MAC`). |
 | `EPC_ACTIVE_WINDOW` | `300` | engenius | Seconds behind AP `last_seen` for a client to count as connected. |
+| `EPC_UPLINK_MAC` | unset | engenius | Optional upstream switch MAC address reported in `lldp_table` for UniFi topology placement. |
+| `EPC_UPLINK_PORT` | unset | engenius | Optional upstream switch port number paired with `EPC_UPLINK_MAC`. |
 | `SNMP_HOST` | required | snmp | The switch's management address. |
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
