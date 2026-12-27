@@ -1,6 +1,6 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Warning: writing has never run on a physical switch.** Showing has run on one, an HC-SWTGW218AS on firmware V1.9.1 (issue #93).
+> **Warning: we have no report of writing to a physical switch yet.** Showing has run on one, an HC-SWTGW218AS on firmware V1.9.1 (issue #93).
 > Reading and writing ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
 > set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a dry run on it is what it needs next.
 
@@ -221,7 +221,7 @@ controller, then ports moved to other VLANs, tagged and untagged, one disabled a
 On a physical switch, an HC-SWTGW218AS on V1.9.1 with 8 + 1 ports (issue #93; dragoman 0.16.0, read-only, UniFi Network 10.6.111):
 adopted, and the link speeds of all nine ports (100M, 1G and 2.5G, and 10G on the SFP+ port), the uplink and the clients per port and
 VLAN were read. A dry run on it with 0.20.0 logged the VLAN forms for all nine ports, and its owner found them right but for one, a
-PVID that is now left alone. Nothing was changed on it.
+PVID. With 0.21.0 the dry run leaves that PVID alone, and shows the forms while the first config is held. Nothing was changed on it.
 
 What is under "More on V1.9.1" ran on the ZX-SWTGW218AS V1.9.1 firmware with HC-SWTGW218AS stored as its model name (2026-12-25): all of it set
 at once, read back, saved, the power cut, read again and taken back, after which every settings page was as before. The connection was

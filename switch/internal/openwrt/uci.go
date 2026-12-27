@@ -2,7 +2,6 @@ package openwrt
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,47 +83,4 @@ func (s Section) linesIn(config string) ([]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// Batch is the lines of every section, in order, as one `uci batch` text.
-func Batch(sections []Section) (string, error) {
-	var lines []string
-	for _, s := range sections {
-		l, err := s.Lines()
-		if err != nil {
-			return "", err
-		}
-		lines = append(lines, l...)
-	}
-	return strings.Join(lines, "\n") + "\n", nil
-}
-
-var reOwned = regexp.MustCompile(`(?m)^set ` + Config + `\.(` + Prefix + `\w+)=`)
-
-// Owned is the section names (without the config) a batch writes, sorted.
-func Owned(batch string) []string {
-	var out []string
-	for _, m := range reOwned.FindAllStringSubmatch(batch, -1) {
-		out = append(out, m[1])
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// Stale is the delete lines for the agent's sections on the switch (existing: section names as `uci show network`
-// lists them) that the batch does not write: a VLAN that is gone from the controller, say.
-func Stale(batch string, existing []string) []string {
-	keep := map[string]bool{}
-	for _, n := range Owned(batch) {
-		keep[n] = true
-	}
-	names := slices.Clone(existing)
-	slices.Sort(names)
-	var out []string
-	for _, n := range slices.Compact(names) {
-		if strings.HasPrefix(n, Prefix) && !keep[n] {
-			out = append(out, "delete "+Config+"."+n)
-		}
-	}
-	return out
 }

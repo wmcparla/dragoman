@@ -5,8 +5,8 @@ The agent sends the switch's admin password over both. The first connection to e
 switch presented in STATE_DIR/pins.json; every later connection must present the same, or it is refused before a
 password is sent and the agent logs an error. CISCO_REPIN=1 replaces the stored identity with whatever the switch
 presents on the first connection of each kind after the agent starts (after a switch was replaced, reset or given
-a new certificate); unset it again afterwards. The MikroTik and Juniper backends pin the same way,
-with ROUTEROS_REPIN and JUNOS_REPIN.
+a new certificate); unset it again afterwards. The other backends that use TLS or SSH pin the same way,
+each with its own *_REPIN.
 
 SSH: with a pin, asyncssh checks the host key during the key exchange (known_hosts given as a list of trusted
 keys), so the password is never offered to another key. TLS: the certificate is checked right after the handshake,

@@ -1,0 +1,95 @@
+### show interfaces switchport
+Gathering information...
+
+Name: te1/0/1
+Switchport: enable
+Administrative Mode: access
+Operational Mode: down
+Access Mode VLAN: 1
+Access Multicast TV VLAN: none
+Trunking Native Mode VLAN: 1
+Trunking VLANs: 1
+2-4094 (Inactive)
+General PVID: 1
+General VLANs: none
+General Egress Tagged VLANs: none
+General Forbidden VLANs: none
+General Ingress Filtering: enabled
+General Acceptable Frame Type: all
+Customer Mode VLAN: none
+Private-vlan host-association Secondary VLAN: none
+Protected: Enabled, Uplink is te1/0/1
+
+Classification rules:
+
+Classification Type          Group ID     VLAN ID
+-------------------          --------     -------
+Protocol                            1          19
+MAC                                 1          77
+### show spanning-tree
+Spanning tree enabled mode RSTP
+Default port cost method: long
+Root ID      Priority              32768
+Interfaces
+Name         State      Prio. No   Cost    Sts      Role      PortFast Type
+------       ------     ------     -----   ---      ----      ------- ----------
+te1/0/1      Enabled 128.1         20000   FRW      Root      No        P2p (RSTP)
+te1/0/2      Enabled 128.2         20000   FRW      Desg      No        Shared (STP)
+te1/0/3      Disabled 128.3        20000   -        -         -         -
+te1/0/4      Enabled 128.4         20000   BLK      Altn      No        Shared (STP)
+te1/0/5      Enabled 128.5         20000   DIS      -         -         -
+### show spanning-tree detail
+Spanning tree enabled mode RSTP
+Default port cost method: long
+Root ID      Priority              32768
+             Address               02:00:00:00:e0:00
+             Root Port             te1/0/1
+Bridge ID    Priority              36864
+             Address               02:00:00:00:7a:00
+Port 1 (te1/0/1) enabled
+State: Forwarding                          Role: Root
+Port id: 128.1                             Port cost: 20000
+Type: P2p (configured: auto) RSTP          Port Fast: No (configured:no)
+Guard root: Disabled                       BPDU guard: Disabled
+Port 3 (te1/0/3) disabled
+State: N/A                                 Role: N/A
+Port id: 128.3                             Port cost: 20000
+Type: N/A (configured: auto)               Port Fast: N/A (configured:no)
+Guard root: Disabled                       BPDU guard: Disabled
+### show interfaces counters
+Port          InUcastPkts      InMcastPkts   InBcastPkts   InOctets
+---------- ------------ ------------ ------------ ------------
+te1/0/1                0              0            0            0
+Port          OutUcastPkts OutMcastPkts OutBcastPkts       OutOctets
+---------- ------------ ------------ ------------ ------------
+te1/0/1                0              1            35          7051
+Alignment Errors: 0
+### show interfaces port-channel
+Load balancing: src-dst-mac.
+Gathering information...
+Channel   Ports
+-------   -----
+Po1       Active: 1,Inactive: te1/0/2-3
+### show vlan
+Created by: S-Static, G-GVRP, R-Radius Assigned VLAN, V-Voice VLAN
+VLAN         Name       Tagged Ports        UnTagged Ports         Created by
+-----     -----------   --------------      --------------         ----------
+1         Default                           te1/0/1                S
+10        Marketing     te1/0/2             te1/0/2                S
+91         11           te1/0/2-4           te1/0/2                SGR
+### show system
+System Description:                           SG350-24P
+System Up Time (days,hour:min:sec):           03,02:27:46
+Unit             Type
+---- -----------------
+1             SG350-24P
+Unit Temperature (Celsius) Temperature Sensor Status
+---- --------------------- -------------------------
+1                  42                        OK
+### show cpu utilization
+CPU utilization service is on.
+five seconds: 5%; one minute: 3%; five minutes: 3%
+### show errdisable interfaces
+Interface             Reason
+------------          ------------------
+te1/0/1             stp-bpdu-guard

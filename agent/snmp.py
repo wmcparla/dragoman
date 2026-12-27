@@ -2,7 +2,10 @@
 
 It shows the switch in the controller (ports, traffic, clients, spanning tree, LLDP neighbours) and compares its VLANs
 with the controller's config, but never changes it: how a switch takes a VLAN change over SNMP differs from vendor to
-vendor, and a wrong guess cuts off a network. Only standard MIBs are read: IF-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB.
+vendor, and a wrong guess cuts off a network. Standard MIBs are read: IF-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB, and with
+SNMP_POE=1 POWER-ETHERNET-MIB, plus Cisco's CISCO-POWER-ETHERNET-EXT-MIB for the watts of each port. On a Catalyst with
+classic IOS the clients are read VLAN by VLAN, from CISCO-VTP-MIB's list, and the ports' VLANs from that MIB (trunks) and
+CISCO-VLAN-MEMBERSHIP-MIB (access ports).
 
 SNMPv2c with a small client of its own (GetBulk over UDP, no package needed). The community travels in clear text:
 give the switch a read-only one that answers this host alone.
@@ -15,6 +18,7 @@ import re
 import socket
 import time
 
+import backend
 import polled
 import portcfg
 from polled import PolledBackend
@@ -29,6 +33,19 @@ ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
 IF, IFX = "1.3.6.1.2.1.2.2.1", "1.3.6.1.2.1.31.1.1.1"
 D1D, D1Q, LLDP = "1.3.6.1.2.1.17", "1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1"
 UPTIME = "1.3.6.1.2.1.1.3"
+VTP_VLANS = "1.3.6.1.4.1.9.9.46.1.3.1.1"     # vtpVlanEntry, by VTP domain and VLAN: .2 state, .3 type
+TRUNK = "1.3.6.1.4.1.9.9.46.1.6.1.1"         # vlanTrunkPortEntry, by ifIndex
+TRUNK_VLANS = (4, 17, 18, 19)                # its columns with the allowed VLANs, 1024 in each
+ACCESS_VLAN, VOICE_VLAN = "1.3.6.1.4.1.9.9.68.1.2.2.1.2", "1.3.6.1.4.1.9.9.68.1.5.1.1.1"   # vmVlan, vmVoiceVlanId, by ifIndex
+VLAN_BUDGET, VLAN_RETRY = 5, 600   # seconds: for the VLANs of one read, and before asking one that failed again
+# PoE: both port tables have the same index, "group.port"
+PSE, MAIN_PSE = "1.3.6.1.2.1.105.1.1.1", "1.3.6.1.2.1.105.1.3.1.1"            # pethPsePortEntry, pethMainPseEntry
+CISCO_PSE, CISCO_MAIN = "1.3.6.1.4.1.9.9.402.1.2.1", "1.3.6.1.4.1.9.9.402.1.3.1"   # cpeExtPsePortEntry, cpeExtMainPseEntry
+POE_COLUMNS = {
+    "admin": f"{PSE}.3", "detect": f"{PSE}.6", "class": f"{PSE}.10",
+    "enable": f"{CISCO_PSE}.1", "max": f"{CISCO_PSE}.6", "drawn": f"{CISCO_PSE}.9", "entity": f"{CISCO_PSE}.11"}
+ALIAS = "1.3.6.1.2.1.47.1.3.2.1.2"     # entAliasMappingIdentifier, by entity and logical entity: "ifIndex.N" of a port
+AF_MOST = 15400        # mW, the most an 802.3af port gives
 PORT_COLUMNS = {
     "descr": f"{IF}.2", "type": f"{IF}.3", "admin": f"{IF}.7", "oper": f"{IF}.8", "speed": f"{IFX}.15",
     "name": f"{IFX}.1", "alias": f"{IFX}.18"}
@@ -198,14 +215,37 @@ def chassis_mac(kind, raw):
 
 
 def pick(ifs, spec):
-    """The ifIndexes of the mapped ports, in order: "auto" is every Ethernet interface, else a list like "1-24,49"."""
+    """The ifIndexes of the mapped ports, in order: "auto" is every Ethernet interface but a Catalyst's management port
+    (Fa0; its switch ports have a slash in the name), else a list like "1-24,49"."""
     if spec == "auto":
-        return [i for i in sorted(ifs["type"], key=int) if ifs["type"][i] in ETHERNET]
+        return [i for i in sorted(ifs["type"], key=int)
+                if ifs["type"][i] in ETHERNET and label(ifs["name"].get(i)) != "Fa0"]
     out = []
     for part in spec.split(","):
         lo, _, hi = part.strip().partition("-")
         out += [str(n) for n in range(int(lo), int(hi or lo) + 1)]
     return out
+
+
+def poe_rows(tables, ports, base, entities):
+    """{UniFi port: index in the PoE tables}, or {} when the switch does not say which port a row is.
+
+    Cisco names the hardware of each row, and ENTITY-MIB its interface. The standard table only has a number: it is taken as
+    the ifIndex, or as the bridge port when the numbers run from 1 without a gap. The order of the rows proves nothing."""
+    keys = {**tables["admin"], **tables["enable"]}
+    index = {i: n for n, i in enumerate(ports, start=1)}
+    if any(tables["entity"].values()):
+        found = {index.get(entities.get(e)): k for k, e in tables["entity"].items() if k in keys}
+    else:
+        number = {k: k.rpartition(".")[2] for k in keys}
+        if set(number.values()) <= set(index) and len(set(number.values())) == len(number):
+            found = {index[n]: k for k, n in number.items()}
+        elif sorted(map(int, number.values())) == list(range(1, len(keys) + 1)):
+            found = {index.get(base.get(int(n))): k for k, n in number.items()}
+        else:
+            found = {}
+    found.pop(None, None)
+    return found
 
 
 def vlans_of(tables, base):
@@ -224,6 +264,16 @@ def vlans_of(tables, base):
     return member, plain, {int(v) for v in egress}
 
 
+def allowed_on(bitmaps):
+    """The VLAN ids a trunk allows, from the TRUNK_VLANS columns: in each the first bit is VLAN 0, 1024, 2048 or 3072."""
+    return {n * 1024 + bit - 1 for n, bitmap in enumerate(bitmaps) for bit in ports_in(bitmap)} & set(range(1, 4095))
+
+
+def every_vlan(allowed, vlans):
+    """Whether a trunk allows all VLANs, IOS's default, and not just each of `vlans`, those that exist."""
+    return allowed >= set(range(1, 1002)) | vlans
+
+
 class SnmpBackend(PolledBackend):
     label, docs = "snmp", "docs/snmp.md"
     read_only, read_every = True, READ_EVERY
@@ -235,6 +285,9 @@ class SnmpBackend(PolledBackend):
                          apply, False, "")
         self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
         self._ifs = {}
+        self._vlan_macs, self._vlan_at = {}, {}      # {VLAN: _macs() of it}, {VLAN: when to read it again}
+        self.poe = os.environ.get("SNMP_POE", "0") == "1"
+        self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
 
     def _ports(self):
         """The interface table; the port map is made from it once, and logged so it can be checked."""
@@ -280,8 +333,55 @@ class SnmpBackend(PolledBackend):
                 else "alternate"
             rows.append(polled.row(idx, name, up, mbps, sfp, True, ifs["admin"].get(i) != 2, macs.get(i, []), c,
                                    **polled.stp_fields(role, s, cost.get(str(p), 0), False, up)))
+        if self.poe:
+            self._read_poe(base)
+        kind, own = (next(iter(self.client.walk(f"{LLDP}.3.{n}").values()), None) for n in (1, 2))
+        self.chassis = (chassis_mac(kind, own) or "").lower() or self.chassis
         ticks = next(iter(self.client.walk(UPTIME).values()), None)
         return rows, {} if ticks is None else {"uptime": ticks // 100}, self._neighbours(ifs, base), {}
+
+    # --- PoE ----------------------------------------------------------------------------------------------------------
+    def _read_poe(self, base):
+        tables = {k: self.client.walk(oid) for k, oid in POE_COLUMNS.items()}
+        keys = {**tables["admin"], **tables["enable"]}
+        entities = {}
+        if any(tables["entity"].values()):
+            for key, row in self.client.walk(ALIAS).items():
+                oid = text_oid(row) if isinstance(row, bytes) and row else ""
+                if oid.startswith(f"{IF}.1."):
+                    entities[int(key.split(".")[0])] = oid.rpartition(".")[2]
+        found = poe_rows(tables, self.ports, base, entities)
+        said = "the switch reports no PoE ports" if not keys else \
+            f"{len(found)} of the switch's {len(keys)} PoE ports matched to UniFi ports"
+        if said != self._poe_said:
+            self._poe_said = said
+            log.info("snmp: PoE: %s", said)
+        self._poe = {n: self._reading(tables, k) for n, k in found.items()}
+        self._poe_plus = any(mw > AF_MOST for k in ("max", "drawn") for mw in tables[k].values())
+        watts = sum(self.client.walk(f"{MAIN_PSE}.2").values())
+        if not watts:   # Cisco's own table, in mW: used and remaining
+            watts = sum(sum(self.client.walk(f"{CISCO_MAIN}.{c}").values()) for c in (4, 5)) // 1000
+        self._budget = watts
+
+    @staticmethod
+    def _reading(tables, key):
+        """One port. A device that was only detected, or refused, is not powered."""
+        watts = tables["drawn"].get(key, 0) / 1000
+        detect = tables["detect"].get(key)
+        on = detect == 3 if detect is not None else watts > 0       # 3: deliveringPower
+        off = tables["admin"].get(key) == 2 or tables["enable"].get(key) == 4
+        kind = tables["class"].get(key, 0)      # 1 is class 0
+        return {"poe_mode": "off" if off else "auto", "poe_enable": on, "poe_good": on,
+                "poe_class": f"Class {kind - 1}" if on and kind else "Unknown", "poe_power": f"{watts if on else 0:.2f}"}
+
+    def poe_ports(self):
+        return dict.fromkeys(self._poe, backend.POE_8023AF | (backend.POE_8023AT if self._poe_plus else 0))
+
+    def poe_budget(self):
+        return self._budget if self._poe else 0
+
+    def poe_status(self):
+        return self._poe
 
     def _macs(self, base):
         """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one."""
@@ -295,6 +395,49 @@ class SnmpBackend(PolledBackend):
                 continue
             vid = databases.get(parts[0], int(parts[0])) if len(parts) == 7 else 1
             out.setdefault(base[p], []).append({"mac": mac(parts[-6:]), "vlan": vid, "static": False, "age": 0})
+        if not table:
+            self._read_vlans()
+            for found in self._vlan_macs.values():
+                for i, entries in found.items():
+                    out.setdefault(i, []).extend(entries)
+        return out
+
+    def _read_vlans(self):
+        """The clients outside VLAN 1 of a Catalyst with classic IOS. Its plain table is VLAN 1's; each other VLAN has
+        tables of its own, bridge port numbers too, under the community "community@VLAN". Longest unread first, and
+        what does not fit in VLAN_BUDGET waits for the next read: the agent sends no inform in the meantime."""
+        vlans = {v for v, state in self._vtp_vlans().items() if state == 1} - {1}      # 1: operational
+        self._vlan_macs = {v: m for v, m in self._vlan_macs.items() if v in vlans}
+        self._vlan_at = {v: self._vlan_at.get(v, 0) for v in vlans}
+        end = time.monotonic() + VLAN_BUDGET
+        for vid in sorted(vlans, key=lambda v: (self._vlan_at[v], v)):
+            if self._vlan_at[vid] > time.time() or time.monotonic() > end:
+                break
+            try:
+                self._vlan_macs[vid] = self._vlan_table(vid)
+                self._vlan_at[vid] = time.time()
+            except (OSError, SnmpError) as exc:
+                self._vlan_macs.pop(vid, None)
+                self._vlan_at[vid] = time.time() + VLAN_RETRY
+                log.info("snmp: cannot read the clients of VLAN %d (%s); trying again in %d minutes", vid, exc,
+                         VLAN_RETRY // 60)
+
+    def _vtp_vlans(self):
+        """{VLAN id: state} of a Catalyst's Ethernet VLANs (1002-1005 are none); {} on any other switch."""
+        kinds = self.client.walk(f"{VTP_VLANS}.3")
+        return {int(k.rpartition(".")[2]): state for k, state in self.client.walk(f"{VTP_VLANS}.2").items() if kinds.get(k) == 1}
+
+    def _vlan_table(self, vid):
+        client = Client(*self.client.address, f"{self.client.community}@{vid}")
+        found = client.walk(f"{D1D}.4.3.1.2")
+        if not found:
+            return {}
+        kind, base = client.walk(f"{D1D}.4.3.1.3"), client.walk(f"{D1D}.1.4.1.2")
+        out = {}
+        for key, p in found.items():
+            if kind.get(key, 3) == 3 and str(p) in base:         # 3: learned
+                out.setdefault(str(base[str(p)]), []).append(
+                    {"mac": mac(key.split(".")[-6:]), "vlan": vid, "static": False, "age": 0})
         return out
 
     def _neighbours(self, ifs, base):
@@ -327,7 +470,7 @@ class SnmpBackend(PolledBackend):
         pvid, port_of = self.client.walk(f"{D1Q}.5.1.1"), {i: p for p, i in base.items()}
         member, plain, vlans = vlans_of(tables, base)
         if not vlans or not pvid:
-            raise SnmpError("the switch does not report its VLANs (Q-BRIDGE-MIB), so they are not compared")
+            return self._cisco_config(ifs)
         ports = {}
         for idx, i in enumerate(self.ports, start=1):
             p = port_of.get(i)
@@ -340,6 +483,28 @@ class SnmpBackend(PolledBackend):
                 enabled=ifs["admin"].get(i) != 2, name=portcfg.clean_name(label(ifs["alias"].get(i))),
                 native=native if native in plain[p] else None, tagged=frozenset(member[p] - plain[p]),
                 odd=f"also untagged in VLAN {also}" if also else "")
+        return portcfg.Config(ports, frozenset(vlans))
+
+    def _cisco_config(self, ifs):
+        """read_config() for a Catalyst without Q-BRIDGE-MIB's VLAN tables."""
+        vlans, access = set(self._vtp_vlans()), self.client.walk(ACCESS_VLAN)
+        mode, now = self.client.walk(f"{TRUNK}.13"), self.client.walk(f"{TRUNK}.14")
+        if not vlans or not (access or mode):
+            raise SnmpError("the switch does not report its VLANs (Q-BRIDGE-MIB or Cisco's own tables), so they are not compared")
+        native, voice = self.client.walk(f"{TRUNK}.5"), self.client.walk(VOICE_VLAN)
+        columns = [self.client.walk(f"{TRUNK}.{n}") for n in TRUNK_VLANS]
+        ports = {}
+        for idx, i in enumerate(self.ports, start=1):
+            port = portcfg.Port(enabled=ifs["admin"].get(i) != 2, name=portcfg.clean_name(label(ifs["alias"].get(i))))
+            if now.get(i) == 1 or mode.get(i) in (1, 5):     # a trunk now, or set to be one (without a link it is none now)
+                allowed = allowed_on([c.get(i) for c in columns])
+                own = native.get(i) if native.get(i) in allowed else None
+                port = port._replace(native=own, tagged=portcfg.ALL if every_vlan(allowed, vlans) else frozenset(allowed & vlans - {own}))
+            elif access.get(i):
+                port = port._replace(native=access[i], tagged=frozenset({voice.get(i)} & set(range(1, 4095)) - {access[i]}))
+            else:
+                port = port._replace(odd="no VLAN reported (in a link aggregation, or routed)")
+            ports[idx] = port
         return portcfg.Config(ports, frozenset(vlans))
 
     def fit(self, want, notes):

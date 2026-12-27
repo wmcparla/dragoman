@@ -33,11 +33,6 @@ def valid_mode(mode):
     return mode
 
 
-def is_error(line):
-    line = line.lstrip()
-    return line.startswith("%") and not BENIGN.match(line)
-
-
 def priority(cfg, notes):
     """UniFi's bridge priority if IOS can take it (multiples of 4096 up to 61440), else None."""
     raw = cfg.get("stp_priority")

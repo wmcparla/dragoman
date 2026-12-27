@@ -29,7 +29,6 @@ import asyncssh
 import cisco_portstate
 from cisco_dot1x import mask
 from cisco_num import ascii_int
-from backend import dispatch
 
 log = logging.getLogger("dragoman.cisco")
 
@@ -118,15 +117,14 @@ class IOS:
 
 
 class Commands:
-    """Hooked into CiscoBackend: command(), reboot(), tick() and console(). command() runs backend.dispatch(),
-    which calls the hooks below (locate, power_cycle, port_recovery, clear_counters) and logs the rest."""
+    """Hooked into CiscoBackend: reboot(), tick(), console(), and the hooks its command() dispatches to (locate, power_cycle,
+    port_recovery, clear_counters)."""
 
     def __init__(self, backend):
         self.b = backend
         self.allow_reload = os.environ.get("CISCO_ALLOW_RELOAD", "0") == "1"
         self.bounce = os.environ.get("CISCO_POWERCYCLE_BOUNCE", "0") == "1"
         self.pause = float(os.environ.get("CISCO_POWERCYCLE_PAUSE", "5"))
-        self.last_cfg = None      # the controller's last system_cfg, set by apply()
         self.reapply_at = None    # after our own reload: when to look for the switch again
         self.reloaded_at = None   # when the agent itself last reloaded the switch
         self.ssh_port = 22        # the tests point this at a fake IOS
@@ -135,9 +133,6 @@ class Commands:
         return IOS(self.b.host, self.b.user, self.b.password, self.b.pins, self.ssh_port)
 
     # --- controller messages ------------------------------------------------------------------------
-    def command(self, reply):
-        dispatch(self, reply)
-
     def locate(self, on):
         asyncio.run(self._locate(on))
 
@@ -304,10 +299,8 @@ class Commands:
             return
         try:
             self.b.rc.get(BOOT_PATH)
-            if self.last_cfg:
-                log.info("restart: %s answers again; pushing the controller's config", self.b.host)
-                self.b.apply(self.last_cfg)
             self.reapply_at = None
+            self.b.reloaded()
         except Exception as exc:   # RESTCONF answers 502 for minutes after a boot
             log.info("restart: %s not back yet (%s)", self.b.host, exc)
             self.reapply_at = time.time() + 30

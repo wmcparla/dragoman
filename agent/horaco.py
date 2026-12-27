@@ -759,8 +759,8 @@ class HoracoBackend(PolledBackend):
         out, up = [], self.uplink
         if not up:
             out.append("HORACO_UPLINK is not set, and the agent writes only when it knows the uplink for sure")
-        elif up not in self._links:
-            out.append(f"port {up} (HORACO_UPLINK) has no link, so it is not the port that leads to the agent")
+        elif no := portcfg.no_link(up, self._links, "HORACO_UPLINK"):
+            out += no
         else:
             if not want.ports[up].enabled:
                 out.append(f"port {up} is the uplink and would be disabled")

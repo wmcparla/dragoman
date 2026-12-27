@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -117,6 +117,10 @@ def port_list(v):
     portcfg.expand_ports(v)
 
 
+def routeros_ports(v):
+    portcfg.expand_ports(v, bare=True)
+
+
 def port_numbers(v):
     portcfg.port_numbers(v)
 
@@ -142,6 +146,12 @@ def edgeswitch_list(v):
         edgeswitch.expand(v)
 
 
+def sg350_list(v):
+    if v != "auto":
+        import sg350
+        sg350.expand(v)
+
+
 def readable_file(v):
     if not os.path.isfile(v) or not os.access(v, os.R_OK):
         raise ValueError("is not a readable file in the container (mount it)")
@@ -156,14 +166,15 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp", "engenius"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
-            "`docs/horaco.md`), "
-            "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), "
-            "`edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear "
-            "and others, read-only, `docs/snmp.md`)."),
+            "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
+            "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
+            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, "
+            "`docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear "
+            "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
@@ -189,7 +200,8 @@ SPEC = [
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
             "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
-            "MikroTik, ICX and EdgeSwitch `igmp-snooping`, the others nothing.",
+            "MikroTik, ICX and EdgeSwitch `igmp-snooping`; a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` "
+            "and `igmp-snooping`; the others nothing.",
             empty_ok=True),
     Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "
@@ -302,7 +314,7 @@ SPEC = [
     Setting("ROUTEROS_USER", None, "routeros", None, "Its login (`docs/routeros.md` has the group it needs).",
             required=True),
     Setting("ROUTEROS_PW", None, "routeros", None, "Its password. Keep it in an env file.", secret=True, required=True),
-    Setting("ROUTEROS_PORTS", None, "routeros", port_list,
+    Setting("ROUTEROS_PORTS", None, "routeros", routeros_ports,
             "Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`.", required=True),
     Setting("ROUTEROS_BRIDGE", "bridge", "routeros", None, "The bridge those ports are in."),
     Setting("ROUTEROS_APPLY", "0", "routeros", flag, "`1` applies the translated config; `0` only logs what differs."),
@@ -431,6 +443,32 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Cisco 350 and 550 series backend
+    Setting("SG350_HOST", None, "sg350", host, "The switch's management address.", required=True),
+    Setting("SG350_PORT", "22", "sg350", integer(1, 65535), "Its SSH port."),
+    Setting("SG350_USER", None, "sg350", None, "Its login (`docs/sg350.md`).", required=True),
+    Setting("SG350_PW", None, "sg350", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("SG350_ENABLE_PW", None, "sg350", None,
+            "The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file.", secret=True,
+            empty_ok=True),
+    Setting("SG350_PORTS", "auto", "sg350", sg350_list,
+            "`auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `gi1-24,te1-4` or `gi1/0/1-24`. The agent "
+            "logs the map it uses."),
+    Setting("SG350_UPLINK", None, "sg350", integer(0),
+            "UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. "
+            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+    Setting("SG350_PROTECT", None, "sg350", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/sg350.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("SG350_APPLY", "0", "sg350", flag,
+            "`1` applies the translated config, on firmware 2; `0` only logs what it would send."),
+    Setting("SG350_SAVE", "1", "sg350", flag,
+            "`0` never saves a change on the switch: turning it off and on undoes everything the agent did."),
+    Setting("SG350_READ_ONLY", "0", "sg350", flag,
+            "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
+    Setting("SG350_REPIN", "0", "sg350", flag,
+            "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
+            "afterwards."),
     # Ubiquiti EdgeSwitch backend
     Setting("EDGESWITCH_HOST", None, "edgeswitch", host, "The switch's management address.", required=True),
     Setting("EDGESWITCH_PORT", "22", "edgeswitch", integer(1, 65535), "Its SSH port."),
@@ -464,8 +502,9 @@ SPEC = [
     Setting("EPC_URL", None, "engenius", inform_url, "The EPC controller's base URL, e.g. `https://engenius.example.com`.", required=True),
     Setting("EPC_EMAIL", None, "engenius", None, "EPC login email.", required=True),
     Setting("EPC_PASSWORD", None, "engenius", None, "EPC login password.", secret=True, required=True),
-    Setting("EPC_TIMEZONE", "America/Los_Angeles", "engenius", None, "Timezone header sent to `/api/v1/user/auth`."),
-    Setting("EPC_TLS_VERIFY", "1", "engenius", flag, "`0` disables TLS certificate verification (for a self-signed LAN IP)."),
+    Setting("EPC_TIMEZONE", "UTC", "engenius", None, "Timezone header sent to `/api/v1/user/auth`."),
+    Setting("EPC_TLS_PIN", "0", "engenius", flag, "`1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs."),
+    Setting("EPC_REPIN", "0", "engenius", flag, "`1` replaces the pinned TLS certificate once per start (when `EPC_TLS_PIN=1`); unset it afterwards."),
     Setting("EPC_AP_MAC", None, "engenius", mac, "Target AP MAC address on EPC (recommended when EPC manages multiple APs).", empty_ok=True),
     Setting("EPC_AP_ID", None, "engenius", None, "Target AP ID on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
     Setting("EPC_AP_NAME", None, "engenius", None, "Target AP name on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
@@ -479,10 +518,12 @@ SPEC = [
             "Its read-only SNMPv2c community. It travels in clear text; keep it in an env file.", secret=True,
             required=True),
     Setting("SNMP_PORTS", "auto", "snmp", index_list,
-            "`auto` (every Ethernet interface, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
+            "`auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
             "first, e.g. `1-24,49-52`. The agent logs the map it uses."),
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("SNMP_POE", "0", "snmp", flag,
+            "`1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which do nothing (`docs/snmp.md`, \"PoE\")."),
     # Changing a Netgear GS348T, on top of the SNMP backend
     Setting("GS348T_CONTROL", "0", "snmp", choice("0", "1"),
             "`1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`)."),
@@ -497,11 +538,26 @@ SPEC = [
     Setting("GS348T_MGMT_VLAN", "", "snmp", mgmt_vlan,
             "How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, "
             "so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`).", empty_ok=True),
+    # Changing a Catalyst with classic IOS, on top of the SNMP backend
+    Setting("CATALYST_CONTROL", "0", "snmp", choice("0", "1"),
+            "`1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names "
+            "(`docs/catalyst-snmp.md`)."),
+    Setting("CATALYST_APPLY", "0", "snmp", choice("0", "1"),
+            "`0` only logs what would change; `1` changes the switch. Needs `CATALYST_CONTROL=1`."),
+    Setting("CATALYST_WRITE_COMMUNITY", None, "snmp", None,
+            "Its read-write SNMPv2c community. Required with `CATALYST_APPLY=1`; keep it in an env file.", secret=True),
+    Setting("CATALYST_SAVE", "0", "snmp", choice("0", "1"),
+            "`1` saves the switch's config after a change, everything it runs included. `0`: a restart of the switch brings back what "
+            "was saved before."),
+    Setting("CATALYST_PROTECT", "", "snmp", portcfg.port_numbers,
+            "Ports that must never change, e.g. `3,5-7`: a config that would change one is refused.", empty_ok=True),
+    Setting("CATALYST_MAX_PORTS", "8", "snmp", integer(1, 52),
+            "Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
+          "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
           "snmp": "snmp", "engenius": "engenius", "image": "health check"}
 
 
@@ -509,6 +565,16 @@ SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "
 
 def _shown(setting, value):
     return "(hidden)" if setting.secret else repr(value)
+
+
+# What the backends on polled.PolledBackend can withhold: their `optional` (tests/test_settings.py compares), here because
+# importing one reads its settings before they are checked.
+OPTIONAL = {
+    "routeros": frozenset({"igmp-snooping"}),
+    "fastiron": frozenset({"igmp-snooping"}),
+    "edgeswitch": frozenset({"igmp-snooping"}),
+    "horaco": frozenset({"lacp", "isolation", "storm-control", "egress-rate-limit", "igmp-snooping"}),
+}
 
 
 def validate(env):
@@ -579,8 +645,8 @@ def validate(env):
         except ValueError as exc:
             errors.append(str(exc))
     if backend in ("routeros", "junos"):
-        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend in ("routeros", "fastiron") else ("JUNOS_UPLINK", "JUNOS_PORTS")
-        count = len(portcfg.expand_ports(env[ports]))
+        up, ports = ("ROUTEROS_UPLINK", "ROUTEROS_PORTS") if backend == "routeros" else ("JUNOS_UPLINK", "JUNOS_PORTS")
+        count = len(portcfg.expand_ports(env[ports], bare=backend == "routeros"))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
     if backend == "routeros" and env.get("ROUTEROS_READ_ONLY") == "1":
@@ -605,27 +671,30 @@ def validate(env):
             errors.append("RTLP_UPLINK: required with RTLP_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("RTLP_READ_ONLY") == "1":
             errors.append("RTLP_APPLY=1: not possible with RTLP_READ_ONLY=1")
-    for name in ("EDGESWITCH", "FASTIRON"):
+    for name in ("EDGESWITCH", "FASTIRON", "SG350"):
         if backend == name.lower() and env.get(f"{name}_APPLY") == "1":
             if not int(env.get(f"{name}_UPLINK") or 0):
                 errors.append(f"{name}_UPLINK: required with {name}_APPLY=1 (nothing on the switch undoes a change that cuts "
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
-    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"):
-        off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f}
-                     - ({"igmp-snooping"} if backend in ("routeros", "fastiron", "edgeswitch") else set()))
+    if backend in ("routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp"):
+        can = OPTIONAL.get(backend, frozenset())
+        off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:
             errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
-                          + ("igmp-snooping" if backend in ("routeros", "fastiron", "edgeswitch") else "nothing"))
+                          f"{', '.join(sorted(can)) or 'nothing'}")
     if backend == "snmp":
-        if env.get("GS348T_APPLY") == "1":
-            if env.get("GS348T_CONTROL") != "1":
-                errors.append("GS348T_APPLY=1: not possible without GS348T_CONTROL=1")
-            if not env.get("GS348T_WRITE_COMMUNITY"):
-                errors.append("GS348T_WRITE_COMMUNITY: required with GS348T_APPLY=1")
-        if env.get("GS348T_CONTROL") == "1" and not int(env.get("SNMP_UPLINK") or 0):
-            errors.append("SNMP_UPLINK: required with GS348T_CONTROL=1 (the port that is never cut off)")
+        for name in ("GS348T", "CATALYST"):
+            if env.get(f"{name}_APPLY") == "1":
+                if env.get(f"{name}_CONTROL") != "1":
+                    errors.append(f"{name}_APPLY=1: not possible without {name}_CONTROL=1")
+                if not env.get(f"{name}_WRITE_COMMUNITY"):
+                    errors.append(f"{name}_WRITE_COMMUNITY: required with {name}_APPLY=1")
+            if env.get(f"{name}_CONTROL") == "1" and not int(env.get("SNMP_UPLINK") or 0):
+                errors.append(f"SNMP_UPLINK: required with {name}_CONTROL=1 (the port that is never cut off)")
+        if env.get("GS348T_CONTROL") == env.get("CATALYST_CONTROL") == "1":
+            errors.append("GS348T_CONTROL and CATALYST_CONTROL: set only one")
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

@@ -4,8 +4,7 @@
 It speaks the inform protocol (inform.py) like a real switch: it reports in with the default key until the
 controller adopts it, takes the authkey and config the controller sends (setparam), then keeps reporting what its
 backend reads: made-up but plausible port counters from the simulated switch here, a real switch's from
-cisco.py, routeros.py, swos.py, tplink.py, horaco.py, junos.py, fastiron.py, edgeswitch.py or snmp.py (DEVICE_BACKEND). This
-module itself touches no hardware.
+the module DEVICE_BACKEND names (docs/backends.md). This module itself touches no hardware.
 
 The payload copies the fields a real USW-Pro-24-PoE sends (captured from a live switch and decoded with
 tools/decode-pcap.py); every identifying value is invented. State (key, cfgversion, the controller's
@@ -420,6 +419,7 @@ def payload(state, ports, ip):
         **lifecycle.ConfigApply(state).report(),   # cfgversion (only what was applied), commit_errors
         **identity.fields(MODEL),   # bootloader, board revision, manufacturer: a real one's, or a guess
         **identity.common(MAC, ip, now, uptime),
+        **({"service_mac": ports.chassis} if ports.chassis not in (None, MAC) else {}),
         # With DEVICE_IP the container's own network is not the one the controller sees.
         **({} if os.environ.get("DEVICE_IP") else identity.network()),
         "satisfaction": device_satisfaction(table), "satisfaction_reason": 0,
@@ -812,6 +812,9 @@ def main():
     elif kind == "fastiron":
         from fastiron import FastIronBackend
         ports = FastIronBackend(STATE_DIR, mac=MAC)
+    elif kind == "sg350":
+        from sg350 import SG350Backend
+        ports = SG350Backend(STATE_DIR, mac=MAC)
     elif kind == "edgeswitch":
         from edgeswitch import EdgeSwitchBackend
         ports = EdgeSwitchBackend(STATE_DIR, mac=MAC)
@@ -821,6 +824,8 @@ def main():
     elif kind == "snmp":
         if os.environ.get("GS348T_CONTROL", "0") == "1":
             from gs348t import GS348TBackend as SnmpBackend
+        elif os.environ.get("CATALYST_CONTROL", "0") == "1":
+            from catalyst import CatalystBackend as SnmpBackend
         else:
             from snmp import SnmpBackend
         ports = SnmpBackend(STATE_DIR, mac=MAC)

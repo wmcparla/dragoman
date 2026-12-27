@@ -600,6 +600,7 @@ class Refusing(Case):
         s.run["in"][10][4] = "U"
         self.assertIs(self.apply(self.same()), lifecycle.HELD)
         self.assertIn("UniFi has no setting for what ports [4] do (also untagged in VLAN [10])", self.log)
+        self.assertNotIn("set these in the controller", self.log)
         self.assertIn("dry run: would send vlan.cgi", self.log)
         with self.assertNoLogs("dragoman", "INFO"):          # once, not at every check
             self.assertIs(b._reconcile(), lifecycle.HELD)
@@ -609,6 +610,14 @@ class Refusing(Case):
         self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
         self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
         self.assertNotIn("UniFi has no setting", self.log)
+        self.assertIn("set these in the controller", self.log)
+
+    def test_both_hints_when_only_some_of_it_can_be_set(self):
+        s, _ = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
+        s.run["in"][10][4] = "U"
+        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertIn("UniFi has no setting for what ports [4] do", self.log)
+        self.assertIn("set these in the controller", self.log)
 
     def test_a_tag_only_port_keeps_its_pvid(self):
         """Its PVID means nothing, but a switch may be managed in that VLAN (issue #93)."""
@@ -702,6 +711,23 @@ class Breaking(Case):
             s.run, now = theirs_too, s.run
             theirs(s)
             self.assertEqual((now, s.saves), (theirs_too, 0))               # the agent's own changes are undone, theirs are not
+
+    def test_somebody_else_changes_a_port_the_agent_changed(self):
+        def theirs(s):
+            s.run["names"][77] = "theirs"
+            if s.kind == "v1":
+                s.run["in"][77], s.run["pvid"][2] = {2: "U"}, 77
+            else:
+                s.run["type"][2] = ("Access", 77, set(), set())
+        after = {kind: [] for kind in KINDS}
+        for s, _, result, saving in self.each(theirs):
+            if not saving:
+                self.assertIsNone(result)
+                after[s.kind].append(s.run["pvid"][2] if s.kind == "v1" else s.run["type"][2][1])
+        for kind, natives in after.items():
+            with self.subTest(kind):
+                # Port 2 had 10 and the agent wrote 20. In the form that did so, a wrong value counts as the form's doing.
+                self.assertEqual((natives.count(10), set(natives), natives[-1]), (1, {10, 77}, 77))
 
     def test_a_change_between_reading_and_writing(self):
         s, b = self.start()

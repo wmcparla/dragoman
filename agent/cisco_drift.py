@@ -18,6 +18,7 @@ VLANs, port-channels and SPAN sessions the agent made itself, so that it removes
 
 import datetime
 import json
+import logging
 import os
 import re
 import time
@@ -28,6 +29,8 @@ import cisco_l3
 import cisco_objects
 import cisco_portpolicy as policy
 from cisco_session import vlan_ids, vlan_ranges
+
+log = logging.getLogger("dragoman.cisco")
 
 ALL_VLANS = frozenset(range(1, 4095))
 DEFAULT = object()   # "the family is at its IOS default", whether written out or left away
@@ -484,9 +487,12 @@ class BootWatch:
         if self.boot is None or abs(boot - self.boot) > BOOT_TOLERANCE:
             self.boot = boot
             tmp = self.path + ".tmp"   # a stop mid-write keeps the previous boot time
-            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-                json.dump({"boot": int(boot)}, fh)
-            os.replace(tmp, self.path)
+            try:
+                with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+                    json.dump({"boot": int(boot)}, fh)
+                os.replace(tmp, self.path)
+            except OSError as exc:   # the answer still counts: only a restart of the agent needs the file
+                log.info("drift: boot time not kept (%s): a restart of the switch while the agent is stopped would go unnoticed", exc)
         return rebooted
 
 

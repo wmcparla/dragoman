@@ -43,6 +43,12 @@ What the controller uses from them, as far as tested:
 - Clients are placed on the deepest switch whose port MAC table holds their MAC.
 - Topology links come from `lldp_table`: an entry whose `chassis_id` is a known device's MAC places this device
   under that one, on `port_id`.
+- An LLDP neighbour is also recognised by a device's `service_mac` (a UniFi switch sends its LLDP frames from that address, its
+  MAC plus one). In the lab (10.6.109 and 11.1.65) a switch whose neighbour knew it by a MAC other than `mac` was drawn twice, as
+  itself and as an unknown switch, without the neighbour's port. With that MAC as `service_mac` it was drawn once, on the right port.
+  `ethernet_table` and a second `if_table` entry did not do that. A UniFi switch behind it is then drawn under it too; the ports can take a minute to appear.
+- An access point goes under the switch whose port MAC table holds its MAC. One that was in no table was drawn on its own, also when
+  its LLDP named the switch's `mac` or `service_mac` (11.1.65).
 - Missing three informs (about 45 s) shows the device as disconnected; it is Connected again on the next inform.
 
 ### MAC table times
@@ -473,8 +479,8 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 | `poe_ports()`, `poe_budget()`, `poe_status()`, `set_poe_mode(port, mode)` | which ports have PoE and their `poe_caps`, the budget in watts, per-port readings (mode, power on, class, W, V, mA), and setting a mode (`auto`, `off`, `pasv24`, `passthrough`) |
 
 A port not in `poe_ports()` reports `port_poe: false` and `poe_caps: 0`, so the controller offers no PoE controls
-and no power cycle for it; `total_max_power` is `poe_budget()` (0 without PoE). Only the RouterOS backend has PoE on a switch, with `ROUTEROS_POE` set (`docs/routeros.md`).
-The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
+and no power cycle for it; `total_max_power` is `poe_budget()` (0 without PoE). Which backends have PoE on a switch is
+in the README's feature table. The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
 powered devices on half its connected ports, a steady draw each, power given to the lowest port numbers first
 while the budget lasts, and a port whose device has no power (PoE off, a power cycle, over budget) reports its
 link down.

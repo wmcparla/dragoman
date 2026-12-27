@@ -1,0 +1,257 @@
+"""Lets UniFi change a Catalyst with classic IOS (2960, 3560, 3750 and their X, S and C models) over SNMPv2c: the snmp backend
+with a write side (docs/catalyst-snmp.md).
+
+Changes three things only: VLANs per port (access or trunk), port on or off, port names. Switched on with CATALYST_CONTROL=1. It
+then only logs what it would change (dry run) until CATALYST_APPLY=1 as well.
+
+It never makes or deletes a VLAN, and leaves ports in a link aggregation alone. Tables: CISCO-VTP-MIB (trunks),
+CISCO-VLAN-MEMBERSHIP-MIB (access ports), CISCO-PAGP-MIB (which ports are aggregated), CISCO-CONFIG-COPY-MIB (saving).
+"""
+
+import logging
+import os
+import random
+import re
+import time
+from typing import NamedTuple, Optional
+
+import polled
+import portcfg
+import snmp
+from gs348t import ADMIN, ALIAS, DESCR, LAG_OF, OBJECT, GS348TBackend, Writer, integer, octets
+from snmp import ACCESS_VLAN, TRUNK, TRUNK_VLANS, VOICE_VLAN, SnmpBackend, SnmpError
+
+log = logging.getLogger("dragoman.snmp")
+
+ENCAPSULATION, NATIVE, MODE, STATUS = (f"{TRUNK}.{n}" for n in (3, 5, 13, 14))
+DOT1Q, ON, OFF, NO_NEGOTIATION = 4, 1, 2, 5     # vlanTrunkPortEncapsulationType, then vlanTrunkPortDynamicState
+NO_VOICE = 4096
+GROUP = "1.3.6.1.4.1.9.9.98.1.1.1.1.8"          # pagpGroupIfIndex: the port-channel; 0 or the port itself for none
+COPY = "1.3.6.1.4.1.9.9.96.1.1.1.1"             # ccCopyEntry: .3 source, .4 destination, .10 state, .14 row status
+COPY_STATES = {1: "still waiting", 2: "still saving", 3: "", 4: "the switch reports that it failed"}
+FAMILY = re.compile(r"\bC(2960|3560|3750)\w* Software", re.I)
+ACCESS_TRIES = 4        # a second apart: a port that stops being a trunk gets its access VLAN's row a moment later
+
+
+def stranger(descr, oid):
+    """Why the switch with this sysDescr and sysObjectID must not be written to; "" for a Catalyst this was written for."""
+    if oid.startswith("1.3.6.1.4.1.9.") and FAMILY.search(descr) and not re.search(r"IOS[- ]XE", descr, re.I):
+        return ""
+    return (f"the switch does not say that it is a Catalyst 2960, 3560 or 3750 with classic IOS, but {descr[:80]!r} (sysDescr), "
+            f"{oid or 'nothing'} (sysObjectID)")
+
+
+class State(NamedTuple):
+    """One port as the switch has it, in the values of its tables."""
+    on: bool
+    alias: bytes
+    mode: Optional[int]
+    encapsulation: Optional[int]
+    native: Optional[int]
+    allowed: tuple              # the four bitmaps, each at full length
+    access: Optional[int]       # None for a trunk: the table has no row for it
+    voice: Optional[int]
+
+
+class Raw:
+    """What the switch runs, as read: {UniFi port: State}."""
+
+    def __init__(self, walk, ports):
+        self.index = dict(enumerate(ports, 1))
+        admin, alias, mode, status, kind, native, access, voice, group, lacp = map(
+            walk, (ADMIN, ALIAS, MODE, STATUS, ENCAPSULATION, NATIVE, ACCESS_VLAN, VOICE_VLAN, GROUP, LAG_OF))
+        columns = [walk(f"{TRUNK}.{n}") for n in TRUNK_VLANS]
+        if any(i not in admin for i in ports):
+            raise SnmpError("a port is missing from a table")
+        self.ports = {n: State(admin[i] == 1, alias.get(i) or b"", mode.get(i), kind.get(i), native.get(i),
+                               tuple((c.get(i) or b"").ljust(128, b"\0") for c in columns), access.get(i), voice.get(i))
+                      for n, i in self.index.items()}
+        self.trunk = {n: status.get(i) == 1 or mode.get(i) in (ON, NO_NEGOTIATION) for n, i in self.index.items()}
+        self.lag = sorted(n for n, i in self.index.items() if any(t.get(i, 0) not in (0, int(i)) for t in (group, lacp)))
+
+    def same(self, other):
+        return self.ports == other.ports
+
+
+def bitmaps(vlans):
+    out = [bytearray(128) for _ in TRUNK_VLANS]
+    for v in vlans:
+        out[v // 1024][v % 1024 // 8] |= 0x80 >> v % 8
+    return tuple(map(bytes, out))
+
+
+def target(p, have, trunk, vlans):
+    """(State, whether it is a trunk) for the Port `p` on a port that is `have` now. `vlans` are those the switch has."""
+    to = have._replace(on=p.enabled)
+    if portcfg.clean_name(snmp.label(have.alias)) != p.name:
+        to = to._replace(alias=(p.name or "").encode())
+    voice = have.voice if have.voice in range(1, 4095) else None
+    if not p.tagged or not trunk and p.tagged == {voice}:     # an access port, with its voice VLAN or without
+        return to._replace(mode=OFF if trunk else have.mode, access=p.native,
+                           voice=have.voice if p.tagged or voice is None else NO_VOICE), False
+    # a trunk keeps what it allows of VLANs the switch does not have, so its default stays "all but these"
+    now = snmp.allowed_on(have.allowed)
+    allowed = (vlans if p.tagged == portcfg.ALL else p.tagged | {p.native}) | (now - vlans if trunk else set())
+    if allowed != now:
+        to = to._replace(allowed=bitmaps(allowed))
+    return to._replace(mode=have.mode if trunk else ON, native=p.native, access=None,
+                       encapsulation=have.encapsulation and DOT1Q), True
+
+
+def steps(n, i, have, to, trunk):
+    """[(words, variables)] that take port `n`, interface `i`, from `have` to `to`. A new trunk gets its VLANs before it is one."""
+    def change(field, oid, value, words):
+        return [(f"port {n}: {words}", [(f"{oid}.{i}", value)])] if getattr(have, field) != getattr(to, field) else []
+    lists = change("encapsulation", ENCAPSULATION, integer(to.encapsulation or DOT1Q), "802.1Q trunks")
+    for part, (column, a, b) in enumerate(zip(TRUNK_VLANS, have.allowed, to.allowed), 1):
+        if a != b:
+            lists.append((f"port {n}: VLANs of the trunk, part {part} of 4: {portcfg.ranges(snmp.allowed_on(to.allowed)) or 'none'}",
+                          [(f"{TRUNK}.{column}.{i}", octets(b))]))
+    lists += change("native", NATIVE, integer(to.native or 1), f"untagged VLAN of the trunk {to.native}")
+    mode = change("mode", MODE, integer(to.mode or OFF), "a trunk" if trunk else "an access port")
+    if trunk:
+        ops = lists + mode
+    else:
+        ops = mode + (change("access", ACCESS_VLAN, integer(to.access), f"untagged VLAN {to.access}") if to.access else [])
+        ops += (change("voice", VOICE_VLAN, integer(to.voice), "no voice VLAN" if to.voice == NO_VOICE else f"voice VLAN {to.voice}")
+                if to.voice is not None else []) + lists
+    return ops + change("alias", ALIAS, octets(to.alias), f"name {to.alias.decode('ascii', 'replace')!r}") + \
+        change("on", ADMIN, integer(1 if to.on else 2), "on" if to.on else "off")
+
+
+def refusals(want, live, raw, uplink, up, protect, most):
+    """Why `want` must not be sent, in words; empty when it may be. `up` are the ports with a link."""
+    if uplink not in want.ports:
+        return ["SNMP_UPLINK does not name the uplink port"]
+    if no := portcfg.no_link(uplink, up, "SNMP_UPLINK"):
+        return no
+    out, w, have = [], want.ports[uplink], live.ports[uplink]
+    if not w.enabled:
+        out.append(f"port {uplink} is the uplink and would be turned off")
+    if w.native != have.native:
+        out.append(f"port {uplink} is the uplink and its untagged VLAN would change from {have.native} to {w.native}")
+    if uplink not in raw.lag and not raw.trunk[uplink] and w.tagged != have.tagged:
+        out.append(f"port {uplink} is the uplink and an access port on the switch, and would become a trunk: set it to no tagged VLANs "
+                   "in UniFi, or make it a trunk on the switch yourself")
+    out += portcfg.protected(want, live, protect, "CATALYST_PROTECT")
+    changed = {n: (p, live.ports[n]) for n, p in want.ports.items() if p != live.ports[n]}
+    if bare := [n for n, (p, _) in changed.items() if p.native is None]:
+        out.append(f"ports {bare}: a port without an untagged VLAN is not supported")
+    if gone := sorted({p.native for p, _ in changed.values() if p.native} - live.vlans):
+        out.append(f"VLANs {gone} do not exist on the switch: make them there first")
+    cut = [n for n, (p, h) in changed.items() if (p.native, p.enabled, bool(p.tagged)) != (h.native, h.enabled, bool(h.tagged))]
+    if len(cut) > most:
+        out.append(f"{len(cut)} ports would change their untagged VLAN, become a trunk or stop being one, or go on or off at once; the "
+                   f"limit is {most} (CATALYST_MAX_PORTS)")
+    return out
+
+
+class CatalystBackend(GS348TBackend):
+    """The GS348T's way of changing a switch (read back every change, put the old settings back when it did not take) with
+    IOS's tables."""
+
+    def __init__(self, state_dir, mac=None):
+        SnmpBackend.__init__(self, state_dir, mac, os.environ.get("CATALYST_APPLY", "0") == "1")
+        self.protect = portcfg.port_numbers(os.environ.get("CATALYST_PROTECT", ""))
+        self.most = int(os.environ.get("CATALYST_MAX_PORTS", "8"))
+        self.saving = os.environ.get("CATALYST_SAVE", "0") == "1"
+        community = os.environ.get("CATALYST_WRITE_COMMUNITY", "")
+        if self.apply_enabled and (not community or community == "CHANGE_ME"):
+            raise ValueError("CATALYST_APPLY=1 needs CATALYST_WRITE_COMMUNITY")
+        if not self.uplink:
+            raise ValueError("CATALYST_CONTROL=1 needs SNMP_UPLINK, the port toward the gateway")
+        self.writer = Writer(self.host, self.client.address[1], community) if self.apply_enabled else None
+        self._raw, self._save_t, self._stranger = None, 0, "the switch has not said what it is"
+        self._want = self._live = None
+        self.saved = os.path.join(state_dir, "catalyst-saved")
+        log.info("Catalyst control: VLANs, port on/off and names; %s", "APPLY ON: changes are sent to the switch"
+                 if self.apply_enabled else "dry run: changes are only logged")
+
+    def adopt_guard(self, login, url=None):
+        return self.first.refusal(login, url, "CATALYST_APPLY") if self.apply_enabled else None
+
+    def read_config(self):
+        self._live = None
+        self._stranger = "the switch has not said what it is"   # until it has, each time: another may answer at its address
+        descr, oid = self.client.walk(DESCR).get("0"), self.client.walk(OBJECT).get("0")
+        self._stranger = stranger(snmp.label(descr), snmp.text_oid(oid) if oid else "")
+        live = self._cisco_config(self._ports())
+        self._raw = Raw(self.client.walk, self.ports)
+        self._live = live
+        return live
+
+    def fit(self, want, notes):
+        """What a push must not touch is taken from the switch, each with a note: ports in an aggregation, VLANs the switch does not
+        have, and the VLANs its uplink carries, one of which may lead to the agent."""
+        want, live, ports, left = SnmpBackend.fit(self, want, notes), self._live, {}, []
+        for n, p in want.ports.items():
+            have = live.ports[n]
+            p = p._replace(name=(p.name or "")[:64].rstrip() or None)
+            if n in self._raw.lag or have.odd:
+                left += [n] if p != have else []
+                ports[n] = have
+                continue
+            tagged = p.tagged & live.vlans
+            if n == self.uplink and have.tagged and have.tagged != portcfg.ALL:
+                tagged |= have.tagged - {p.native}
+            if have.tagged == portcfg.ALL and n == self.uplink or self._raw.trunk[n] and tagged >= live.vlans - {p.native} and \
+                    snmp.every_vlan(snmp.allowed_on(self._raw.ports[n].allowed) | live.vlans, live.vlans):
+                tagged = portcfg.ALL        # how read_config() will read it
+            ports[n] = p._replace(tagged=tagged)
+        if left:
+            notes.append(f"ports {left} are in a link aggregation, or routed: left as they are on the switch")
+        if missing := want.vlans - live.vlans:
+            notes.append(f"VLANs {portcfg.ranges(missing)} do not exist on the switch, so no port carries them: make them there first")
+        self._want = want._replace(ports=ports, vlans=want.vlans & live.vlans)
+        return self._want
+
+    def refused(self, want, live):
+        if self._stranger:
+            return [self._stranger]
+        up = {n for n, i in enumerate(self.ports, 1) if self._ifs["oper"].get(i) == 1}
+        return refusals(want, live, self._raw, self.uplink, up, self.protect, self.most)
+
+    def _operations(self, want, raw):
+        ops = []
+        for n, p in want.ports.items():
+            if p != self._live.ports[n]:
+                to, trunk = target(p, raw.ports[n], raw.trunk[n], self._live.vlans)
+                ops += steps(n, raw.index[n], raw.ports[n], to, trunk)
+        return ops
+
+    def _restore(self, now, raw):
+        return [op for n, old in raw.ports.items() for op in steps(n, raw.index[n], now.ports[n], old, old.access is None)]
+
+    def _send(self, ops):
+        for words, binds in ops:
+            log.info("  %s", words)
+            tries = ACCESS_TRIES if binds[0][0].startswith(ACCESS_VLAN + ".") else 1
+            for left in range(tries - 1, -1, -1):
+                try:
+                    self._set(binds)
+                    break
+                except SnmpError:
+                    if not left or self._stranger:
+                        raise
+                    time.sleep(1)
+
+    def save(self):
+        """With CATALYST_SAVE=1 copies the running config to the startup config, as `write memory` does. False: try again later."""
+        left = "CATALYST_SAVE is 0; `write memory` on the switch saves them"
+        if self.saving:
+            row = random.randrange(1, 1 << 31)
+            try:
+                self._set([(f"{COPY}.3.{row}", integer(4)), (f"{COPY}.4.{row}", integer(3)), (f"{COPY}.14.{row}", integer(4))])
+                left = self._wait(lambda: COPY_STATES.get(self.client.walk(f"{COPY}.10").get(str(row)), "unknown status"))
+            except polled.ERRORS as exc:
+                left = str(exc)
+        if left:
+            log.info("%sthe settings of %s are not saved (%s): a restart of the switch loses them", "WARNING: " if self.saving else "",
+                     self.host, left)
+            if self.saving:
+                return False
+        else:
+            log.info("translator: saved on %s", self.host)
+        with open(self.saved, "w") as fh:
+            fh.write(time.strftime("%Y-%m-%dT%H:%M:%S\n"))
+        return True

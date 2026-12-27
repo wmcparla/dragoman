@@ -17,7 +17,7 @@ import tplink
 from tests.test_portcfg import cfg
 
 LOGIN = "<script>\nvar logonInfo = new Array(\n%d,\n0,0);\nvar g_Lan = 256;\nvar g_year=2021;\n</script>"
-LAGS = "lagIds:[\n0,0,0,0,0,0,0,0\n],\nlagMbrs:[\n0,0x0,0x0\n]\n};var tip = \"\";\n</script>"
+LAGS = "lagIds:[\n%s\n],\nlagMbrs:[\n0,0x0,0x0\n]\n};var tip = \"\";\n</script>"
 
 
 class Switch(http.server.ThreadingHTTPServer):
@@ -29,6 +29,7 @@ class Switch(http.server.ThreadingHTTPServer):
         self.password, self.drop, self.break_on = password, set(drop), break_on
         self.run = {"vlans": {1: ["Default", 0xF7, 0], 140: ["VLAN140", 0x8, 0x80]}, "pvids": [1, 1, 1, 140, 1, 1, 1, 1],
                     "state": [1] * 8}
+        self.lags = [0] * 8              # the aggregation of each port
         self.flash = copy.deepcopy(self.run)
         self.enabled, self.open, self.logins, self.changes, self.saves, self.lost = 1, False, 0, [], 0, []
         threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
@@ -65,9 +66,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "Vlan8021QRpm.htm":
             return self.answer(f"<script>\nvar qvlan_ds = {{\nstate:{s.enabled},\nportNum:8,\nvids:[\n{j(r['vlans'])}\n],\ncount:"
                                f"{len(r['vlans'])},\nmaxVids:32,\nnames:[\n" + j(repr(v[0]) for v in r["vlans"].values())
-                               + f"\n],\ntagMbrs:[\n{h(2)}\n],\nuntagMbrs:[\n{h(1)}\n],\n" + LAGS)
+                               + f"\n],\ntagMbrs:[\n{h(2)}\n],\nuntagMbrs:[\n{h(1)}\n],\n" + LAGS % j(s.lags))
         if path == "Vlan8021QPvidRpm.htm":
-            return self.answer(f"<script>\nvar pvid_ds = {{\nstate:1,\nportNum:8,\npvids:[\n{j(r['pvids'])}\n],\n" + LAGS)
+            return self.answer(f"<script>\nvar pvid_ds = {{\nstate:1,\nportNum:8,\npvids:[\n{j(r['pvids'])}\n],\n" + LAGS % j(s.lags))
         if path == "PortSettingRpm.htm":
             up = [5, 0, 0, 5, 6, 6, 6, 6]
             return self.answer(f"<script>var max_port_num = 8;\nvar all_info = {{\nstate:[{j(r['state'])},0,0],\ntrunk_info:[0,0,0,0,"
@@ -225,6 +226,14 @@ class TplinkTest(unittest.TestCase):
                 self.assertIs(self.apply({**same(), 8: port}), False)
                 self.assertEqual(self.switch.changes, [])
 
+    def test_an_uplink_without_a_link_is_the_wrong_port(self):
+        self.start()
+        self.b.uplink = 2
+        with self.assertLogs("dragoman.tplink", "INFO") as logs:
+            self.assertIs(self.apply({**same(), 3: access(3)}), False)
+        self.assertIn("port 2 (TPLINK_UPLINK) has no link", "\n".join(logs.output))
+        self.assertEqual(self.switch.changes, [])
+
     def test_a_protected_port_is_never_changed(self):
         for change in ({3: access(3)}, {3: {**access(1), "status": "disabled"}}, {8: {}}):
             with self.subTest(change):
@@ -245,6 +254,14 @@ class TplinkTest(unittest.TestCase):
         with self.assertLogs("dragoman", "INFO") as logs:
             self.assertIs(self.apply({**same(), 3: access(3)}), True)
         self.assertIn("would be REFUSED: port 3 is in TPLINK_PROTECT", "\n".join(logs.output))
+        self.assertEqual(self.switch.changes, [])
+
+    def test_a_link_aggregation_on_the_switch_is_refused(self):
+        self.start()
+        self.switch.lags = [0, 0, 0, 0, 1, 1, 0, 0]
+        with self.assertLogs("dragoman.tplink", "INFO") as logs:
+            self.assertIs(self.apply({**same(), 2: access(3)}), False)
+        self.assertIn("ports [5, 6] are in a link aggregation: take them out on the switch first", "\n".join(logs.output))
         self.assertEqual(self.switch.changes, [])
 
     def test_a_port_without_an_untagged_vlan_is_refused(self):

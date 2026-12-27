@@ -11,7 +11,7 @@ const BridgeDevice = "switch"
 
 func vidInRange(vid int) bool { return vid >= 1 && vid <= 4094 }
 
-// atoi is Python's int() for the values the controller sends.
+// atoi is strconv.Atoi with an error that names only the value.
 func atoi(s string) (int, error) {
 	n, err := strconv.Atoi(s)
 	if err != nil {

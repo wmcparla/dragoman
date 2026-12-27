@@ -2,12 +2,26 @@
 
 A backend is the part of the agent that knows one kind of switch: it reads the switch for the inform and turns the
 controller's `system_cfg` into the switch's own configuration. The agent around it (inform, adoption, lifecycle,
-capability claims, the heartbeat) is the same for every switch. Ten exist: the simulated switch (`Ports` in
-`agent/dragoman.py`, `DEVICE_BACKEND=sim`), the Catalyst (`agent/cisco.py`, `DEVICE_BACKEND=cisco`, `docs/cisco.md`),
-MikroTik (`agent/routeros.py`, `routeros`, `docs/routeros.md`; on SwOS Lite `agent/swos.py`, `swos`, `docs/swos.md`),
-TP-Link Easy Smart (`agent/tplink.py`, `tplink`, `docs/tplink.md`), Horaco (`agent/horaco.py` and `agent/horaco_more.py`, `horaco`, `docs/horaco.md`), Juniper (`agent/junos.py`, `junos`, `docs/junos.md`),
-Brocade and Ruckus ICX (`agent/fastiron.py` and `agent/fastiron_plan.py`, `fastiron`, `docs/fastiron.md`), Ubiquiti EdgeSwitch (`agent/edgeswitch.py` and `agent/edgeswitch_plan.py`, `edgeswitch`, `docs/edgeswitch.md`) and read-only SNMP (`agent/snmp.py`, `snmp`, `docs/snmp.md`; `agent/gs348t.py` adds changing a Netgear GS348T, `docs/gs348t.md`). This page is the checklist for
-another. For an access point see also `docs/accesspoint.md`.
+capability claims, the heartbeat) is the same for every switch. This page is the checklist for a new one. For an access point see
+also `docs/accesspoint.md`.
+
+These exist; each guide says what it has run on.
+
+| `DEVICE_BACKEND` | Switch | Module in `agent/` | Guide |
+|---|---|---|---|
+| `sim` | a simulated one | `dragoman.py` (`Ports`) | `docs/testing.md` |
+| `cisco` | Catalyst | `cisco.py`, `cisco_*.py` | `docs/cisco.md` |
+| `routeros` | MikroTik RouterOS 7 | `routeros.py` | `docs/routeros.md` |
+| `swos` | MikroTik SwOS Lite | `swos.py` | `docs/swos.md` |
+| `tplink` | TP-Link Easy Smart | `tplink.py` | `docs/tplink.md` |
+| `horaco` | Horaco and the same under other brands | `horaco.py`, `horaco_more.py` | `docs/horaco.md` |
+| `rtlplayground` | RTL8372 and RTL8373 on RTLPlayground | `rtlplayground.py`, `rtlplayground_client.py` | `docs/rtlplayground.md` |
+| `junos` | Juniper EX and QFX | `junos.py` | `docs/junos.md` |
+| `fastiron` | Brocade and Ruckus ICX | `fastiron.py`, `fastiron_plan.py` | `docs/fastiron.md` |
+| `edgeswitch` | Ubiquiti EdgeSwitch | `edgeswitch.py`, `edgeswitch_plan.py` | `docs/edgeswitch.md` |
+| `sg350` | Cisco 350 and 550 series | `sg350.py`, `sg350_plan.py` | `docs/sg350.md` |
+| `snmp` | others, read-only; a Netgear GS348T can be changed | `snmp.py`, `gs348t.py` | `docs/snmp.md`, `docs/gs348t.md` |
+| `engenius` | EnGenius Private Cloud (EPC) APs, read-only | `engenius.py` | `docs/engenius.md` |
 
 ## The interface
 
@@ -53,7 +67,7 @@ what it would send, also while the first config is held.
 Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
 `clishell.CliBackend` (`agent/clishell.py`) adds a login over SSH for a switch with a command line: the prompt, paging, `enable`,
-and a list of the only commands that may be sent. ICX and EdgeSwitch use it. `agent/cliwrite.py` adds the changing side for a switch
+and a list of the only commands that may be sent. ICX, EdgeSwitch and SG350 use it. `agent/cliwrite.py` adds the changing side for a switch
 that runs a command at once and forgets it at a restart until it is saved: a second list of commands, the journal, reading back,
 taking back and saving. Such a backend adds a planner: the states of its ports, and the commands from one to another.
 

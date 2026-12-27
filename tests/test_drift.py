@@ -445,6 +445,19 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
         self.assertFalse(b._reapply)
 
+    def test_a_dry_run_configures_nothing(self):
+        fake = FakeIOS()
+        with mock.patch.dict(os.environ, {"CISCO_APPLY": "0"}):
+            b = self.backend(fake)
+        logging.disable(logging.NOTSET)
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(lab_cfg()))
+        self.assertIn("(dry run)", "\n".join(logs.output))   # there was something to send
+        self.assertIn("show running-config", fake.typed)
+        self.assertNotIn("configure terminal", fake.typed)
+        self.assertEqual(fake.sent, [])
+        self.assertFalse(os.path.exists(b.applied_file))
+
     def test_a_dry_run_keeps_listing_what_it_would_send_after_a_drift_check(self):
         # A dry run's drift check pushes nothing: the repair memory must not make a later apply say "nothing to
         # change" while the switch still differs.
@@ -472,6 +485,74 @@ class BackendTest(unittest.TestCase):
         b.system()
         self.assertTrue(os.path.exists(b.applied_file))
         self.assertFalse(b._reapply)
+
+    def restarted(self):
+        """A backend whose switch the agent has reloaded with lab_cfg() on it, and which answers again."""
+        b = self.backend(FakeIOS())
+        b.apply(lab_cfg())
+        fake = FakeIOS()   # up again without any of it
+        b._connect = self.backend(fake)._connect
+        b.rc.get = lambda path: {}
+        b.cmd.reapply_at = time.time() - 1
+        return b, fake
+
+    def test_the_config_is_pushed_after_the_agents_own_reload(self):
+        b, fake = self.restarted()
+        b.tick()
+        self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
+        self.assertIsNone(b.cmd.reapply_at)
+
+    def test_a_config_from_before_a_forget_or_adoption_is_not_pushed_after_the_reload(self):
+        for policy in ("apply", "hold"):
+            for event in ("forgotten", "adopted"):
+                with self.subTest(event, policy=policy), mock.patch.dict(os.environ, {"FIRST_PUSH": policy}):
+                    b, fake = self.restarted()
+                    getattr(b, event)()
+                    held = b.first.held
+                    b.tick()
+                    self.assertEqual(fake.typed, [])
+                    self.assertEqual(b.first.held, held)
+
+    def test_a_push_after_the_reload_that_breaks_off_is_tried_again(self):
+        b, fake = self.restarted()
+        with mock.patch.object(b, "apply", return_value=None):
+            b.tick()
+        self.assertEqual(fake.typed, [])
+        b.tick()
+        self.assertEqual(sum(c.startswith("interface") for c in fake.typed), 12)
+
+    LLDP = {"Cisco-IOS-XE-lldp-oper:lldp-entries": {"lldp-intf-details": [{"if-name": PORTS_12[0], "lldp-neighbor-details": [
+        {"chassis-id": "0200.0000.0009", "chassis-id-type": "chassis-mac", "port-id": "1"}]}]}}
+    BOOTED = {"Cisco-IOS-XE-device-hardware-oper:device-system-data":
+              {"current-time": "2026-12-21T03:00:00+00:00", "boot-time": "2026-12-21T02:56:00+00:00"}}
+
+    def test_a_failed_read_is_logged_once_and_hides_nothing_else(self):
+        b, broken = self.backend(FakeIOS()), set()
+
+        def get(path):
+            if any(word in path for word in broken):
+                raise OSError("timed out")
+            return self.LLDP if "lldp" in path else self.BOOTED if "device-system-data" in path else {}
+        b.rc.get = get
+        b.system()
+        self.assertEqual((b.lldp()[0]["chassis_id"], b.system()["uptime"]), ("02:00:00:00:00:09", 240))
+        logging.disable(logging.NOTSET)
+        for broken, words, times in (({"lldp", "system-data", "cpu", "memory"}, "not read (OSError: timed out)", 4), ((), "read again", 4)):
+            with self.assertLogs("dragoman", "INFO") as logs:
+                for _ in range(3):
+                    b._sys_t = 0
+                    b.system()
+            self.assertEqual(sum(words in line for line in logs.output), times, logs.output)
+            self.assertEqual(len(b.lldp()), 1)            # the last neighbours stay
+        self.assertEqual(b.system()["uptime"], 240)
+
+    def test_a_boot_counts_when_its_time_cannot_be_kept(self):
+        b = self.backend(FakeIOS())
+        b.boot.observe(7200, time.time() - 600)
+        b.rc.get = lambda path: self.BOOTED if "device-system-data" in path else {}
+        with mock.patch("cisco_drift.os.replace", side_effect=OSError("disk full")):
+            b.system()
+        self.assertTrue(b._reapply)
 
     def test_push_after_an_unseen_boot_does_not_hide_it(self):
         # Switch and agent came back together; the startup apply pushed one change before the first uptime read.

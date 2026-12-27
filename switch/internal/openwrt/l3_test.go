@@ -196,7 +196,7 @@ func TestAnswersGoBackTheirWay(t *testing.T) {
 	cfg := cfgWith(t, "system_cfg_l3_dhcp_server.txt", nil)
 	env := L3Env{Management: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, Default: netip.MustParseAddr("192.0.2.1")}
 	l3, _ := RenderL3(cfg, env)
-	batch, err := Batch(l3.Network)
+	batch, err := batchOf(l3.Network)
 	if err != nil {
 		t.Fatal(err)
 	}

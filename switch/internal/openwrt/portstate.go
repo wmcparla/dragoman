@@ -6,7 +6,7 @@ import (
 	"strconv"
 )
 
-// speedOptions sets the speed, duplex and autoneg of one port (docs/openwrt.md, "Port state").
+// speedOptions sets the speed, duplex and autoneg of one port (docs/switch.md, "Port state").
 //
 // Forced 10/100/1000 on copper and any speed of a cage are autoneg '0'; 2500 and up on copper have no forced mode,
 // so they are autoneg '1' with that speed alone advertised. Any other speed is left on auto with a note, and

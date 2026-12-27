@@ -432,6 +432,12 @@ def device_mac(mac, known):
     return below if below in known else mac
 
 
+def own_chassis(ethernet):
+    """The chassis ID RouterOS sends in its own LLDP frames, from /interface/ethernet: the lowest of its ports' factory MACs.
+    A MAC set by hand, on a port or on the bridge, does not change it (docs/routeros.md, "Neighbours")."""
+    return min((e["orig-mac-address"].lower() for e in ethernet if e.get("orig-mac-address")), default=None)
+
+
 def neighbours(entries, ports, hosts=()):
     """The inform's lldp_table from /ip/neighbor/lldp, or from the LLDP neighbours in /ip/neighbor, which come without
     their chassis ID. `hosts` is the bridge's MAC table."""
@@ -460,7 +466,7 @@ class RouterOSBackend(PolledBackend):
     def __init__(self, state_dir, mac=None):
         self.read_only = os.environ.get("ROUTEROS_READ_ONLY", "0") == "1"
         self.read_every = int(os.environ.get("ROUTEROS_READ_EVERY", "0"))
-        super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"]),
+        super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"], bare=True),
                          int(os.environ.get("ROUTEROS_UPLINK", "0") or 0), os.environ.get("ROUTEROS_APPLY", "0") == "1" and not self.read_only,
                          os.environ.get("ROUTEROS_REPIN", "0") == "1", "ROUTEROS_REPIN")
         self.bridge = os.environ.get("ROUTEROS_BRIDGE", "bridge")
@@ -503,8 +509,9 @@ class RouterOSBackend(PolledBackend):
         ether = ",".join(ids[n] for n in self.ports if n in linked)
         links = rest("POST", "/interface/ethernet/monitor",
                      {".id": ether, "once": "", ".proplist": "name,rate,full-duplex"}) if ether else []
-        loops = {e["name"]: e.get("loop-protect-status")
-                 for e in rest("GET", "/interface/ethernet?.proplist=name,loop-protect-status")}
+        ethernet = rest("GET", "/interface/ethernet?.proplist=name,loop-protect-status,orig-mac-address")
+        loops = {e["name"]: e.get("loop-protect-status") for e in ethernet}
+        self.chassis = own_chassis(ethernet) or self.chassis
         for i in interfaces:
             i["loop-protect-status"] = loops.get(i["name"])
         # A bond made by hand is only shown when nothing is written: the write side knows the agent's own alone.

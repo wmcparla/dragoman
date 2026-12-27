@@ -161,8 +161,20 @@ def as_said(want, live, text, notes):
                                 for i, p in want.ports.items()})
 
 
+def ranges(vlans):
+    """VLAN ids as a switch lists them: "1,10,20-29"."""
+    out = []
+    for v in sorted(vlans):
+        if out and out[-1][1] == v - 1:
+            out[-1][1] = v
+        else:
+            out.append([v, v])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
 def _vlans(value):
-    return value if value == ALL else ",".join(map(str, sorted(value))) or "none"
+    """In words. A trunk may allow all VLANs but a few: thousands."""
+    return value if value == ALL else (ranges(value) if len(value) > 20 else ",".join(map(str, sorted(value)))) or "none"
 
 
 def diff(want, live):
@@ -196,7 +208,7 @@ def diff(want, live):
                 continue
             if field == "tagged":
                 carried = live.vlans - {w.native} if a == ALL and live.vlans is not None else a
-                safe = carried != ALL and not (carried - b if live.vlans is None else (carried - b) & live.vlans) \
+                safe = ALL not in (carried, b) and not (carried - b if live.vlans is None else (carried - b) & live.vlans) \
                     and not (b - carried if a != ALL else ())
                 out.append((idx, f"tagged VLANs {_vlans(a)}, wanted {_vlans(b)}", safe or off))
             elif field == "odd":
@@ -229,6 +241,18 @@ def protected(want, live, ports, setting):
     return [f"port {i} is in {setting} and would change ({'; '.join(w)})" for i, w in sorted(changes.items())]
 
 
+def no_link(uplink, up, setting):
+    """Why nothing is sent when the uplink `setting` names has no link: the agent would then guard the wrong port. `up` are the
+    ports with a link."""
+    return [] if uplink in up else [f"port {uplink} ({setting}) has no link, so it is not the port that leads to the agent"]
+
+
+def powerless(want, live, uplink):
+    """Why the uplink's PoE is not switched off: the device there may be what connects the agent."""
+    return [f"port {uplink} is the uplink and its PoE would be switched off"] \
+        if want.ports[uplink].poe is False and live.ports[uplink].poe else []
+
+
 def seed_state(port, features=()):
     """A Port as seed.port_state, for writing the switch's settings into the controller. Aggregation is not seeded."""
     storm, units = {}, set()
@@ -243,18 +267,23 @@ def seed_state(port, features=()):
                            keepalive=port.loop if "loop-protection" in features else None)
 
 
-def expand_ports(spec):
-    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. Raises
-    ValueError for anything else, a repeated name included."""
+def expand_ports(spec, bare=False):
+    """Interface names from "ether1-24,sfp-sfpplus1-2" or "ge-0/0/0-23,xe-0/1/0-3", UniFi port 1 first. With `bare` a
+    name without a trailing number ("uplink") is one interface too: RouterOS lets a port be renamed, Junos does not.
+    Raises ValueError for anything else, a repeated name included."""
     out = []
     for part in spec.split(","):
-        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9_./:\-]*?)([0-9]{1,4})(?:-([0-9]{1,4}))?", part.strip())
-        if not m:
-            raise ValueError(f"{part.strip()!r} is not an interface or a range of them")
-        first, last = int(m[2]), int(m[3] or m[2])
-        if not first <= last < first + 128:
-            raise ValueError(f"{part.strip()!r} is not a rising range of at most 128 ports")
-        out += [f"{m[1]}{n}" for n in range(first, last + 1)]
+        p = part.strip()
+        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9_./:\-]*?)([0-9]{1,4})(?:-([0-9]{1,4}))?", p)
+        if m:
+            first, last = int(m[2]), int(m[3] or m[2])
+            if not first <= last < first + 128:
+                raise ValueError(f"{p!r} is not a rising range of at most 128 ports")
+            out += [f"{m[1]}{n}" for n in range(first, last + 1)]
+        elif bare and re.fullmatch(r"[A-Za-z](?:[A-Za-z0-9_./:\-]*[A-Za-z0-9_])?", p):   # "ether1-" is half a range
+            out.append(p)
+        else:
+            raise ValueError(f"{p!r} is not an interface or a range of them")
     if len(set(out)) != len(out):
         raise ValueError("an interface is named twice")
     return out

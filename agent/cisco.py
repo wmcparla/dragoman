@@ -56,6 +56,7 @@ import webread
 log = logging.getLogger("dragoman.cisco")
 
 GE_CAPS, SFP_CAPS = 1048623, 1048928   # what a real US24PRO reports for a gigabit and an SFP+ port
+SFP_1G_CAPS = 1048608                  # by the same bits, a gigabit cage (docs/switch.md, "Which ports")
 
 
 def ios_error(line):
@@ -76,6 +77,11 @@ def expand_ports(spec):
         kind, prefix, a, b = m.group(1), m.group(2), int(m.group(3)), int(m.group(4) or m.group(3))
         out += [f"{full[kind]}{prefix}{n}" for n in range(a, b + 1)]
     return out
+
+
+def gigabit_cage(name):
+    """A gigabit SFP cage: the uplinks of a 3850 or 3650 are in slot 1 (Gi1/1/1), its copper ports in slot 0 (Gi1/0/1)."""
+    return bool(re.fullmatch(r"GigabitEthernet\d+/[1-9]\d*/\d+", name))
 
 
 def parse_cfg(text):
@@ -261,7 +267,10 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
             lines += vlan_lines(native, tagged) + (["no switchport voice vlan"] if claimed("lldp-med") else [])
             lines += cisco_stp.port_lines(master, bool(tagged))
         lines += cisco_site.port_lines(p) + site_if.get(ifname, [])
-        if ifname.startswith("GigabitEthernet"):
+        if gigabit_cage(ifname):       # the module sets the speed, and IOS need not take `speed auto` there
+            if p.get("autoneg") == "disabled" and p.get("speed"):
+                notes.append(f"port {idx}: speed {p['speed']} not translated on {ifname}, an SFP cage; left as is")
+        elif ifname.startswith("GigabitEthernet"):
             if p.get("autoneg") == "disabled" and p.get("speed"):
                 if p["speed"] in ("10", "100", "1000"):
                     lines += [f"speed {p['speed']}", "duplex full" if p.get("duplex") == "enabled" else "duplex half"]
@@ -468,6 +477,7 @@ class CiscoBackend(Backend):
         self.blocklist = blocklist.Blocklist(state_dir)   # the controller's blocked clients (blocked_sta)
         self._own = None   # the switch's own MAC addresses, read once when a client is blocked
         self._sys, self._sys_t, self._lldp = {}, 0, []
+        self._unread = set()   # what the last try did not read (_best_effort)
         self._lags = lagmirror.members_from_record(self._applied(), self.ports)
         self._rows, self.table_stale, self._mac_last, self._mac_failed = None, False, {}, False
         self._stale_since = 0
@@ -535,16 +545,17 @@ class CiscoBackend(Backend):
             i = ifs.get(name)
             s = i["stats"] if i else {}
             up = bool(i and i["up"])
-            sfp = name.startswith("TenGigabitEthernet")
+            slow = gigabit_cage(name)
+            sfp = slow or name.startswith("TenGigabitEthernet")
             mt = macs.get(name, [])
             cap = lambda k: _int(s.get(k))
             rows.append({
                 "port_idx": idx, "name": name, "enable": i["admin_up"] if i else True, "up": up,
-                "media": "SFP+" if sfp else "GE",
+                "media": "SFP" if slow else "SFP+" if sfp else "GE",
                 # The negotiated speed; the interface's nominal one only when the negotiation is not reported.
                 "speed": ((i["speed"] or mbps(i["speed_bps"])) if up else 0) if i else 0,
                 "full_duplex": i["full_duplex"] if i else True, "autoneg": not sfp,
-                "speed_caps": SFP_CAPS if sfp else GE_CAPS,
+                "speed_caps": SFP_1G_CAPS if slow else SFP_CAPS if sfp else GE_CAPS,
                 "port_caps": 0, "is_uplink": False, "flowctrl_rx": bool(i and i["flowctrl"]),
                 "flowctrl_tx": bool(i and i["flowctrl"]), "jumbo": bool(i and i["mtu"] > 1500),
                 **self._dot1x_fields(idx, name, applied),
@@ -693,53 +704,65 @@ class CiscoBackend(Backend):
         self.system()
         return self._lldp
 
+    def _best_effort(self, what, read, otherwise=None):
+        """read(), or `otherwise` when that fails: logged once, and again when it works."""
+        try:
+            value = read()
+        except Exception as exc:   # an answer the parser does not know is a failed read, not the end of the inform
+            if what not in self._unread:
+                log.info("%s of %s not read (%s: %s)", what, self.host, type(exc).__name__, exc)
+            self._unread.add(what)
+            return otherwise
+        if what in self._unread:
+            log.info("%s of %s read again", what, self.host)
+            self._unread.remove(what)
+        return value
+
     def _read_lldp(self):
         out = []
-        try:
-            d = self.rc.get("Cisco-IOS-XE-lldp-oper:lldp-entries")
-            for intf in d.get("Cisco-IOS-XE-lldp-oper:lldp-entries", {}).get("lldp-intf-details", []):
-                if intf.get("if-name") not in self.ports:
+        d = self.rc.get("Cisco-IOS-XE-lldp-oper:lldp-entries")
+        for intf in d.get("Cisco-IOS-XE-lldp-oper:lldp-entries", {}).get("lldp-intf-details", []):
+            if intf.get("if-name") not in self.ports:
+                continue
+            idx = self.ports.index(intf["if-name"]) + 1
+            for n in intf.get("lldp-neighbor-details", []):
+                mac = n.get("chassis-id", "").replace(".", "")
+                if n.get("chassis-id-type") != "chassis-mac" or len(mac) != 12:
                     continue
-                idx = self.ports.index(intf["if-name"]) + 1
-                for n in intf.get("lldp-neighbor-details", []):
-                    mac = n.get("chassis-id", "").replace(".", "")
-                    if n.get("chassis-id-type") != "chassis-mac" or len(mac) != 12:
-                        continue
-                    out.append({"chassis_id": ":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper(),
-                                "is_wired": True, "local_port_idx": idx, "local_port_name": f"Port {idx}",
-                                "port_descr": n.get("port-desc", ""), "port_id": n.get("port-id", "")})
-        except Exception:
-            pass
+                out.append({"chassis_id": ":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper(),
+                            "is_wired": True, "local_port_idx": idx, "local_port_name": f"Port {idx}",
+                            "port_descr": n.get("port-desc", ""), "port_id": n.get("port-id", "")})
         return out
 
+    def _read_uptime(self):
+        d = self.rc.get("Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardware/device-system-data")
+        d = d.get("Cisco-IOS-XE-device-hardware-oper:device-system-data", {})
+        if not (d.get("boot-time") and d.get("current-time")):
+            return {}
+        # Both times come from the switch's clock, which may be wrong; their difference is not.
+        return {"uptime": drift.uptime(d)}
+
+    def _read_cpu(self):
+        c = self.rc.get("Cisco-IOS-XE-process-cpu-oper:cpu-usage/cpu-utilization")
+        return {"cpu": str(c.get("Cisco-IOS-XE-process-cpu-oper:cpu-utilization", {}).get("five-seconds", ""))}
+
+    def _read_memory(self):
+        m = self.rc.get("Cisco-IOS-XE-memory-oper:memory-statistics")
+        for st in m.get("Cisco-IOS-XE-memory-oper:memory-statistics", {}).get("memory-statistic", []):
+            if st.get("name") == "Processor":
+                return {"mem_total": int(st["total-memory"]), "mem_used": int(st["used-memory"])}
+        return {}
+
     def system(self):
-        """Uptime, CPU and memory from the Catalyst, cached for a minute (best effort)."""
+        """Uptime, CPU and memory from the Catalyst, cached for a minute. What cannot be read is left out."""
         if time.time() - self._sys_t < 60:
             return self._sys
-        self._lldp = self._read_lldp()
-        sys = {}
-        try:
-            d = self.rc.get("Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardware/device-system-data")
-            d = d.get("Cisco-IOS-XE-device-hardware-oper:device-system-data", {})
-            if d.get("boot-time") and d.get("current-time"):
-                # Both times come from the switch's clock, which may be wrong; their difference is not.
-                sys["uptime"] = drift.uptime(d)
-                if self.boot.observe(sys["uptime"]):
-                    self._rebooted(sys["uptime"])
-        except Exception:
-            pass
-        try:
-            c = self.rc.get("Cisco-IOS-XE-process-cpu-oper:cpu-usage/cpu-utilization")
-            sys["cpu"] = str(c.get("Cisco-IOS-XE-process-cpu-oper:cpu-utilization", {}).get("five-seconds", ""))
-        except Exception:
-            pass
-        try:
-            m = self.rc.get("Cisco-IOS-XE-memory-oper:memory-statistics")
-            for st in m.get("Cisco-IOS-XE-memory-oper:memory-statistics", {}).get("memory-statistic", []):
-                if st.get("name") == "Processor":
-                    sys["mem_total"], sys["mem_used"] = int(st["total-memory"]), int(st["used-memory"])
-        except Exception:
-            pass
+        self._lldp = self._best_effort("LLDP neighbours", self._read_lldp, self._lldp)
+        sys = self._best_effort("uptime (a restart of the switch goes unnoticed without it)", self._read_uptime, {})
+        if "uptime" in sys and self.boot.observe(sys["uptime"]):
+            self._rebooted(sys["uptime"])
+        sys |= self._best_effort("CPU load", self._read_cpu, {})
+        sys |= self._best_effort("memory use", self._read_memory, {})
         self._sys, self._sys_t = sys, time.time()
         return sys
 
@@ -797,7 +820,7 @@ class CiscoBackend(Backend):
     def apply(self, system_cfg):
         """Push what the switch's running config lacks of the controller's config. Returns what _send returns,
         True when nothing was sent, or None when the switch could not be read (nothing was sent)."""
-        self._cfg = self.cmd.last_cfg = system_cfg
+        self._cfg = system_cfg
         live = None
         if self.mgmt is None:   # how the switch is managed decides what may be written (cisco_mgmt.py): read first
             try:
@@ -954,6 +977,13 @@ class CiscoBackend(Backend):
                         if line in old.get("global", []) and line not in record.get("global", []):
                             record["global"] = list(record.get("global", [])) + [line]
         return record
+
+    def reloaded(self):
+        """The switch answers again after the agent's own reload (cisco_cmd.py): tick() pushes the config the controller
+        has for it by now, if any, until a push gets through."""
+        if self._cfg:
+            log.info("restart: %s answers again; pushing the controller's config", self.host)
+            self._reapply = True
 
     def forgotten(self):
         self._cfg = None

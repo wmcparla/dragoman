@@ -63,7 +63,7 @@ not say which VLAN a MAC address is in, so each is shown in its port's untagged 
 SwOS has no transaction and does not undo a change by itself. Instead:
 
 - the uplink (`SWOS_UPLINK`) is never disabled, and its untagged VLAN and spanning tree are never changed: a config that asks
-  for it is refused whole, with the reason in the log. The agent must reach the switch through that untagged VLAN;
+  for it is refused whole, with the reason in the log. So is every config while that port has no link, as the number is then wrong. The agent must reach the switch through that untagged VLAN;
 - a port in `SWOS_PROTECT` is never changed at all, in the same way;
 - ports are added to VLANs first, then moved, then taken out of the old VLANs;
 - the settings are read back, and when they differ after 30 seconds the old ones are written back.

@@ -207,7 +207,7 @@ func TestAPortIsReleasedFrom8021X(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := Batch(sections)
+	batch, err := batchOf(sections)
 	if err != nil {
 		t.Fatal(err)
 	}

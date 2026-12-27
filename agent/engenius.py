@@ -7,10 +7,10 @@ EPC 1.8.8 authenticates via GET /api/v1/user/auth with email, password and time-
 Bearer id_token. Org/HV/network IDs are discovered automatically from /user/orgs and /orgs/{orgId}/hvs.
 """
 
+import hashlib
 import json
 import logging
 import os
-import ssl
 import urllib.error
 import urllib.request
 
@@ -18,6 +18,7 @@ import accesspoint
 from accesspoint import Air, Radio, Station, Vap
 import polled
 import portcfg
+import webread
 
 log = logging.getLogger("dragoman.engenius")
 
@@ -55,18 +56,10 @@ def _parse_float_int(value, default=None):
         return default
 
 
-def _derive_bssid(ap_mac, radio_idx, vap_idx):
-    """Derive a deterministic local BSSID when EPC omits per-VAP BSSIDs."""
-    parts = _norm_mac(ap_mac).split(":")
-    if len(parts) != 6:
-        return ap_mac
-    try:
-        octets = [int(p, 16) for p in parts]
-    except ValueError:
-        return ap_mac
-    octets[0] = (octets[0] | 0x02) & 0xFE
-    octets[5] = (octets[5] + radio_idx * 16 + vap_idx) & 0xFF
-    return ":".join(f"{o:02x}" for o in octets)
+def _derive_bssid(ap_mac, radio_name, ssid_name):
+    """Derive a deterministic locally-administered unicast BSSID when EPC omits per-VAP BSSIDs."""
+    digest = hashlib.sha256(f"{_norm_mac(ap_mac)}|{radio_name}|{ssid_name}".encode()).digest()
+    return ":".join([f"{0x02:02x}", *(f"{b:02x}" for b in digest[:5])])
 
 
 def guess_nss(model):
@@ -161,7 +154,7 @@ def parse_vaps(ap, network, radios=None):
     active_radios = {r.name: r for r in (radios if radios is not None else parse_radios(ap))}
     ssids = (network or {}).get("ssids") or []
     out = []
-    for idx, s in enumerate(ssids):
+    for s in ssids:
         if not s.get("is_enable", True):
             continue
         ssid_name = s.get("ssid_name")
@@ -176,8 +169,7 @@ def parse_vaps(ap, network, radios=None):
             rname = mapped[0]
             if rname not in active_radios:
                 continue
-            ridx = 0 if rname == "wifi0" else 1
-            out.append(Vap(radio=rname, ssid=ssid_name, bssid=_derive_bssid(ap_mac, ridx, idx)))
+            out.append(Vap(radio=rname, ssid=ssid_name, bssid=_derive_bssid(ap_mac, rname, ssid_name)))
     return out
 
 
@@ -231,17 +223,21 @@ def parse_stations(clients_payload, ap_last_seen=None, active_window_s=ACTIVE_WI
 class EpcClient:
     """Minimal REST client for EnGenius Private Cloud (EPC) /api/v1."""
 
-    def __init__(self, url, email, password, time_zone="America/Los_Angeles", verify_tls=True, timeout=15):
+    def __init__(self, url, email, password, time_zone="UTC", pins=None, timeout=15):
         self.base = url.rstrip("/")
         self.email = email
         self.password = password
         self.time_zone = time_zone
         self.timeout = timeout
         self.token = None
-        if verify_tls:
-            self.ctx = ssl.create_default_context()
-        else:
-            self.ctx = ssl._create_unverified_context()
+        handlers = [webread.NoRedirect()]
+        if pins is not None:
+            handlers.append(pins.https_handler())
+        self.opener = urllib.request.build_opener(*handlers)
+
+    def _open_json(self, req):
+        with self.opener.open(req, timeout=self.timeout) as resp:
+            return json.loads(webread.read(resp).decode())
 
     def login(self):
         url = f"{self.base}/api/v1/user/auth"
@@ -251,8 +247,7 @@ class EpcClient:
             "time-zone": self.time_zone,
             "Accept": "application/json",
         })
-        with urllib.request.urlopen(req, context=self.ctx, timeout=self.timeout) as resp:
-            data = json.loads(resp.read().decode())
+        data = self._open_json(req)
         msg = data.get("message") if isinstance(data, dict) else None
         token = msg.get("id_token") if isinstance(msg, dict) else None
         if not token:
@@ -268,8 +263,7 @@ class EpcClient:
             "Accept": "application/json",
         })
         try:
-            with urllib.request.urlopen(req, context=self.ctx, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode())
+            return self._open_json(req)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403) and _retry:
                 self.login()
@@ -305,53 +299,18 @@ class EpcClient:
     def ap_channel_util(self, org_id, hv_id, net_id, dev_id):
         return self.get(f"/orgs/{org_id}/hvs/{hv_id}/networks/{net_id}/devices/aps/{dev_id}/channel-utilization")
 
-    def inventory(self, active_window_s=ACTIVE_WINDOW_S):
-        """Return a summary list of all APs with their SSIDs and active connected clients."""
-        results = []
-        for org_id, hv_id, hv_name in self.discover_hvs():
-            aps, networks = self.list_aps(org_id, hv_id)
-            nets_by_id = {n["id"]: n for n in networks if "id" in n}
-            for ap in aps:
-                net_id = ap.get("network_id")
-                net = nets_by_id.get(net_id, {})
-                clients = self.ap_clients(org_id, hv_id, net_id, ap["id"])
-                info = ap.get("information") or {}
-                radios = parse_radios(ap)
-                vaps = parse_vaps(ap, net, radios)
-                stations = parse_stations(clients, info.get("last_seen"), active_window_s, guess_nss(ap.get("model")))
-                results.append({
-                    "id": ap["id"],
-                    "name": ap.get("name") or ap["id"],
-                    "model": ap.get("model") or "",
-                    "mac": _norm_mac(ap.get("mac")),
-                    "ip": (info.get("lan") or {}).get("ip") or "",
-                    "status": info.get("status") or "",
-                    "reported_client_count": info.get("client_count"),
-                    "hv": hv_name,
-                    "network": net.get("name") or ap.get("network_name") or "",
-                    "ssids": sorted({v.ssid for v in vaps}),
-                    "radios": radios,
-                    "clients": stations,
-                })
-        return results
-
 
 def _select_ap(aps, target_mac=None, target_id=None, target_name=None):
+    """Select one AP using the single highest-priority selector given, never falling back across selectors."""
     if target_mac:
         want = _norm_mac(target_mac)
-        for ap in aps:
-            if _norm_mac(ap.get("mac")) == want:
-                return ap
+        return next((ap for ap in aps if _norm_mac(ap.get("mac")) == want), None)
     if target_id:
-        for ap in aps:
-            if ap.get("id") == target_id:
-                return ap
+        return next((ap for ap in aps if ap.get("id") == target_id), None)
     if target_name:
         want = target_name.strip().lower()
-        for ap in aps:
-            if (ap.get("name") or "").strip().lower() == want:
-                return ap
-    if not (target_mac or target_id or target_name) and len(aps) == 1:
+        return next((ap for ap in aps if (ap.get("name") or "").strip().lower() == want), None)
+    if len(aps) == 1:
         return aps[0]
     return None
 
@@ -376,40 +335,48 @@ class EnGeniusBackend(accesspoint.AccessPoint, polled.PolledBackend):
     docs = "docs/engenius.md"
     read_only = True
     read_every = READ_EVERY
-    features = frozenset()
+    features = frozenset({"device-ssh"})
 
     def __init__(self, state_dir, mac=""):
         url = os.environ["EPC_URL"]
         email = os.environ["EPC_EMAIL"]
         password = os.environ["EPC_PASSWORD"]
-        tz = os.environ.get("EPC_TIMEZONE", "America/Los_Angeles")
-        verify_tls = os.environ.get("EPC_TLS_VERIFY", "1") == "1"
+        tz = os.environ.get("EPC_TIMEZONE", "UTC")
+        tls_pin = os.environ.get("EPC_TLS_PIN", "0") == "1"
+        repin = os.environ.get("EPC_REPIN", "0") == "1"
         self.active_window_s = int(os.environ.get("EPC_ACTIVE_WINDOW", str(ACTIVE_WINDOW_S)))
         self.target_mac = os.environ.get("EPC_AP_MAC", "")
         self.target_id = os.environ.get("EPC_AP_ID", "")
         self.target_name = os.environ.get("EPC_AP_NAME", "")
         self.uplink_mac = os.environ.get("EPC_UPLINK_MAC", "")
         self.uplink_port = _parse_int(os.environ.get("EPC_UPLINK_PORT"))
-        self.client = EpcClient(url, email, password, time_zone=tz, verify_tls=verify_tls)
-        self._org_id = self._hv_id = self._net_id = self._dev_id = None
-        super().__init__(state_dir, mac, url, [1], uplink=1, apply=False, repin=False, repin_var="")
+        self._org_id = self._hv_id = self._dev_id = None
+        super().__init__(state_dir, mac, url, [1], uplink=1, apply=False, repin=repin, repin_var="EPC_REPIN")
+        self.client = EpcClient(url, email, password, time_zone=tz, pins=self.pins if tls_pin else None)
 
     def _locate(self):
         if self._org_id and self._hv_id and self._dev_id:
             return
+        candidates = []
         for org_id, hv_id, _ in self.client.discover_hvs():
             aps, _ = self.client.list_aps(org_id, hv_id)
-            ap = _select_ap(aps, self.target_mac, self.target_id, self.target_name)
-            if ap:
-                self._org_id = org_id
-                self._hv_id = hv_id
-                self._net_id = ap.get("network_id")
-                self._dev_id = ap["id"]
-                return
+            for ap in aps:
+                candidates.append((org_id, hv_id, ap))
+        if self.target_mac or self.target_id or self.target_name:
+            picked = _select_ap([ap for _, _, ap in candidates], self.target_mac, self.target_id, self.target_name)
+            if picked is not None:
+                for org_id, hv_id, ap in candidates:
+                    if ap is picked:
+                        self._org_id, self._hv_id, self._dev_id = org_id, hv_id, ap["id"]
+                        return
+        elif len(candidates) == 1:
+            org_id, hv_id, ap = candidates[0]
+            self._org_id, self._hv_id, self._dev_id = org_id, hv_id, ap["id"]
+            return
         names = [f"EPC_AP_MAC={self.target_mac}" if self.target_mac else "",
                  f"EPC_AP_ID={self.target_id}" if self.target_id else "",
                  f"EPC_AP_NAME={self.target_name}" if self.target_name else ""]
-        wanted = ", ".join(n for n in names if n) or "(none set; multiple APs found)"
+        wanted = ", ".join(n for n in names if n) or f"(none set; {len(candidates)} APs found)"
         raise ValueError(f"EPC AP not found for {wanted}")
 
     def read_state(self):
@@ -419,15 +386,19 @@ class EnGeniusBackend(accesspoint.AccessPoint, polled.PolledBackend):
         if not ap:
             self._dev_id = None
             raise ValueError("EPC AP disappeared from controller inventory")
-        net = next((n for n in networks if n.get("id") == ap.get("network_id")), {})
-        clients = self.client.ap_clients(self._org_id, self._hv_id, self._net_id, self._dev_id)
+        info = ap.get("information") or {}
+        status = (info.get("status") or "").lower()
+        if status != "online":
+            raise ValueError(f"EPC AP {ap.get('name') or self._dev_id} is {status or 'unknown'}")
+        net_id = ap.get("network_id")
+        net = next((n for n in networks if n.get("id") == net_id), {})
+        clients = self.client.ap_clients(self._org_id, self._hv_id, net_id, self._dev_id)
         cu_entry = {}
         try:
-            cu_entry = latest_chan_util(self.client.ap_channel_util(self._org_id, self._hv_id, self._net_id, self._dev_id))
+            cu_entry = latest_chan_util(self.client.ap_channel_util(self._org_id, self._hv_id, net_id, self._dev_id))
         except (OSError, ValueError, TimeoutError) as exc:
             log.info("engenius: channel utilization unavailable (%s)", exc)
 
-        info = ap.get("information") or {}
         lan = info.get("lan") or {}
         self.name = ap.get("name") or self._dev_id
         self.ip = lan.get("ip") or ""

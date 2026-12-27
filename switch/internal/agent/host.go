@@ -153,7 +153,7 @@ func (OpenWrt) Staged() (bool, error) {
 // reloadWait is how long the agent waits for the reload script before it goes on without it.
 const reloadWait = 60 * time.Second
 
-// networkScript runs the network reload or restart in a session of its own, so whatever the reload does to the agent's
+// ReloadNetwork runs the network reload in a session of its own, so whatever the reload does to the agent's
 // process group cannot stop it, and waits for it at most reloadWait. netifd applies the change after the script has
 // returned; the agent's probation (rollback) covers that.
 func (OpenWrt) ReloadNetwork() error {

@@ -1,6 +1,6 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
-> **Warning: writing has never run on a real switch.** Showing runs on one, an ICX7250-24P on FastIron 08.0.95 (#57); changing only ran
+> **Warning: we have no report of writing to a real switch yet.** Showing runs on one, an ICX7250-24P on FastIron 08.0.95 (#57); we ran changing only
 > against a simulated one. It changes nothing until you set `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before
 > you do. If you have another ICX, a report of what it shows is what it needs next.
 
@@ -141,7 +141,7 @@ A config is refused whole, with the reason in the log, when
 - the switch does not run FastIron 08.0.95. Before 08.0.80 a port with tagged and untagged VLANs is set up in another way (`dual-mode`);
   09 and 10 were not looked at;
 - the agent does not know the uplink for sure: `FASTIRON_UPLINK` is not set, or that port has no link;
-- it would switch the uplink off, change its untagged VLAN, take a VLAN from it in which the switch has an address, take it out of spanning
+- it would switch the uplink or its PoE off, change its untagged VLAN, take a VLAN from it in which the switch has an address, take it out of spanning
   tree, or put BPDU guard, loop protection or isolation on it; or it would change a port in `FASTIRON_PROTECT`;
   When no VLAN on the switch has an address (`router-interface`, `management-vlan`), the agent cannot tell which one it is managed in and
   takes none from the uplink. So **after you delete a network in UniFi, nothing more is applied** until you take that VLAN off the uplink on
@@ -186,7 +186,7 @@ On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barre
 login, adoption, the port map, links and speeds, clients, traffic totals and, since 0.17.0, traffic rates. The parsers read its
 `show inline power` and `show lldp neighbors detail` right.
 
-PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70); nobody has run it with
+PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70); we have no report of
 `FASTIRON_POE=1` on a real one yet. No sample shows one denied power, or a stack of several units.
 
 Changing has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused
@@ -196,5 +196,4 @@ none of its code is here). The simulated switch was also adopted by a self-hoste
 took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
 
-Not proven: changing a real switch, any other model, and FastIron 09 and 10. Up to 0.16.0 every rate the controller showed for that switch was 0, because it was
-read less often than the controller hears from the agent; read before every inform, the rates follow the traffic.
+Not proven: changing a real switch, any other model, and FastIron 09 and 10.

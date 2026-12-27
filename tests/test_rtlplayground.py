@@ -12,11 +12,13 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
 
 import backend
 import lifecycle
+import polled
 import portcfg
 import rtlplayground
 import rtlplayground_client as client_mod
@@ -88,12 +90,23 @@ class _MockState:
         }
         self.poe = json.loads(json.dumps(SAMPLE_POE))
         self.require_auth = True
+        self.deaf_to = None     # a command it answers OK and does not carry out, once
+        self.cut_on = None      # a command after which it closes every connection without an answer
+        self.cut_for = 1000     # so many connections
+        self.cut = 0
 
 
 def _make_handler(state):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
+
+        def parse_request(self):
+            if state.cut:
+                state.cut -= 1
+                self.close_connection = True
+                return False
+            return super().parse_request()
 
         def _authed(self):
             if not state.require_auth:
@@ -167,7 +180,15 @@ def _make_handler(state):
             if self.path == "/cmd":
                 cmd = body.strip()
                 state.cmds.append(cmd)
-                self._apply_cmd(cmd)
+                if cmd == state.cut_on:
+                    self._apply_cmd(cmd)
+                    state.cut, state.cut_on = state.cut_for, None
+                    self.close_connection = True
+                    return
+                if cmd == state.deaf_to:
+                    state.deaf_to = None
+                else:
+                    self._apply_cmd(cmd)
                 out = b"OK\n"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain")
@@ -254,12 +275,12 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
         self.assertEqual(sys_info["hostname"], "poe-sw-52")
         self.assertEqual(sys_info["pcb"], "2M-PCB49-V1.1")
         env = client_mod.parse_environment(SAMPLE_INFO)
+        self.assertTrue(env["has_temperature"])
         self.assertEqual(env["general_temperature"], 44)
         self.assertFalse(env["overheating"])
 
     def test_poe_status_scaling(self):
-        status, budget, up = client_mod.parse_poe_status(SAMPLE_POE)
-        self.assertTrue(up)
+        status, budget = client_mod.parse_poe_status(SAMPLE_POE)
         self.assertEqual(budget, 65)
         self.assertEqual(status[1]["poe_mode"], "auto")
         self.assertTrue(status[1]["poe_enable"])
@@ -281,7 +302,7 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
         )
         # Protected port name change must be refused whole.
         want_name = live._replace(ports={**live.ports, 1: live.ports[1]._replace(name="Renamed")})
-        cmds, refs = client_mod.plan_commands(want_name, live, uplink=6, protect={1}, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want_name, live, uplink=6, up={1, 6}, protect={1}, sfp_ports={6})
         self.assertEqual(cmds, [])
         self.assertTrue(any("RTLP_PROTECT" in r for r in refs))
         # Emptying VLAN 1 must be refused.
@@ -289,12 +310,12 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
             1: live.ports[1]._replace(native=20),
             6: live.ports[6]._replace(native=20, tagged=frozenset({99})),
         })
-        cmds, refs = client_mod.plan_commands(want_no_v1, live, uplink=6, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want_no_v1, live, uplink=6, up={1, 6}, sfp_ports={6})
         self.assertEqual(cmds, [])
         self.assertTrue(any("VLAN 1" in r for r in refs))
         # Removing management VLAN from uplink tagged set
         want_bad_mgmt = live._replace(ports={**live.ports, 6: live.ports[6]._replace(tagged=frozenset({20}))})
-        cmds, refs = client_mod.plan_commands(want_bad_mgmt, live, uplink=6, mgmt_vlan=99, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want_bad_mgmt, live, uplink=6, up={1, 6}, mgmt_vlan=99, sfp_ports={6})
         self.assertEqual(cmds, [])
         self.assertTrue(any("management VLAN 99" in r for r in refs))
 
@@ -313,7 +334,7 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
             },
             vlans=frozenset({1, 30}),
         )
-        cmds, refs = client_mod.plan_commands(want, live, uplink=6, mgmt_vlan=99, sfp_ports={6})
+        cmds, refs = client_mod.plan_commands(want, live, uplink=6, up={1, 6}, mgmt_vlan=99, sfp_ports={6})
         self.assertEqual(refs, [])
         self.assertIn("vlan 30 1 6t", cmds)
         self.assertIn("pvid 1 30", cmds)
@@ -443,12 +464,79 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertTrue(b.apply(cfg))
         self.assertEqual(self.state.cmds, ["port 2 off"])
 
+    def running(self):
+        poe = {p["port"]: p["admin"] for p in self.state.poe["ports"]}
+        vlans = {i: (sorted(v["untagged_members"]), sorted(v["tagged_members"]), sorted(v["pvid"])) for i, v in self.state.vlans.items()}
+        return [(p["port"], p["name"], p["enabled"]) for p in self.state.ports], poe, vlans
+
+    # Port 2 to a new VLAN 40, renamed, without PoE.
+    MOVED = MATCHING.replace("switch.port.2.pvid=1", "switch.port.2.pvid=40") + "\n".join([
+        "switch.vlan.3.id=40", "switch.vlan.3.port.6.mode=tagged", "switch.port.2.name=Cam2", "switch.port.2.poe=shutdown"]) + "\n"
+
+    def test_a_change_that_does_not_read_back_is_put_back(self):
+        before = self.running()
+        self.state.deaf_to = "poe port 2 off"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"), \
+                self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertIs(b.apply(self.MOVED), False)
+        self.assertIn("pvid 2 40", self.state.cmds)
+        self.assertEqual(self.running(), before)
+        self.assertIn("from before the change again", said.output[-1])
+
+    def test_a_switch_that_stops_answering_is_not_reported_as_put_back(self):
+        self.state.cut_on = "pvid 2 40"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"), \
+                self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertIsNone(b.apply(self.MOVED))
+        self.assertEqual(self.state.cmds[-1], "pvid 2 40")
+        self.assertIn("are not confirmed", said.output[-1])
+
+    def test_an_answer_lost_once_does_not_stop_the_undo(self):
+        before = self.running()
+        self.state.cut_on, self.state.cut_for = "pvid 2 40", 1
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
+            self.assertIs(b.apply(self.MOVED), False)
+        self.assertEqual(self.running(), before)
+
+    def test_a_port_the_switch_does_not_have_sends_nothing(self):
+        for name in ("RTLP_UPLINK", "RTLP_PROTECT"):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: "9"}):
+                b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+                with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+                    self.assertIsNone(b.apply(self.MOVED))
+                self.assertIn(f"{name} names port 9: the switch has 6 ports", said.output[-1])
+                self.assertEqual(self.state.cmds, [])
+
+    def test_poe_of_the_uplink_stays_on(self):
+        os.environ["RTLP_UPLINK"] = "1"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertFalse(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"))
+        self.assertIn("port 1 is the uplink and its PoE would be switched off", said.output[-1])
+        self.assertFalse(b.power_cycle(1))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_an_uplink_without_a_link_is_the_wrong_port(self):
+        os.environ["RTLP_UPLINK"] = "3"
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertFalse(b.apply(self.MOVED))
+        self.assertIn("port 3 (RTLP_UPLINK) has no link", "\n".join(said.output))
+        self.assertEqual(self.state.cmds, [])
+
+    def test_a_refused_adoption_names_the_real_setting(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        self.assertIn("RTLP_APPLY=0", b.adopt_guard("factory", "http://192.0.2.1:8080/inform"))
+
     def test_fit_drops_unsupported_settings_with_notes(self):
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         b.read_config()
         want = portcfg.Config(
             ports={
-                1: portcfg.Port(enabled=True, native=1, edge="enabled", guard=True, stp=False, isolated=True),
+                1: portcfg.Port(enabled=True, native=1, edge="enabled", guard=True, stp=False),
                 6: portcfg.Port(enabled=False, native=1),
             },
             vlans=frozenset({1, 50}),
@@ -458,10 +546,9 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertEqual(fitted.ports[1].edge, "auto")
         self.assertFalse(fitted.ports[1].guard)
         self.assertTrue(fitted.ports[1].stp)
-        self.assertFalse(fitted.ports[1].isolated)
         self.assertTrue(fitted.ports[6].enabled)
         self.assertEqual(fitted.vlans, frozenset({1}))
-        self.assertTrue(len(notes) >= 4)
+        self.assertEqual(len(notes), 5)   # edge, guard, spanning tree, the SFP+ port, the empty VLAN
 
     def test_l2_hex_pagination_and_apply_with_poe(self):
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")

@@ -4,14 +4,15 @@ One container per switch. Each container is one UniFi device to the controller: 
 volume, its own address for the adoption SSH login. The image is built from `agent/`; CI publishes it to the
 repository's GitHub container registry for every `v*` tag (`.github/workflows/ci.yml`), for amd64 and arm64:
 
-    docker pull ghcr.io/wmcparla/dragoman:0.21.0      # a release; tags 0.21.0 and 0.21 (the latest 0.21.x)
+    docker pull ghcr.io/wmcparla/dragoman:0.22.0      # a release; tags 0.22.0 and 0.22 (the latest 0.22.x)
     docker build -t dragoman agent/                  # or build it yourself
 
 `examples/one-switch.yaml` runs one container for one switch (the README's quick start). `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
 `switch-b.env` hold each one's settings, `secrets/` its login (`secrets/switch-a.env.example` shows the form). Copy
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
-folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `juniper.env`, `icx.env` or `snmp.env`.
+folder: `mikrotik.env`, `mikrotik-swos.env`, `tplink.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
+`icx.env`, `edgeswitch.env`, `sg350.env` or `snmp.env`.
 
 ## The image
 
@@ -91,7 +92,7 @@ Wherever the agent listens on 22 itself, the container needs
 the host's own.
 
 A real-hardware backend also needs a route to the switch's management address (`CISCO_HOST`: HTTPS for RESTCONF and
-SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST` and `HORACO_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
+SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `HORACO_HOST` and `RTLP_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
 `SNMP_HOST`: UDP 161) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
 its management port (GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it): nothing the agent writes is
 on that path. Managed in band (through an SVI), the agent does not offer routing on it and keeps SSH and HTTPS to
@@ -104,7 +105,7 @@ to the settings file. Never put them in `compose.yaml`, the image or a build arg
 
 | Setting | What |
 |---|---|
-| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `HORACO_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
+| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
 | `FASTIRON_ENABLE_PW`, `EDGESWITCH_ENABLE_PW` | an ICX's or an EdgeSwitch's `enable` password, if it asks for one |
 | `SNMP_COMMUNITY` | the switch's read-only SNMP community |
 | `CONTROLLER_API_KEY` or `CONTROLLER_PASS` | the controller's API key or admin password (only with `CONTROLLER_URL`) |
@@ -136,7 +137,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, read-only, `docs/edgeswitch.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only, `docs/snmp.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, `docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -145,7 +146,7 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_HOSTNAME` | `lab-sw01` | all | Initial device name, until the controller names it. |
 | `DEVICE_IP` | unset | all | The address to report when the controller cannot reach the container's own (bridge networking); publish the adoption SSH port there (`docs/deploy.md`, "Networking"). |
 | `DEVICE_SSH_PORT` | `22` | all | The port of the agent's SSH server, which a controller's SSH adoption reaches on port 22 of `DEVICE_IP`. Below 1024 the container needs `net.ipv4.ip_unprivileged_port_start=0`. |
-| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik, ICX and EdgeSwitch `igmp-snooping`, the others nothing. |
+| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik, ICX and EdgeSwitch `igmp-snooping`; a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` and `igmp-snooping`; the others nothing. |
 | `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
@@ -261,6 +262,18 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_READ_ONLY` | `0` | fastiron | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing without `FASTIRON_APPLY=1` (`docs/fastiron.md`, "PoE"). |
 | `FASTIRON_REPIN` | `0` | fastiron | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
+| `SG350_HOST` | required | sg350 | The switch's management address. |
+| `SG350_PORT` | `22` | sg350 | Its SSH port. |
+| `SG350_USER` | required | sg350 | Its login (`docs/sg350.md`). |
+| `SG350_PW` | required | sg350 | Its password. Keep it in an env file. |
+| `SG350_ENABLE_PW` | unset | sg350 | The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file. |
+| `SG350_PORTS` | `auto` | sg350 | `auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `gi1-24,te1-4` or `gi1/0/1-24`. The agent logs the map it uses. |
+| `SG350_UPLINK` | unset | sg350 | UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `SG350_PROTECT` | unset | sg350 | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/sg350.md`, "Where the agent may run"). |
+| `SG350_APPLY` | `0` | sg350 | `1` applies the translated config, on firmware 2; `0` only logs what it would send. |
+| `SG350_SAVE` | `1` | sg350 | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
+| `SG350_READ_ONLY` | `0` | sg350 | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
+| `SG350_REPIN` | `0` | sg350 | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `EDGESWITCH_HOST` | required | edgeswitch | The switch's management address. |
 | `EDGESWITCH_PORT` | `22` | edgeswitch | Its SSH port. |
 | `EDGESWITCH_USER` | required | edgeswitch | Its login (`docs/edgeswitch.md`). |
@@ -278,8 +291,9 @@ the two differ or when the code reads a variable that is not in it.
 | `EPC_URL` | required | engenius | The EPC controller's base URL, e.g. `https://engenius.example.com`. |
 | `EPC_EMAIL` | required | engenius | EPC login email. |
 | `EPC_PASSWORD` | required | engenius | EPC login password. |
-| `EPC_TIMEZONE` | `America/Los_Angeles` | engenius | Timezone header sent to `/api/v1/user/auth`. |
-| `EPC_TLS_VERIFY` | `1` | engenius | `0` disables TLS certificate verification (for a self-signed LAN IP). |
+| `EPC_TIMEZONE` | `UTC` | engenius | Timezone header sent to `/api/v1/user/auth`. |
+| `EPC_TLS_PIN` | `0` | engenius | `1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. |
+| `EPC_REPIN` | `0` | engenius | `1` replaces the pinned TLS certificate once per start (when `EPC_TLS_PIN=1`); unset it afterwards. |
 | `EPC_AP_MAC` | unset | engenius | Target AP MAC address on EPC (recommended when EPC manages multiple APs). |
 | `EPC_AP_ID` | unset | engenius | Target AP ID on EPC (alternative to `EPC_AP_MAC`). |
 | `EPC_AP_NAME` | unset | engenius | Target AP name on EPC (alternative to `EPC_AP_MAC`). |
@@ -289,14 +303,21 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_HOST` | required | snmp | The switch's management address. |
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
-| `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
+| `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
 | `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which do nothing (`docs/snmp.md`, "PoE"). |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |
 | `GS348T_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `GS348T_CONTROL=1`. |
 | `GS348T_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `GS348T_APPLY=1`; keep it in an env file. |
 | `GS348T_PROTECT` | unset | snmp | Ports that must never change, e.g. `3,5-7`: a config that would change one is refused. |
 | `GS348T_MAX_PORTS` | `8` | snmp | Refuse a config that changes the untagged VLAN or the state of more ports than this at once. |
 | `GS348T_MGMT_VLAN` | unset | snmp | How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`). |
+| `CATALYST_CONTROL` | `0` | snmp | `1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names (`docs/catalyst-snmp.md`). |
+| `CATALYST_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `CATALYST_CONTROL=1`. |
+| `CATALYST_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `CATALYST_APPLY=1`; keep it in an env file. |
+| `CATALYST_SAVE` | `0` | snmp | `1` saves the switch's config after a change, everything it runs included. `0`: a restart of the switch brings back what was saved before. |
+| `CATALYST_PROTECT` | unset | snmp | Ports that must never change, e.g. `3,5-7`: a config that would change one is refused. |
+| `CATALYST_MAX_PORTS` | `8` | snmp | Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once. |
 <!-- env-table:end -->
 
 ## Health

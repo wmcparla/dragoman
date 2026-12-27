@@ -1,5 +1,5 @@
 // Package bridge sets what netifd has no option for on the kernel's bridge ports, over rtnetlink: the locked flag and
-// static MAC addresses (docs/switch.md, "Port security").
+// static MAC addresses (docs/switch.md, "Port security, BPDU guard and edge ports").
 package bridge
 
 import (

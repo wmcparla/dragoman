@@ -155,7 +155,8 @@ The fixtures in tests/fixtures/fastiron/ are excerpts of its recorded Brocade an
 and changed: made-up addresses and names, and lines put together from several recordings. agent/fastiron.py was written from
 the same recordings; none of its templates are used. The fixtures in tests/fixtures/edgeswitch/ follow the layout of its
 recorded Ubiquiti EdgeSwitch and Broadcom ICOS output, with made-up values. Those in switch/internal/iosxe/testdata/ follow its
-recorded Cisco IOS output, with made-up values.
+recorded Cisco IOS output, with made-up values. Those in tests/fixtures/sg350/ named -300 and version-24.txt are its recorded
+Cisco 300 series output, with made-up addresses and neighbours; agent/sg350.py was written with them at hand.
 
 community.network (https://github.com/ansible-collections/community.network)
 ----------------------------------------------------------------------------
@@ -173,3 +174,27 @@ Copyright Ruckus / CommScope; published without an open licence.
 tests/fixtures/fastiron/poe-0830.txt and poe-0870.txt quote a few lines of the sample output of `show inline power` in the
 FastIron Administration Guide 08.0.30 ("Displaying PoE operational status") and the FastIron Command Reference 08.0.70
 ("show inline power"), as the format agent/fastiron.py has to read.
+
+Cisco 550X Series CLI Reference Guide, firmware 2.1 (https://www.cisco.com)
+-------------------------------------------------------------------------
+Copyright Cisco Systems, Inc.; published without an open licence.
+
+tests/fixtures/sg350/reference-21.txt quotes a few lines of its sample output for each `show` command that agent/sg350.py has to
+read, with made-up addresses.
+
+Realtek switch driver (rtl8367c, as published in OpenWrt trees and in
+https://github.com/shiroichiheisen/Realtek-Unmanaged-Switch-Arduino-Library)
+----------------------------------------------------------------------------
+Copyright Realtek Semiconductor Corp.
+
+Taken for esp32/ (no code): the register numbers, the layout of the counters and tables and the meaning of the chip ID, rewritten in
+esp32/main/rtl8370.c and checked on one switch.
+
+RTL8XXX-Switch (https://github.com/tomazas/RTL8XXX-Switch)
+----------------------------------------------------------
+Taken for docs/esp32.md (no code): that the chip answers on the wires of its settings memory at 0xB8, the byte order there, and the format of the memory's contents.
+Its copy of another TL-SG108's memory was compared with ours and is not included.
+
+rtlplayground-research (https://github.com/andrebrait/rtlplayground-research)
+----------------------------------------------------------------------------
+Taken for esp32/carrier/ (no code): how the network port inside the RTL8370N is started and how its 8051 moves packets to and from it, as found out there on a TL-SG108PE. Checked on one TL-SG108.

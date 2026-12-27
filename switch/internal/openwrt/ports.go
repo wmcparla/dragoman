@@ -1,9 +1,8 @@
 // Package openwrt turns UniFi's system_cfg into `uci batch` text for /etc/config/network, and plans how to get
 // from the switch's current network config to it (docs/switch.md).
 //
-// The translators (cfg, uci, vlan, portstate, stp, network) are a port of agent/openwrt_*.py, with the same
-// output for the same input; the tests are ported from tests/test_openwrt.py. The rest (show, plan, features) is the
-// on-switch agent's own: reading `uci show network`, the takeover of existing sections and the management check.
+// cfg, uci, vlan, portstate, stp and network translate; show, plan and features read `uci show network`, take over existing
+// sections and check the management path.
 package openwrt
 
 // Port kinds.

@@ -32,13 +32,3 @@ func Render(cfg Cfg, l Layout) ([]Section, []string, error) {
 	}
 	return append(out, vlans...), notes, nil
 }
-
-// RenderBatch is Render as `uci batch` text, the form agent/openwrt_network.py returns.
-func RenderBatch(cfg Cfg, l Layout) (string, []string, error) {
-	sections, notes, err := Render(cfg, l)
-	if err != nil {
-		return "", nil, err
-	}
-	batch, err := Batch(sections)
-	return batch, notes, err
-}

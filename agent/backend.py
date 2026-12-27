@@ -1,9 +1,8 @@
 """The contract between the agent and a switch backend (README.md, docs/protocol.md "Backends").
 
-The agent (dragoman.py) speaks UniFi's protocol; a backend drives one switch. Five exist: the simulated switch
-(dragoman.Ports), a Cisco Catalyst (cisco.CiscoBackend), MikroTik RouterOS (routeros.RouterOSBackend), Juniper Junos
-(junos.JunosBackend) and read-only SNMP (snmp.SnmpBackend); the last three share polled.PolledBackend. A new one subclasses Backend or PolledBackend,
-implements the abstract methods, and overrides whichever of the others its hardware can do. A method left at its default here claims nothing and does nothing, and says so in the log.
+The agent (dragoman.py) speaks UniFi's protocol; a backend drives one switch. docs/backends.md lists them.
+A new one subclasses Backend or PolledBackend, implements the abstract methods, and overrides whichever of the others its
+hardware can do. A method left at its default here claims nothing and does nothing, and says so in the log.
 
 What the controller is told the switch can do comes from the backend alone:
 
@@ -170,6 +169,10 @@ class Backend(abc.ABC):
         """Top-level inform fields read from the switch (general_temperature, has_fan, overheating, ...); a None
         value drops the agent's made-up field. {} keeps them."""
         return {}
+
+    # The MAC the switch gives its neighbours over LLDP, lower case, if a backend reads it. They do not know DEVICE_MAC, so the
+    # inform carries this one as `service_mac`: without it the controller draws a second, unknown switch (docs/protocol.md, "Informs").
+    chassis = None
 
     def inform(self, body):
         """The finished inform, for a device that is no switch (accesspoint.AccessPoint) to put its own tables in."""

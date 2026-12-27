@@ -144,10 +144,10 @@ class CommandsTest(unittest.TestCase):
 
 class IosOutputTest(unittest.TestCase):
     def test_portfast_notices_are_not_errors(self):
-        self.assertFalse(cisco_stp.is_error("%Warning: portfast should only be enabled on ports connected to a single"))
-        self.assertFalse(cisco_stp.is_error("%Portfast has been configured on TenGigabitEthernet2/0/8 but will only"))
-        self.assertTrue(cisco_stp.is_error("% Bridge Priority must be in increments of 4096."))
-        self.assertTrue(cisco_stp.is_error("% Invalid input detected at '^' marker."))
+        self.assertFalse(cisco.ios_error("%Warning: portfast should only be enabled on ports connected to a single"))
+        self.assertFalse(cisco.ios_error("%Portfast has been configured on TenGigabitEthernet2/0/8 but will only"))
+        self.assertTrue(cisco.ios_error("% Bridge Priority must be in increments of 4096."))
+        self.assertTrue(cisco.ios_error("% Invalid input detected at '^' marker."))
 
 
 class ReadTest(unittest.TestCase):

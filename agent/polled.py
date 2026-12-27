@@ -228,6 +228,19 @@ class PolledBackend(Backend, abc.ABC):
             log.info("translator: applied to %s, read back over a new connection", self.host)
         return result
 
+    def differs(self, want, seconds):
+        """What still differs from `want` after so many seconds, in words; empty once the switch reads back as it."""
+        end, left = time.monotonic() + seconds, "never read back"
+        while time.monotonic() < end:
+            try:
+                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
+                if not left:
+                    return ""
+            except ERRORS as exc:
+                left = str(exc)
+            time.sleep(2)
+        return left
+
     def _dry_run(self, want, live):
         log.info("translator: dry run, nothing sent to %s", self.host)
         no = [] if self.read_only else self.refused(want, live)
@@ -244,11 +257,13 @@ class PolledBackend(Backend, abc.ABC):
                      "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
-            if not self.seeder:
+            hard = {(i, t) for i, t, harmless in found if not harmless}
+            beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
+            odd = sorted(i for i, _ in beyond)
+            if hard - beyond and not self.seeder:
                 log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
                          "the agent do it%s", "" if self.read_only else
                          ", or FIRST_PUSH=apply to let the controller's config through")
-            odd = sorted({i for i, t, harmless in found if not harmless and i in live.ports and t == live.ports[i].odd})
             if odd:
                 log.info("first push: UniFi has no setting for what ports %s do (%s), and CONTROLLER_URL does not help there: "
                          "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),

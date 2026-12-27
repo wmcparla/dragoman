@@ -25,9 +25,9 @@ type Port struct {
 	Voice     map[int]bool // switch.vlan.V.port.N.voice=enabled
 }
 
-// Cfg is the part of a system_cfg the translators read (agent/openwrt_cfg.py).
+// Cfg is the part of a system_cfg the translators read.
 type Cfg struct {
-	// VLANs in the order their first line appears, as the Python dict keeps them: the last untagged network of a
+	// VLANs in the order their first line appears: the last untagged network of a
 	// port wins, so the order matters.
 	VLANs []VLAN
 	Ports map[int]*Port

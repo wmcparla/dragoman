@@ -1,7 +1,8 @@
 # MikroTik backend
 
-> **A starting point: reading is proven on one physical switch, writing on a virtual MikroTik only.** A CRS326-24S+2Q+
-> (RouterOS 7.25.2) runs it with `ROUTEROS_READ_ONLY=1` on a UDM Beast (Network 10.5.67). Everything that changes the
+> **A starting point: reading is proven on physical switches, writing on a virtual MikroTik only.** A CRS326-24S+2Q+
+> (RouterOS 7.25.2) runs it with `ROUTEROS_READ_ONLY=1` on a UDM Beast (Network 10.5.67), and so do a CRS304, two CRS305
+> and a CRS309 on a UDM Pro (Network 11.1.61). Everything that changes the
 > switch ran against a CHR (RouterOS 7.25.3) and a UniFi Network 10.6.109 lab controller. Start read-only or in dry run, on
 > a switch whose loss you can afford and that you can reach another way (serial console, or WinBox by MAC address), and
 > report what you see.
@@ -49,7 +50,8 @@ After an adoption the controller's first config is held until it matches the swi
 agent writes the switch's port settings into the controller so that it does (`docs/seed.md`).
 
 The port list takes a range on the last number of a name. The four lanes of a QSFP+ cage are `qsfpplus1-1-4`; one lane
-alone cannot be named, since `qsfpplus1-1` reads as a range.
+alone cannot be named, since `qsfpplus1-1` reads as a range. A name without a number is one interface, so renamed ports
+go in as they are: `ROUTEROS_PORTS=ether5,uplink,macmini,workstation,racksw` is five ports.
 
 ## Read-only
 
@@ -114,7 +116,7 @@ A bond made by hand is never changed, and shown as an aggregation only with `ROU
 
 ## PoE
 
-> **Written from MikroTik's manual and never run on a switch**, not even a virtual one: a CHR has no PoE. Off by default.
+> **Written from MikroTik's manual and not tested**, not even on a virtual switch: a CHR has no PoE. We have no report from a real one yet. Off by default.
 
 `ROUTEROS_POE=<watts>`, the switch's PoE budget, turns it on: the controller then shows each port's power, and can turn
 PoE on (`auto-on`) or off and power-cycle a port, though never the one in `ROUTEROS_UPLINK`, where Off is logged and not done. Without it the agent neither
@@ -155,6 +157,14 @@ The controller links switches by their LLDP chassis ID, which the agent reads fr
 later). An older RouterOS gives only the MAC the LLDP frames come from. On UniFi switches that is one above the chassis ID
 (seen on a USW Aggregation and a US-8), so there the agent reports the MAC one below when the switch has also learned it.
 
+The UniFi switches next to a MikroTik know it by the chassis ID in its own LLDP frames, not by `DEVICE_MAC`. The agent reports that MAC as well
+(`service_mac`), so the MikroTik is drawn once, with the UniFi switches behind it under it. **Keep a Ubiquiti prefix in `DEVICE_MAC`**, as
+`docs/deploy.md` advises. If you gave `DEVICE_MAC` the MikroTik's own MAC, as this guide said for versions up to 0.23.0-rc.3, it goes on working; a changed
+`DEVICE_MAC` is a new device, to be adopted again.
+
+RouterOS does not say which chassis ID it sends. It is the lowest factory MAC of its Ethernet ports (`orig-mac-address`), whatever MAC the bridge has: so on
+virtual switches (CHR) with 7.19.4, 7.21.2 and 7.25.3. If a UniFi switch lists another MAC for your MikroTik as its LLDP neighbour, please report it.
+
 ## Proven, and not
 
 On a CHR with seven ports, its management address on the bridge: adoption; seeding the controller from the switch; VLAN,
@@ -173,6 +183,14 @@ SFP+ ports, counters, MAC table and temperature; a bond of two ports made by han
 port; and its place in the topology, between the UniFi switches at both ends. With `ROUTEROS_READ_EVERY=30` a reading took
 its one 650 MHz core to 46% at most. The controller did not list the pending device under a model code it does not know
 (`CRS326`).
+
+Also with `ROUTEROS_READ_ONLY=1`, reported by their owner on Network 11.1.61: a CRS304-4XG (RouterOS 7.19.4) and two
+CRS305-1G-4S+ (7.21.2) presented as a USW Flex XG, and a CRS309-1G-8S+ (7.19.4) as a USW Pro Aggregation. All were adopted
+and placed under their UniFi uplink, with neighbours read the way of RouterOS before 7.23; the CRS304, with renamed ports,
+was drawn between the UniFi switches at both ends.
+
+The MikroTik's own LLDP MAC was read from a CHR and compared with its frames. With simulated switches on Network 10.6.109 and 11.1.65, a UniFi switch
+behind one was drawn under it, on the right port, where it had been under an unknown switch before. No report from a physical MikroTik yet.
 
 Not proven: any change to a physical switch, hardware offload after one (check the `H` flag in
 `/interface/bridge/port/print` after the first apply), and PoE. IGMP snooping and loop protection were set, but no multicast traffic or loop was put through them.

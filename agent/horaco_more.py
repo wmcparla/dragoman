@@ -12,7 +12,6 @@ Once the ports of an aggregation are bundled, the switch lists the aggregation i
 
 import re
 
-import portcfg
 
 # (Device Model, Firmware Version, ports). Tested on the vendor's file for the ZX, with either name stored in it.
 SWITCHES = {("HC-SWTGW218AS", "V1.9.1", 9), ("ZX-SWTGW218AS", "V1.9.1", 9)}

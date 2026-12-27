@@ -1,0 +1,23 @@
+menu "dragoman"
+    config DRAGOMAN_HOSTNAME
+        string "Host name, on the network and to the controller"
+        default "tl-sg108"
+    config DRAGOMAN_STANDIN_IP
+        string "Address reported until adopted"
+        default "192.0.2.98"
+        help
+            A controller that can reach the reported address adopts over SSH, which this agent does not have. With an
+            address that nothing uses it adopts over inform.
+    config DRAGOMAN_SDA
+        int "GPIO on the switch's SDA (U9 pin 5)"
+        default 21
+    config DRAGOMAN_SCL
+        int "GPIO on the switch's SCL (U9 pin 6)"
+        default 22
+    config DRAGOMAN_TX_DBM
+        int "Wi-Fi sending power in dBm"
+        range 2 20
+        default 13
+        help
+            The board's current peaks when it sends. Low power keeps the peaks small for a supply shared with the switch.
+endmenu

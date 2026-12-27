@@ -174,8 +174,3 @@ def stack_claim(fields):
     switch["feature_caps"] |= SW_STACKING
     switch.update(stack_caps=STACK_CAPS, max_stack_unit=MAX_STACK_UNIT)
     return fields
-
-
-def names(field, value):
-    """The FEATURES names whose bits are all set in value (for logs and tests)."""
-    return sorted(n for n, (f, v) in FEATURES.items() if f == field and value & v == v)

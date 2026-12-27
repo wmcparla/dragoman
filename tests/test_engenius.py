@@ -161,15 +161,26 @@ class Parsing(unittest.TestCase):
 
     def test_uplink_lldp(self):
         self.assertEqual(engenius.uplink_lldp(""), [])
-        entry = engenius.uplink_lldp("74:83:c2:31:b8:97", 4)
+        entry = engenius.uplink_lldp("02:00:00:00:00:97", 4)
         self.assertEqual(entry, [{
-            "chassis_id": "74:83:C2:31:B8:97",
+            "chassis_id": "02:00:00:00:00:97",
             "is_wired": True,
             "local_port_idx": 1,
             "local_port_name": "eth0",
             "port_id": "Port 4",
             "port_descr": "Port 4",
         }])
+
+    def test_derived_bssids_do_not_collide_for_consecutive_macs(self):
+        ap2 = {**AP, "mac": "02:00:00:00:10:02"}
+        b1 = {v.bssid for v in engenius.parse_vaps(AP, NETWORK)}
+        b2 = {v.bssid for v in engenius.parse_vaps(ap2, NETWORK)}
+        self.assertEqual(b1 & b2, set())
+
+    def test_select_ap_does_not_fall_back_across_selectors(self):
+        ap2 = {**AP, "id": "other-id", "mac": "02:00:00:00:10:02", "name": "Other"}
+        self.assertIsNone(engenius._select_ap([AP, ap2], target_mac="02:00:00:00:ff:ff", target_id=AP["id"]))
+        self.assertIsNone(engenius._select_ap([AP, ap2]))
 
 
 class InformIntegration(unittest.TestCase):
@@ -198,6 +209,21 @@ class InformIntegration(unittest.TestCase):
             self.assertEqual(sum(v["num_sta"] for v in body["vap_table"]), 2)
             self.assertEqual(set(body) - {"radio_table", "radio_table_stats", "vap_table", "if_table", "satisfaction"}
                              - set(accesspoint.FIELDS), set())
+
+    def test_offline_ap_raises_in_read_state(self):
+        offline_ap = {**AP, "information": {**AP["information"], "status": "offline"}}
+        env = {
+            "EPC_URL": "https://epc.example.test",
+            "EPC_EMAIL": "viewer@example.test",
+            "EPC_PASSWORD": "secret",
+            "EPC_AP_MAC": AP["mac"],
+        }
+        with mock.patch.dict("os.environ", env, clear=False), \
+             mock.patch.object(engenius.EpcClient, "discover_hvs", return_value=[("org1", "hv1", "HV_1")]), \
+             mock.patch.object(engenius.EpcClient, "list_aps", return_value=([offline_ap], [NETWORK])):
+            b = engenius.EnGeniusBackend("/tmp", mac="02:00:00:00:10:01")
+            with self.assertRaisesRegex(ValueError, "offline"):
+                b.read_state()
 
 
 if __name__ == "__main__":
