@@ -211,6 +211,41 @@ class SnmpTest(unittest.TestCase):
             with mock.patch.object(dragoman, "MAC", mac):
                 self.assertEqual(dragoman.payload(state, b, "192.0.2.2")["service_mac"], want)
 
+    def cisco_vlans(self):
+        """Port 1 a trunk with all VLANs, 2 in VLAN 4 with voice VLAN 3, 3 a trunk without a link for VLANs 1, 3 and 2000."""
+        def allow(*vlans):
+            raw = bytearray(128)
+            for v in vlans:
+                raw[v // 8] |= 0x80 >> v % 8
+            return bytes(raw)
+        t, every = snmp.TRUNK, b"\x7f" + b"\xff" * 127
+        m = {k: v for k, v in classic(1, 3, 4, 1002, 2000).items() if not k.startswith(D1Q)}
+        for i, mode, now, native, low, high in ((101, 5, 1, 1, every, b"\xff" * 128), (102, 2, 2, 1, every, b"\xff" * 128),
+                                                (103, 1, 2, 3, allow(1, 3, 99), allow(2000 - 1024))):
+            m |= {f"{t}.13.{i}": mode, f"{t}.14.{i}": now, f"{t}.5.{i}": native, f"{t}.4.{i}": low, f"{t}.17.{i}": high}
+        return m | {f"{snmp.ACCESS_VLAN}.102": 4, f"{snmp.VOICE_VLAN}.101": 4096, f"{snmp.VOICE_VLAN}.102": 3}
+
+    def test_port_vlans_of_classic_ios(self):
+        m = self.cisco_vlans()
+        c = self.backend(m).read_config()
+        self.assertEqual(c.vlans, frozenset({1, 3, 4, 2000}))
+        self.assertEqual(c.ports, {1: portcfg.Port(tagged=portcfg.ALL), 2: portcfg.Port(name="NAS", native=4, tagged=frozenset({3})),
+                                   3: portcfg.Port(enabled=False, native=3, tagged=frozenset({1, 2000}))})
+        c = self.backend(m | {f"{snmp.VOICE_VLAN}.102": 4096, f"{snmp.TRUNK}.5.103": 4}).read_config()
+        self.assertEqual((c.ports[2].native, c.ports[2].tagged), (4, frozenset()))
+        self.assertEqual((c.ports[3].native, c.ports[3].tagged), (None, frozenset({1, 3, 2000})))   # native VLAN not allowed
+        c = self.backend({k: v for k, v in m.items() if k != f"{snmp.ACCESS_VLAN}.102"}).read_config()
+        self.assertIn("link aggregation", c.ports[2].odd)
+
+    def test_port_vlans_of_classic_ios_are_seeded(self):
+        b = self.backend(self.cisco_vlans())
+        b.seeder = mock.Mock()
+        b.seeder.seed.return_value = ([], [])
+        with self.assertLogs("dragoman.switch"):
+            self.assertIs(b.apply(cfg()), True)
+        seeded = b.seeder.seed.call_args[0][0]
+        self.assertEqual((seeded[2]["native"], seeded[2]["tagged"]), (4, frozenset({3})))
+
     def test_a_vlan_that_does_not_answer_is_left_for_later(self):
         b = self.backend(classic(1, 3, 4), vlans={4: fdb(1, 102, 32)})
         with self.assertLogs("dragoman.snmp") as logs:

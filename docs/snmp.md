@@ -61,6 +61,9 @@ For a Catalyst without IOS XE (2960, 2960-X, 3560, 3750). `snmp-server community
   again after 10 minutes. With many VLANs they take turns, so a client can show up a little later.
 - **Not seen:** clients behind a port-channel. On an uplink that does not matter, but name the uplink with `SNMP_UPLINK`. Spanning-tree state is
   that of VLAN 1.
+- **Port VLANs:** read from Cisco's own tables (CISCO-VTP-MIB for trunks, CISCO-VLAN-MEMBERSHIP-MIB for access ports and their voice VLAN). UniFi
+  shows them only when the agent may write them into the controller: set `CONTROLLER_URL` and a login ("The controller's settings"
+  below). Without it UniFi shows its own default, every VLAN on every port, whatever the switch does. Each VLAN has to be a network in UniFi.
 - **`Fa0`**, the management port, is not mapped.
 - **UniFi access points** are placed by the same client tables, so one in another VLAN than 1 needs them read too.
 
@@ -118,11 +121,11 @@ Reported by @TechieOllie in issue #109, from two GS348T that a modified dragoman
 
 On a Cisco Catalyst WS-C3560V2-48PS (IOS 15.0(2)SE11), with UniFi Network 10.6.111 on a UniFi Express 7 and dragoman 0.21.0,
 reported by @AKASGamingYT in issue #139: the port map (48 ports and 4 SFP as `US48PRO2`), port states, speeds, traffic, clients,
-spanning tree, uptime, the uplink found by itself, and the LLDP neighbours while LLDP was on. This IOS does not have the VLAN tables, so VLANs are
-not compared. The controller offered an update to 7.6.11.17272 until `DEVICE_VERSION` was set to that version.
+spanning tree, uptime, the uplink found by itself, and the LLDP neighbours while LLDP was on. This IOS does not have the standard VLAN tables, so VLANs were
+not compared; Cisco's own tables are read since, not yet on this switch. The controller offered an update to 7.6.11.17272 until `DEVICE_VERSION` was set to that version.
 
 On a Cisco Catalyst WS-C2960X-48FPS-L (IOS 15.2(7)E14), reported by u/Traviscat on Reddit (issue #146): the port map, link, speed and the
-clients in VLAN 1. Reading the other VLANs and reporting the switch's own MAC were
+clients in VLAN 1. Reading the other VLANs, the ports' VLANs and reporting the switch's own MAC were
 added after that report, and have run on a simulated switch with lab controllers only (Network 10.6.109 and 11.1.65).
 
 On two Netgear GS348T (software 1.0.0.16 and 1.0.0.43), with UniFi Network 11.1.65 on a Cloud Gateway Fiber: port states,
