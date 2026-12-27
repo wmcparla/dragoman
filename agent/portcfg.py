@@ -208,7 +208,7 @@ def diff(want, live):
                 continue
             if field == "tagged":
                 carried = live.vlans - {w.native} if a == ALL and live.vlans is not None else a
-                safe = carried != ALL and not (carried - b if live.vlans is None else (carried - b) & live.vlans) \
+                safe = ALL not in (carried, b) and not (carried - b if live.vlans is None else (carried - b) & live.vlans) \
                     and not (b - carried if a != ALL else ())
                 out.append((idx, f"tagged VLANs {_vlans(a)}, wanted {_vlans(b)}", safe or off))
             elif field == "odd":

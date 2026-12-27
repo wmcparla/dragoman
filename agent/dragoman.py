@@ -821,6 +821,8 @@ def main():
     elif kind == "snmp":
         if os.environ.get("GS348T_CONTROL", "0") == "1":
             from gs348t import GS348TBackend as SnmpBackend
+        elif os.environ.get("CATALYST_CONTROL", "0") == "1":
+            from catalyst import CatalystBackend as SnmpBackend
         else:
             from snmp import SnmpBackend
         ports = SnmpBackend(STATE_DIR, mac=MAC)

@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -174,7 +174,7 @@ SPEC = [
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
             "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, "
             "`docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear "
-            "and others, read-only but for the GS348T, `docs/snmp.md`)."),
+            "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
@@ -525,6 +525,21 @@ SPEC = [
     Setting("GS348T_MGMT_VLAN", "", "snmp", mgmt_vlan,
             "How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, "
             "so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`).", empty_ok=True),
+    # Changing a Catalyst with classic IOS, on top of the SNMP backend
+    Setting("CATALYST_CONTROL", "0", "snmp", choice("0", "1"),
+            "`1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names "
+            "(`docs/catalyst-snmp.md`)."),
+    Setting("CATALYST_APPLY", "0", "snmp", choice("0", "1"),
+            "`0` only logs what would change; `1` changes the switch. Needs `CATALYST_CONTROL=1`."),
+    Setting("CATALYST_WRITE_COMMUNITY", None, "snmp", None,
+            "Its read-write SNMPv2c community. Required with `CATALYST_APPLY=1`; keep it in an env file.", secret=True),
+    Setting("CATALYST_SAVE", "0", "snmp", choice("0", "1"),
+            "`1` saves the switch's config after a change, everything it runs included. `0`: a restart of the switch brings back what "
+            "was saved before."),
+    Setting("CATALYST_PROTECT", "", "snmp", portcfg.port_numbers,
+            "Ports that must never change, e.g. `3,5-7`: a config that would change one is refused.", empty_ok=True),
+    Setting("CATALYST_MAX_PORTS", "8", "snmp", integer(1, 52),
+            "Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once."),
 ]
 
 BY_NAME = {s.name: s for s in SPEC}
@@ -657,13 +672,16 @@ def validate(env):
             errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
                           f"{', '.join(sorted(can)) or 'nothing'}")
     if backend == "snmp":
-        if env.get("GS348T_APPLY") == "1":
-            if env.get("GS348T_CONTROL") != "1":
-                errors.append("GS348T_APPLY=1: not possible without GS348T_CONTROL=1")
-            if not env.get("GS348T_WRITE_COMMUNITY"):
-                errors.append("GS348T_WRITE_COMMUNITY: required with GS348T_APPLY=1")
-        if env.get("GS348T_CONTROL") == "1" and not int(env.get("SNMP_UPLINK") or 0):
-            errors.append("SNMP_UPLINK: required with GS348T_CONTROL=1 (the port that is never cut off)")
+        for name in ("GS348T", "CATALYST"):
+            if env.get(f"{name}_APPLY") == "1":
+                if env.get(f"{name}_CONTROL") != "1":
+                    errors.append(f"{name}_APPLY=1: not possible without {name}_CONTROL=1")
+                if not env.get(f"{name}_WRITE_COMMUNITY"):
+                    errors.append(f"{name}_WRITE_COMMUNITY: required with {name}_APPLY=1")
+            if env.get(f"{name}_CONTROL") == "1" and not int(env.get("SNMP_UPLINK") or 0):
+                errors.append(f"SNMP_UPLINK: required with {name}_CONTROL=1 (the port that is never cut off)")
+        if env.get("GS348T_CONTROL") == env.get("CATALYST_CONTROL") == "1":
+            errors.append("GS348T_CONTROL and CATALYST_CONTROL: set only one")
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

@@ -36,11 +36,14 @@ your UniFi gear.
 | **TP-Link Omada, Netgear, older Cisco Catalysts**, others with SNMP | Show only: starting point | Two real Netgear GS348T, Cisco Catalysts with classic IOS (3560V2, 2960-X); no TP-Link | [snmp](docs/snmp.md) |
 
 **Have a Cisco SG350 or a Catalyst 3650? Testers wanted.** Both are new and have never run on a real switch. They are in a test version,
-[`0.23.0-rc.2`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.2), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.2`. It changes nothing
+[`0.23.0-rc.3`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.3), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.3`. It changes nothing
 until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).
+
+**Older Cisco Catalysts** (2960, 3560 and 3750 with classic IOS): the same, also off by default. New in the test version above and never run on a real
+switch ([catalyst-snmp](docs/catalyst-snmp.md)).
 
 **An unmanaged switch:** as an experiment, a TP-Link TL-SG108, which has no management at all, shows up in UniFi with an ESP32 wired to its board, and takes VLANs, spanning tree, 802.1X by MAC
 address, port on or off, speed and storm limits, isolation and a mirror from it. One switch, and you have to open it ([esp32](docs/esp32.md)).

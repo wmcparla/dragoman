@@ -302,8 +302,14 @@ class GS348TBackend(SnmpBackend):
         up = {n for n, i in enumerate(self.ports, 1) if self._ifs["oper"].get(i) == 1}
         return refusals(want, live, self._raw, self.uplink, up, self.protect, self.most, self.mgmt)
 
+    def _operations(self, want, raw):
+        return operations(want, raw)
+
+    def _restore(self, now, raw):
+        return restore(now, raw)
+
     def rehearse(self, want, live):
-        for words, _ in operations(want, self._raw):
+        for words, _ in self._operations(want, self._raw):
             log.info("translator: dry run, would send: %s", words)
 
     def _set(self, binds):
@@ -322,7 +328,7 @@ class GS348TBackend(SnmpBackend):
         if no:
             log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
             return False
-        ops = operations(want, raw)
+        ops = self._operations(want, raw)
         log.info("translator: %d changes for %s", len(ops), self.host)
         if os.path.exists(self.saved):   # before the first write: a crash from here on leaves "not saved"
             os.remove(self.saved)
@@ -376,7 +382,7 @@ class GS348TBackend(SnmpBackend):
             return "" if self._raw.same(raw) else "the old settings do not read back"
         try:
             self.read_config()
-            self._send(restore(self._raw, raw))
+            self._send(self._restore(self._raw, raw))
             left = self._wait(differs)
         except polled.ERRORS as exc:
             left = str(exc)
