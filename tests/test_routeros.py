@@ -292,6 +292,19 @@ class RouterOSTest(unittest.TestCase):
         self.assertIn("no interface ether9, sfp9;", logs.output[0])
         self.assertEqual([r["up"] for r in rows], [True, False, False])
 
+    def test_its_own_chassis_id(self):
+        """The lowest factory MAC, as RouterOS 7.19.4 to 7.25.3 sent it; not one set by hand, and kept if a reading lacks it."""
+        for e, orig, now in zip(self.sw.menus["/interface/ethernet"], ("BC:24:11:00:00:50", "02:4D:54:00:01:01", "BC:24:11:00:00:10"),
+                                ("00:11:22:00:00:01", "02:4D:54:00:01:01", "BC:24:11:00:00:10")):
+            e.update({"orig-mac-address": orig, "mac-address": now})
+        self.b._read_state(self.sw)
+        self.assertEqual(self.b.chassis, "02:4d:54:00:01:01")
+        for e in self.sw.menus["/interface/ethernet"]:
+            del e["orig-mac-address"]
+        self.b._read_state(self.sw)
+        self.assertEqual(self.b.chassis, "02:4d:54:00:01:01")
+        self.assertIsNone(routeros.own_chassis([]))
+
     def test_lldp_neighbours_by_chassis_id(self):
         self.sw.menus["/ip/neighbor/lldp"] = [
             {"interface": "ether2,bridge", "mac-address": "02:00:00:00:00:DD", "lldp-chassis-id": "02:00:00:00:00:DC",
