@@ -165,8 +165,10 @@ def known(**fields):
 
 
 def usage(r):
-    if None in (r.busy, r.busy_tx, r.busy_rx):
+    if r.busy is None:
         return {}
+    if None in (r.busy_tx, r.busy_rx):
+        return {"cu_total": r.busy}
     return {"cu_total": r.busy, "cu_self_tx": r.busy_tx, "cu_self_rx": r.busy_rx,
             "cu_interf": max(0, r.busy - r.busy_tx - r.busy_rx)}
 

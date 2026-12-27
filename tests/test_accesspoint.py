@@ -72,6 +72,12 @@ class Tables(unittest.TestCase):
         self.assertFalse({"noise", "cu_total", "cu_self_tx"} & set(row))
         self.assertNotIn("athstats", accesspoint.radio_table(bare)[0])
 
+    def test_a_total_without_its_shares_is_sent_alone(self):
+        air = AIR._replace(radios=[NG._replace(busy_tx=None, busy_rx=None)])
+        row = accesspoint.radio_stats(air)[0]
+        self.assertEqual({k: v for k, v in row.items() if k.startswith("cu_")}, {"cu_total": 13})
+        self.assertEqual(accesspoint.radio_table(air)[0]["athstats"], {"cu_total": 13})
+
 
 class Wlans(unittest.TestCase):
     def test_the_controllers_ids_by_ssid(self):
