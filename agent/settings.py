@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SNMP_", "GS348T_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -156,7 +156,7 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "snmp", "engenius"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
@@ -460,6 +460,16 @@ SPEC = [
     Setting("EDGESWITCH_REPIN", "0", "edgeswitch", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # EnGenius Private Cloud (EPC) read-only access point backend
+    Setting("EPC_URL", None, "engenius", inform_url, "The EPC controller's base URL, e.g. `https://engenius.example.com`.", required=True),
+    Setting("EPC_EMAIL", None, "engenius", None, "EPC login email.", required=True),
+    Setting("EPC_PASSWORD", None, "engenius", None, "EPC login password.", secret=True, required=True),
+    Setting("EPC_TIMEZONE", "America/Los_Angeles", "engenius", None, "Timezone header sent to `/api/v1/user/auth`."),
+    Setting("EPC_TLS_VERIFY", "1", "engenius", flag, "`0` disables TLS certificate verification (for a self-signed LAN IP)."),
+    Setting("EPC_AP_MAC", None, "engenius", mac, "Target AP MAC address on EPC (recommended when EPC manages multiple APs).", empty_ok=True),
+    Setting("EPC_AP_ID", None, "engenius", None, "Target AP ID on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
+    Setting("EPC_AP_NAME", None, "engenius", None, "Target AP name on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
+    Setting("EPC_ACTIVE_WINDOW", "300", "engenius", integer(30, 86400), "Seconds behind AP `last_seen` for a client to count as connected."),
     # SNMP backend (read-only)
     Setting("SNMP_HOST", None, "snmp", host, "The switch's management address.", required=True),
     Setting("SNMP_PORT", "161", "snmp", integer(1, 65535), "Its SNMP port."),
@@ -490,7 +500,7 @@ SPEC = [
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
           "swos": "swos", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch",
-          "snmp": "snmp", "image": "health check"}
+          "snmp": "snmp", "engenius": "engenius", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------

@@ -815,6 +815,9 @@ def main():
     elif kind == "edgeswitch":
         from edgeswitch import EdgeSwitchBackend
         ports = EdgeSwitchBackend(STATE_DIR, mac=MAC)
+    elif kind == "engenius":
+        from engenius import EnGeniusBackend
+        ports = EnGeniusBackend(STATE_DIR, mac=MAC)
     elif kind == "snmp":
         if os.environ.get("GS348T_CONTROL", "0") == "1":
             from gs348t import GS348TBackend as SnmpBackend

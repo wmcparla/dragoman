@@ -275,6 +275,15 @@ the two differ or when the code reads a variable that is not in it.
 | `EDGESWITCH_ALLOW_REBOOT` | `0` | edgeswitch | `1` lets the controller's Restart restart the switch. It comes back with the settings it saved last. |
 | `EDGESWITCH_READ_ONLY` | `0` | edgeswitch | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `EDGESWITCH_REPIN` | `0` | edgeswitch | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
+| `EPC_URL` | required | engenius | The EPC controller's base URL, e.g. `https://engenius.example.com`. |
+| `EPC_EMAIL` | required | engenius | EPC login email. |
+| `EPC_PASSWORD` | required | engenius | EPC login password. |
+| `EPC_TIMEZONE` | `America/Los_Angeles` | engenius | Timezone header sent to `/api/v1/user/auth`. |
+| `EPC_TLS_VERIFY` | `1` | engenius | `0` disables TLS certificate verification (for a self-signed LAN IP). |
+| `EPC_AP_MAC` | unset | engenius | Target AP MAC address on EPC (recommended when EPC manages multiple APs). |
+| `EPC_AP_ID` | unset | engenius | Target AP ID on EPC (alternative to `EPC_AP_MAC`). |
+| `EPC_AP_NAME` | unset | engenius | Target AP name on EPC (alternative to `EPC_AP_MAC`). |
+| `EPC_ACTIVE_WINDOW` | `300` | engenius | Seconds behind AP `last_seen` for a client to count as connected. |
 | `SNMP_HOST` | required | snmp | The switch's management address. |
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
