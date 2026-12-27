@@ -34,12 +34,11 @@ your UniFi gear.
 | **Cisco SG350**, 350 and 550 series | Show and change: starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
-| **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | Show: starting point. Change: new, off by default | Showing: a real 3560V2 and three 2960-X. Changing: a simulated switch only, no report yet | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
+| **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | Show: starting point. Change: new, off by default | Showing: a real 3560V2 and three 2960-X. Changing: one real 2960-X (VLANs, tagging, names) | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 | **EnGenius Private Cloud (EPC)** APs | Show only: starting point | Four real APs (EWS356-FIT, EWS276-FIT) on EPC 1.8.8 and a UCG Fiber | [engenius](docs/engenius.md) |
 
-**Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** We have no report from a real switch yet. They are in a test version,
-[`0.23.0-rc.3`](https://github.com/wmcparla/dragoman/releases/tag/v0.23.0-rc.3), and not in the latest release yet: use the image `ghcr.io/wmcparla/dragoman:0.23.0-rc.3`. It changes nothing
-until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
+**Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** They are new in 0.23.0. We have no report from a real SG350 or 3650 yet, and
+one of changing an older Catalyst. Nothing is changed until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
 
 **Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
 point, run on two real switches ([gs348t](docs/gs348t.md)).

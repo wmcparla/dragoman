@@ -159,7 +159,7 @@ later). An older RouterOS gives only the MAC the LLDP frames come from. On UniFi
 
 The UniFi switches next to a MikroTik know it by the chassis ID in its own LLDP frames, not by `DEVICE_MAC`. The agent reports that MAC as well
 (`service_mac`), so the MikroTik is drawn once, with the UniFi switches behind it under it. **Keep a Ubiquiti prefix in `DEVICE_MAC`**, as
-`docs/deploy.md` advises. If you gave `DEVICE_MAC` the MikroTik's own MAC, as this guide said for versions up to 0.23.0-rc.3, it goes on working; a changed
+`docs/deploy.md` advises. If you gave `DEVICE_MAC` the MikroTik's own MAC, as this guide said for versions up to 0.22.0, it goes on working; a changed
 `DEVICE_MAC` is a new device, to be adopted again.
 
 RouterOS does not say which chassis ID it sends. It is the lowest factory MAC of its Ethernet ports (`orig-mac-address`), whatever MAC the bridge has: so on

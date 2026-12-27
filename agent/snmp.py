@@ -21,6 +21,7 @@ import time
 import backend
 import polled
 import portcfg
+import uplink
 from polled import PolledBackend
 
 log = logging.getLogger("dragoman.snmp")
@@ -33,6 +34,8 @@ ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
 IF, IFX = "1.3.6.1.2.1.2.2.1", "1.3.6.1.2.1.31.1.1.1"
 D1D, D1Q, LLDP = "1.3.6.1.2.1.17", "1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1"
 UPTIME = "1.3.6.1.2.1.1.3"
+ROUTE_HOP, ARP = "1.3.6.1.2.1.4.21.1.7", "1.3.6.1.2.1.4.22.1.2"    # ipRouteNextHop by destination, ipNetToMediaPhysAddress
+GATEWAY_EVERY = 600     # seconds between looks at the switch's default route
 VTP_VLANS = "1.3.6.1.4.1.9.9.46.1.3.1.1"     # vtpVlanEntry, by VTP domain and VLAN: .2 state, .3 type
 TRUNK = "1.3.6.1.4.1.9.9.46.1.6.1.1"         # vlanTrunkPortEntry, by ifIndex
 TRUNK_VLANS = (4, 17, 18, 19)                # its columns with the allowed VLANs, 1024 in each
@@ -285,6 +288,7 @@ class SnmpBackend(PolledBackend):
                          apply, False, "")
         self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
         self._ifs = {}
+        self._gateway_at = 0
         self._vlan_macs, self._vlan_at = {}, {}      # {VLAN: _macs() of it}, {VLAN: when to read it again}
         self.poe = os.environ.get("SNMP_POE", "0") == "1"
         self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
@@ -337,6 +341,8 @@ class SnmpBackend(PolledBackend):
             self._read_poe(base)
         kind, own = (next(iter(self.client.walk(f"{LLDP}.3.{n}").values()), None) for n in (1, 2))
         self.chassis = (chassis_mac(kind, own) or "").lower() or self.chassis
+        if not self.uplink:
+            self._read_gateway()
         ticks = next(iter(self.client.walk(UPTIME).values()), None)
         return rows, {} if ticks is None else {"uptime": ticks // 100}, self._neighbours(ifs, base), {}
 
@@ -440,9 +446,23 @@ class SnmpBackend(PolledBackend):
                     {"mac": mac(key.split(".")[-6:]), "vlan": vid, "static": False, "age": 0})
         return out
 
+    def _read_gateway(self):
+        """The router's MAC: the next hop of the switch's default route, in its ARP table. Many switches have neither."""
+        if time.time() - self._gateway_at < GATEWAY_EVERY:
+            return
+        self._gateway_at, self.gateways = time.time(), ()
+        try:
+            hop = self.client.walk(f"{ROUTE_HOP}.0.0.0").get("0")
+            if hop and len(hop) == 4 and any(hop):
+                want = "." + ".".join(map(str, hop))
+                self.gateways = tuple(mac(raw) for key, raw in self.client.walk(ARP).items() if key.endswith(want) and len(raw) == 6)
+        except (OSError, SnmpError) as exc:
+            log.info("snmp: cannot read the switch's default route (%s)", exc)
+
     def _neighbours(self, ifs, base):
         """LLDP numbers its ports itself: matched by the interface name it gives, else as an ifIndex or bridge port."""
         chassis = self.client.walk(f"{LLDP}.4.1.1.5")
+        enabled, self.kinds = self.client.walk(f"{LLDP}.4.1.1.12") if chassis and not self.uplink else {}, {}
         if not chassis:
             return []
         kinds, remote = self.client.walk(f"{LLDP}.4.1.1.4"), self.client.walk(f"{LLDP}.4.1.1.7")
@@ -452,6 +472,8 @@ class SnmpBackend(PolledBackend):
         for key, raw in chassis.items():
             number = key.split(".")[1]
             i = named.get(label(local.get(number))) or (number if number in self.ports else base.get(int(number)))
+            if i in self.ports and (found := uplink.kind(enabled.get(key))):
+                self.kinds[self.ports.index(i) + 1] = found
             chassis_id = chassis_mac(kinds.get(key), raw)
             if chassis_id is None or i not in self.ports:
                 continue

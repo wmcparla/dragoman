@@ -1,6 +1,6 @@
 # Older Cisco Catalysts: changing one from UniFi
 
-> **New, off by default, and tested on a simulated switch only.** It was written from Cisco's MIB documents, and we have no report from a real switch yet.
+> **New and off by default.** It was written from Cisco's MIB documents. We have one report from a real switch, a 2960-X: VLANs, tagging and names worked.
 > Try it on ports you can do without, and have another way into the switch, such as its console port.
 
 The `snmp` backend (`docs/snmp.md`) only shows a switch. With `CATALYST_CONTROL=1` the controller can also change a Catalyst 2960, 3560 or 3750
@@ -12,7 +12,8 @@ with classic IOS, the X, S and C models included: VLANs per port, port on or off
 2. Save the switch's config and keep a copy of it: `write memory`, then `copy running-config flash:before-dragoman.cfg`.
 3. Set `CATALYST_CONTROL=1` and `SNMP_UPLINK`, the port toward the router. Nothing is changed yet: the agent logs what it would change.
 4. Make UniFi agree with the switch. With `CONTROLLER_URL` and a login (`docs/seed.md`) the agent does that; without it, set every port in
-   UniFi by hand. Until they agree, the first config is held.
+   UniFi by hand. Until they agree, the first config is held, and **UniFi shows the switch as
+   "Getting Ready"**, also in a dry run. The log says what differs (`first push:`). Only want to see the switch? Set `CATALYST_CONTROL=0`.
 5. Add a read-write community that only the agent's host may use, here 192.0.2.5:
 
        access-list 90 permit host 192.0.2.5
@@ -59,5 +60,9 @@ first agrees with UniFi. That saves everything the switch runs, what was changed
 
 ## Proven, and not
 
+On a Catalyst WS-C2960X-48LPD-L (IOS 15.2(7)E14) with 0.23.0-rc.3, reported by u/Sumpkit on Reddit (issue #149): the switch's settings copied into UniFi, and port
+names, VLANs and tagging changed in UniFi reaching the switch.
+
 On a simulated switch: every change above, and that a change that fails at any step is undone. With lab controllers (Network 10.6.109 and 11.1.65)
-and that switch: a VLAN, a trunk and a name set in UniFi reach it. Not reported yet: any real switch, VTP domains, private VLANs, stacks.
+and that switch: a VLAN, a trunk and a name set in UniFi reach it. Not reported yet: turning a port off, saving,
+a change undone on a real switch, VTP domains, private VLANs, stacks, the 3560 and 3750.

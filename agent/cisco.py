@@ -51,6 +51,7 @@ import cisco_cmd
 import pin
 import cisco_portstate
 import lifecycle
+import uplink as uplinks
 import webread
 
 log = logging.getLogger("dragoman.cisco")
@@ -443,6 +444,7 @@ class CiscoBackend(Backend):
         self.ports = expand_ports(os.environ["CISCO_PORTS"])
         self.apply_enabled = os.environ.get("CISCO_APPLY", "0") == "1"
         self.require_uplink = os.environ.get("CISCO_REQUIRE_UPLINK", "1") == "1"
+        self._guess = uplinks.Guess()
         self.uplink = int(os.environ.get("CISCO_UPLINK", "0") or 0) or None   # UniFi port number, or None
         if self.uplink is not None and not 1 <= self.uplink <= len(self.ports):
             log.info("CISCO_UPLINK=%d is not a port in CISCO_PORTS (1-%d); ignored: no uplink is fixed and DHCP "
@@ -576,11 +578,9 @@ class CiscoBackend(Backend):
                 **(modules.get(name) or ({"sfp_found": False} if sfp else {})),
             })
         # The uplink (the port toward the gateway, whose speed UniFi shows for the device): CISCO_UPLINK names the
-        # UniFi port; otherwise the up port that has learned the most MAC addresses, i.e. the one facing the network.
+        # UniFi port; otherwise the agent works it out (uplink.py).
         fixed = self.uplink or 0
-        live = [r for r in rows if r["up"]]
-        up = next((r for r in rows if r["port_idx"] == fixed), None) if fixed else \
-            max(live, key=lambda r: r["mac_table_count"], default=None)
+        up = next((r for r in rows if r["port_idx"] == fixed), None) if fixed else self._guess.pick(rows)
         if up:
             up["is_uplink"] = True
         # Channels as IOS reports them (members, bundled, LACP partner); the applied record until the first read.
