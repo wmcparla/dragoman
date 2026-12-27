@@ -22,6 +22,7 @@ import lifecycle
 import pin
 import portcfg
 import seed
+import uplink as uplinks
 
 log = logging.getLogger("dragoman.switch")
 
@@ -41,6 +42,8 @@ class PolledBackend(Backend, abc.ABC):
     def __init__(self, state_dir, mac, host, ports, uplink, apply, repin, repin_var):
         self.host, self.ports, self.apply_enabled = host, ports, apply
         self.uplink = uplink or None
+        self._guess = uplinks.Guess()
+        self.gateways, self.kinds = (), {}      # what a backend knows for it: the router's MACs, {UniFi port: uplink.kind()}
         self.limits = {"max_vlan_count": 1000}
         self.pins = pin.Pins(state_dir, repin=repin, repin_var=repin_var)
         self.record = os.path.join(state_dir, f"{self.label}-applied.json")
@@ -116,9 +119,8 @@ class PolledBackend(Backend, abc.ABC):
         if self._stale_since:
             log.info("%s: reads of %s work again after %d s", self.label, self.host, int(now - self._stale_since))
         self._stale_since, self.table_stale = 0, False
-        live = [r for r in self._rows if r["up"]]
         up = next((r for r in self._rows if r["port_idx"] == self.uplink), None) if self.uplink else \
-            max(live, key=lambda r: r["mac_table_count"], default=None)
+            self._guess.pick(self._rows, self.gateways, self.kinds)
         if up:
             up["is_uplink"] = True
 

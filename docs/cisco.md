@@ -22,7 +22,7 @@ A MAC entry carries no learn time on a Catalyst: it is reported with `age` 0 and
 `uptime`, the time since it first saw the address on that port (`docs/protocol.md`, "MAC table times"). A failed
 MAC table read reports the last one read, so the clients do not look gone and then reconnected.
 
-The uplink is `CISCO_UPLINK`, or else the up port with the most learned MACs.
+The uplink is `CISCO_UPLINK`, or else the port the agent takes it to be (`docs/deploy.md`, "The uplink").
 
 ## Telemetry
 
@@ -506,7 +506,7 @@ Decisions:
   802.1X on either; not tried), the uplink named by `CISCO_UPLINK` or its aggregation (the switch above runs no
   supplicant, so closing it cuts off every port), and a port whose VLANs are left as they are (native None). Their
   mode is logged and the port stays open.
-- **No `CISCO_UPLINK`, no 802.1X.** The agent's own guess at the uplink (the up port with the most MACs) can change
+- **No `CISCO_UPLINK`, no 802.1X.** The agent's own guess at the uplink (`docs/deploy.md`, "The uplink") can change
   from one read to the next, and a wrong guess would close the real uplink. So without `CISCO_UPLINK` the agent does
   not claim 802.1X (the settings check warns at start), and `render()` writes 802.1X on no port.
 - **No usable server** (a secret the agent will not type: empty, over 128 characters, with a space, a `?`, which

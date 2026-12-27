@@ -180,7 +180,7 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO_PORTS` | required | cisco | Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`. |
 | `CISCO_APPLY` | `0` | cisco | `1` applies the translated config; `0` only logs the commands it would send. |
 | `CISCO_SAVE` | `0` | cisco | `1` runs `write memory` after every push IOS took without an error; `0` changes the running config only. |
-| `CISCO_UPLINK` | unset | cisco | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). DHCP snooping trusts only this port (or its port-channel) and stays off without it; 802.1X is not claimed without it (it never closes the uplink). Never power-cycled. |
+| `CISCO_UPLINK` | unset | cisco | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). DHCP snooping trusts only this port (or its port-channel) and stays off without it; 802.1X is not claimed without it (it never closes the uplink). Never power-cycled. |
 | `CISCO_REQUIRE_UPLINK` | `1` | cisco | `1` stops the informs while the uplink is down (`CISCO_UPLINK`'s port, or every port without it), so the controller shows the switch disconnected, as a real one with its uplink unplugged; `0` keeps informing (a bench switch managed only out of band). |
 | `CISCO_STP_MODE` | `rapid-pvst` | cisco | `mst` runs one tree with UniFi's RSTP switches (`docs/cisco.md`). |
 | `CISCO_QOS_SOFTMAX` | unset | cisco | `100`-`1200` sets `qos queue-softmax-multiplier`, `default` resets it, unset leaves it alone; 1200 stops a 3850's microburst drops behind a 10G uplink (`docs/cisco.md`). |
@@ -201,7 +201,7 @@ the two differ or when the code reads a variable that is not in it.
 | `ROUTEROS_APPLY` | `0` | routeros | `1` applies the translated config; `0` only logs what differs. |
 | `ROUTEROS_READ_ONLY` | `0` | routeros | `1` only shows the switch: nothing is ever sent that could change it, the controller is offered no switch feature, and its config is ignored (`docs/routeros.md`, "Read-only"). |
 | `ROUTEROS_READ_EVERY` | `0` | routeros | Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform. |
-| `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `ROUTEROS_ROLLBACK` | `60` | routeros | Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "Applying"). |
 | `ROUTEROS_ALLOW_REBOOT` | `0` | routeros | `1` lets the controller's Restart restart the switch (its login needs the `reboot` policy). |
 | `ROUTEROS_POE` | `0` | routeros | The switch's PoE budget in watts, which turns PoE on in the controller; `0` leaves PoE alone. Written from MikroTik's manual and never run on a switch (`docs/routeros.md`, "PoE"). |
@@ -212,7 +212,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SWOS_PW` | required | swos | Its password. Keep it in an env file. |
 | `SWOS_SFP` | `2` | swos | How many of its ports, the last ones, are SFP+ cages. |
 | `SWOS_APPLY` | `0` | swos | `1` applies the translated config; `0` only logs what differs. |
-| `SWOS_UPLINK` | unset | swos | Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed (unset or `0`: the up port with the most learned MACs). |
+| `SWOS_UPLINK` | unset | swos | Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed (unset or `0`: the port the agent takes it to be). |
 | `SWOS_PROTECT` | unset | swos | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/swos.md`, "Where the agent may run"). |
 | `TPLINK_HOST` | required | tplink | The switch's management address. |
 | `TPLINK_PORT` | `80` | tplink | The port of its web page (HTTP only). |
@@ -225,7 +225,7 @@ the two differ or when the code reads a variable that is not in it.
 | `HORACO_PORT` | `80` | horaco | The port of its web page (HTTP only). |
 | `HORACO_USER` | required | horaco | Its login, usually `admin`. |
 | `HORACO_PW` | required | horaco | Its password. It travels in clear text; keep it in an env file. |
-| `HORACO_UPLINK` | unset | horaco | Port number of the uplink: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink and nothing is ever written. |
+| `HORACO_UPLINK` | unset | horaco | Port number of the uplink: its untagged VLAN and link are never changed. Unset or `0`, the port the agent takes it to be is shown as the uplink and nothing is ever written. |
 | `HORACO_PROTECT` | unset | horaco | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/horaco.md`, "Where the agent may run"). |
 | `HORACO_APPLY` | `0` | horaco | `1` applies the translated config, on the switches it was tested on (`docs/horaco.md`); `0` only logs what it would send. |
 | `HORACO_READ_ONLY` | `0` | horaco | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
@@ -245,7 +245,7 @@ the two differ or when the code reads a variable that is not in it.
 | `JUNOS_PW` | required | junos | Its password. Keep it in an env file. |
 | `JUNOS_PORTS` | required | junos | Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`. |
 | `JUNOS_APPLY` | `0` | junos | `1` applies the translated config; `0` only logs what differs. |
-| `JUNOS_UPLINK` | unset | junos | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `JUNOS_UPLINK` | unset | junos | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `JUNOS_ROLLBACK` | `2` | junos | Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, "Applying"). |
 | `JUNOS_ALLOW_REBOOT` | `0` | junos | `1` lets the controller's Restart restart the switch. |
 | `JUNOS_REPIN` | `0` | junos | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
@@ -255,7 +255,7 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_PW` | required | fastiron | Its password. Keep it in an env file. |
 | `FASTIRON_ENABLE_PW` | unset | fastiron | The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file. |
 | `FASTIRON_PORTS` | `auto` | fastiron | `auto` (every port but the stacking ones, in the switch's order) or ports, UniFi port 1 first, e.g. `1/1/1-48,1/2/1-4`. The agent logs the map it uses. |
-| `FASTIRON_UPLINK` | unset | fastiron | UniFi port number of the uplink, required with `FASTIRON_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `FASTIRON_UPLINK` | unset | fastiron | UniFi port number of the uplink, required with `FASTIRON_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the port the agent takes it to be is shown as the uplink. |
 | `FASTIRON_PROTECT` | unset | fastiron | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/fastiron.md`, "Where the agent may run"). |
 | `FASTIRON_APPLY` | `0` | fastiron | `1` applies the translated config, on FastIron 08.0.95; `0` only logs what it would send. |
 | `FASTIRON_SAVE` | `1` | fastiron | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
@@ -268,7 +268,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SG350_PW` | required | sg350 | Its password. Keep it in an env file. |
 | `SG350_ENABLE_PW` | unset | sg350 | The `enable` password, for a login that starts at the user level (`>`). Keep it in an env file. |
 | `SG350_PORTS` | `auto` | sg350 | `auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `gi1-24,te1-4` or `gi1/0/1-24`. The agent logs the map it uses. |
-| `SG350_UPLINK` | unset | sg350 | UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `SG350_UPLINK` | unset | sg350 | UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the port the agent takes it to be is shown as the uplink. |
 | `SG350_PROTECT` | unset | sg350 | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/sg350.md`, "Where the agent may run"). |
 | `SG350_APPLY` | `0` | sg350 | `1` applies the translated config, on firmware 2; `0` only logs what it would send. |
 | `SG350_SAVE` | `1` | sg350 | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
@@ -280,7 +280,7 @@ the two differ or when the code reads a variable that is not in it.
 | `EDGESWITCH_PW` | required | edgeswitch | Its password. Keep it in an env file. |
 | `EDGESWITCH_ENABLE_PW` | unset | edgeswitch | The `enable` password, if the switch asks for one. Keep it in an env file. |
 | `EDGESWITCH_PORTS` | `auto` | edgeswitch | `auto` (every port, in the switch's order) or ports, UniFi port 1 first, e.g. `0/1-16`. The agent logs the map it uses. |
-| `EDGESWITCH_UPLINK` | unset | edgeswitch | UniFi port number of the uplink, required with `EDGESWITCH_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most learned MACs is shown as the uplink. |
+| `EDGESWITCH_UPLINK` | unset | edgeswitch | UniFi port number of the uplink, required with `EDGESWITCH_APPLY=1`: its untagged VLAN and link are never changed. Unset or `0`, the port the agent takes it to be is shown as the uplink. |
 | `EDGESWITCH_PROTECT` | unset | edgeswitch | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/edgeswitch.md`, "Where the agent may run"). |
 | `EDGESWITCH_APPLY` | `0` | edgeswitch | `1` applies the translated config; `0` only logs what it would send. |
 | `EDGESWITCH_SAVE` | `1` | edgeswitch | `0` never saves a change on the switch: turning it off and on undoes everything the agent did. |
@@ -292,7 +292,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
 | `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
-| `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which do nothing (`docs/snmp.md`, "PoE"). |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |
 | `GS348T_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `GS348T_CONTROL=1`. |
@@ -338,6 +338,19 @@ with its uplink unplugged would go silent, and the controller would show it disc
 (the agent is working), the heartbeat reads `not informing: uplink port 25 (TenGigabitEthernet1/1/3) is down`, and
 the log has one line when the informs stop and one when the link comes back. A bench switch managed only out of
 band, with nothing cabled, needs `CISCO_REQUIRE_UPLINK=0` to stay in the controller.
+
+## The uplink
+
+Name the port that leads to your router in the backend's `_UPLINK` setting, such as `SNMP_UPLINK=47`. Without it the agent picks one and logs which
+(`uplink: taken to be port ...`):
+
+1. the port where the router's own MAC is: the router of the agent's host, when the container has its own address on the network, and on the
+   `snmp` backend also that of the switch's default route
+2. on the `snmp` backend, the only port whose LLDP neighbour is a router and nothing else, as a UniFi gateway without Wi-Fi says
+3. the port with the most learned MACs, the way to the spanning tree's root first when several have as many. On the `snmp` backend never one
+   whose LLDP neighbour is an access point, unless the root is there
+
+The third is a guess, and a port with a server or another switch on it can win. UniFi then draws the switch under that device: set the port yourself.
 
 ## Upgrading
 

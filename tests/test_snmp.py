@@ -246,6 +246,24 @@ class SnmpTest(unittest.TestCase):
         seeded = b.seeder.seed.call_args[0][0]
         self.assertEqual((seeded[2]["native"], seeded[2]["tagged"]), (4, frozenset({3})))
 
+    def test_the_uplink_it_finds(self):
+        """Issue #160: port 1 has an access point with its clients, port 2 the router alone."""
+        busy = {k: v for k, v in classic(1).items() if not k.startswith(LLDP)} | {f"{IF}.8.102": 1} | fdb(1, 101, 16, 17, 18) | fdb(2, 102, 32)
+        def says(port, bits):
+            return {f"{LLDP}.3.7.1.3.{port}": f"1/0/{port}".encode(), f"{LLDP}.4.1.1.4.0.{port}.1": 4, f"{LLDP}.4.1.1.12.0.{port}.1": bytes([bits, 0]),
+                    f"{LLDP}.4.1.1.5.0.{port}.1": bytes([2, 0, 0, 0, 0, port]), f"{LLDP}.4.1.1.7.0.{port}.1": b"eth0"}
+        route = {f"{snmp.ROUTE_HOP}.0.0.0.0": bytes([192, 0, 2, 1]), f"{snmp.ARP}.900.192.0.2.1": bytes([2, 0, 0, 0, 0, 32]),
+                 f"{snmp.ARP}.900.1.192.0.2.1": b"", f"{snmp.ARP}.900.192.0.2.11": bytes([2, 0, 0, 0, 0, 16])}
+        for tables, port, why in (({}, 1, "most MACs"), (route, 2, "router's MAC"), (says(1, 0x38), 2, "most MACs"), (says(2, 0x08), 2, "is a router"),
+                                  (says(1, 0x28), 1, "most MACs"), (says(1, 0x08) | says(2, 0x08), 1, "most MACs")):
+            with self.subTest(why, port=port), self.assertLogs("dragoman.switch") as logs:
+                b = self.backend({k: v for k, v in busy.items() if k != f"{D1D}.2.7.0"} | tables)
+                self.clients(b)
+                self.clients(b)
+                self.assertEqual([r["port_idx"] for r in b.table() if r["is_uplink"]], [port])
+                self.assertEqual(len([m for m in logs.output if "uplink: taken" in m]), 1)
+                self.assertIn(why, "".join(logs.output))
+
     def test_a_vlan_that_does_not_answer_is_left_for_later(self):
         b = self.backend(classic(1, 3, 4), vlans={4: fdb(1, 102, 32)})
         with self.assertLogs("dragoman.snmp") as logs:

@@ -276,7 +276,7 @@ SPEC = [
             "`1` runs `write memory` after every push IOS took without an error; `0` changes the running config "
             "only."),
     Setting("CISCO_UPLINK", None, "cisco", integer(0),
-            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). DHCP snooping "
+            "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). DHCP snooping "
             "trusts only this port (or its port-channel) and stays off without it; 802.1X is not claimed without "
             "it (it never closes the uplink). Never power-cycled.",
             empty_ok=True),
@@ -324,7 +324,7 @@ SPEC = [
     Setting("ROUTEROS_READ_EVERY", "0", "routeros", integer(0, 300),
             "Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform."),
     Setting("ROUTEROS_UPLINK", None, "routeros", integer(0),
-            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("ROUTEROS_ROLLBACK", "60", "routeros", integer(30, 600),
             "Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "
             "\"Applying\")."),
@@ -345,7 +345,7 @@ SPEC = [
     Setting("SWOS_APPLY", "0", "swos", flag, "`1` applies the translated config; `0` only logs what differs."),
     Setting("SWOS_UPLINK", None, "swos", integer(0),
             "Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed "
-            "(unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "(unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("SWOS_PROTECT", None, "swos", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/swos.md`, \"Where the agent may run\").", empty_ok=True),
@@ -368,8 +368,8 @@ SPEC = [
     Setting("HORACO_PW", None, "horaco", None,
             "Its password. It travels in clear text; keep it in an env file.", secret=True, required=True),
     Setting("HORACO_UPLINK", None, "horaco", integer(0, 48),
-            "Port number of the uplink: its untagged VLAN and link are never changed. Unset or `0`, the up port with the most "
-            "learned MACs is shown as the uplink and nothing is ever written.", empty_ok=True),
+            "Port number of the uplink: its untagged VLAN and link are never changed. Unset or `0`, the port the "
+            "agent takes it to be is shown as the uplink and nothing is ever written.", empty_ok=True),
     Setting("HORACO_PROTECT", None, "horaco", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/horaco.md`, \"Where the agent may run\").", empty_ok=True),
@@ -407,7 +407,7 @@ SPEC = [
             "Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`.", required=True),
     Setting("JUNOS_APPLY", "0", "junos", flag, "`1` applies the translated config; `0` only logs what differs."),
     Setting("JUNOS_UPLINK", None, "junos", integer(0),
-            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("JUNOS_ROLLBACK", "2", "junos", integer(1, 60),
             "Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, \"Applying\")."),
     Setting("JUNOS_ALLOW_REBOOT", "0", "junos", flag, "`1` lets the controller's Restart restart the switch."),
@@ -427,7 +427,7 @@ SPEC = [
             "`1/1/1-48,1/2/1-4`. The agent logs the map it uses."),
     Setting("FASTIRON_UPLINK", None, "fastiron", integer(0),
             "UniFi port number of the uplink, required with `FASTIRON_APPLY=1`: its untagged VLAN and link are never changed. "
-            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+            "Unset or `0`, the port the agent takes it to be is shown as the uplink.", empty_ok=True),
     Setting("FASTIRON_PROTECT", None, "fastiron", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/fastiron.md`, \"Where the agent may run\").", empty_ok=True),
@@ -456,7 +456,7 @@ SPEC = [
             "logs the map it uses."),
     Setting("SG350_UPLINK", None, "sg350", integer(0),
             "UniFi port number of the uplink, required with `SG350_APPLY=1`: its untagged VLAN and link are never changed. "
-            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+            "Unset or `0`, the port the agent takes it to be is shown as the uplink.", empty_ok=True),
     Setting("SG350_PROTECT", None, "sg350", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/sg350.md`, \"Where the agent may run\").", empty_ok=True),
@@ -481,7 +481,7 @@ SPEC = [
             "it uses."),
     Setting("EDGESWITCH_UPLINK", None, "edgeswitch", integer(0),
             "UniFi port number of the uplink, required with `EDGESWITCH_APPLY=1`: its untagged VLAN and link are never changed. "
-            "Unset or `0`, the up port with the most learned MACs is shown as the uplink.", empty_ok=True),
+            "Unset or `0`, the port the agent takes it to be is shown as the uplink.", empty_ok=True),
     Setting("EDGESWITCH_PROTECT", None, "edgeswitch", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
             "(`docs/edgeswitch.md`, \"Where the agent may run\").", empty_ok=True),
@@ -508,7 +508,7 @@ SPEC = [
             "`auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
             "first, e.g. `1-24,49-52`. The agent logs the map it uses."),
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
-            "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+            "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("SNMP_POE", "0", "snmp", flag,
             "`1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which do nothing (`docs/snmp.md`, \"PoE\")."),
     # Changing a Netgear GS348T, on top of the SNMP backend
