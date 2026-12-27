@@ -264,7 +264,8 @@ def seed_state(port, features=()):
                            edge=port.edge, bpdu_guard=port.guard, stp=port.stp, isolation=port.isolated,
                            speed=speed, full_duplex=full, storm={"type": units.pop(), **storm} if len(units) == 1 else None,
                            egress_kbps=port.egress if "egress-rate-limit" in features else None,
-                           keepalive=port.loop if "loop-protection" in features else None)
+                           keepalive=port.loop if "loop-protection" in features else None,
+                           poe=port.poe if "poe" in features else None)
 
 
 def expand_ports(spec, bare=False):

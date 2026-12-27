@@ -164,6 +164,106 @@ class CatalystTest(unittest.TestCase):
         self.assertIs(b.apply(config({4: {"access": 4}})), True)
         self.assertEqual([s[f"{ACCESS_VLAN}.10104"] for s in self.sw.saves], [4])
 
+    # --- PoE ---
+    def powered(self, **more):
+        """The simulated switch with PoE, and a config that agrees with it."""
+        env = {k: more.pop(k) for k in list(more) if k.isupper()}
+        b = self.make(catalyst_sim.mib() | catalyst_sim.poe(), SNMP_POE="1", **env, **more)
+        b.first.release()
+        return b
+
+    def lines(self, off=(5,), ports=None):
+        return config(ports) + "".join(f"\nswitch.port.{n}.poe={'shutdown' if n in off else 'auto'}" for n in range(1, 6))
+
+    def modes(self):
+        return [self.sw.m[f"{catalyst.POWER}.1.{n + 2}"] for n in range(1, 6)]
+
+    def test_poe_on_and_off(self):
+        """A port goes back to the way it gave power before; nothing else is written."""
+        b = self.powered()
+        self.assertIs(b.apply(self.lines()), True)
+        self.assertEqual(self.sw.sets, [])
+        self.assertIs(b.apply(self.lines(off=(2, 4, 5))), True)
+        self.assertEqual(self.sw.sets, [(f"{catalyst.POWER}.1.4", 4), (f"{catalyst.POWER}.1.6", 4)])
+        b = catalyst.CatalystBackend(os.path.dirname(b.record))             # also after a restart of the agent
+        self.assertIs(b.apply(self.lines(off=())), True)
+        self.assertEqual(self.modes(), [1, 2, 1, 1, 1])
+
+    def test_poe_the_agent_must_not_touch(self):
+        b = self.powered()
+        with self.assertLogs("dragoman.switch") as logs, self.assertLogs("dragoman.snmp") as more:
+            self.assertIs(b.apply(self.lines(off=(1, 5))), False)           # the uplink
+        self.assertIn("PoE would be switched off", "".join(logs.output + more.output))
+        b = self.powered(CATALYST_PROTECT="4")
+        self.assertIs(b.apply(self.lines(off=(4, 5))), False)
+        self.assertEqual(self.sw.sets, [])
+        b = self.powered()
+        self.assertIs(b.apply(config()), True)                              # a config that says nothing about PoE
+        b = self.make(catalyst_sim.mib() | catalyst_sim.poe(), SNMP_POE="0")
+        self.assertIs(b.apply(self.lines(off=(4,))), True)
+        self.assertEqual(self.sw.sets, [])
+
+    def test_a_poe_change_that_does_not_take_is_put_back(self):
+        for act in ("error", "ignore"):
+            b = self.powered(bad=lambda o, v: act if o == f"{catalyst.POWER}.1.6" and v == 4 else None)
+            self.assertIs(b.apply(self.lines(off=(2, 4, 5))), False)
+            self.assertEqual(self.modes(), [1, 2, 1, 1, 4])
+
+    def test_an_upgrade_does_not_switch_poe_on(self):
+        """UniFi said "auto" for every port while PoE was only shown; port 5 is off on the switch."""
+        b = self.make(catalyst_sim.mib() | catalyst_sim.poe())
+        self.assertFalse(b.first.held)
+        os.environ["SNMP_POE"] = "1"
+        with self.assertLogs("dragoman.snmp") as logs:
+            b = catalyst.CatalystBackend(os.path.dirname(b.record))
+        self.assertIn("new for the controller: poe", "".join(logs.output))
+        b.seeder = mock.Mock()
+        b.seeder.seed.return_value = ([], [])
+        self.assertNotEqual(b.apply(self.lines(off=())), True)
+        self.assertEqual(self.sw.sets, [])
+        seeded = b.seeder.seed.call_args[0][0]
+        self.assertEqual((list(seeded), seeded[5]["poe"]), ([5], False))
+        self.assertIs(b.apply(self.lines()), True)
+        self.assertFalse(catalyst.CatalystBackend(os.path.dirname(b.record)).first.held)     # once
+
+    def test_power_cycle(self):
+        b = self.powered()
+        b.power_cycle(2)
+        self.assertEqual(self.sw.sets, [(f"{catalyst.POWER}.1.4", 4), (f"{catalyst.POWER}.1.4", 2)])
+        self.assertNotIn("cycle", b._note)
+        for port in (1, 5, 6, 40):                                          # the uplink, one that is off, one without PoE, none
+            b.power_cycle(port)
+        self.assertEqual(len(self.sw.sets), 2)
+        for env in ({"CATALYST_PROTECT": "2"}, {"CATALYST_APPLY": "0"}):
+            self.powered(**env).power_cycle(2)
+            self.assertEqual(self.sw.sets, [])
+        b = self.powered()
+        b.first.adopted()
+        b.power_cycle(2)
+        self.assertEqual(self.sw.sets, [])
+
+    def test_a_power_cycle_that_is_cut_off(self):
+        """The agent stops while the port is off, or the switch does not take it back at first: the power still comes back."""
+        b = self.powered()
+        with mock.patch.object(catalyst.time, "sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.power_cycle(2)
+        self.assertEqual(self.modes()[1], 4)
+        for start in ("tick", "apply"):
+            again = catalyst.CatalystBackend(os.path.dirname(b.record))
+            again.tick() if start == "tick" else again.apply(self.lines())
+            self.assertEqual(self.modes()[1], 2)
+            self.assertNotIn("cycle", again._note)
+            self.sw.m[f"{catalyst.POWER}.1.4"] = 4
+            b._write_note(cycle={"2": 2})
+        b = self.powered()
+        self.sw.bad = lambda o, v: "error" if v == 2 else None
+        b.power_cycle(2)
+        self.assertEqual((self.modes()[1], b._note["cycle"]), (4, {"2": 2}))
+        self.assertIsNone(b.apply(self.lines()))                            # nothing else until then
+        self.sw.bad = lambda o, v: None
+        b.tick()
+        self.assertEqual(self.modes()[1], 2)
+
     def test_settings(self):
         base = {"DEVICE_BACKEND": "snmp", "DEVICE_MAC": "02:00:00:00:00:01", "INFORM_URL": "http://192.0.2.1:8080/inform", "SNMP_HOST": "192.0.2.2",
                 "SNMP_COMMUNITY": "x"}

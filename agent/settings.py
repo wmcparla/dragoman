@@ -523,7 +523,8 @@ SPEC = [
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("SNMP_POE", "0", "snmp", flag,
-            "`1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which do nothing (`docs/snmp.md`, \"PoE\")."),
+            "`1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which work only on a Catalyst with `CATALYST_APPLY=1` "
+            "(`docs/snmp.md`, \"PoE\")."),
     # Changing a Netgear GS348T, on top of the SNMP backend
     Setting("GS348T_CONTROL", "0", "snmp", choice("0", "1"),
             "`1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`)."),
@@ -540,7 +541,7 @@ SPEC = [
             "so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`).", empty_ok=True),
     # Changing a Catalyst with classic IOS, on top of the SNMP backend
     Setting("CATALYST_CONTROL", "0", "snmp", choice("0", "1"),
-            "`1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names "
+            "`1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names, PoE "
             "(`docs/catalyst-snmp.md`)."),
     Setting("CATALYST_APPLY", "0", "snmp", choice("0", "1"),
             "`0` only logs what would change; `1` changes the switch. Needs `CATALYST_CONTROL=1`."),

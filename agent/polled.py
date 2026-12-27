@@ -271,7 +271,7 @@ class PolledBackend(Backend, abc.ABC):
                          "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),
                          "" if self.read_only else ", or let the controller's config replace it with FIRST_PUSH=apply")
         if self.seeder:
-            ports = {i: portcfg.seed_state(live.ports[i], self.features) for i, _, harmless in found
+            ports = {i: portcfg.seed_state(live.ports[i], self.offers) for i, _, harmless in found
                      if not harmless and i in live.ports}
             differs = any(w == "switch" and "priority" in t for w, t, _ in found)
             try:

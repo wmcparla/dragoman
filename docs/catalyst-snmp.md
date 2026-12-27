@@ -4,7 +4,7 @@
 > Try it on ports you can do without, and have another way into the switch, such as its console port.
 
 The `snmp` backend (`docs/snmp.md`) only shows a switch. With `CATALYST_CONTROL=1` the controller can also change a Catalyst 2960, 3560 or 3750
-with classic IOS, the X, S and C models included: VLANs per port, port on or off, and port names. A Catalyst with IOS XE uses the `cisco` backend.
+with classic IOS, the X, S and C models included: VLANs per port, port on or off, port names, and PoE ("PoE", below). A Catalyst with IOS XE uses the `cisco` backend.
 
 ## Setting it up
 
@@ -47,10 +47,25 @@ A config is refused whole, and the log says why:
 - any switch that does not say it is one of these Catalysts
 - turning off the uplink, changing its untagged VLAN, making it a trunk, or an uplink without a link
 - any change to a port in `CATALYST_PROTECT`
-- changing the untagged VLAN, the kind (access or trunk) or the state of more than `CATALYST_MAX_PORTS` ports at once
+- changing the untagged VLAN, the kind (access or trunk), the state or the PoE of more than `CATALYST_MAX_PORTS` ports at once
+- switching off the uplink's PoE: leave it on in UniFi
 - a changed port without an untagged VLAN
 
 Every change is read back. If it did not take, the old settings are written back.
+
+## PoE
+
+With `SNMP_POE=1` as well, UniFi's PoE setting and Power Cycle work. **New, and tested on a simulated switch only.**
+
+- **PoE off** is `power inline never`. On again brings back how the port gave power before the agent switched it off, for example `static`.
+- **Power Cycle** takes the power away for 5 seconds. The port is written down first, so if the agent or the connection stops in between, the power comes
+  back as soon as the agent reaches the switch again. If it cannot, the log warns: check with `show power inline`, and bring it back with
+  `power inline auto` on the port.
+- Neither is done on the uplink, on a port in `CATALYST_PROTECT`, in a dry run, or while the first config is held. Power Cycle also leaves ports in a
+  port-channel alone.
+- **Turning this on, or updating from 0.23.0 with it on, holds the next config once**, until UniFi agrees with the switch: UniFi says "on" for every port, and
+  a port with `power inline never` must not get power because of that. With `CONTROLLER_URL` the agent sets those ports to off in UniFi; without it, do that
+  yourself. UniFi says "Getting Ready" until then.
 
 ## Saving
 
@@ -64,5 +79,5 @@ On a Catalyst WS-C2960X-48LPD-L (IOS 15.2(7)E14) with 0.23.0-rc.3, reported by u
 names, VLANs and tagging changed in UniFi reaching the switch.
 
 On a simulated switch: every change above, and that a change that fails at any step is undone. With lab controllers (Network 10.6.109 and 11.1.65)
-and that switch: a VLAN, a trunk and a name set in UniFi reach it. Not reported yet: turning a port off, saving,
+and that switch: a VLAN, a trunk and a name set in UniFi reach it. So do PoE off and Power Cycle, and a port with PoE off on the switch stays off and is shown so. Not reported yet: PoE changes, turning a port off, saving,
 a change undone on a real switch, VTP domains, private VLANs, stacks, the 3560 and 3750.

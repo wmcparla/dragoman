@@ -291,6 +291,7 @@ class SnmpBackend(PolledBackend):
         self._gateway_at = 0
         self._vlan_macs, self._vlan_at = {}, {}      # {VLAN: _macs() of it}, {VLAN: when to read it again}
         self.poe = os.environ.get("SNMP_POE", "0") == "1"
+        self._poe_keys = {}      # {UniFi port: its index in the PoE tables}
         self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
 
     def _ports(self):
@@ -362,6 +363,7 @@ class SnmpBackend(PolledBackend):
         if said != self._poe_said:
             self._poe_said = said
             log.info("snmp: PoE: %s", said)
+        self._poe_keys = found
         self._poe = {n: self._reading(tables, k) for n, k in found.items()}
         self._poe_plus = any(mw > AF_MOST for k in ("max", "drawn") for mw in tables[k].values())
         watts = sum(self.client.walk(f"{MAIN_PSE}.2").values())

@@ -305,14 +305,14 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
 | `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
 | `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
-| `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which do nothing (`docs/snmp.md`, "PoE"). |
+| `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which work only on a Catalyst with `CATALYST_APPLY=1` (`docs/snmp.md`, "PoE"). |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |
 | `GS348T_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `GS348T_CONTROL=1`. |
 | `GS348T_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `GS348T_APPLY=1`; keep it in an env file. |
 | `GS348T_PROTECT` | unset | snmp | Ports that must never change, e.g. `3,5-7`: a config that would change one is refused. |
 | `GS348T_MAX_PORTS` | `8` | snmp | Refuse a config that changes the untagged VLAN or the state of more ports than this at once. |
 | `GS348T_MGMT_VLAN` | unset | snmp | How the agent reaches the switch over the uplink: `untagged`, or the number of the tagged VLAN. Unset: not known, so no tagged VLAN may leave the uplink. A wrong value can cut the switch off (`docs/gs348t.md`). |
-| `CATALYST_CONTROL` | `0` | snmp | `1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names (`docs/catalyst-snmp.md`). |
+| `CATALYST_CONTROL` | `0` | snmp | `1` lets the controller change a Catalyst 2960, 3560 or 3750 with classic IOS: VLANs, port on or off, port names, PoE (`docs/catalyst-snmp.md`). |
 | `CATALYST_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `CATALYST_CONTROL=1`. |
 | `CATALYST_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `CATALYST_APPLY=1`; keep it in an env file. |
 | `CATALYST_SAVE` | `0` | snmp | `1` saves the switch's config after a change, everything it runs included. `0`: a restart of the switch brings back what was saved before. |

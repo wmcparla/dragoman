@@ -76,7 +76,8 @@ switch. The switch's management address can still be listed as a client.
 ## PoE
 
 `SNMP_POE=1` shows which ports have PoE, which of them power a device, and the switch's budget. UniFi then also offers PoE Off and
-Power Cycle, and cannot leave them out. **They do nothing**, though the controller accepts them: that is why it is off by default.
+Power Cycle, and cannot leave them out. **They do nothing**, though the controller accepts them, except on an older Catalyst that UniFi may change
+(`docs/catalyst-snmp.md`, "PoE"): that is why it is off by default.
 
 The watts of each port come from Cisco's own table; the standard one does not have them, so other brands show 0 W. Ports are shown as
 802.3af, or as PoE+ when Cisco's table names more than 15.4 W for any port.

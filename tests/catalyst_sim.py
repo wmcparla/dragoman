@@ -35,6 +35,18 @@ def mib():
     return m
 
 
+def poe():
+    """PoE on ports 1 to 5, whose rows start at 1.3 as on a 3560V2: 2 gives power "static" and powers a device, as 4 does on "auto"; 5 is on
+    `power inline never`."""
+    m = {f"{snmp.MAIN_PSE}.2.1": 370}
+    for n in range(1, 6):
+        row, mode = f"1.{n + 2}", {2: 2, 5: 4}.get(n, 1)
+        m |= {f"{catalyst.POWER}.{row}": mode, f"{snmp.CISCO_PSE}.6.{row}": 30000, f"{snmp.CISCO_PSE}.9.{row}": 6400 if n in (2, 4) else 0,
+              f"{snmp.CISCO_PSE}.11.{row}": 1000 + n, f"{snmp.ALIAS}.{1000 + n}.0": f"{IF}.1.{10100 + n}",
+              f"{snmp.PSE}.3.{row}": 2 if mode == 4 else 1, f"{snmp.PSE}.6.{row}": 3 if n in (2, 4) else 1, f"{snmp.PSE}.10.{row}": 1}
+    return m
+
+
 class Switch(threading.Thread):
     """`sets` are the changes taken; `bad(oid, value)` may say "error" or "ignore". `answers` are more communities, for reading."""
 
