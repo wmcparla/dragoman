@@ -99,6 +99,9 @@ them, and Network 10.6.109 then sends nothing about them. With `CONTROLLER_URL` 
 (`docs/seed.md`), so that the controller shows the ports as they are; a change made there has no effect on the switch.
 The controller still offers settings such as VLANs, and shows them as applied: remember that they are not.
 
+**To get rid of UniFi's Update button,** set `DEVICE_VERSION` to exactly the version it offers, e.g. `7.6.11.17272`. There is no UniFi firmware on the switch, so
+there is nothing to update. This worked on a Catalyst 3560V2 (issue #139).
+
 ## Why it does not write
 
 One model is an exception, as an option: a Netgear GS348T can be changed too (`docs/gs348t.md`).
