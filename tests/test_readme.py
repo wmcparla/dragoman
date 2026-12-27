@@ -9,7 +9,8 @@ import horaco_more
 import settings
 
 COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "SwOS": "swos_full", "TP-Link": "tplink", "Horaco": "horaco", "Juniper": "junos",
-           "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350"}
+           "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350",
+           "Netgear NSDP": "netgear_nsdp"}
 # What a backend claims on some of its switches only: "some" in the README.
 SOME = {"horaco": horaco_more.FEATURES}
 # README row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
@@ -68,7 +69,7 @@ class Readme(unittest.TestCase):
         backends = [b for b in backends if self.accepted(check, b)]
         self.assertGreaterEqual(len(backends), 8)
         rows = table(section(self.readme, "Does it work with my switch?"))[1]
-        guides = {re.search(r"\(docs/(\w+)\.md", row[-1]).group(1): row[2] for row in rows}
+        guides = {re.search(r"\(docs/([\w-]+)\.md", row[-1]).group(1).replace("-", "_"): row[2] for row in rows}
         self.assertEqual(set(guides), set(backends) | {"switch"})
         for row in rows:
             self.assertIn(row[1], ("**Working**", "Starting point"), row[0])

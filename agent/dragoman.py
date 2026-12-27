@@ -803,6 +803,9 @@ def main():
     elif kind == "tplink":
         from tplink import TplinkBackend
         ports = TplinkBackend(STATE_DIR, mac=MAC)
+    elif kind == "netgear_nsdp":
+        from netgear_nsdp import NetgearNsdpBackend
+        ports = NetgearNsdpBackend(STATE_DIR, mac=MAC)
     elif kind == "horaco":
         from horaco import HoracoBackend
         ports = HoracoBackend(STATE_DIR, mac=MAC)

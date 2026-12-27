@@ -36,6 +36,8 @@ EDGESWITCH = dict(SIM, DEVICE_BACKEND="edgeswitch", EDGESWITCH_HOST="192.0.2.10"
 SG350 = dict(SIM, DEVICE_BACKEND="sg350", SG350_HOST="192.0.2.10", SG350_USER="u", SG350_PW="s3cret-value")
 HORACO = dict(SIM, DEVICE_BACKEND="horaco", HORACO_HOST="192.0.2.10", HORACO_USER="u", HORACO_PW="s3cret-value")
 SNMP = dict(SIM, DEVICE_BACKEND="snmp", SNMP_HOST="192.0.2.10", SNMP_COMMUNITY="s3cret-value")
+NETGEAR = dict(SIM, DEVICE_BACKEND="netgear_nsdp", NETGEAR_NSDP_HOST="192.0.2.10", NETGEAR_NSDP_PW="s3cret-value",
+               NETGEAR_NSDP_UPLINK="8")
 
 
 def read_names():
@@ -51,7 +53,7 @@ def read_names():
 class OtherBackends(unittest.TestCase):
     def test_good(self):
         for env in (ROUTEROS, JUNOS, HORACO, dict(HORACO, HORACO_UPLINK="9"),
-                    dict(HORACO, HORACO_UPLINK="9", HORACO_APPLY="1", HORACO_PROTECT="3,5-7"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), EDGESWITCH, dict(EDGESWITCH, EDGESWITCH_PORTS="0/1-16"), SG350, dict(SG350, SG350_PORTS="gi1-24,te1/0/1-4"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold")):
+                    dict(HORACO, HORACO_UPLINK="9", HORACO_APPLY="1", HORACO_PROTECT="3,5-7"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), EDGESWITCH, dict(EDGESWITCH, EDGESWITCH_PORTS="0/1-16"), SG350, dict(SG350, SG350_PORTS="gi1-24,te1/0/1-4"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold"), NETGEAR, dict(NETGEAR, NETGEAR_NSDP_APPLY="1", NETGEAR_NSDP_PROTECT="3,5-7", NETGEAR_NSDP_PORT="63322", NETGEAR_NSDP_CLIENT_PORT="63331"), dict(NETGEAR, NETGEAR_NSDP_PW="x" * 19, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56", NETGEAR_NSDP_UPLINK_PORT_ID="Port 2")):
             self.assertEqual(settings.validate(env), ([], []))
 
     def test_bad(self):
@@ -70,6 +72,19 @@ class OtherBackends(unittest.TestCase):
                           (dict(HORACO, DEVICE_FEATURES_OFF="stp"), "withhold"), (dict(HORACO, HORACO_APPLY="1"), "HORACO_UPLINK"),
                           (dict(HORACO, HORACO_APPLY="1", HORACO_UPLINK="9", HORACO_READ_ONLY="1"), "HORACO_READ_ONLY"),
                           (dict(HORACO, HORACO_PROTECT="0"), "HORACO_PROTECT"),
+                          (dict((k, v) for k, v in NETGEAR.items() if k != "NETGEAR_NSDP_UPLINK"), "NETGEAR_NSDP_UPLINK"),
+                          (dict(NETGEAR, NETGEAR_NSDP_PW=""), "NETGEAR_NSDP_PW"),
+                          (dict(NETGEAR, NETGEAR_NSDP_PW=None), "NETGEAR_NSDP_PW"),
+                          (dict(NETGEAR, NETGEAR_NSDP_PORT="70000"), "NETGEAR_NSDP_PORT"),
+                          (dict(NETGEAR, NETGEAR_NSDP_CLIENT_PORT="0"), "NETGEAR_NSDP_CLIENT_PORT"),
+                          (dict(NETGEAR, NETGEAR_NSDP_PROTECT="7-3"), "NETGEAR_NSDP_PROTECT"),
+                          (dict(NETGEAR, NETGEAR_NSDP_PW="päss"), "NETGEAR_NSDP_PW"),
+                          (dict(NETGEAR, NETGEAR_NSDP_PW="x" * 20), "NETGEAR_NSDP_PW"),
+                          (dict(NETGEAR, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56"),
+                           "NETGEAR_NSDP_UPLINK_PORT_ID"),
+                          (dict(NETGEAR, NETGEAR_NSDP_UPLINK_PORT_ID="Port 2"),
+                           "NETGEAR_NSDP_UPLINK_CHASSIS_MAC"),
+                          (dict(NETGEAR, DEVICE_FEATURES_OFF="stp"), "withhold"),
                           (dict(ROUTEROS, ROUTEROS_PASWORD="x"), "ROUTEROS_PASWORD")):
             errors = settings.validate(env)[0]
             self.assertEqual(len(errors), 1, errors)
@@ -176,7 +191,7 @@ class Validate(unittest.TestCase):
                "HEARTBEAT_MAX_AGE": "5"}
         errs = "\n".join(self.errors(env))
         for name in ("DEVICE_SSH_PORT='70000': must be 1-65535",
-                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, swos_full, tplink, horaco, rtlplayground, junos, fastiron, edgeswitch, sg350, snmp",
+                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, swos_full, tplink, horaco, rtlplayground, junos, fastiron, edgeswitch, sg350, snmp, engenius, netgear_nsdp",
                      "DEVICE_MAC='01:00:5e:00:00:01': is a multicast", "DEVICE_IP='controller': must be an IPv4",
                      "INFORM_URL='controller:8080'", "DEVICE_SYSID='0xeb36': must be a whole number",
                      "HEARTBEAT_MAX_AGE='5': must be at least 30"):
@@ -221,6 +236,23 @@ class Validate(unittest.TestCase):
                          ["CISCO_UPLINK unset: 802.1X is not claimed (any port could be the uplink, which it must "
                           "never close)"])
         self.assertEqual(settings.validate(dict(CISCO, CISCO_UPLINK="0", DEVICE_FEATURES_OFF="dot1x"))[1], [])
+
+    def test_netgear_nsdp_password_and_lldp_pair_validation(self):
+        for password, problem in (("päss", "must be ASCII"), ("s3cret-value-1234567", "must be at most 19 characters")):
+            errs = self.errors(dict(NETGEAR, NETGEAR_NSDP_PW=password))
+            self.assertEqual(errs, [f"NETGEAR_NSDP_PW=(hidden): {problem}"])
+            self.assertNotIn(password, "\n".join(errs))
+        self.assertEqual(self.errors(dict(NETGEAR, NETGEAR_NSDP_PW="x" * 19)), [])
+        chassis_only = dict(NETGEAR, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56")
+        port_only = dict(NETGEAR, NETGEAR_NSDP_UPLINK_PORT_ID="Port 2")
+        for env in (chassis_only, port_only):
+            errs = self.errors(env)
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn("NETGEAR_NSDP_UPLINK_CHASSIS_MAC", errs[0])
+            self.assertIn("NETGEAR_NSDP_UPLINK_PORT_ID", errs[0])
+        both = dict(NETGEAR, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56",
+                    NETGEAR_NSDP_UPLINK_PORT_ID="Port 2")
+        self.assertEqual(self.errors(both), [])
 
     def test_controller_access_is_checked_whole(self):
         self.assertEqual(self.errors(dict(CISCO, CONTROLLER_URL="https://192.0.2.1", CONTROLLER_USER="admin")),

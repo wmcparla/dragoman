@@ -11,6 +11,7 @@ import edgeswitch
 import fastiron
 import horaco
 import junos
+import netgear_nsdp
 import routeros
 import sg350
 import snmp
@@ -23,6 +24,7 @@ WRITING = {
     "ROUTEROS": (routeros.RouterOSBackend, {**LOGIN, "PORTS": "ether1-3"}),
     "SWOS": (swos.SwosBackend, {**LOGIN, "UPLINK": "1"}),
     "TPLINK": (tplink.TplinkBackend, {**LOGIN, "UPLINK": "8"}),
+    "NETGEAR_NSDP": (netgear_nsdp.NetgearNsdpBackend, {"HOST": "192.0.2.9", "PW": "p", "UPLINK": "8"}),
     "JUNOS": (junos.JunosBackend, {**LOGIN, "PORTS": "ge-0/0/0"}),
 }
 READING = {
