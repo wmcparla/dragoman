@@ -434,6 +434,7 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
                 b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
                 self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD if apply == "1" else True)
                 self.assertTrue(b.first.held)
+                self.assertFalse(b.power_cycle(1))
                 self.assertEqual(self.state.cmds, [])
                 self.assertTrue(b.apply(self.MATCHING))
                 self.assertFalse(b.first.held)

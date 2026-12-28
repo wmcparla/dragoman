@@ -259,6 +259,9 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             log.info("rtlplayground: refusing PoE power-cycle on port %d: it is %s", port,
                      "the uplink" if port == self.uplink else "in RTLP_PROTECT")
             return False
+        if self.first.held:
+            log.info("rtlplayground: refusing PoE power-cycle on port %d: the first config is held", port)
+            return False
         self.client.run_cmd(f"poe port {port} reset")
         self._read_poe()
         return True
