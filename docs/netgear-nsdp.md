@@ -149,7 +149,7 @@ as protection for the agent's own traffic rather than as an NSDP access-control 
 
 The backend refuses any config that would:
 
-- write when the uplink (`NETGEAR_NSDP_UPLINK`) has no link, or before its link state has been read;
+- write when the uplink (`NETGEAR_NSDP_UPLINK`) has no link, or before its link state has been read; the link state is re-read before every push;
 - disable the uplink (`NETGEAR_NSDP_UPLINK`) or change its untagged VLAN;
 - make the uplink lose a tagged VLAN it currently carries (removed from the VLAN or made untagged), since that may
   be the management VLAN; if the agent does not need it, take it off that port on the switch yourself;

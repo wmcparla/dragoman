@@ -999,6 +999,12 @@ class NetgearNsdpBackend(PolledBackend):
                 return []
             raise
 
+    def _read_links_up(self):
+        """Fresh TLV 0x0c00 read -> the set of ports whose link is up (used before any write)."""
+        tlvs = self.client.read([0x0c00])
+        records = [value for tag, value in tlvs if tag == 0x0c00]
+        return frozenset(link["port"] for link in decode_link(records, len(self.ports)) if link["up"])
+
     def _fdb_stale(self, empty):
         """The last MAC table during a failed-read grace period, or empty once it is stale."""
         if self._fdb_failed_since is None:
@@ -1257,6 +1263,11 @@ class NetgearNsdpBackend(PolledBackend):
         if self._profile is None:
             raise ValueError(f"no NSDP profile for model {self._model!r} (supported: GS108PEv2, GS116Ev2, JGS516PE); "
                              f"read-only")
+        try:
+            self._links_up = self._read_links_up()
+        except polled.ERRORS as exc:
+            log.info("translator: cannot read the link state of %s (%s); nothing sent", self.host, exc)
+            return None
         if self._raw is None:
             self.read_config()
         no = self.refused(want, live)

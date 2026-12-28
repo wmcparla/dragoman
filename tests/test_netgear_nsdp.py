@@ -1341,6 +1341,35 @@ class BackendTest(unittest.TestCase):
         no = b2.refused(want, b2.read_config())
         self.assertFalse(any("has no link" in n for n in no), no)
 
+    def test_uplink_link_is_refreshed_before_push(self):
+        b = self.start(model=MODEL_116)
+        b.read_state()
+        self.assertIn(16, b._links_up)   # cached poll says uplink 16 is up
+        self.fake.links[16] = 0          # link fails after the poll, before the push
+        ports = {i: access(1) for i in range(1, 17)}
+        ports[2] = access(2)
+        n = len(self.fake.op3)
+        self.assertIs(self.apply_ports(ports, NETS), False)
+        self.assertEqual(len(self.fake.op3), n)   # no writes were sent
+
+    def test_uplink_link_read_failure_refuses_push(self):
+        b = self.start(model=MODEL_116)
+        b.read_state()
+        live = b.read_config()
+        ports = {i: access(1) for i in range(1, 17)}
+        ports[2] = access(2)
+        want, _ = self.want_config(ports, NETS)
+        orig_read = b.client.read
+        def fail_read(tags, type_only_tags=None):
+            if list(tags) == [0x0c00]:
+                raise TimeoutError("no link reply")
+            return orig_read(tags, type_only_tags=type_only_tags)
+        b.client.read = fail_read
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertIsNone(b.push(want, live))
+        self.assertEqual(self.fake.op3, [])
+        self.assertIn("cannot read the link state", "\n".join(logs.output))
+
     def test_uplink_losing_tagged_vlan_is_refused(self):
         vlans = {1: (set(range(1, 17)), set()), 120: (set(), {16})}
         b = self.start(model=MODEL_116, vlans=vlans)
