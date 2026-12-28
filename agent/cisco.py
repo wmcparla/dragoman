@@ -88,7 +88,7 @@ def gigabit_cage(name):
 def parse_cfg(text):
     """The parts of UniFi's system_cfg the translator understands."""
     kv = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):   # not splitlines(): it also ends a line at characters a port name may hold (portcfg.py)
         k, sep, v = line.partition("=")
         if sep:
             kv[k.strip()] = v.strip()
