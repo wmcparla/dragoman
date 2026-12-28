@@ -264,11 +264,40 @@ class BridgeTest(unittest.TestCase):
         self.assertFalse(self.commands)
 
     def test_only_the_two_lldp_reads_use_sudo(self):
-        cli = ["sudo", "-n", "--", "/usr/sbin/lldpcli"]
+        cli = collector.lldp_command("/usr/sbin/lldpcli", True)
         with mock.patch.object(collector, "read", wraps=collector.read) as read:
             self.collect(cli)
         self.assertEqual([c.args for c in read.call_args_list if c.args[0] == "sudo"],
                          [(*cli, "-f", "json0", "show", name) for name in ("interfaces", "neighbors")])
+
+    def test_the_guide_allows_exactly_the_commands_sudo_is_asked_for(self):
+        guide = (Path(util.ROOT) / "docs/linuxbridge.md").read_text()
+        for table in ("interfaces", "neighbors"):
+            sudo, _, _, *command = (*collector.lldp_command("/usr/sbin/lldpcli", True), "-f", "json0", "show", table)
+            self.assertEqual((sudo, command[0]), ("sudo", "/usr/bin/timeout"))
+            self.assertIn("\n    " + " ".join(command) + "\n", guide)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/timeout"), "needs coreutils")
+    def test_a_hung_lldp_read_is_ended_below_sudo(self):
+        # The reader may not signal a root process, so the collector's own limit cannot end what sudo started.
+        pid = self.root / "pid"
+        for name, script in (("sudo", 'shift 2\n"$@"\nexit $?'), ("lldpcli", f'echo $$ > "{pid}"\nexec sleep 30')):
+            (self.root / name).write_text("#!/bin/sh\n" + script + "\n")
+            (self.root / name).chmod(0o755)
+
+        def running():
+            try:
+                os.kill(int(pid.read_text()), 0)
+            except ProcessLookupError:
+                return False
+            return True
+
+        self.addCleanup(lambda: running() and os.kill(int(pid.read_text()), 9))
+        with mock.patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"), \
+                mock.patch.object(collector, "ROOT_LIMIT", "0.3"), \
+                self.assertRaises(collector.subprocess.SubprocessError):
+            collector.lldp(collector.lldp_command(str(self.root / "lldpcli"), True), "interfaces")
+        self.assertFalse(running(), "lldpcli still runs after the collector gave up")
 
     def test_before_the_first_command_the_host_key_must_match(self):
         self.publish()

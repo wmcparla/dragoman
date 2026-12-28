@@ -12,6 +12,7 @@ import sys
 
 NET = Path("/sys/class/net")
 UPTIME = Path("/proc/uptime")
+ROOT_LIMIT = "4"    # seconds; less than read() waits
 
 
 def read(*argv):
@@ -73,6 +74,11 @@ def physical(link):
             "duplex": (path / "duplex").read_text().strip() if up else "unknown"}
 
 
+def lldp_command(path, sudo):
+    """With sudo, root ends a read that hangs: this account may not signal it, and would wait for it without a limit."""
+    return ["sudo", "-n", "--", "/usr/bin/timeout", ROOT_LIMIT, path] if sudo else [path]
+
+
 def lldp(cli, table):
     return read(*cli, "-f", "json0", "show", table)["lldp"][0].get("interface", [])
 
@@ -111,8 +117,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.sudo_lldp and not Path(args.lldpcli).is_absolute():
         parser.error("--sudo-lldp needs an absolute --lldpcli path")
-    cli = ["sudo", "-n", "--", args.lldpcli] if args.sudo_lldp else [args.lldpcli]
     try:
-        print(json.dumps(snapshot(args.bridge, cli)))
+        print(json.dumps(snapshot(args.bridge, lldp_command(args.lldpcli, args.sudo_lldp))))
     except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError) as exc:
         sys.exit(f"Cannot read the Linux bridge: {exc}")

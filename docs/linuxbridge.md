@@ -25,10 +25,13 @@ reader, replacing `br0` with the base bridge.
 The output is one JSON document. Keep it private. It contains learned addresses, neighbours and the local
 chassis MAC. The account needs the two LLDP reads below. If the socket requires extra privileges, use
 `--sudo-lldp --lldpcli /usr/sbin/lldpcli` on the collector command and allow the reader to run only these
-exact commands without a password, with the actual absolute path on your host.
+exact commands without a password, with the actual absolute path of `lldpcli` on your host.
 
-    /usr/sbin/lldpcli -f json0 show interfaces
-    /usr/sbin/lldpcli -f json0 show neighbors
+    /usr/bin/timeout 4 /usr/sbin/lldpcli -f json0 show interfaces
+    /usr/bin/timeout 4 /usr/sbin/lldpcli -f json0 show neighbors
+
+`timeout` is part of the rule because the reader may not end a process that runs as root. Without it, reads of an
+`lldpd` that hangs would pile up on the bridge host.
 
 Keep the executable and its parent directories outside the reader's control. [Include the arguments in the
 sudoers rules](https://man7.org/linux/man-pages/man5/sudoers.5.html) so the reader cannot use `lldpcli` to
@@ -96,9 +99,10 @@ last good reading for up to ten minutes, then stops informing until a read succe
 ## What was tested
 
 The collector read a Firewalla Gold SE in bridge mode (image 2.0311, Linux 5.10.110). Its bundled `lldpcli` needed
-privileged access for the two reads. It reported a common chassis ID and both LLDP neighbours. Four physical ports
-served a base bridge and eight VLAN bridges. The two live links ran at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro
-already saw that chassis on both neighbouring devices before any adoption.
+privileged access for the two reads. That run did not have `timeout` in front of them yet. It reported a common
+chassis ID and both LLDP neighbours. Four physical ports served a base bridge and eight VLAN bridges. The two live
+links ran at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro already saw that chassis on both neighbouring devices
+before any adoption.
 
 In an isolated lab, a forced SSH command returned a [scrubbed reading](../tests/fixtures/linuxbridge-gold-se.json).
 Self-hosted Network 10.6.109 adopted the agent as a USW Flex XG (`USFXG`). Port Manager showed four ports.
