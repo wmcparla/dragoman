@@ -896,6 +896,8 @@ class CiscoBackend(Backend):
                 found = self.repairs.known(desired, found)
             base = drift.live_base(desired, running, vlans, record, found)
         cmds = commands(desired, base)
+        if running is not None and cmds and self._cuts_off(desired, running, record) and self.apply_enabled:
+            return False
         if refused:
             log.info("translator: IOS keeps refusing lines in %s; not sent again before their settings change in UniFi or the agent restarts",
                      ", ".join(sorted(refused)))
@@ -912,6 +914,20 @@ class CiscoBackend(Backend):
         if not self.apply_enabled:
             return True
         return self._send(desired, cmds, base, refused)
+
+    def _cuts_off(self, desired, running, record):
+        """True, and logged, when `desired` must not be sent because it could cut the agent off from a switch managed in band
+        (cisco_mgmt.refusals). Nothing of it is sent, as with the other backends: what one port gets may depend on another."""
+        if not self.uplink:
+            return False
+        uplink = self.ports[self.uplink - 1]
+        group = [l for l in desired[uplink] if lagmirror.GROUP_RE.match(l)]
+        beside = [(i, p) for i, p in enumerate(self.ports, start=1) if p != uplink and set(group) & set(desired[p])]
+        no = cisco_mgmt.refusals(desired, running, record, self.mgmt, [(self.uplink, uplink), *beside])
+        if no:
+            log.info("translator: %s to %s: %s", "NOT SENT" if self.apply_enabled else "dry run: would not be sent", self.host,
+                     "; ".join(no))
+        return bool(no)
 
     def _refused(self, desired, running, vlans, record, found):
         """{block: what the switch runs of it} for the blocks with a guard (802.1X, port security, ...) that IOS keeps refusing.
@@ -1090,6 +1106,8 @@ class CiscoBackend(Backend):
         for key, d in fresh.items():
             for line in d:
                 log.info("drift on %s: %s", key, line)
+        if self._cuts_off(desired, running, self._applied()) and self.apply_enabled:
+            return
         base = drift.repair_base(desired, fresh, sections)
         cmds = commands(desired, base)
         log.info("drift: %d command lines put it back%s", len(cmds), "" if self.apply_enabled else " (dry run)")

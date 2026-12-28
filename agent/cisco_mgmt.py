@@ -9,7 +9,8 @@ In band: CISCO_HOST is an address of the switch in its global routing table (an 
     back to an agent on another subnet, and the transit's default route only works once the operator carries VLAN
     4040 on the uplink;
   * UNIFI-ACL starts with permits for SSH and HTTPS to the management address, so no UniFi rule can lock the agent
-    out of the switch it manages.
+    out of the switch it manages;
+  * with CISCO_UPLINK set, a config that could cut the agent off at that port is not sent (refusals()).
 Unknown (CISCO_HOST is on no interface, e.g. behind NAT, or does not resolve) is treated as in band, keeping every
 global-table address of the switch reachable.
 """
@@ -19,7 +20,10 @@ import re
 import socket
 from typing import NamedTuple, Optional
 
-from cisco_drift import parse_running
+import cisco_edgeport as edgeport
+import cisco_lagmirror as lagmirror
+from cisco_drift import ALL_VLANS, canonical, family, parse_running
+from cisco_multicast import short_name
 
 ADDR_RE = re.compile(r"ip address (\d+\.\d+\.\d+\.\d+) (\d+\.\d+\.\d+\.\d+)( secondary)?")
 VRF_RE = re.compile(r"(?:ip )?vrf forwarding (\S+)")
@@ -103,3 +107,108 @@ def hand_networks(running_text, record):
         if nets or any(k.startswith("ip address dhcp") for k in kids):
             out.append((m.group(1), nets))
     return tuple(out)
+
+
+# --- the uplink of a switch managed in band ------------------------------------------------------------------------
+STORM_RE = re.compile(r"storm-control \w+ level .*")
+# Without the violation mode, and without lines the agent never writes (aging, sticky): they are no reason to refuse.
+SECURITY_RE = re.compile(r"switchport port-security(?: maximum \d+| mac-address [0-9a-f.]+(?: vlan \d+)?)?")
+SPAN_TO_RE = re.compile(r"monitor session \d+ destination interface (\S+)")
+
+
+class _Port:
+    """What counts for the agent's way in, of one interface's lines as the agent or IOS writes them. `block` is the whole
+    config they are from, for the policies and mirrors that name the port."""
+
+    def __init__(self, name, lines, block):
+        lines, fam, more = canonical(lines), {}, frozenset()
+        for l in lines:
+            if l.startswith("switchport trunk allowed vlan add "):   # IOS's own continuation of a long list
+                more |= family(l.replace(" add ", " ", 1))[1]
+            elif (f := family(l)) and f[1] is not None:
+                fam[f[0]] = f[1]
+        self.off = "shutdown" in lines
+        self.guard = "spanning-tree bpduguard enable" in lines
+        self.no_stp = "spanning-tree bpdufilter enable" in lines
+        self.isolated = "switchport protected" in lines
+        self.storm = {l for l in lines if STORM_RE.fullmatch(l)}
+        self.security = {l for l in lines if SECURITY_RE.fullmatch(l) and l != "switchport port-security maximum 1"} \
+            if "switchport port-security" in lines else set()
+        policy = next((l.split()[-1] for l in lines if l.startswith(f"service-policy output {edgeport.EGRESS_PREFIX}")), None)
+        self.egress = policy and (edgeport.policies(block["policies"]).get(policy) or 0)
+        self.speed = fam.get("speed", "auto"), fam.get("duplex", "auto")
+        self.channel = fam.get("channel-group")
+        self.mirror = short_name(name) in {m.group(1) for m in map(SPAN_TO_RE.fullmatch, canonical(block["monitor"])) if m}
+        self.routed = "no switchport" in lines
+        self.mode = fam.get("switchport mode")
+        access, native = int(fam.get("switchport access vlan", 1)), int(fam.get("switchport trunk native vlan", 1))
+        allowed = fam.get("switchport trunk allowed vlan", ALL_VLANS)
+        allowed = (allowed if isinstance(allowed, frozenset) else ALL_VLANS) | more
+        voice = fam.get("switchport voice vlan", "")
+        # A port in neither mode (IOS's default) settles on one with its neighbour: both count.
+        self.native = ({access} if self.mode != "trunk" else set()) | ({native} & allowed if self.mode != "access" else set())
+        self.vlans = self.native | ({int(voice)} if voice.isdigit() and self.mode != "trunk" else set()) \
+            | (allowed if self.mode != "access" else set())
+
+
+def _risks(want, was, managed):
+    """{what: words} for each setting of `want` that could cut the agent off and that `was` does not have. A setting that goes, or
+    a storm limit that goes, is no risk; a changed one is."""
+    out = {}
+    if want.off and not was.off:
+        out["off"] = "would be disabled"
+    if want.guard and not was.guard:
+        out["guard"] = "would get BPDU guard"
+    if want.no_stp and not was.no_stp:
+        out["stp"] = "would leave spanning tree"
+    if want.isolated and not was.isolated:
+        out["isolated"] = "would get port isolation"
+    if want.security and want.security != was.security:
+        out["security"] = "would get port security, or another list of MAC addresses"
+    if want.storm - was.storm:
+        out["storm"] = "would get storm control, or another limit"
+    if want.egress is not None and want.egress != was.egress:
+        out["egress"] = "would get an egress limit, or another one"
+    if want.speed[0] != "auto" and want.speed != was.speed:
+        out["speed"] = f"would be forced to {want.speed[0]} Mbit/s {want.speed[1]} duplex"
+    if want.mirror and not was.mirror:
+        out["mirror"] = "would become a mirror port"
+    if want.channel != was.channel:
+        out["channel"] = "would change its link aggregation: do that on the switch"
+    if want.mode and not was.routed:   # no mode: the port's VLANs are left as they are
+        if was.native and not want.native & was.native:
+            out["native"] = f"would change its untagged VLAN from {min(was.native)} to {min(want.native)}"
+        elif lost := managed & was.vlans - want.vlans:
+            out["vlans"] = f"would lose the VLANs {sorted(lost)}, in which the switch has an address"
+    return out
+
+
+def refusals(desired, running_text, record, mgmt, uplink_names):
+    """Why `desired` must not be sent to a switch managed in band, in words: what it would newly do to the uplink.
+    `uplink_names` are (UniFi port number, interface) of the uplink and of the ports UniFi aggregates with it, the uplink
+    first. What the switch already runs is never refused, and neither is what the agent set there before (`record`): a
+    switch that lost it in a restart ran with it."""
+    if mgmt is None or mgmt.kind == "oob":
+        return []
+    top, sections = parse_running(running_text)
+    if mgmt.kind == "inband":
+        m = re.fullmatch(r"Vlan(\d+)", mgmt.interface)
+        managed = {int(m.group(1))} if m else set()
+    else:
+        managed = {int(m.group(1)) for head, kids in sections.items() if (m := re.fullmatch(r"interface Vlan(\d+)", head))
+                   and "shutdown" not in kids and any(k.startswith("ip address ") for k in kids)}
+    now = {"policies": sections, "monitor": top}
+    new, old = ({"policies": parse_running("\n".join(d.get("@egress", [])))[1], "monitor": d.get("monitor", [])}
+                for d in (desired, record))
+    out = []
+    for i, name in uplink_names:
+        if f"interface {name}" not in sections:
+            continue
+        want = _Port(name, desired[name], new)
+        found = _risks(want, _Port(name, sections[f"interface {name}"], now), managed)
+        if name in record:
+            before = _risks(want, _Port(name, record[name], old), managed)
+            found = {k: words for k, words in found.items() if k in before}
+        who = "is the uplink" if i == uplink_names[0][0] else "is in the uplink's aggregation"
+        out += [f"port {i} {who} and {words}" for words in found.values()]
+    return out

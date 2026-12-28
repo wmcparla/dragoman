@@ -165,7 +165,15 @@ running config before its first push and again with every later read (logged onc
     default route only works once the operator carries VLAN 4040 on the uplink. The claim goes when the agent
     finds this, with a warning, and the controller stops offering routing for the device;
   - `UNIFI-ACL` starts with `permit tcp any host <address> eq 22` and `eq 443` for the management address (unknown:
-    every global-table address of the switch), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF.
+    every global-table address of the switch), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF;
+  - with `CISCO_UPLINK` set, a config is **not sent** when it could cut the agent off at that port (or at a port UniFi
+    aggregates with it): the port disabled, another untagged VLAN, the loss of the VLAN the switch has its address in,
+    BPDU guard, spanning tree off, port isolation, port security, storm control, an egress limit, a forced speed, a
+    mirror port, another link aggregation. As with the other backends nothing of that config is sent, the log says why
+    (`translator: NOT SENT to ...`, again at each try and drift check), and the controller keeps the switch in
+    Provisioning until the setting is changed in UniFi. What the switch already runs is not refused, nor what the
+    applied record says the agent set there earlier, so to have such a setting, type it on the switch. A setting that
+    goes is never refused. Without `CISCO_UPLINK` the agent does not know which port to guard, so set it.
 - **Whatever the setup**, an SVI the switch has and the applied record does not say the agent made (a management
   SVI, anything typed by hand) is never rewritten or removed: a network UniFi routes on that VLAN is logged and not
   routed by the agent. The same for `ip routing` set before the agent wanted it: the agent never writes or removes
