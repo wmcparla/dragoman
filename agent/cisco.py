@@ -1087,7 +1087,7 @@ class CiscoBackend(Backend):
                              connect_timeout=self.ssh_timeout)
 
     async def _open(self, conn):
-        proc = await conn.create_process(term_type="vt100", term_size=(511, 50))
+        proc = await asyncio.wait_for(conn.create_process(term_type="vt100", term_size=(511, 50)), self.ssh_timeout)
         sess = session.Session(proc, self.ssh_timeout)
         await sess.start()
         await sess.run("terminal length 0")

@@ -43,6 +43,11 @@ def render(text):
 # "switchport trunk allowed vlan" list lost its end, and the cut "194" became VLAN 19). Stay well below.
 MAX_LINE = 240
 MAX_OUTPUT = 8 * 1024 * 1024   # characters of one answer, as in clishell.py: far above any running config
+# Seconds for one answer from start to end. The other limits are for a silence, so a switch that sends a character now and
+# then would hold the agent for good. An answer gets four times the silence it is allowed, at most twice the longest one
+# (120 s, for `write memory`): a minute for a line of config, four minutes for a long `show`, still below the 300 s after
+# which the health check calls the agent stuck.
+PATIENCE, WHOLE = 4, 240
 ALLOWED_RE = re.compile(r"(\s*)switchport trunk allowed vlan (\d[\d,\-]*)$")
 
 
@@ -158,11 +163,18 @@ class Session:
         alone, and all of them only when this says that the answer may be complete."""
         return PROMPT_RE.search(self._last()) if len(self.last) < 4096 else None   # no prompt is as long
 
-    async def _more(self, timeout):
+    @staticmethod
+    def _end(timeout):
+        """When an answer must be complete whose silences may last `timeout`."""
+        return asyncio.get_running_loop().time() + min(PATIENCE * timeout, WHOLE)
+
+    async def _more(self, timeout, end):
+        left = end - asyncio.get_running_loop().time()
         try:
-            chunk = await asyncio.wait_for(self.proc.stdout.read(4096), timeout)
+            chunk = await asyncio.wait_for(self.proc.stdout.read(4096), max(0, min(timeout, left)))
         except asyncio.TimeoutError:
-            raise SessionError("no answer from the switch", self.buf[-300:])
+            raise SessionError("no answer from the switch" if timeout < left else "the switch did not finish its answer in time",
+                               self.buf[-300:])
         if not chunk:
             raise SessionError("session closed by the switch", self.buf[-300:])
         self.size += len(chunk)
@@ -176,6 +188,7 @@ class Session:
 
     async def start(self):
         """Read the banner up to the first prompt and learn the hostname from it."""
+        end = self._end(self.timeout)
         while True:
             m = self._at_prompt()
             if m:
@@ -184,7 +197,7 @@ class Session:
                 if m.group(3) != "#":
                     raise SessionError("logged in without privilege 15 (prompt ends in >)")
                 return
-            await self._more(self.timeout)
+            await self._more(self.timeout, end)
 
     async def run(self, cmd, timeout=None):
         """Send one line and return its Result once the prompt after its echo has arrived."""
@@ -204,6 +217,7 @@ class Session:
         # wait for the end of the line. An empty line has no echo: wait for the newline.
         tail = cmd.strip()[-16:]
         new_host = cmd.split()[1] if re.match(r"\s*hostname \S+$", cmd) else None
+        end = self._end(timeout)
         while True:
             m = self._at_prompt()
             if m and (same_host(m.group(1), self.host) or same_host(m.group(1), new_host)):
@@ -218,7 +232,7 @@ class Session:
                         self.host = m.group(1)   # learned from a cut prompt; the exec prompt has it whole
                     self._clear()
                     return Result(cmd, after[:m.start()].strip("\n"), m.group(2))
-            await self._more(timeout)
+            await self._more(timeout, end)
 
 
 async def push(sess, cmds, pred=is_error):

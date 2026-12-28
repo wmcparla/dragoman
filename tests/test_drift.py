@@ -190,6 +190,38 @@ class SessionTest(unittest.TestCase):
         with mock.patch.object(session, "MAX_OUTPUT", 1000), self.assertRaisesRegex(session.SessionError, "endless output"):
             run_push(FakeIOS(errors={"lldp run": "x" * 2000}), ["lldp run"])
 
+    def test_a_switch_that_dribbles_does_not_hold_the_agent(self):
+        class Slow(FakeIOS):
+            async def read(self, n):
+                await asyncio.sleep(0.05)
+                return "x" if self.typed else await super().read(n)
+
+        async def go(patience):
+            s = session.Session(Slow(chunk=4096), timeout=0.2)
+            await s.start()
+            with mock.patch.object(session, "PATIENCE", patience):
+                await asyncio.wait_for(s.run("show running-config"), 5)
+        with self.assertRaisesRegex(session.SessionError, "did not finish its answer in time"):
+            asyncio.run(go(2))
+
+    def test_a_long_answer_may_take_longer_than_a_silence(self):
+        class Slow(FakeIOS):
+            async def read(self, n):
+                await asyncio.sleep(0.05)
+                return await super().read(n)
+
+        async def go():
+            s = session.Session(Slow(running="line\n" * 20, chunk=10), timeout=0.2)
+            await s.start()
+            return await s.run("show running-config")
+        self.assertEqual(asyncio.run(go()).output.count("line"), 20)
+
+    def test_each_kind_of_answer_has_its_limit(self):
+        async def limit(silence):
+            return session.Session._end(silence) - asyncio.get_running_loop().time()
+        for silence, whole in ((15, 60), (60, 240), (120, 240)):
+            self.assertAlmostEqual(asyncio.run(limit(silence)), whole, delta=1)
+
     def test_benign_warning_can_be_excluded(self):
         fake = FakeIOS(errors={"spanning-tree portfast": "%Warning: portfast should only be enabled on ports"})
         pred = lambda l: session.is_error(l) and "portfast should only" not in l
@@ -614,6 +646,22 @@ class BackendTest(unittest.TestCase):
         b._connect = self.backend(fake)._connect
         b.verify()
         self.assertIn("interface TenGigabitEthernet1/0/5", fake.typed)
+
+    def test_a_switch_that_opens_no_shell_does_not_hold_the_agent(self):
+        class Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def create_process(self, **kw):
+                await asyncio.sleep(5)
+        b = self.backend(None)
+        b._connect, b.ssh_timeout = Conn, 0.1
+        began = time.monotonic()
+        self.assertIsNone(b.apply(lab_cfg()))
+        self.assertLess(time.monotonic() - began, 4)
 
     def test_verify_dry_run_sends_nothing(self):
         with mock.patch.dict(os.environ, {"CISCO_APPLY": "0"}):

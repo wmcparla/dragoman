@@ -846,6 +846,9 @@ error with the next command. Behaviour proven on the 3850-12XS (16.12.07):
   (found on a 3850-24T).
 - A prompt that leaves configuration mode, no answer within 15 s, or a closed session stops the push. Nothing is
   recorded and the next config or drift check sends it again.
+- Those 15 s (60 for a `show`, 120 for `write memory`) are for a silence. A whole answer may take four times as long, at
+  most 240 s, so a switch that sends a character now and then does not hold the agent for good. The longest `show
+  running-config` measured took under 3 s together with the other reads of a drift check. An answer over 8 MiB is given up.
 
 ## Identity pinning
 
