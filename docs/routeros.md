@@ -184,7 +184,7 @@ The UniFi switches next to a MikroTik know it by the chassis ID in its own LLDP 
 `DEVICE_MAC` is a new device, to be adopted again.
 
 RouterOS does not say which chassis ID it sends. It is the lowest factory MAC of its Ethernet ports (`orig-mac-address`), whatever MAC the bridge has: so on
-virtual switches (CHR) with 7.19.4, 7.21.2 and 7.25.3. If a UniFi switch lists another MAC for your MikroTik as its LLDP neighbour, please report it.
+virtual switches (CHR) with 7.19.4, 7.21.2 and 7.25.3, and on a physical CRS305 and CRS326 with 7.17beta4. If a UniFi switch lists another MAC for your MikroTik as its LLDP neighbour, please report it.
 
 ## Proven, and not
 
