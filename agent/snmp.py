@@ -182,8 +182,9 @@ class Client:
                     return got
         raise ConnectionError("no SNMP answer (address, community, or the switch's SNMP access list)")
 
-    def walk(self, column):
-        """{index: value} of one table column; {} when the switch does not have it."""
+    def walk(self, column, cut=False):
+        """{index: value} of one table column; {} when the switch does not have it. More than MAX_ROWS rows are an error, or with
+        `cut` the end of it: the rows read until then are returned."""
         out, at = {}, column
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(self.address)   # answers from any other address are dropped by the kernel
@@ -197,6 +198,8 @@ class Client:
                     out[oid[len(column) + 1:]] = v
                     at = oid
                 if len(out) > MAX_ROWS:
+                    if cut:
+                        return out
                     raise SnmpError(f"{column} has more than {MAX_ROWS} rows")
 
 
@@ -296,6 +299,7 @@ class SnmpBackend(PolledBackend):
         self._ifs = {}
         self._gateway_at = 0
         self._vlan_macs, self._vlan_at = {}, {}      # {VLAN: _macs() of it}, {VLAN: when to read it again}
+        self._cut = set()        # the VLANs whose MAC table was too long to read whole, None for the table of all
         self.poe = os.environ.get("SNMP_POE", "0") == "1"
         self._poe_keys = {}      # {UniFi port: its index in the PoE tables}
         self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
@@ -426,13 +430,25 @@ class SnmpBackend(PolledBackend):
     def poe_status(self):
         return self._poe
 
+    def _note_cut(self, table, vid=None):
+        """Log a MAC table that walk() cut, once until it fits again."""
+        if len(table) <= MAX_ROWS:
+            self._cut.discard(vid)
+        elif vid not in self._cut:
+            self._cut.add(vid)
+            log.info("snmp: the MAC table of %s%s has more than %d entries; the clients after those are not shown", self.host,
+                     f" for VLAN {vid}" if vid else "", MAX_ROWS)
+
     def _macs(self, base):
-        """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one."""
+        """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one. Any device can fill these tables with made-up
+        addresses, so a long one is cut: it must not fail the read of the ports."""
         out = {}
-        table = self.client.walk(f"{D1D}.7.1.2.2.1.2")      # index: filtering database, then the MAC
-        kind = self.client.walk(f"{D1D}.7.1.2.2.1.3") if table else self.client.walk(f"{D1D}.4.3.1.3")
+        table = self.client.walk(f"{D1D}.7.1.2.2.1.2", cut=True)      # index: filtering database, then the MAC
+        plain = {} if table else self.client.walk(f"{D1D}.4.3.1.2", cut=True)
+        kind = self.client.walk(f"{D1D}.7.1.2.2.1.3" if table else f"{D1D}.4.3.1.3", cut=True)
+        self._note_cut(table or plain)
         databases = {str(v): int(k.rpartition(".")[2]) for k, v in self.client.walk(f"{D1Q}.2.1.3").items()}
-        for key, p in (table or self.client.walk(f"{D1D}.4.3.1.2")).items():
+        for key, p in (table or plain).items():
             parts = key.split(".")
             if kind.get(key, 3) != 3 or p not in base or len(parts) < 6:   # 3: learned
                 continue
@@ -472,10 +488,11 @@ class SnmpBackend(PolledBackend):
 
     def _vlan_table(self, vid):
         client = Client(*self.client.address, f"{self.client.community}@{vid}")
-        found = client.walk(f"{D1D}.4.3.1.2")
+        found = client.walk(f"{D1D}.4.3.1.2", cut=True)
+        self._note_cut(found, vid)
         if not found:
             return {}
-        kind, base = client.walk(f"{D1D}.4.3.1.3"), client.walk(f"{D1D}.1.4.1.2")
+        kind, base = client.walk(f"{D1D}.4.3.1.3", cut=True), client.walk(f"{D1D}.1.4.1.2")
         out = {}
         for key, p in found.items():
             if kind.get(key, 3) == 3 and str(p) in base:         # 3: learned

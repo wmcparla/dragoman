@@ -331,7 +331,7 @@ class SnmpTest(unittest.TestCase):
         b = self.backend(classic(1, 4), vlans={4: fdb(1, 102, 32)})
         self.assertIn(2, self.clients(b))
         walk = b.client.walk
-        b.client.walk = lambda oid: {} if oid.startswith(snmp.VTP_VLANS) else walk(oid)
+        b.client.walk = lambda oid, **kw: {} if oid.startswith(snmp.VTP_VLANS) else walk(oid, **kw)
         self.assertEqual(self.clients(b), {1: [(16, 1)]})
 
     def poe(self, tables, **env):
@@ -416,6 +416,35 @@ class SnmpTest(unittest.TestCase):
             n = iter(range(1, 99))
             with mock.patch.object(b.client, "_ask", side_effect=lambda *_: [(f"{IF}.2.{next(n)}", 1)]):
                 b.client.walk(f"{IF}.2")
+
+    def test_a_mac_table_over_the_limit_is_cut(self):
+        """A device that makes up addresses fills it. The ports, VLANs and neighbours are still read, and other tables keep the limit."""
+        flood = {f"{D1D}.7.1.2.2.1.{column}.7.2.0.0.0.1.{n}": v for column, v in ((2, 1), (3, 3)) for n in range(200)}
+        b = self.backend(mib() | flood)
+        with mock.patch.object(snmp, "MAX_ROWS", 100), self.assertLogs("dragoman.snmp") as logs:
+            for _ in range(2):
+                self.clients(b)
+                self.assertIsNone(b.problem())
+                self.assertEqual([r["name"] for r in b.table()], ["1/0/1", "1/0/2", "1/0/3"])
+                self.assertIn(b.table()[0]["mac_table_count"], range(99, 100 + snmp.BULK))      # one of them is not learned
+                self.assertEqual(len(b.lldp()), 1)
+            self.assertEqual(b.read_config().vlans, {1, 20, 30})
+        self.assertEqual(len([m for m in logs.output if "more than 100 entries" in m]), 1)
+        b = self.backend(mib() | {f"{D1D}.2.15.1.5.{n}": 1 for n in range(200)})
+        with mock.patch.object(snmp, "MAX_ROWS", 100), self.assertRaises(snmp.SnmpError):
+            b.read_state()
+
+    def test_a_mac_table_over_the_limit_in_one_vlan(self):
+        """Classic IOS: the plain table and that of VLAN 4 are cut, each logged once, and VLAN 3's is whole."""
+        b = self.backend(classic(1, 3, 4) | fdb(1, 101, *range(100)), vlans={3: fdb(1, 102, 200), 4: fdb(1, 103, *range(100))})
+        with mock.patch.object(snmp, "MAX_ROWS", 50), self.assertLogs("dragoman.snmp") as logs:
+            for _ in range(2):
+                found = self.clients(b)
+                self.assertEqual(found[2], [(200, 3)])
+                for port in (1, 3):
+                    self.assertIn(len(found[port]), range(51, 51 + snmp.BULK))
+        said = [m for m in logs.output if "more than 50 entries" in m]
+        self.assertEqual((len(said), len([m for m in said if "VLAN 4" in m])), (2, 1))
 
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())

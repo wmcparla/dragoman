@@ -50,7 +50,8 @@ If that is not the order on the front of the switch, or a management port is in 
 | uptime | SNMPv2-MIB |
 | PoE, with `SNMP_POE=1` | POWER-ETHERNET-MIB, CISCO-POWER-ETHERNET-EXT-MIB |
 
-A table the switch does not have leaves its part empty. Temperature, CPU and duplex are not read. A port counts as
+A table the switch does not have leaves its part empty. Of a MAC table with more than 20,000 entries (one per VLAN on classic IOS)
+only about the first 20,000 are read, and the log says so. Temperature, CPU and duplex are not read. A port counts as
 SFP+ when it runs at 10G or its name says so.
 
 ## Classic IOS
