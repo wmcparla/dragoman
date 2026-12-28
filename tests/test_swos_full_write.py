@@ -590,6 +590,62 @@ class Breaking(Case):
                 self.assertIn("NOT CONFIRMED", self.said)
                 self.same()
 
+    def test_a_vlan_mode_that_does_not_stick(self):
+        """Port 6 is not strict. The switch answers 200 to the page that makes it so, and does not take it: its VLANs alone look right."""
+        self.start(drop={"fwd.b"}, change=in_vlan_1(UPLINK))
+        self.assertIs(self.apply(p6={"native": 1, "tagged": set()}), False)
+        self.assertIn("fwd.b reads back differently", self.said)
+        self.same()
+
+    def test_an_undo_that_does_not_stick_is_said(self):
+        """Port 10 loses its tagged VLAN, the switch does not take the last step, and then not VLAN Receive as it was: the VLAN is back,
+        but its frames are dropped."""
+        b = self.start(change=lambda pages: pages["vlan.b"][1].update(mbr=pages["vlan.b"][1]["mbr"] | mask(10)))
+        real, seen = b.api.post, []
+
+        def deaf(page, value):
+            seen.append(page)
+            if seen.count("fwd.b") != 1 or page == "fwd.b":
+                if seen.count("fwd.b") < 2 or page != "fwd.b":
+                    real(page, value)
+        b.api.post = deaf
+        self.assertIsNone(self.apply(p10={"native": 20, "tagged": set()}))
+        self.assertEqual(self.switch.pages["fwd.b"]["vlni"][9], swos.ONLY_UNTAGGED)
+        self.assertIn("are not confirmed (fwd.b reads back differently)", self.said)
+
+    def test_a_port_left_half_done_is_written_again(self):
+        """Port 6 has its new VLAN 40 and is still not strict, as neither the change nor its undo got through: that is not the config applied."""
+        b = self.start(change=in_vlan_1(UPLINK))
+        real = b.api.post
+
+        def goes_away(page, value):
+            if page == "fwd.b":
+                b.api.post = mock.Mock(side_effect=OSError("connection reset"))
+                raise OSError("connection reset")
+            real(page, value)
+        b.api.post = goes_away
+        self.assertIsNone(self.apply(p6={"native": 1, "tagged": {30, 40}}))
+        self.assertEqual((self.members()[40] >> 5 & 1, self.switch.pages["fwd.b"]["vlan"][5]), (1, 1))
+        self.assertIsNone(self.apply(p6={"native": 1, "tagged": {30, 40}}))       # still away
+        self.assertIn("port 6: VLAN mode is optional, not strict", self.said)
+        b.api.post = real
+        self.assertIs(self.apply(p6={"native": 1, "tagged": {30, 40}}), True)
+        self.assertEqual(self.switch.pages["fwd.b"]["vlan"][5], plan.STRICT)
+        writes = len(self.sent())
+        self.assertIs(self.apply(p6={"native": 1, "tagged": {30, 40}}), True)
+        self.assertEqual(len(self.sent()), writes)
+
+    def test_a_port_half_done_goes_back_to_what_it_was(self):
+        """The controller takes the change back instead: the port has its own VLANs again, and what UniFi cannot say of it stays."""
+        b = self.start(change=in_vlan_1(UPLINK))
+        real = b.api.post
+        b.api.post = mock.Mock(side_effect=OSError("connection reset"))
+        with mock.patch.object(b, "_unlike", return_value="no answer"):
+            self.assertIsNone(self.apply(p6={"native": 20, "tagged": set()}))
+        b.api.post = real
+        self.assertIs(self.apply(), True)
+        self.assertEqual(self.sent(), [])
+
     def test_a_push_that_breaks_off_anywhere(self):
         for fail in range(1, 7):
             for kept in (False, True):      # the answer is lost, before or after the switch took the page

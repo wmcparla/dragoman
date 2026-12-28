@@ -242,6 +242,7 @@ class SwosFullBackend(PolledBackend):
             show = os.environ.get("SWOS_SHOW_VLANS") == "1"
             self.features = self.features - {"stp"} if show else frozenset({"device-ssh"})
         self._raw = self._live = None
+        self._half = {}        # {port: (native, tagged, odd) before} where a change and then its undo did not take
         self._own_file = os.path.join(state_dir, "swos_full-vlans.json")
         self._own, self._gone, self._sweep_t = self._read_own(), frozenset(), 0
         self._stats, self._poe, self._poe_said, self._sfp_said = None, {}, None, False
@@ -310,14 +311,20 @@ class SwosFullBackend(PolledBackend):
         self._found(len(found.ports))
         self._raw, self._live = plan.Raw(*pages)._replace(closed=self.protect | {self.uplink} - {None}), found
         if self.apply_enabled:   # fit() says it instead: the agent leaves such a port alone until its VLANs change
-            found = found._replace(ports={i: p._replace(odd="") for i, p in found.ports.items()})
+            self._half = {i: was for i, was in self._half.items() if found.ports[i].odd and self._vlans(found.ports[i]) != was}
+            found = found._replace(ports={i: p if i in self._half else p._replace(odd="") for i, p in found.ports.items()})
         return found
+
+    @staticmethod
+    def _vlans(port):
+        return port.native, port.tagged, port.odd
 
     def fit(self, want, notes):
         """SwOS finds edge ports by itself and has no BPDU guard: neither is a difference. The bridge priority is on the
         page with the switch's own address, which the agent does not write."""
         if self.apply_enabled:
-            notes += [f"port {i}: {p.odd}; left so until its VLANs change" for i, p in self._live.ports.items() if p.odd]
+            notes += [f"port {i}: {p.odd}; left so until its VLANs change" for i, p in self._live.ports.items()
+                      if p.odd and i not in self._half]
             if not want.stp:
                 notes.append("spanning tree is off in UniFi; left as it is on the switch")
             if want.priority not in (None, 32768):
@@ -465,6 +472,17 @@ class SwosFullBackend(PolledBackend):
         except polled.ERRORS as exc:
             log.info("WARNING: %s did not take its VLAN table back (%s): check its web page", self.host, exc)
 
+    def _unlike(self, want, pages):
+        """differs(), and then the pages that do not read back as in `pages`, {page: value}. read_config() leaves out how a port takes
+        its VLANs (mode, receive, Force VLAN ID), and a switch may answer a write it did not take with 200."""
+        end = time.monotonic() + CONFIRM
+        while not (left := self.differs(want, max(end - time.monotonic(), 0.01))):
+            left = ", ".join(f"{page} reads back differently" for page, value in pages.items() if plan.before(page, self._raw) != value)
+            if not left or time.monotonic() >= end:
+                break
+            time.sleep(2)
+        return left
+
     def push(self, want, live):
         if self.read_only:
             raise AssertionError("the full SwOS backend is read-only")
@@ -474,6 +492,8 @@ class SwosFullBackend(PolledBackend):
             log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
             return False
         ops = plan.operations(want, live, raw)
+        moved = {i: self._vlans(self._live.ports[i]) for i in plan.moved(want, live) if i not in raw.closed}
+        half, self._half = self._half, {}      # what is read back below is compared page by page
         self._keep_own(self._own | plan.added(want, live, raw))
         log.info("translator: %d writes for %s", len(ops), self.host)
         try:
@@ -481,21 +501,24 @@ class SwosFullBackend(PolledBackend):
                 log.info("  %s %s", page, swos.encode(value))
                 sent.append(page)
                 self.api.post(page, value)
-            left = self.differs(want, CONFIRM)
+            left = self._unlike(want, {page: value for page, value in ops if page == "fwd.b"})
         except polled.ERRORS as exc:
             left = f"a write failed: {exc}"
         if not left:
             return True
         log.info("translator: NOT CONFIRMED on %s (%s); writing the old settings back", self.host, left)
-        for page, value in plan.restore(sent, want, live, raw):
+        back = plan.restore(sent, want, live, raw)
+        for page, value in back:
             try:
                 self.api.post(page, value)
             except polled.ERRORS as exc:
                 log.info("translator: %s did not take %s back (%s)", self.host, page, exc)
-        left = self.differs(live, CONFIRM)
+        left = self._unlike(live, dict(back))
         if left:
             log.info("WARNING: the old settings of %s are not confirmed (%s): check its web page", self.host, left)
+            self._half = {**moved, **half}
             return None
+        self._half = half
         log.info("translator: %s runs its settings from before the change again", self.host)
         return False
 
