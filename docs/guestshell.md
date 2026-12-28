@@ -102,7 +102,7 @@ The agent also leaves these alone, and the log names them:
 What keeps a change from doing harm:
 
 - **The first config is held until it matches the switch.** After an adoption UniFi sends its own defaults, which would put every port
-  on every VLAN. The same goes after Forget, after a change of `ports`, and when coming from `show`.
+  on every VLAN. The same goes after Forget (which also undoes a change that still waits for its confirmation), after a change of `ports`, and when coming from `show`.
 - **The uplink is never turned off and keeps its untagged VLAN.** Such a config is refused whole, as is one that would change a port in
   `protect`. If the management port `GigabitEthernet0/0` is plugged into this same switch, put that port in `protect`.
 - **Every change is read back.** If the switch did not take all of it, all of it is undone.

@@ -493,3 +493,27 @@ func TestAPortWithoutANativeVLANIsNamed(t *testing.T) {
 		t.Errorf("%v", p.Notes)
 	}
 }
+
+// A Forget is an answer too, but it must not confirm the change that waits, nor end the hold on the next first config.
+func TestAForgetWhileAChangeWaits(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.c.set("v2", unifi(with(1, "30 desk")...))
+	r.cycles(2)
+	r.want(r.a.w.change != nil, "no change waits")
+	r.c.say(seal(map[string]any{"_type": "setdefault", "server_time_in_utc": clock.Add(1)}))
+	r.cycles(1)
+	r.want(!r.a.session.Adopted() && !r.a.w.note.Matched, "still adopted or matched")
+	r.c.say(nil)
+	r.c.forget()
+	r.cycles(1)
+	r.want(r.same("running.txt") && r.same("startup.txt") && r.a.w.change == nil, "not undone, or saved")
+	r.c.set("d1", unifi("1/20,30 Port 1", "1/20,30 Port 2", "1/20,30 Port 3", "1/20,30 Port 4", "1/20,30 Port 5", "1/20,30 Port 6", "1/20,30 Port 7"))
+	r.set.Mode = ModeDryRun
+	r.restart()
+	r.cycles(3)
+	r.set.Mode = ModeApply
+	r.restart()
+	r.write("sent.txt", "")
+	r.cycles(5)
+	r.want(r.a.session.Adopted() && r.read("sent.txt") == "" && strings.Contains(r.out.String(), "HELD"), "not held:\n%s", r.read("sent.txt"))
+}

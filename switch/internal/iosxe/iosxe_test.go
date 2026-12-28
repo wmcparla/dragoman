@@ -170,6 +170,20 @@ type controller struct {
 	keys      []string
 	cfg, text string
 	dead      bool
+	instead   []byte // sent in place of any answer of its own
+}
+
+// seal is an answer as the controller that adopted the switch makes it.
+func seal(answer map[string]any) []byte {
+	b, _ := json.Marshal(answer)
+	enc, _ := (&inform.Packet{Payload: b}).EncodeGCM(siteKey)
+	return enc
+}
+
+func (c *controller) say(answer []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.instead = answer
 }
 
 func (c *controller) set(version, text string) {
@@ -209,6 +223,10 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := io.ReadAll(r.Body)
+	if c.instead != nil {
+		_, _ = w.Write(c.instead)
+		return
+	}
 	key := inform.DefaultKey
 	p, err := inform.Decode(raw, key)
 	if err != nil {

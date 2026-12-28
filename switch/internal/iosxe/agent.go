@@ -285,6 +285,10 @@ func (a *Agent) handle(effects []inform.Effect) time.Duration {
 			a.log.Printf("the controller forgot this device: back on the default key; the switch keeps its settings")
 			a.w.note.Matched, a.w.refused, a.w.checked = false, "", ""
 			a.saveNote()
+			if a.w.change != nil { // a Forget confirms nothing: the next controller's first config must be held
+				a.log.Printf("config %s was not confirmed yet: undoing it", a.w.change.Version)
+				a.w.undoing = true
+			}
 			wait = soonWait
 		case inform.EffectStateSaveFailed:
 			a.log.Printf("STATE NOT SAVED (%s): a restart now would lose it", e.Text)
