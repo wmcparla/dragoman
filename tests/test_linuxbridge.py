@@ -346,6 +346,18 @@ class BridgeTest(unittest.TestCase):
         self.unit.seeder.seed.assert_not_called()
         self.assertEqual(set(self.commands), {("dragoman-linuxbridge", None)})
 
+    def test_controller_cannot_enable_or_disable_a_bridge_member(self):
+        self.links[3]["flags"] = []  # spare is administratively down
+        self.publish()
+        self.unit.seeder = mock.Mock()
+        with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
+            self.assertTrue(self.unit.apply("switch.port.1.status=disabled\nswitch.port.2.status=enabled"))
+        self.assertIn("port 1 is enabled", logged.output[0])
+        self.assertIn("port 2 is disabled", logged.output[1])
+        self.assertEqual([row["enable"] for row in self.unit.table()], [True, False, True])
+        self.assertEqual(self.commands, [("dragoman-linuxbridge", None)])
+        self.unit.seeder.seed.assert_not_called()
+
     def test_settings(self):
         self.assertEqual(settings.validate(ENV), ([], []))
         for key, val in (("PORTS", "lan,lan,wan"), ("PORTS", "lan,../bad,wan"), ("UPLINK", "0"), ("UPLINK", "4"),

@@ -2,7 +2,7 @@
 
 **Read-only, a starting point.** The container reports the physical ports of a transparent Linux bridge as one
 switch. The gateway keeps routing. Each read runs one command over SSH. The backend cannot apply a configuration or
-restart the bridge and does not seed the controller. Placement on the map still needs a controller test.
+restart the bridge and does not seed the controller. Network placed the bridge between two simulated switches in a lab.
 
 ## What fits
 
@@ -68,12 +68,18 @@ by uid 1000 with mode `0400` or `0600`. Keep the key outside the checkout.
    A VLAN missing from the reading can still pass through the bridge.
 
 Build with `docker build -t dragoman:test agent/` from the repository root and use a
-[disposable controller](testing.md#lab-controller). From the private directory with `switch.env` and the
-dedicated key `reader.key`, substitute the lab controller's IP and start the container.
+[disposable controller](testing.md#lab-controller). In this example the agent, controller and SSH server
+providing the test reading share an isolated Docker network. The controller connects to the agent on port 22
+for adoption. The sysctl below lets the unprivileged agent listen there inside its container. No host
+port is published. For other setups see [Networking](deploy.md#networking).
+
+From the private directory with `switch.env` and the dedicated key `reader.key`, substitute the lab
+network's name and controller's IP and start the container.
 
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --env-file switch.env -e INFORM_URL=http://192.0.2.1:8080/inform -e DEVICE_SSH_PORT=2222 \
+    --network lab-net --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+    --env-file switch.env -e INFORM_URL=http://192.0.2.10:8080/inform \
     -v linuxbridge-lab:/state -v "$PWD/reader.key:/run/secrets/linuxbridge:ro" dragoman:test
 ```
 
@@ -94,8 +100,19 @@ privileged access for the two reads. It reported a common chassis ID and both LL
 served a base bridge and eight VLAN bridges. The two live links ran at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro
 already saw that chassis on both neighbouring devices before any adoption.
 
-A loopback SSH server returned a [scrubbed reading](../tests/fixtures/linuxbridge-gold-se.json) to the
-backend. The controller replies were replayed. Other tests simulate the Linux commands and sysfs. The forced
-key was not installed on the appliance. **No live adoption was tested.** The map may lack port numbers when
-a peer gives a MAC as its LLDP port ID. Placement between the real neighbours and the management client's
-fixed address after adoption remain unverified. See [#205](https://github.com/wmcparla/dragoman/issues/205).
+In an isolated lab, a forced SSH command returned a [scrubbed reading](../tests/fixtures/linuxbridge-gold-se.json).
+Self-hosted Network 10.6.109 adopted the agent as a USW Flex XG (`USFXG`). Port Manager showed four ports.
+Two were down, port 4 was the 1 Gb/s uplink and port 1 ran at 2.5 Gb/s. The agent kept its adoption across a restart.
+When a simulated port was administratively down, asking Network to enable it left it down.
+
+Two simulated neighbours used the bridge's chassis MAC and gave MAC addresses as LLDP port IDs. With LLDP reports
+from both ends, the map showed the US 8's port 2 connected to the bridge's port 4 and the bridge's port 1
+connected to the USW Pro Aggregation's port 1. Turn on **Labels → Wired** to see the ports and speeds.
+
+The lab had a client with a fixed IP for the chassis MAC before adoption. With **Client Devices** on,
+the map also showed that client separately for about five minutes. It then went offline and disappeared
+from the map. The client record kept its fixed IP and the bridge stayed online.
+
+The lab had no DHCP server. The forced key was not installed on the Gold SE. Adoption on a UDM Pro,
+placement between the real neighbours and DHCP renewal remain untested.
+See [#205](https://github.com/wmcparla/dragoman/issues/205).
