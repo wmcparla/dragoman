@@ -246,9 +246,10 @@ class AgentSSHTest(unittest.TestCase):
             self.shells.append(process.get_terminal_type())
             process.stdout.write("console\r\n")
             process.exit(0)
+        self.shell = shell
 
         self.server = self.loop.run(sshd.create(lambda url, key, login: self.adopted.append((url, key, login)), self.tmp.name,
-                                                0, self.auth, shell))
+                                                0, self.auth, lambda process: self.shell(process)))
         self.port = ipv4_port(self.server)
 
     def tearDown(self):
@@ -275,6 +276,87 @@ class AgentSSHTest(unittest.TestCase):
             async with self.connect(SITE_USER, SITE_PW) as c:
                 return (await c.run("echo hi")).exit_status
         self.assertEqual(asyncio.run(as_site()), 0)
+
+    def test_a_session_ends_with_the_sites_login(self):
+        changes = {"forgotten": self.auth.reset,
+                   "another password": lambda: self.auth.configure(site_cfg()),     # another hash
+                   "no such user": lambda: self.auth.configure(site_cfg().replace(SITE_USER, "other")),
+                   "passwords off": lambda: self.auth.configure(site_cfg("sshd.auth.passwd=disabled\n"))}
+        cfg = site_cfg()
+
+        async def go(change):
+            async with self.connect(SITE_USER, SITE_PW) as c:
+                self.assertEqual((await c.run("echo hi")).exit_status, 0)
+                self.auth.configure(cfg)            # the controller sends the same login with every config
+                await asyncio.sleep(0.3)
+                self.assertEqual((await c.run("echo hi")).exit_status, 0)
+                change()
+                await asyncio.wait_for(c.wait_closed(), 5)
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.auth.configure(cfg)
+                asyncio.run(go(change))
+
+    def test_a_command_right_after_the_change_is_refused(self):
+        self.auth.configure(site_cfg())
+        self.auth.on_change = lambda: None     # the session is not closed yet
+
+        async def go():
+            async with self.connect(SITE_USER, SITE_PW) as c:
+                self.auth.reset()
+                return await c.run("syswrapper.sh set-adopt http://ctl:8080/inform " + "a" * 32)
+        r = asyncio.run(go())
+        self.assertEqual((r.exit_status, self.adopted), (1, []))
+        self.assertIn("log in again", r.stderr)
+
+    def test_the_session_that_adopts_stays_open(self):
+        async def go():
+            async with self.connect("ubnt", "ubnt") as c:
+                adopt = "syswrapper.sh set-adopt http://ctl:8080/inform " + "a" * 32
+                first = (await c.run(adopt)).exit_status
+                self.auth.configure(site_cfg())
+                await asyncio.sleep(0.3)
+                return first, (await c.run(adopt)).exit_status
+        self.assertEqual(asyncio.run(go()), (0, 0))
+        self.assertEqual([login for *_, login in self.adopted], ["factory"] * 2)    # dragoman.py refuses the second
+
+    def test_open_sessions_are_limited(self):
+        async def go():
+            conns = [await self.connect("ubnt", "ubnt") for _ in range(sshd.MAX_OPEN_SOURCE + 3)]
+            await asyncio.sleep(0.3)
+            closed = [c.is_closed() for c in conns]
+            last = (await conns[-1].run("true")).exit_status
+            for c in conns:
+                c.close()
+            return closed, last
+        self.assertEqual(asyncio.run(go()), ([True] * 3 + [False] * sshd.MAX_OPEN_SOURCE, 0))
+
+    def test_the_oldest_of_all_goes_at_the_total(self):
+        gate, conns = sshd.Gate(), [mock.Mock() for _ in range(sshd.MAX_OPEN + 1)]
+        for i, c in enumerate(conns):
+            gate.logged_in(c, str(i))
+        self.assertEqual([c.abort.called for c in conns], [True] + [False] * sshd.MAX_OPEN)
+
+    def test_an_open_console_ends_with_the_login(self):
+        ended = threading.Event()
+
+        async def waiting(process):
+            try:
+                await process.stdin.read()
+            finally:
+                ended.set()
+
+        async def go():
+            async with self.connect(SITE_USER, SITE_PW) as c:
+                await c.create_process(term_type="xterm")
+                await asyncio.sleep(0.3)
+                self.assertFalse(ended.is_set())
+                self.auth.reset()
+                await asyncio.wait_for(c.wait_closed(), 5)
+        self.auth.configure(site_cfg())
+        self.shell = waiting
+        asyncio.run(go())
+        self.assertTrue(ended.wait(5))
 
     def test_console_only_for_site_credentials(self):
         async def shell(user, pw):

@@ -32,6 +32,8 @@ FAIL_DELAY = 2         # seconds before a refused password is answered
 LOGIN_TIMEOUT = 30     # seconds a client has to authenticate
 MAX_PENDING = 32       # connections not logged in yet, in all; one more drops the oldest of them
 MAX_PENDING_SOURCE = 8 # the same from one address (behind Docker's port publishing every client may share one)
+MAX_OPEN = 32          # connections logged in, in all, and from one address: one more closes the oldest of them. The
+MAX_OPEN_SOURCE = 8    # controller opens one for an adoption; without a limit the public login could use up every descriptor
 MAX_COMMAND = 4096     # characters; set-adopt with a URL and a key is about 150
 
 
@@ -41,26 +43,42 @@ def printable(text):
 
 
 class Gate:
-    """What the connections of one server share: those not logged in yet, and a lock per source address that lets one
+    """What the connections of one server share: those not logged in yet, those that are, and a lock per source address that lets one
     password be checked at a time. A refusal holds the lock for FAIL_DELAY, so guessing over many connections is no
     faster than over one. At the limit the oldest waiting connection goes, not the new one: idle connections
     cannot keep the controller out."""
 
     def __init__(self):
         self.pending = {}   # connection -> source address, oldest first
+        self.open = {}      # the same for those logged in
         self.locks = weakref.WeakValueDictionary()
 
-    def add(self, conn, source):
-        self.pending[conn] = source
-        same = [c for c, s in self.pending.items() if s == source]
-        old = same[0] if len(same) > MAX_PENDING_SOURCE else \
-            next(iter(self.pending)) if len(self.pending) > MAX_PENDING else None
+    @staticmethod
+    def _add(table, conn, source, per_source, total):
+        table[conn] = source
+        same = [c for c, s in table.items() if s == source]
+        old = same[0] if len(same) > per_source else next(iter(table)) if len(table) > total else None
         if old is not None:
-            del self.pending[old]
+            del table[old]
             old.abort()
+
+    def add(self, conn, source):
+        self._add(self.pending, conn, source, MAX_PENDING_SOURCE, MAX_PENDING)
+
+    def logged_in(self, conn, source):
+        self.pending.pop(conn, None)
+        self._add(self.open, conn, source, MAX_OPEN_SOURCE, MAX_OPEN)
 
     def done(self, conn):
         self.pending.pop(conn, None)
+        self.open.pop(conn, None)
+
+    def close_ended(self):
+        """Close the sessions whose login the site no longer has."""
+        for conn in list(self.open):
+            if conn.get_owner().ended():
+                log.info("ssh: session closed: its login is no longer the site's")
+                conn.close()
 
     def lock(self, source):
         lock = self.locks.get(source)
@@ -74,6 +92,7 @@ class Server(asyncssh.SSHServer):
         self.auth, self.gate = auth, gate or Gate()
         self.conn = self.source = None
         self.login = None    # 'factory' or 'site' once a password was accepted
+        self.user = self.account = None   # the site's user it was, and the password hash it had then
 
     def connection_made(self, conn):
         self.conn, self.source = conn, (conn.get_extra_info("peername") or ("?",))[0]
@@ -83,7 +102,11 @@ class Server(asyncssh.SSHServer):
         self.gate.done(self.conn)
 
     def auth_completed(self):
-        self.gate.done(self.conn)
+        self.gate.logged_in(self.conn, self.source)
+
+    def ended(self):
+        """Whether this is a site login the site has since changed or taken back (a Forget, another password)."""
+        return self.login == "site" and (self.account is None or self.auth.account(self.user) != self.account)
 
     def begin_auth(self, username):
         return True
@@ -95,6 +118,7 @@ class Server(asyncssh.SSHServer):
         # The crypt check runs off the event loop, and a refusal costs the client FAIL_DELAY: guessing is slow and
         # cannot stall the other sessions.
         async with self.gate.lock(self.source):
+            self.user, self.account = username, self.auth.account(username)
             self.login = await asyncio.to_thread(self.auth.check, username, password)
             if self.login is None:
                 log.info("ssh: password refused (%s)",
@@ -140,6 +164,10 @@ NO_CONSOLE = "This device has no console.\r\n"
 
 
 async def handle(process, on_adopt, shell, adopt_guard=None):
+    if process.get_extra_info("connection").get_owner().ended():
+        process.stderr.write("the device login has changed: log in again\n")
+        process.exit(1)
+        return
     if process.command is None:
         # An interactive session: the controller's debug console, or an admin with ssh.
         login = process.get_extra_info("connection").get_owner().login
@@ -194,10 +222,13 @@ async def create(on_adopt, state_dir, port=22, auth=None, shell=None, adopt_guar
         paths.append(path)
     # No line editor: a console passes keystrokes through raw, so IOS does its own echo, "?" help and completion.
     gate = Gate()
-    return await asyncssh.create_server(lambda: Server(auth, gate), "", port, server_host_keys=paths,
-                                        process_factory=lambda p: handle(p, on_adopt, shell, adopt_guard),
-                                        encoding="utf-8", line_editor=False, login_timeout=LOGIN_TIMEOUT,
-                                        **LEGACY)
+    server = await asyncssh.create_server(lambda: Server(auth, gate), "", port, server_host_keys=paths,
+                                          process_factory=lambda p: handle(p, on_adopt, shell, adopt_guard),
+                                          encoding="utf-8", line_editor=False, login_timeout=LOGIN_TIMEOUT,
+                                          **LEGACY)
+    loop = asyncio.get_running_loop()
+    auth.on_change = lambda: loop.call_soon_threadsafe(gate.close_ended)   # called from the inform loop's thread
+    return server
 
 
 async def serve(*args):

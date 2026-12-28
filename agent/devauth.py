@@ -49,6 +49,7 @@ class DeviceAuth:
         self._lock = threading.Lock()
         self._users = None          # None: factory login; a dict: the site's accounts
         self._passwords = True      # sshd.auth.passwd
+        self.on_change = lambda: None   # called after each configure() and reset(): sshd.py ends the logins that no longer count
 
     @property
     def adopted(self):
@@ -68,12 +69,19 @@ class DeviceAuth:
         elif changed:
             log.info("ssh: site device credentials in use (%d account%s)%s; factory login off", len(users),
                      "" if len(users) == 1 else "s", "" if passwords else ", password login disabled by the site")
+        self.on_change()
 
     def reset(self):
         with self._lock:
             had, self._users, self._passwords = self._users is not None, None, True
         if had:
             log.info("ssh: back to the factory login")
+        self.on_change()
+
+    def account(self, username):
+        """The password hash with which the site lets this user in now, or None."""
+        with self._lock:
+            return self._users.get(username) if self._users and self._passwords else None
 
     def check(self, username, password):
         """'site', 'factory' or None (refused)."""

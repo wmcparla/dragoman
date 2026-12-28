@@ -628,6 +628,10 @@ enabled accounts with a real crypt hash and a login shell are accepted (the hash
 `sshd.auth.passwd=disabled` refuses passwords. `setdefault` brings the factory login back. A `system_cfg` with no
 `users.` lines leaves the factory login in place.
 
+A session opened with the site's login ends when that login does: after a `setdefault`, or once a `system_cfg` has another
+password hash for its user, no such user, or `sshd.auth.passwd=disabled`. At most 8 sessions from one address and 32 in
+all stay open; one more closes the oldest.
+
 Commands are parsed for `set-adopt` / `set-inform` and answered with exit 0; their URL is taken only if it passes
 the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digits). An adopted device takes them
 only from a login with the site's credentials: the factory login, which stays valid until a `system_cfg` with a
