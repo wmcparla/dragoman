@@ -61,7 +61,13 @@ func Probe(ctx context.Context, w io.Writer, ios Shell, python Python, stateDir 
 		return fmt.Sprintf("%d switch ports, %d up; media: %s", ports, up, strings.Join(kinds, "; "))
 	})
 	show("show mac address-table", func(t string) string { return fmt.Sprintf("%d addresses", len(ParseMACs(t))) })
-	show("show lldp neighbors detail", func(t string) string { return fmt.Sprintf("%d neighbours", len(ParseLLDP(t))) })
+	show("show lldp neighbors detail", func(t string) string {
+		all, err := ParseLLDP(t)
+		if err != nil {
+			return "NOT USED: " + err.Error()
+		}
+		return fmt.Sprintf("%d neighbours", len(all))
+	})
 	show("show version", func(t string) string {
 		v := ParseVersion(t)
 		return fmt.Sprintf("%s, IOS XE %s, up %d s", orUnknown(v.Model), orUnknown(v.Release), v.Uptime)

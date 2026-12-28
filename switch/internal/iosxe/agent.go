@@ -189,7 +189,14 @@ func (a *Agent) readSlow(ctx context.Context) {
 		use(text)
 	}
 	show("show mac address-table", func(t string) { a.macs = ParseMACs(t) })
-	show("show lldp neighbors detail", func(t string) { a.neighbours = ParseLLDP(t) }) // refused or empty while LLDP is off
+	show("show lldp neighbors detail", func(t string) { // refused or empty while LLDP is off
+		var err error
+		if a.neighbours, err = ParseLLDP(t); err != nil {
+			a.logOnce("lldp", "LLDP neighbours not shown: %v", err)
+		} else {
+			a.logOnce("lldp", "")
+		}
+	})
 	show("show version", func(t string) { a.version, a.versionAt = ParseVersion(t), a.now() })
 }
 

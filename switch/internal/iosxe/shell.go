@@ -64,10 +64,18 @@ func readOnly(command string) error {
 	return nil
 }
 
-// refusal is the line in which IOS refuses a command, or "".
+// refusal is the line in which IOS refuses a command, or "". It comes at once, after at most the command and the mark under
+// the wrong word; further down it is text that somebody else wrote, such as an LLDP neighbour's description.
 func refusal(text string) string {
+	n := 0
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if n++; n > 3 {
+			break
+		}
 		for _, p := range []string{"% Invalid input", "% Incomplete command", "% Ambiguous command", "% Authorization failed",
 			"Command authorization failed"} {
 			if strings.HasPrefix(line, p) {

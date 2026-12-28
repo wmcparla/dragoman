@@ -1,6 +1,7 @@
 package iosxe
 
 import (
+	"fmt"
 	"net"
 	"regexp"
 	"strconv"
@@ -168,10 +169,20 @@ type Neighbour struct {
 
 // ParseLLDP reads "show lldp neighbors detail". A neighbour with another kind of chassis ID (an address, a name) is left
 // out: the controller matches devices by MAC.
-func ParseLLDP(text string) []Neighbour {
+//
+// A neighbour writes its own name and description, over several lines if it likes, and those can look like more entries.
+// Within an entry the first line of a kind counts, as IOS writes the port and the chassis ID before any such text. More
+// entries than IOS counts at the end are an error: which of them are real cannot be told.
+func ParseLLDP(text string) ([]Neighbour, error) {
 	var out []Neighbour
 	var cur Neighbour
+	entries, total := 0, -1
+	seen := map[string]bool{}
 	add := func() {
+		if seen["Local Intf"] {
+			entries++
+		}
+		clear(seen)
 		if cur.Local != "" && cur.Chassis != "" {
 			out = append(out, cur)
 		}
@@ -184,9 +195,15 @@ func ParseLLDP(text string) []Neighbour {
 			continue
 		}
 		key, value, ok := strings.Cut(line, ": ")
-		if !ok {
+		if key == "Total entries displayed" { // the last one is IOS's
+			if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+				total = n
+			}
+		}
+		if !ok || seen[key] {
 			continue
 		}
+		seen[key] = true
 		switch key {
 		case "Local Intf":
 			cur.Local = Short(value)
@@ -199,7 +216,10 @@ func ParseLLDP(text string) []Neighbour {
 		}
 	}
 	add()
-	return out
+	if total >= 0 && entries > total {
+		return nil, fmt.Errorf("%d entries where IOS counts %d: a neighbour's text looks like an entry", entries, total)
+	}
+	return out, nil
 }
 
 // Version is what the agent uses of "show version".

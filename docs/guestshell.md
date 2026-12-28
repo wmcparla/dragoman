@@ -120,7 +120,8 @@ does not see it. Not there yet: spanning tree, PoE, link aggregation, port speed
 ## What it shows
 
 Ports (link, speed, duplex, disabled, media, traffic, errors, drops), clients by port and VLAN, LLDP neighbours that name
-themselves by MAC, the uplink, uptime and the host name. Not read, and so left out: spanning tree, PoE, temperature, CPU and
+themselves by MAC, the uplink, uptime and the host name. While a neighbour sends text that looks like another neighbour, none is
+shown, as the real ones cannot be told; the log says so. Not read, and so left out: spanning tree, PoE, temperature, CPU and
 memory, module details, clients behind a port-channel. A stack is shown as one switch with all its ports, not as a UniFi stack.
 
 ## Proven, and not
