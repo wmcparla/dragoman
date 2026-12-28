@@ -468,6 +468,7 @@ class CiscoBackend(Backend):
         self.ssh_timeout = 15   # seconds to wait for any answer from the switch's CLI
         self.boot = drift.BootWatch(state_dir)
         self.repairs = drift.Repairs()
+        self._bad = ()   # of the last push: the blocks with an error and the commands IOS refused
         self.verify_every = drift.interval()
         self._verify_t, self._clean, self._reapply, self._cfg = 0, None, False, None
         self.stp_mode = cisco_stp.valid_mode(cisco_stp.MODE)
@@ -883,6 +884,7 @@ class CiscoBackend(Backend):
             return True if held == lifecycle.HELD and not self.apply_enabled else held
         if record is None:
             record = self._applied()
+        refused = {}
         if running is None:
             if self.apply_enabled:
                 return None   # the push would need the same session; the next drift check or reapply tries again
@@ -890,20 +892,34 @@ class CiscoBackend(Backend):
         else:
             found = drift.diff(desired, running, vlans)
             if self.apply_enabled:   # a dry run pushed nothing, so no drift is known to come back after a push
+                refused = self._refused(desired, running, vlans, record, found)
                 found = self.repairs.known(desired, found)
             base = drift.live_base(desired, running, vlans, record, found)
         cmds = commands(desired, base)
+        if refused:
+            log.info("translator: IOS keeps refusing lines in %s; not sent again before their settings change in UniFi or the agent restarts",
+                     ", ".join(sorted(refused)))
         if not cmds:
-            log.info("translator: nothing to change on %s", self.host)
-            if self.apply_enabled and record != desired:
-                self._write_record(desired)   # the switch runs it already
-            return True
+            runs = drift.merge_record(desired, refused, refused)
+            if not refused:
+                log.info("translator: nothing to change on %s", self.host)
+            if self.apply_enabled and record != runs:
+                self._write_record(runs)   # the switch runs it already
+            return not refused
         log.info("translator: %d command lines for %s%s", len(cmds), self.host, "" if self.apply_enabled else " (dry run)")
         for c in cmds:
             log.info("  %s", c)
         if not self.apply_enabled:
             return True
-        return self._send(desired, cmds, base)
+        return self._send(desired, cmds, base, refused)
+
+    def _refused(self, desired, running, vlans, record, found):
+        """{block: what the switch runs of it} for the blocks with a guard (802.1X, port security, ...) that IOS keeps refusing.
+        They are not sent again, but the record and with it the port table say what the switch does, and the config does not
+        count as applied: a port UniFi closes may be open."""
+        keys = self.repairs.refused(desired, found)
+        live = drift.live_base(desired, running, vlans, record, found) if keys else {}
+        return {k: live.get(k, []) for k in keys}
 
     def _held(self, desired, running, vlans):
         """The first config after an adoption: applied only when every difference from the running config is
@@ -1011,10 +1027,10 @@ class CiscoBackend(Backend):
         if self.seeder:
             self.seeder.written.clear()
 
-    def _send(self, desired, cmds, base):
+    def _send(self, desired, cmds, base, refused=None):
         """Push cmds. Blocks that went through are recorded as desired; a block with an IOS error keeps its
-        `base` record, so it is sent again next time. Returns True, False (IOS refused lines) or None (the session
-        broke off; nothing is recorded)."""
+        `base` record, so it is sent again next time; `refused` are the blocks left out of cmds (_refused). Returns True,
+        False (IOS refused lines) or None (the session broke off; nothing is recorded)."""
         # DHCP snooping starts only if the port it trusts is trusted: a refused or skipped trust line holds back
         # the late block (it stays unrecorded and goes again with the next push).
         trust = {k for k, v in desired.items() if drift.is_interface(k) and "ip dhcp snooping trust" in v}
@@ -1026,14 +1042,15 @@ class CiscoBackend(Backend):
         for r in results:
             for e in r.errors(ios_error):
                 log.info("IOS: %s  <- %s", e, r.cmd.strip())
-        self._write_record(drift.merge_record(desired, base, failed))
+        self._bad = failed, [r.cmd for r in results if r.errors(ios_error)]
+        self._write_record(drift.merge_record(drift.merge_record(desired, base, failed), refused or {}, refused or ()))
         if failed:
             log.info("translator: IOS refused lines in %s; those blocks are sent again next time",
                      ", ".join(sorted(failed)))
         else:
             log.info("translator: applied to %s (%s)", self.host, {None: "running config only", True: "saved",
                                                                     False: "save FAILED"}[saved])
-        return not failed
+        return not failed and not refused
 
     def _rebooted(self, uptime):
         own = self.cmd.reloaded_at
@@ -1078,8 +1095,10 @@ class CiscoBackend(Backend):
         log.info("drift: %d command lines put it back%s", len(cmds), "" if self.apply_enabled else " (dry run)")
         for c in cmds:
             log.info("  %s", c)
-        if not (self.apply_enabled and cmds) or self._send(desired, cmds, base) is not None:
-            self.repairs.pushed(desired, fresh)   # a broken session is tried again at the next check
+        self._bad = ()
+        refused = self._refused(desired, running, vlans, self._applied(), found) if self.apply_enabled else {}
+        if not (self.apply_enabled and cmds) or self._send(desired, cmds, base, refused) is not None:
+            self.repairs.pushed(desired, fresh, *self._bad)   # a broken session is tried again at the next check
 
     def _connect(self):
         # connect_timeout: an unreachable switch fails the read in seconds, not after the system's TCP timeout.

@@ -37,6 +37,11 @@ DEFAULT = object()   # "the family is at its IOS default", whether written out o
 BOOT_TOLERANCE = 120   # seconds; a 3850 takes far longer than this to reboot
 
 
+# Lines of a port that keep traffic or a device out.
+GUARD_LINE = re.compile(r"(?:authentication|dot1x|mab|ip access-group|switchport (?:port-security|protected)"
+                        r"|spanning-tree bpduguard|shutdown)\b")
+
+
 def interval():
     """Seconds between verifications (CISCO_VERIFY_MIN, default 10 minutes; 0 turns it off)."""
     return int(float(os.environ.get("CISCO_VERIFY_MIN", "10")) * 60)
@@ -511,6 +516,7 @@ class Repairs:
     def __init__(self):
         self.last = {}    # block key -> (desired lines, drift) at the last re-push
         self.stuck = set()
+        self.refusals = set()   # the blocks of the last re-pushes with a line IOS refused
 
     def filter(self, desired, drift):
         fresh, stuck = {}, {}
@@ -529,6 +535,18 @@ class Repairs:
         """`drift` without the blocks that showed this same drift right after their last re-push (left alone)."""
         return {k: d for k, d in drift.items() if self.last.get(k) != (tuple(desired.get(k, [])), tuple(d))}
 
-    def pushed(self, desired, drift):
+    def refused(self, desired, drift):
+        """The blocks known() leaves out because IOS keeps refusing them, not because it shows them in other words, and
+        that keep something out: without them more passes than UniFi shows. A refused line that only sets how a port works
+        does not hold the config back."""
+        return {k for k in self.refusals & (drift.keys() - self.known(desired, drift).keys())
+                if k == dot1x.BLOCK or any(GUARD_LINE.match(d.line or "") for d in drift[k])}
+
+    def pushed(self, desired, drift, failed=(), refused=()):
+        """`failed`: the blocks of the push with an error, as merge_record() takes them; `refused`: the commands IOS refused.
+        "top" in `failed` stands for every global block, so of these it is the one the refused command belongs to."""
+        words = [c.strip().removeprefix("no ") for c in refused]
         for key, d in drift.items():
             self.last[key] = (tuple(desired.get(key, [])), tuple(d))
+            bad = key in failed if is_interface(key) else any(w in l for w in words for l in (*desired.get(key, ()), *d))
+            (self.refusals.add if bad else self.refusals.discard)(key)

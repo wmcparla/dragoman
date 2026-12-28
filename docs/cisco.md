@@ -921,7 +921,9 @@ before authentication: "Host key is not trusted"); `CISCO_REPIN=1` re-pinned bot
   not drift; a hand-made `shutdown` is, since the agent writes `no shutdown` on every port UniFi has enabled.
 - **No loops.** If a block shows the same difference again right after a clean re-push, IOS writes that line
   differently from the agent, or keeps refusing it. The block is logged once and left alone until its desired
-  lines change.
+  lines change. If IOS refused a line that keeps something out (802.1X, port security, isolation, BPDU guard, a disabled
+  port, a port's access list), the block is not sent again either, but the config does not count as applied:
+  the log says so, the controller keeps the switch in Provisioning, and the port table shows the port as it is, open.
 
 Proven on the 3850-12XS with the agent code run from a scratch copy against the switch and its controller
 config: with no drift, a check took 0.9 s. A hand change (one port made an access port in VLAN 30 with a

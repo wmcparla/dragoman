@@ -419,6 +419,16 @@ class RepairsTest(unittest.TestCase):
         self.assertEqual(r.filter(desired, found), ({}, {}))      # then quiet
         self.assertEqual(r.filter({"Gi1/0/1": ["y"]}, found)[0], found)   # new desired lines: try again
 
+    def test_a_refused_line_belongs_to_its_own_block(self):
+        # Every global block counts as failed then, but the type 6 key IOS took is not one it refused.
+        desired = {"global": ["qos queue-softmax-multiplier 1200"], "@dot1x": ["radius server unifi-1", " key 0 s"]}
+        found = {"global": [drift.Diff("qos", "value")], "@dot1x": [drift.Diff("missing: key s", "missing", line="key s")]}
+        r = drift.Repairs()
+        r.pushed(desired, found, {"top"}, ["qos queue-softmax-multiplier 1200"])
+        self.assertEqual(r.refused(desired, found), set())
+        r.pushed(desired, found, {"top"}, ["radius server unifi-1"])
+        self.assertEqual(r.refused(desired, found), {"@dot1x"})
+
 
 class BackendTest(unittest.TestCase):
     def setUp(self):
@@ -662,6 +672,37 @@ class BackendTest(unittest.TestCase):
         began = time.monotonic()
         self.assertIsNone(b.apply(lab_cfg()))
         self.assertLess(time.monotonic() - began, 4)
+
+    def refusing(self, *refused):
+        """A backend whose switch refuses the lines `refused`, after a config, a drift check and the config again, now with
+        another name on port 1; and the two results."""
+        cfg = lab_cfg() + "\nswitch.dot1x.status=enabled\nswitch.port.3.dot1x.mode=auto\nswitch.vlan.2.port.3.mode=exclude"
+        fake = FakeIOS(errors={l: "% Invalid input detected at '^' marker." for l in refused}, width=511)
+        with mock.patch.dict(os.environ, {"CISCO_UPLINK": "12"}):
+            b = self.backend(fake)
+        live = {p: [] for p in PORTS_12}
+        b._show = lambda cmds: asyncio.sleep(0, [running_config(live), VLANS, ""])
+        first = b.apply(cfg)
+        # What the switch took, as its running config then shows it.
+        desired = cisco.render(cisco.parse_cfg(cfg), PORTS_12, uplink=12)[0]
+        for p in PORTS_12:
+            live[p] = [l for l in desired[p] if l not in refused and not l.startswith("no ")]
+        b.verify()
+        fake.typed.clear()
+        return b, fake, first, b.apply(cfg + "\nswitch.port.1.name=door")
+
+    def test_a_port_ios_refuses_to_close_is_never_reported_as_closed(self):
+        b, fake, first, again = self.refusing("authentication port-control auto", "authentication host-mode multi-host")
+        self.assertEqual((first, again), (False, False))
+        self.assertIn("interface TenGigabitEthernet1/0/1", fake.typed)       # the rest is still sent
+        self.assertNotIn("interface TenGigabitEthernet1/0/3", fake.typed)    # what IOS refuses is not
+        self.assertNotIn("authentication port-control auto", self.record(b)["TenGigabitEthernet1/0/3"])
+        self.assertEqual(b._dot1x_fields(3, "TenGigabitEthernet1/0/3", b._applied()),
+                         {"dot1x_mode": "force_auth", "dot1x_status": "authorized"})
+
+    def test_a_refused_line_that_guards_nothing_does_not_hold_the_config_back(self):
+        _, _, first, again = self.refusing("spanning-tree portfast")
+        self.assertEqual((first, again), (False, True))
 
     def test_verify_dry_run_sends_nothing(self):
         with mock.patch.dict(os.environ, {"CISCO_APPLY": "0"}):
