@@ -96,6 +96,12 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         return rows, client_mod.parse_system_info(info), [], client_mod.parse_environment(info)
 
     def read_config(self):
+        try:
+            return self._read_config()
+        except (AttributeError, LookupError, TypeError, OverflowError, RecursionError) as exc:   # push() must get to its undo
+            raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
+
+    def _read_config(self):
         ports = self.client.ports()
         self._up = client_mod.ports_up(self.client.traffic())
         vlanlist = self.client.vlanlist()

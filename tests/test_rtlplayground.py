@@ -94,6 +94,7 @@ class _MockState:
         self.cut_on = None      # a command after which it closes every connection without an answer
         self.cut_for = 1000     # so many connections
         self.cut = 0
+        self.odd = []           # what /ports.json answers once commands were sent, one after the other
 
 
 def _make_handler(state):
@@ -133,7 +134,7 @@ def _make_handler(state):
             if parsed.path == "/information.json":
                 self._send_json(SAMPLE_INFO)
             elif parsed.path == "/ports.json":
-                self._send_json(state.ports)
+                self._send_json(state.odd.pop(0) if state.cmds and state.odd else state.ports)
             elif parsed.path == "/traffic.json":
                 self._send_json(SAMPLE_TRAFFIC)
             elif parsed.path == "/poe.json":
@@ -500,6 +501,18 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
             self.assertIs(b.apply(self.MOVED), False)
         self.assertEqual(self.running(), before)
+
+    def test_an_odd_answer_after_a_change_leads_to_the_undo(self):
+        before = self.running()
+        for odd in ({"error": "busy"}, [{"name": "no number"}], [{"port": None}], ["port 1"], 7):
+            with self.subTest(odd), tempfile.TemporaryDirectory() as state:
+                self.state.cmds.clear()
+                self.state.odd, self.state.deaf_to = [odd] * 2, "poe port 2 off"   # the check and the first try of the undo
+                b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                with mock.patch.object(rtlplayground, "CONFIRM", 0.001), mock.patch.object(polled.time, "sleep"):
+                    b.differs = lambda want, seconds, d=b.differs: d(want, seconds if self.state.odd else 0.3)
+                    self.assertIs(b.apply(self.MOVED), False)
+                self.assertEqual(self.running(), before)
 
     def test_the_undo_puts_back_what_it_can_when_vlan_1_was_empty(self):
         ports = [1, 2, 3, 4, 5, 6]
