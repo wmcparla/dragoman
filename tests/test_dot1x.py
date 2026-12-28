@@ -1,15 +1,18 @@
 """802.1X and RADIUS (agent/cisco_dot1x.py, docs/cisco.md "802.1X"). The keys are those a lab controller (Network
 10.6.109) sent to a simulated switch claiming 802.1X; addresses and secrets are made up."""
+import asyncio
 import logging
 import os
 import tempfile
 import unittest
 from unittest import mock
 
+from tests.test_drift import FakeIOS
 from tests.util import fixture
 import cisco
 import cisco_drift as drift
 import cisco_dot1x as dot1x
+import cisco_session as session
 
 PORTS = cisco.expand_ports("Te2/0/1-12")
 SECRET = "Xq7vLp2mRt9w"
@@ -266,6 +269,21 @@ class SecretTest(unittest.TestCase):
                          "adoption over SSH: inform url set, new key received")
         self.assertEqual(dot1x.mask(f"IOS: % something about {SECRET} <- key 0 {SECRET}"),
                          "IOS: % something about <secret> <- key <secret>")
+
+    def test_a_secret_with_a_quote_is_hidden_whole(self):
+        for secret in ("ab\\cd'Clear99", "ab\\cd\"Clear99", "0123456789'" + "Clear" * 12):
+            self.assertNotIn("Clear", dot1x.mask(f"drift on @dot1x: radius server unifi-1: missing: key {secret}"))
+            fake = FakeIOS(hang_on=f"key 0 {secret}")
+
+            async def go():
+                s = session.Session(fake, timeout=0.2)
+                await s.start()
+                await s.run(f" key 0 {secret}")
+            dot1x.remember(secret)
+            with self.assertRaises(session.SessionError) as caught:
+                asyncio.run(go())
+            self.assertEqual(dot1x.mask(f"translator: push to sw broke off ({caught.exception}); sent again later"),
+                             "translator: push to sw broke off (no answer from the switch after 'key <secret>'); sent again later")
 
     def test_a_dry_run_logs_no_secret(self):
         env = {"CISCO_HOST": "192.0.2.1", "CISCO_USER": "u", "CISCO_PW": "p", "CISCO_PORTS": "Te2/0/1-12",

@@ -115,6 +115,13 @@ def is_error(line):
     return line.startswith("%") or line.startswith("Command rejected")
 
 
+def shown(cmd):
+    """A command as an error may name it: cut, and without what follows `key`. The log filter (cisco_dot1x.mask) knows a
+    secret only whole and as it is, so not after a cut or in repr()'s spelling."""
+    cmd = cmd.strip()
+    return "'key <secret>'" if cmd.startswith("key ") else repr(cmd[:60])
+
+
 class Result:
     def __init__(self, cmd, output, mode):
         self.cmd, self.output, self.mode = cmd, output, mode   # mode: None (exec) or "config", "config-if", ...
@@ -162,12 +169,12 @@ class Session:
         if not re.fullmatch(r"[\x20-\x7e]*", cmd) or "?" in cmd:
             # Defence in depth: a control character would end the line early or leave configuration mode, and a
             # "?" calls up IOS's help instead of completing the line. Nothing the agent builds contains either.
-            raise SessionError(f"refused to send a line with a control, non-ASCII or '?' character: {cmd[:60]!r}")
+            raise SessionError(f"refused to send a line with a control, non-ASCII or '?' character: {shown(cmd)}")
         self.proc.stdin.write(cmd + "\n")
         try:
             return await self._result(cmd, timeout)
         except SessionError as exc:
-            raise SessionError(f"{exc} after {cmd.strip()[:60]!r}", exc.tail) from None
+            raise SessionError(f"{exc} after {shown(cmd)}", exc.tail) from None
 
     async def _result(self, cmd, timeout):
         # IOS echoes what was typed; a line wider than the terminal is scrolled and its start replaced by "$", so
@@ -216,7 +223,7 @@ async def push(sess, cmds, pred=is_error):
             r = await sess.run(part)
             results.append(r)
             if r.mode is None:
-                raise SessionError(f"left configuration mode after {part.strip()[:60]!r}")
+                raise SessionError(f"left configuration mode after {shown(part)}")
             if r.errors(pred):
                 failed.add(key)
         if not indented:
