@@ -291,7 +291,7 @@ the two differ or when the code reads a variable that is not in it.
 | `LINUXBRIDGE_CHASSIS` | required | linuxbridge | The bridge's own LLDP chassis MAC, checked at every read. Must differ from `DEVICE_MAC`. |
 | `LINUXBRIDGE_PORTS` | required | linuxbridge | All physical bridge members in UniFi port order, e.g. `eth0,eth1`. |
 | `LINUXBRIDGE_UPLINK` | required | linuxbridge | Uplink port number, counting from 1 in `LINUXBRIDGE_PORTS`. Its clients are omitted. |
-| `LINUXBRIDGE_NATIVE_VLAN` | unset | linuxbridge | VLAN to report for addresses learned on the base bridge. Omit to show only addresses learned on VLAN interfaces. |
+| `LINUXBRIDGE_NATIVE_VLAN` | unset | linuxbridge | VLAN to report for every address learned on the base bridge, also from a tagged VLAN that has no VLAN interface there (`docs/linuxbridge.md`). Omit to show only addresses learned on VLAN interfaces. |
 | `SG200_HOST` | required | sg200 | The switch's management IPv4 address. HTTP on a trusted network only. |
 | `SG200_PORT` | `80` | sg200 | Its HTTP port. |
 | `SG200_USER` | required | sg200 | The login used with `tools/sg200-login.py`. |

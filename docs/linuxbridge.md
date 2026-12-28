@@ -13,6 +13,10 @@ restart the bridge and does not seed the controller. Network placed the bridge b
   so a renamed interface works too.
 - No bonds, virtual switch ports, VLAN-aware bridges, router mode or firewall management. Only the base bridge's
   physical interfaces contribute link state and traffic counters.
+- Every live port must report its speed and duplex in sysfs. One that does not, as with some virtual network cards,
+  keeps the whole reading out, and the agent's log does not name the port.
+- Every port is reported as copper, an SFP port too. A link faster than 2.5 Gb/s keeps its real speed but has the
+  port type of a gigabit port. How UniFi draws these has not been tested.
 
 ## Prepare the bridge host
 
@@ -65,10 +69,11 @@ by uid 1000 with mode `0400` or `0600`. Keep the key outside the checkout.
 3. List every physical member in `LINUXBRIDGE_PORTS`, in the order you want in UniFi. In the example `eth0` is
    fourth, so `LINUXBRIDGE_UPLINK=4`. Check the cabling. On an inline bridge the port with the most learned
    addresses often leads away from the gateway.
-4. Set `LINUXBRIDGE_NATIVE_VLAN` only when you know which VLAN the base bridge's learned addresses belong to.
-   Otherwise these addresses are omitted. Tagged addresses come from the VLAN bridges. The agent leaves out
-   local, permanent, multicast and uplink entries, and reports a MAC learned on two VLANs on both.
-   A VLAN missing from the reading can still pass through the bridge.
+4. Set `LINUXBRIDGE_NATIVE_VLAN` only when you know the untagged VLAN and every tagged VLAN that crosses the bridge
+   has a VLAN interface on each port. A tagged VLAN without one still passes, and the base bridge learns its addresses
+   without the tag: the agent would show those clients on the native VLAN. Without the setting the base bridge's
+   addresses are omitted. Tagged addresses come from the VLAN bridges. The agent leaves out local, permanent,
+   multicast and uplink entries, and reports a MAC learned on two VLANs on both.
 
 Build with `docker build -t dragoman:test agent/` from the repository root and use a
 [disposable controller](testing.md#lab-controller). In this example the agent, controller and SSH server

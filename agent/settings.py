@@ -530,7 +530,8 @@ SPEC = [
     Setting("LINUXBRIDGE_UPLINK", None, "linuxbridge", integer(1),
             "Uplink port number, counting from 1 in `LINUXBRIDGE_PORTS`. Its clients are omitted.", required=True),
     Setting("LINUXBRIDGE_NATIVE_VLAN", None, "linuxbridge", integer(1, 4094),
-            "VLAN to report for addresses learned on the base bridge. Omit to show only addresses learned on VLAN interfaces."),
+            "VLAN to report for every address learned on the base bridge, also from a tagged VLAN that has no VLAN interface "
+            "there (`docs/linuxbridge.md`). Omit to show only addresses learned on VLAN interfaces."),
 
     # Cisco eight-port SG200 backend
     Setting("SG200_HOST", None, "sg200", ipv4, "The switch's management IPv4 address. HTTP on a trusted network only.", required=True),
