@@ -42,6 +42,7 @@ your UniFi gear.
 | **Zyxel** GS1200 *(next release)* | Starting point | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |
 | **Cisco SG200-08P and SG200-08** *(next release)* | Starting point | No | An SG200-08P | [sg200](docs/sg200.md) |
 | **Cisco Mobility Express** access points *(next release)* | Starting point | No | Two access points on one Mobility Express: AIR-AP2802I, AIR-CAP3702I | [mobilityexpress](docs/mobilityexpress.md) |
+| **Linux bridge** with physical Ethernet ports *(next release)* | Starting point | No | A Firewalla Gold SE in bridge mode | [linuxbridge](docs/linuxbridge.md) |
 | **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **Cisco SG350**, 350 and 550 series | Starting point | Starting point | No report yet; simulated only | [sg350](docs/sg350.md) |
 | **Juniper** EX and QFX (ELS) | Starting point | Starting point | No report yet; a virtual switch only | [junos](docs/junos.md) |
