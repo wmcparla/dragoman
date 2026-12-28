@@ -1,8 +1,6 @@
 #include <string.h>
-#include <time.h>
 
 #include "esp_event.h"
-#include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
@@ -50,38 +48,6 @@ bool wifi_ip(uint8_t ip[4])
     if (!up || esp_netif_get_ip_info(netif, &i) != ESP_OK || !i.ip.addr) return false;
     memcpy(ip, &i.ip.addr, 4);
     return true;
-}
-
-static esp_err_t on_http(esp_http_client_event_t *e)
-{
-    // The time for the status message comes from the controller's answers, so the board needs no time server.
-    if (e->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(e->header_key, "Date")) {
-        struct tm tm = {0};
-        if (strptime(e->header_value, "%a, %d %b %Y %H:%M:%S", &tm)) *(int64_t *)e->user_data = mktime(&tm);   // the board's zone is UTC
-    }
-    return ESP_OK;
-}
-
-int wifi_post(const char *url, uint8_t *buf, size_t len, size_t cap, size_t *got, int64_t *now)
-{
-    esp_http_client_config_t c = {.url = url, .method = HTTP_METHOD_POST, .timeout_ms = 10000, .disable_auto_redirect = true, .event_handler = on_http,
-                                  .user_data = now, .user_agent = "AirControl Agent v1.0"};
-    esp_http_client_handle_t h = esp_http_client_init(&c);
-    int status = 0;
-    *got = 0;
-    if (!h) return 0;
-    esp_http_client_set_header(h, "Content-Type", "application/x-binary");
-    esp_err_t e = esp_http_client_open(h, len);
-    if (e == ESP_OK && esp_http_client_write(h, (char *)buf, len) == (int)len && esp_http_client_fetch_headers(h) >= 0) {
-        int n = esp_http_client_read_response(h, (char *)buf, cap);
-        if (n >= 0 && esp_http_client_is_complete_data_received(h)) {
-            *got = n;
-            status = esp_http_client_get_status_code(h);
-        }
-    }
-    if (!status) ESP_LOGW(TAG, "no answer from the controller (%s)", esp_err_to_name(e));
-    esp_http_client_cleanup(h);
-    return status;
 }
 
 void wifi_start(const char *ssid, const char *password)

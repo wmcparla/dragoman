@@ -105,6 +105,7 @@ The first load goes over USB. After that the board takes new firmware over Wi-Fi
 
 - Reads the whole switch in about 5 seconds before every message to the controller. A value that holds still is read until two readings agree.
 - Stops reporting while the switch does not answer, so UniFi shows it as disconnected.
+- Gives an exchange with the controller 20 seconds in all. An answer that is not whole by then is dropped, and the board asks again.
 - Keeps the rules of the container agent: the key is taken only while it has none, answers must be sealed with it, and an old answer played back is ignored (`docs/protocol.md`, "Adoption").
 - **Without `--apply` it changes nothing in the switch**: the only registers it writes are those that unlock the ID and say what to look up. It claims no feature, and reports a
   pushed config as taken without applying it.
@@ -202,7 +203,8 @@ out either.
 
 **Updates over Wi-Fi and the version UniFi asks for**, on the same switch with Network 11.2.51: loaded over USB from the version with one `factory` partition, adoption and config kept. An image of 840 KB
 went over in 9 seconds and another key was refused; a device behind the switch missed one ping in 50. An update started in UniFi brought the version it asked for within 90 seconds, and the offer went away.
-Tried in Espressif's QEMU only: an image that arrives changed, breaks off, crashes, or never reports to the controller. Each time the firmware before went on.
+Tried in Espressif's QEMU only: an image that arrives changed, breaks off, crashes, or never reports to the controller. Each time the firmware before went on. There too: an answer that
+comes one byte every seven seconds is hung up on, and the board goes on without a restart.
 
 Not tried: 802.1X with a real device on the port and with the server on another machine, throughput between real devices, a power cut that takes the board along, whether the lights blink since the chip's own blinking turned out to light them steadily, other hardware
 versions, Network 11, and the ESP32 inside the case on the switch's own power.
