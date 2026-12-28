@@ -12,4 +12,4 @@ bool update_key_ok(const char *hex, uint8_t key[UPDATE_KEY]);     // 64 hex digi
 bool update_allowed(const uint8_t key[UPDATE_KEY], const uint8_t nonce[UPDATE_NONCE], const uint8_t request[UPDATE_REQUEST], size_t room, size_t *len);
 
 void update_start(const char *hex);    // once Wi-Fi is started
-void update_works(void);               // the switch was read and the controller answered: this firmware stays
+void update_works(void);               // the switch was read and the controller's sealed answer dealt with: this firmware stays

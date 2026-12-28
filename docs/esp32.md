@@ -99,7 +99,8 @@ The first load goes over USB. After that the board takes new firmware over Wi-Fi
 - It goes to the half of the flash that is not in use. An image that breaks off or arrives changed is dropped, and the board goes on as it is.
 - One sender is served at a time. It has 5 seconds to prove itself and three minutes for the image; then the next one has its turn. Somebody who connects over and over can still keep
   updates out, which is one more reason to let only your own machine reach the port.
-- **New firmware is on trial** until it has read the switch and the controller has answered. If it crashes before that, or five minutes pass, the board goes back to the firmware before.
+- **New firmware is on trial** until it has read the switch and the controller has answered, sealed with the board's key. If it crashes before that, or five minutes pass, the board goes back to the
+  firmware before. So does a board that is not adopted, unless it is adopted within those five minutes: until then the controller answers `404`, which has no seal.
 - The settings, the adoption and the config stay. The switch goes on by itself while the board restarts; with spanning tree on, the ports are shut for some seconds as after every start of the board.
 - **From a version without this** (one `factory` partition): one more load over USB, with `idf.py flash`. It leaves the settings and the adoption as they are; `setup.py` adds the key.
 

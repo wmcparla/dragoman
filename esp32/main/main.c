@@ -227,7 +227,6 @@ static int inform(uint8_t *buf, device_t *d)
     if (now) settimeofday(&(struct timeval){.tv_sec = now}, NULL);
     ESP_LOGI(TAG, "inform %u bytes, HTTP %d, %u back, adopted %d, cfgversion %s, bus retries %u, heap %u", (unsigned)len, status, (unsigned)got,
              agent.s.adopted, agent.s.cfgversion, sw_retries(), (unsigned)esp_get_minimum_free_heap_size());
-    if (status == 200) update_works();
     if (status != 200 || !got) return 10;   // 404: waiting to be adopted
     if (pkt_open(buf, BUF_SIZE, got, d->mac, key) < 0) {
         ESP_LOGW(TAG, "answer refused: not sealed with this device's key");
@@ -235,6 +234,7 @@ static int inform(uint8_t *buf, device_t *d)
     }
     int wait = agent_handle(&agent, (char *)buf + PKT_HEADER);
     state_save();
+    update_works();                    // only now: an answer without the seal could be anybody's
     if (agent.renew) {
         agent.renew = false;
         if (save("version", agent.version, sizeof agent.version)) {
