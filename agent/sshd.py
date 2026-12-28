@@ -35,6 +35,11 @@ MAX_PENDING_SOURCE = 8 # the same from one address (behind Docker's port publish
 MAX_COMMAND = 4096     # characters; set-adopt with a URL and a key is about 150
 
 
+def printable(text):
+    """`text` for the log, on one line: a line break in it would start a line of the client's own."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 class Gate:
     """What the connections of one server share: those not logged in yet, and a lock per source address that lets one
     password be checked at a time. A refusal holds the lock for FAIL_DELAY, so guessing over many connections is no
@@ -150,7 +155,7 @@ async def handle(process, on_adopt, shell, adopt_guard=None):
         process.exit(1)
         return
     command = process.command
-    log.info("ssh command: %s", HEX_KEY.sub("<key>", command)[:300])
+    log.info("ssh command: %s", printable(HEX_KEY.sub("<key>", command)[:300]))
     if len(command) > MAX_COMMAND:
         process.stderr.write("command too long\n")
         process.exit(1)

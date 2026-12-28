@@ -50,7 +50,7 @@ def url_problem(url):
     literal host, a valid port, no credentials, query or fragment, at most 2048 characters."""
     if not isinstance(url, str) or not url or len(url) > MAX_URL:
         return "empty or too long"
-    if any(c.isspace() or ord(c) < 32 for c in url):
+    if any(c.isspace() or not c.isprintable() for c in url):
         return "contains whitespace or control characters"
     try:
         parts = urllib.parse.urlsplit(url)

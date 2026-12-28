@@ -241,6 +241,7 @@ class UrlTest(unittest.TestCase):
                          ("http://192.0.2.1:99999/inform", "not a URL"), ("http://192.0.2.1:0/inform", "port 0"),
                          ("http://u:p@192.0.2.1:8080/inform", "credentials"),
                          ("http://192.0.2.1:8080/inform?x=1", "query"), ("http://192.0.2.1/in form", "whitespace"),
+                         ("http://192.0.2.1/\x9b2J", "control"),
                          ("http://192.0.2.1/" + "a" * 2100, "too long"), ("", "empty"), (None, "empty"),
                          ("http://192.0.2.1:port/inform", "not a URL")):
             self.assertIn(why, lifecycle.url_problem(url) or "", url)

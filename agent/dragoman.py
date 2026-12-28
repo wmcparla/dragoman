@@ -686,7 +686,7 @@ def handle(reply, state, backend, sent=None, lock=None):
     if kind != "setparam" and not sent["adopted"]:
         # The default key is public, so the answer proves nothing about its sender. The only thing a controller
         # sends on it is the setparam that adopts (docs/protocol.md, "Over inform").
-        log.info("%r answer ignored: this device is not adopted", kind)
+        log.info("%.80r answer ignored: this device is not adopted", kind)
         return 10
     if kind == "setparam":
         mgmt = kv(reply["mgmt_cfg"]) if isinstance(reply.get("mgmt_cfg"), str) else {}

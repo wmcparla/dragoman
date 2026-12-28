@@ -300,6 +300,12 @@ class SSHLimitsTest(unittest.TestCase):
         self.assertEqual(self.run_cmd(f"mca-cli-op set-adopt {url} {KEY} " + "x" * sshd.MAX_COMMAND), 1)
         self.assertEqual(self.adopted, [])
 
+    def test_a_command_cannot_write_log_lines(self):
+        with self.assertLogs("dragoman.ssh", "INFO") as logs:
+            self.run_cmd("echo caf\u00e9\n2026-01-01 00:00:00,000 forged\r\x1b[2J\x85\u2028" + KEY + "\n" + KEY)
+        line = next(m for r in logs.records if "ssh command" in (m := r.getMessage()))
+        self.assertEqual(line, "ssh command: echo caf\u00e9\\n2026-01-01 00:00:00,000 forged\\r\\x1b[2J\\x85\\u2028<key>\\n<key>")
+
     def test_refused_password_is_delayed(self):
         async def go():
             loop = asyncio.get_running_loop()
