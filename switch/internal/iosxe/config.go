@@ -196,9 +196,10 @@ func (p PortConfig) carries(exist map[int]bool) (untagged int, tagged map[int]bo
 }
 
 var (
-	reNotInName = regexp.MustCompile(`[^\x20-\x7e]|["\\?$;{}]`) // characters that mean something on a command line
-	reSpaces    = regexp.MustCompile(` +`)
-	reStandard  = regexp.MustCompile(`^(Port|SFP\+?|SFP28) \d+$`)
+	reNotInName    = regexp.MustCompile(`[^\x20-\x7e]|["\\?$;{}]`) // characters that mean something on a command line
+	reNotPrintable = regexp.MustCompile(`[^\x20-\x7e]`)
+	reSpaces       = regexp.MustCompile(` +`)
+	reStandard     = regexp.MustCompile(`^(Port|SFP\+?|SFP28) \d+$`)
 )
 
 // cleanName is a port name as an IOS description, "" for UniFi's own names ("Port 3").
@@ -386,13 +387,26 @@ func chunks(list string) []string {
 	return out
 }
 
+// sendable is a port's lines as they can be put back. A description may hold what may not be sent (an "ü"): that is
+// left out, or one description would keep every other line of an undo from being sent.
+func sendable(lines []string) []string {
+	out := slices.Clone(lines)
+	for i, l := range out {
+		if d, ok := strings.CutPrefix(l, "description "); ok && !allowed.MatchString(l) {
+			d = strings.TrimSpace(reNotPrintable.ReplaceAllString(d, ""))
+			out[i] = "description " + strings.TrimSpace(d[:min(len(d), 240)])
+		}
+	}
+	return slices.DeleteFunc(out, func(l string) bool { return l == "description " })
+}
+
 // undoCommands takes ports back to their lines in before, and removes the VLANs made since.
 func undoCommands(before, now map[string]PortConfig, ports []string, full map[string]string, made []int) []string {
 	var out []string
 	for _, name := range ports {
 		var lines []string
 		for _, o := range owned {
-			was, is := before[name].Lines[o.start], now[name].Lines[o.start]
+			was, is := sendable(before[name].Lines[o.start]), sendable(now[name].Lines[o.start])
 			if slices.Equal(was, is) {
 				continue
 			}

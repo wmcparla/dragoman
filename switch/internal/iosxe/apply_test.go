@@ -386,3 +386,45 @@ func TestRandomConfigs(t *testing.T) {
 		t.Errorf("%d of 25 applied: the test does not test much", applied)
 	}
 }
+
+// A description from before may hold what the agent may not send. The rest is undone all the same.
+func TestAnUndoWithADescriptionThatCannotBeSent(t *testing.T) {
+	for name, c := range map[string]struct{ was, want string }{"a letter": {"Büro 1", "Bro 1"}, "Latin-1": {"B\xfcro", "Bro"},
+		"nothing left": {"üü", ""}, "a control character": {"a\x03 b", "a b"}, "too long": {strings.Repeat("a", 300), strings.Repeat("a", 240)}} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart %v", name, restart), func(t *testing.T) {
+				r := newRig(t, ModeApply)
+				r.write("running.txt", strings.Replace(r.read("running.txt"), "description desk\n", "description "+c.was+"\n", 1))
+				ports := with(1, "30 other")
+				ports[2] = "30 ap"
+				r.c.set("v2", unifi(ports...))
+				r.a.inform(context.Background())
+				r.c.down(true)
+				r.cycles(1)
+				r.want(ParseRunning(r.read("running.txt"))["Gi1/0/1"].Name == "other", "nothing was changed")
+				if restart {
+					r.restart()
+				}
+				r.cycles(20)
+				p := ParseRunning(r.read("running.txt"))
+				r.want(p["Gi1/0/1"].Access == 20 && p["Te1/0/37"].Native == 20 && r.a.w.change == nil, "not undone")
+				r.want(p["Gi1/0/1"].Name == c.want, "description %q", p["Gi1/0/1"].Name)
+				r.want(strings.Contains(r.out.String(), "Gi1/0/1: its description from before was"), "the log does not say so")
+			})
+		}
+	}
+}
+
+// A port that keeps such a description through the change keeps it through the undo.
+func TestAnUndoLeavesADescriptionThatDidNotChange(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.write("running.txt", strings.Replace(r.read("running.txt"), "description desk\n", "description B\xfcro\n", 1))
+	r.start = r.read("running.txt")
+	r.c.set("v2", unifi(with(1, "30 Port 1")...))
+	r.a.inform(context.Background())
+	r.c.down(true)
+	r.cycles(1)
+	r.restart()
+	r.cycles(1)
+	r.want(r.same("running.txt") && r.a.w.change == nil && !strings.Contains(r.read("sent.txt"), "description"), "sent:\n%s", r.read("sent.txt"))
+}

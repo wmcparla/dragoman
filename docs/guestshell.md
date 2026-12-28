@@ -98,7 +98,8 @@ What keeps a change from doing harm:
   `protect`. If the management port `GigabitEthernet0/0` is plugged into this same switch, put that port in `protect`.
 - **Every change is read back.** If the switch did not take all of it, all of it is undone.
 - **It must survive the controller's next answer**, within `rollback` seconds, or it is undone. The agent is on the switch, so it can do
-  that with the network down. If it is stopped in between, it undoes the change at its next start.
+  that with the network down. If it is stopped in between, it undoes the change at its next start. A description
+  comes back in plain ASCII: a letter such as `ü` is left out, and the log has the old text.
 - **Only then is it saved.** Until then a reload brings back the old config. Saving writes the whole running config, also what
   somebody else changed and did not save. A config that was undone is not tried again until UniFi sends another, or the agent restarts.
 
