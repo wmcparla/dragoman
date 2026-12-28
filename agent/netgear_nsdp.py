@@ -808,6 +808,9 @@ def refusals(want, live, raw, uplink, protect=frozenset(), profile=None, auth=_U
         out.append(f"port {uplink} is the uplink and would be disabled")
     if w.native != have.native:
         out.append(f"port {uplink} is the uplink and its untagged VLAN would change from {have.native} to {w.native}")
+    if have.odd:
+        out.append(f"port {uplink} is the uplink and a push would change what UniFi cannot express there ({have.odd}), "
+                   "which can cut the agent off: change it on the switch yourself")
     all_vlans = live.vlans if live.vlans is not None else raw.vlans
     had = (set(all_vlans) if have.tagged == portcfg.ALL else set(have.tagged)) - {have.native}
     wanted = target(want)
@@ -1018,6 +1021,8 @@ class NetgearNsdpBackend(PolledBackend):
         if self._profile is None or not self._profile.fdb:
             return empty
         if self.client.auth_blocked:
+            if self._fdb_failed_since is None:   # a write was refused, not an FDB read
+                self._fdb_failed_since = time.monotonic()
             return self._fdb_stale(empty)
         if self.client.auth != "auth-v2":
             if self._fdb_note != "auth-scheme":
@@ -1050,7 +1055,7 @@ class NetgearNsdpBackend(PolledBackend):
             return self._fdb_stale(empty)
         except polled.ERRORS as exc:
             message = str(exc)
-            if "not supported" in message or "not applicable" in message:
+            if re.match(r"TLV 0x[0-9a-f]{4} not supported", message):   # 0x0300 only: 0x0200 may pass
                 if self._fdb_note != "unsupported":
                     log.info("%s: %s: FDB TLV 0x0015 is not available (%s); mac_table stays empty",
                              self.label, self.host, exc)

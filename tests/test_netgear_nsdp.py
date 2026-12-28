@@ -1049,6 +1049,27 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(len(self.fake.salts), salt_before)
         self.assertEqual(self.fake.wrong_tokens, 1)
 
+    def test_read_state_gs116_fdb_clears_after_a_refused_write(self):
+        b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
+        rows = b.read_state()[0]
+        b.client.password = "wrong"
+        with self.assertRaises(PermissionError):
+            b.client.write([(0x3000, struct.pack(">BH", 7, 1))])
+        self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])   # the grace period starts here
+        with mock.patch.object(nsdp, "FDB_STALE_AFTER", 0):
+            self.assertEqual(b.read_state()[0][1]["mac_table"], [])
+
+    def test_read_state_gs116_fdb_passing_command_error_is_asked_again(self):
+        b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
+        rows = b.read_state()[0]
+        orig = self.fake._tag_value
+        self.fake._tag_value = lambda tag, value=b"": (nsdp.RESULT_COMMAND, b"") if tag == 0x0015 else orig(tag, value)
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+            self.fake._tag_value = orig
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("FDB TLV 0x0015 reads work again", "\n".join(logs.output))
+
     def test_read_state_gs116_fdb_cycle_cursor_keeps_last_good_table(self):
         good = [(1, 2, 10, bytes.fromhex("020000000001"))]
         b = self.start(model=MODEL_116, fdb=good)
@@ -1343,6 +1364,30 @@ class BackendTest(unittest.TestCase):
         want3, _ = self.want_config(ports3, nets=[(1, "untagged"), (120, "tagged")])
         no3 = b.refused(want3, live)
         self.assertFalse(any("would lose the tagged VLANs" in n for n in no3), no3)
+
+    def test_uplink_in_an_odd_state_is_refused(self):
+        others = set(range(1, 16))
+        for name, vlans, odd in (
+                ("tagged in its PVID VLAN", {1: (others, {16})}, "its PVID 1 is not an untagged VLAN of the port"),
+                ("untagged in a second VLAN", {1: (others | {16}, set()), 20: ({16}, set())}, "also untagged in VLAN [20]")):
+            with self.subTest(name):
+                b = self.start(model=MODEL_116, vlans=vlans)
+                b.read_state()
+                live = b.read_config()
+                want, _ = self.want_config({i: access(1) for i in range(1, 17)}, nets=[(1, "untagged")])
+                no = b.refused(want, live)
+                self.assertEqual(len(no), 1, no)
+                self.assertIn(f"port 16 is the uplink and a push would change what UniFi cannot express there ({odd})", no[0])
+                self.assertIs(b.push(want, live), False)
+                self.assertEqual(self.fake.op3, [])
+
+    def test_another_port_in_an_odd_state_is_not_refused(self):
+        b = self.start(model=MODEL_116, vlans={1: (set(range(1, 17)), set()), 20: ({3}, set())})
+        b.read_state()
+        live = b.read_config()
+        want, _ = self.want_config({i: access(1) for i in range(1, 17)}, nets=[(1, "untagged")])
+        self.assertTrue(live.ports[3].odd)
+        self.assertEqual(b.refused(want, live), [])
 
     # --- planner and push ----------------------------------------------------------------------------------------
     def test_move_order_widen_pvid_narrow(self):

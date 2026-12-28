@@ -153,6 +153,8 @@ The backend refuses any config that would:
 - disable the uplink (`NETGEAR_NSDP_UPLINK`) or change its untagged VLAN;
 - make the uplink lose a tagged VLAN it currently carries (removed from the VLAN or made untagged), since that may
   be the management VLAN; if the agent does not need it, take it off that port on the switch yourself;
+- change an uplink that UniFi cannot express: its PVID is a VLAN it carries tagged or not at all, or it is untagged in a
+  second VLAN. Change that on the switch first;
 - change a port in `NETGEAR_NSDP_PROTECT`;
 - give a port no untagged VLAN (`native=None`);
 - leave VLAN 1 with no member ports, or empty/delete VLAN 1 (the backend never does either);
