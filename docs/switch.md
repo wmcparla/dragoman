@@ -448,7 +448,7 @@ client, and broadcast DHCP answers, still pass there.
   frame would let him in (seen on Linux 6.12; every version up to 0.12.0 locks without that). On a port 802.1X controls the
   list says who may authenticate ("802.1X", below). The lock is checked every cycle
   and put back after a network reload, so a port that a reload rebuilds is open for up to about 5 seconds. If an address
-  cannot be set the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
+  cannot be set, as one the switch has itself, the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
   The bridge holds an address on one port per VLAN: one listed for several ports counts on the first, with a note.
   Refused frames are not counted or reported.
 - BPDU guard (`stp_caps` BPDU_GUARD, 1; `switch.port.N.stp.bpdu_guard=enabled`; `switch/internal/loopguard`): a spanning
@@ -524,6 +524,12 @@ back. 60 s is the shortest used.
 **An address in use on another port:** a host that authenticates by 802.1X moves here; one known by its address alone is refused until the
 other is gone. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
 instead of to everybody. An address port security allows on another port is refused.
+
+**The switch's own addresses are no host's**, whatever the RADIUS server says, and get no fallback VLAN either: a host that had one would get what is
+sent to the switch. They are `mac`, the addresses of the bridge, of its ports and of the VLAN devices on it, and any other that has a permanent entry in
+the bridge's table. The list is read again when a link changes, and at least once a minute; a host that has one of them by then is out. The log
+says so, once in 10 minutes per port. A permanent entry is never replaced or removed. A virtual router's address (VRRP) is a host's like any
+other, also while the switch has a macvlan with it.
 
 Reported per port: `dot1x_mode` (`unknown`, `force_auth`, `force_unauth`, `auto`, `mac_based`) and `dot1x_status`
 (`disabled`, `authorized`, `unauthorized`), the words of `docs/cisco.md`. The secret is in `state.json` with the rest of the config (mode 0600) and in no log line.
@@ -1044,7 +1050,7 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
   not in got no answer to a stream of pings during two network reloads, one of which rebuilt its port.
 - Attacks, none of which let anybody in. The reserved-address frames, the borrowed address and the RADIUS answers each had a control that did get in: LLDP, EAPOL and LACP frames from an unauthenticated host (with learning on
   they let it in), 4000 malformed EAPOL frames, forged EAPOL-Start, EAP Success from a host, a flood of
-  addresses, another host's address and the switch's own, and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
+  addresses, another host's address and the switch's own (`mac`; the bridge's, a port's and a VLAN device's on 2026-12-28), and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
   wrong one, for another request, and with the code changed.
 
 On the same switch with the four driver patches, OpenWrt main 7f6df9c, 2026-12-24. The agent took its config from a stand-in for the controller, and a host on

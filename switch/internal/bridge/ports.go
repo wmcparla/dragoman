@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"encoding/binary"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ const (
 	rtnlgrpLink         = 1
 	netlinkAddMembers   = 1
 	netlinkSocketOption = 270 // SOL_NETLINK
+	iflaInfoKind        = 1
+	iflaInfoSlaveKind   = 4
 )
 
 // VLAN is one VLAN of a bridge port. The native one is both the port's PVID and sent without a tag.
@@ -42,6 +45,7 @@ type PortState struct {
 func (Netlink) States() (map[string]PortState, error) {
 	out := map[string]PortState{}
 	body := append(make([]byte, syscall.SizeofIfInfomsg), attr(iflaExtMask, binary.NativeEndian.AppendUint32(nil, extFilterBRVLAN))...)
+	body[0] = syscall.AF_BRIDGE
 	err := request(syscall.RTM_GETLINK, syscall.NLM_F_DUMP, body, func(m syscall.NetlinkMessage) {
 		if m.Header.Type != syscall.RTM_NEWLINK || len(m.Data) < syscall.SizeofIfInfomsg {
 			return
@@ -79,6 +83,53 @@ func (Netlink) States() (map[string]PortState, error) {
 			out[name] = st
 		}
 	})
+	return out, err
+}
+
+// Own is the addresses the switch itself has on its bridges: theirs, those of the VLAN devices on them, and the ports'. A macvlan's is
+// not among them: it can be a virtual router's (VRRP), which another router sends from while that one is the master.
+func (Netlink) Own() ([]net.HardwareAddr, error) {
+	bridges, vlans := map[uint32]bool{}, map[uint32][]net.HardwareAddr{} // by the interface they are on
+	var out []net.HardwareAddr
+	err := request(syscall.RTM_GETLINK, syscall.NLM_F_DUMP, make([]byte, syscall.SizeofIfInfomsg), func(m syscall.NetlinkMessage) {
+		if m.Header.Type != syscall.RTM_NEWLINK || len(m.Data) < syscall.SizeofIfInfomsg {
+			return
+		}
+		var hw net.HardwareAddr
+		kind, on, port := "", uint32(0), false
+		attrs(m.Data[syscall.SizeofIfInfomsg:], func(typ uint16, v []byte) {
+			switch {
+			case typ == syscall.IFLA_ADDRESS && len(v) == 6:
+				hw = append(hw, v...)
+			case typ == syscall.IFLA_LINK && len(v) == 4:
+				on = binary.NativeEndian.Uint32(v)
+			case typ == syscall.IFLA_LINKINFO:
+				attrs(v, func(typ uint16, v []byte) {
+					switch text := strings.TrimRight(string(v), "\x00"); typ {
+					case iflaInfoKind:
+						kind = text
+					case iflaInfoSlaveKind:
+						port = text == "bridge"
+					}
+				})
+			}
+		})
+		if kind == "bridge" {
+			bridges[binary.NativeEndian.Uint32(m.Data[4:8])] = true
+		}
+		switch {
+		case hw == nil:
+		case port || kind == "bridge":
+			out = append(out, hw)
+		case kind == "vlan":
+			vlans[on] = append(vlans[on], hw)
+		}
+	})
+	for on, hws := range vlans {
+		if bridges[on] {
+			out = append(out, hws...)
+		}
+	}
 	return out, err
 }
 

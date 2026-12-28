@@ -55,7 +55,7 @@ func parseEAPOL(f []byte, own mac) (src mac, e eapol, ok bool) {
 		return src, e, false
 	}
 	src = mac(f[6:12])
-	if dst := mac(f[0:6]); dst != paeGroup && dst != own || !src.station() || src == own {
+	if dst := mac(f[0:6]); dst != paeGroup && dst != own || !src.station() {
 		return src, e, false
 	}
 	n := int(binary.BigEndian.Uint16(f[16:18]))

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"slices"
 	"sync"
 	"syscall"
@@ -38,6 +39,8 @@ const (
 	gateDelay   = 1500 * time.Millisecond
 	minSession  = 30 * time.Second
 	fallbackTry = 5 * time.Minute // a host in the fallback VLAN is asked about by its address again
+	ownEvery    = time.Minute     // the switch's own addresses are read again without a link change
+	ownLog      = 10 * time.Minute
 )
 
 // Bridge is the kernel's bridge (bridge.Netlink).
@@ -50,6 +53,8 @@ type Bridge interface {
 	AddVLAN(netdev string, v bridge.VLAN) error
 	DelVLAN(netdev string, id int) error
 	Link(netdev string) bridge.Link
+	Own() ([]net.HardwareAddr, error)
+	Permanent(netdev, mac string, vlans []int) (bool, error)
 }
 
 // Wire is the frames of the ports.
@@ -89,6 +94,8 @@ type Service struct {
 	floods bool            // the driver cannot keep broadcasts from a port
 	gone   map[string]bool // ports with netifd's option that nobody controls, and are open
 	logged map[string]string
+	own    map[mac]bool // the addresses of the switch itself, which no host may have
+	ownAt  time.Time    // when they were read; zero: a link changed since
 }
 
 type port struct {
@@ -108,7 +115,8 @@ type port struct {
 	rxAt    time.Time // when the port last received anything
 	strange time.Time // when it last received a frame from a host that was not in, and which
 	who     mac
-	watch   string // what Wire was last told
+	ownTold time.Time // when the log last heard of a host with an address of the switch
+	watch   string    // what Wire was last told
 }
 
 type entry struct {
@@ -221,6 +229,7 @@ func (s *Service) Run(ctx context.Context) {
 			}
 			look = false
 		case <-changed:
+			s.ownAt = time.Time{}
 		case <-tick.C:
 		}
 		s.step(look)
@@ -268,6 +277,9 @@ func (s *Service) step(look bool) {
 		return
 	}
 	s.once("states", "")
+	if (look || fresh) && s.now().Sub(s.ownAt) >= ownEvery {
+		s.readOwn()
+	}
 	open := map[string]bool{}
 	for _, dev := range slices.Sorted(maps.Keys(s.ports)) {
 		p := s.ports[dev]
@@ -282,6 +294,40 @@ func (s *Service) step(look bool) {
 	s.open = open
 	s.mu.Unlock()
 	s.letGo(release)
+}
+
+// readOwn reads the switch's own addresses, and takes out the hosts that have one of them now. A host that got the bridge's would take
+// its place: what is sent to the switch would go to the host. It is done when links change, not for a frame: it lists every interface.
+func (s *Service) readOwn() {
+	all, err := s.Bridge.Own()
+	if err != nil {
+		s.once("own", "the switch's own addresses not read: %v", err)
+		if s.own == nil {
+			s.own = map[mac]bool{s.MAC: true}
+		}
+		return
+	}
+	s.once("own", "")
+	s.own, s.ownAt = map[mac]bool{s.MAC: true}, s.now()
+	for _, m := range all {
+		s.own[ParseMAC(m)] = true
+	}
+	for _, p := range s.ports {
+		for m, h := range p.hosts {
+			if s.own[m] {
+				s.end(p, h, "its address is one of this switch's now")
+				delete(p.hosts, m)
+			}
+		}
+	}
+}
+
+// refuseOwn logs a host with an address of the switch, seldom: it can send as many frames as it likes.
+func (s *Service) refuseOwn(p *port, m mac) {
+	if now := s.now(); now.Sub(p.ownTold) >= ownLog {
+		p.ownTold = now
+		s.Log.Printf("802.1X: %s: %s not let in: it is an address of this switch", p.dev, m)
+	}
 }
 
 // letGo opens netifd's gate of ports nobody controls any more: their option stays in the network config after a Forget, and until
@@ -483,9 +529,14 @@ func (s *Service) apply(p *port, states map[string]bridge.PortState) {
 		}
 	}
 	if p.Mode == openwrt.Dot1XAuto && p.Allow != nil && p.authorized() {
-		for _, m := range p.Allow {
+		for _, text := range p.Allow {
+			m := parseMAC(text)
+			if s.own[m] {
+				s.refuseOwn(p, m)
+				continue
+			}
 			for v := range vlans {
-				want[entry{parseMAC(m), v}] = true
+				want[entry{m, v}] = true
 			}
 		}
 	}
@@ -678,13 +729,18 @@ func randomID() byte {
 	return b[0]
 }
 
-// find is the host with an address, made if there is room for it.
+// find is the host with an address, made if there is room for it and the address is not the switch's. No host is made anywhere else.
 func (s *Service) find(p *port, m mac) *host {
 	if h := p.hosts[m]; h != nil {
 		return h
 	}
 	if p.Allow != nil && !slices.Contains(p.Allow, m.String()) {
 		return nil // port security has a list, and it is not on it
+	}
+	// An entry somebody made by hand is on no interface. An error says that the port is not in the bridge yet; AddStatic looks again.
+	if own, _ := s.Bridge.Permanent(p.dev, m.String(), s.cfg.VLANs); own {
+		s.refuseOwn(p, m)
+		return nil
 	}
 	if len(p.hosts) >= maxHosts {
 		var oldest *host
@@ -721,7 +777,11 @@ func (s *Service) heard(p *port, f []byte) {
 		return
 	}
 	m := mac(f[6:12])
-	if !m.station() || m == s.MAC {
+	if !m.station() {
+		return
+	}
+	if s.own[m] {
+		s.refuseOwn(p, m)
 		return
 	}
 	now := s.now()
@@ -762,6 +822,10 @@ func (s *Service) eapol(p *port, f []byte) {
 	}
 	m, e, ok := parseEAPOL(f, s.MAC)
 	if !ok {
+		return
+	}
+	if s.own[m] {
+		s.refuseOwn(p, m)
 		return
 	}
 	now := s.now()
