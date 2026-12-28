@@ -13,6 +13,7 @@ never a key or a config text.
 """
 
 import http.client
+import io
 import json
 import logging
 import os
@@ -507,7 +508,9 @@ def post(url, body):
     timer.start()
     try:
         return _post(opener(socks), url, body, late)
-    except http.client.HTTPException as exc:   # not HTTP at all: http.client's own errors are no OSErrors
+    except (OSError, inform.InformError):
+        raise
+    except Exception as exc:   # not HTTP at all: http.client and urllib have errors of their own for that, and plain ValueErrors
         raise OSError(f"bad HTTP answer ({type(exc).__name__})") from None
     finally:
         timer.cancel()
@@ -516,13 +519,19 @@ def post(url, body):
 def _post(opener_, url, body, late):
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/x-binary", "User-Agent": "AirControl Agent v1.0"})
-    with opener_.open(req, timeout=15) as resp:
+    try:
+        resp = opener_.open(req, timeout=15)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
         raw = resp.read(inform.MAX_PACKET + 1)
-        if late.is_set():
-            raise OSError(f"answer not complete after {ANSWER_DEADLINE} s")
-        if len(raw) > inform.MAX_PACKET:
-            raise inform.InformError(f"answer over {inform.MAX_PACKET} bytes")
-        return resp.status, raw
+    if late.is_set():
+        raise OSError(f"answer not complete after {ANSWER_DEADLINE} s")
+    if isinstance(resp, urllib.error.HTTPError):   # with its body read here, while the deadline still holds
+        raise urllib.error.HTTPError(url, resp.code, resp.msg, resp.headers, io.BytesIO(raw))
+    if len(raw) > inform.MAX_PACKET:
+        raise inform.InformError(f"answer over {inform.MAX_PACKET} bytes")
+    return resp.status, raw
 
 
 def take_mgmt(mgmt, state, backend):
@@ -944,10 +953,7 @@ def main():
         except urllib.error.HTTPError as exc:
             # A controller answers 404 to a device it has not adopted yet; 400 with an empty body to a key it does
             # not know (a forgotten device) and to an inform_url it refuses.
-            try:
-                body_len = len(exc.read(inform.MAX_PACKET + 1) or b"")
-            except (OSError, http.client.HTTPException):
-                body_len = -1   # unknown: not counted as an empty answer
+            body_len = len(exc.read())
             log.info("inform: HTTP %s%s", exc.code, "" if body_len else " (empty)")
             answered(exc.code, body_len, snap["authkey"], state, ports)
             wait, outcome = 10, f"HTTP {exc.code}"

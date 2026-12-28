@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 import asyncssh
@@ -127,8 +128,11 @@ class PostTest(unittest.TestCase):
 
     def test_an_answer_that_is_not_http(self):
         for junk in (b"GARBAGE\r\n\r\n", b"HTTP/1.1 200 OK\r\n" + b"a: b\r\n" * 200 + b"\r\n", b"\x00" * 70000,
-                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"):
-            with self.assertRaises(OSError):
+                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nx",
+                     b"HTTP/1.1 404 X\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nx",
+                     b"HTTP/1.1 302 Found\r\nLocation: http://[\r\nContent-Length: 0\r\n\r\n"):
+            with self.subTest(junk[:80]), self.assertRaisesRegex(OSError, "bad HTTP answer"):
                 dragoman.post(self.serve(lambda c: c.sendall(junk)), b"x")
 
     def test_a_trickled_answer_is_cut_off(self):
@@ -139,16 +143,30 @@ class PostTest(unittest.TestCase):
                     conn.sendall(b"a")
                     time.sleep(0.05)
             return talk
-        for head in (b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: "):
-            with mock.patch.object(dragoman, "ANSWER_DEADLINE", 0.4):
+        for head in (b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: ",
+                     b"HTTP/1.1 404 X\r\nContent-Length: 100000\r\n\r\n"):
+            with self.subTest(head), mock.patch.object(dragoman, "ANSWER_DEADLINE", 0.4):
                 start = time.monotonic()
-                with self.assertRaises(OSError):
+                with self.assertRaises(OSError) as caught:
                     dragoman.post(self.serve(drip(head)), b"x")
+                self.assertNotIsInstance(caught.exception, urllib.error.HTTPError)
                 self.assertLess(time.monotonic() - start, 3)
 
     def test_a_normal_answer(self):
         url = self.serve(lambda c: c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
         self.assertEqual(dragoman.post(url, b"x"), (200, b"ok"))
+
+    def test_an_http_error_keeps_its_status_and_body(self):
+        for code, body in ((400, b""), (400, b"why"), (404, b"")):    # an empty 400 may be a Forget, one with a body is not
+            answer = b"HTTP/1.1 %d X\r\nContent-Length: %d\r\n\r\n%s" % (code, len(body), body)
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                dragoman.post(self.serve(lambda c: c.sendall(answer)), b"x")
+            self.assertEqual((caught.exception.code, caught.exception.read()), (code, body))
+
+    def test_a_stop_during_the_exchange_is_not_held_back(self):
+        for stop in (SystemExit, KeyboardInterrupt):
+            with mock.patch.object(dragoman, "_post", side_effect=stop), self.assertRaises(stop):
+                dragoman.post("http://127.0.0.1/inform", b"x")
 
 
 class SetAdoptTest(unittest.TestCase):
