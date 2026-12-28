@@ -25,6 +25,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 
@@ -796,6 +797,29 @@ def pause(seconds, wake, heartbeat):
     wake.wait(seconds)
 
 
+class Unbuilt:
+    """An inform that could not be made from what the switch answered. The loop goes on and tries again; the log says why
+    when the place it failed at is another one or an hour has passed, not each time."""
+    REPEAT = 3600   # seconds
+
+    def __init__(self):
+        self.problem = self._said = None   # problem: for the heartbeat
+        self._t = 0.0
+
+    def failed(self, exc):
+        frames = traceback.extract_tb(exc.__traceback__)[-3:]
+        place = " > ".join(f"{os.path.basename(f.filename)}:{f.lineno}" for f in frames)
+        self.problem = f"the inform cannot be built: {repr(exc)[:200]} at {place}"   # repr: no line break of the switch's
+        if (type(exc), place) != self._said or time.monotonic() - self._t >= self.REPEAT:
+            self._said, self._t = (type(exc), place), time.monotonic()
+            log.info("WARNING: %s. Not informing until it can; please report this", self.problem)
+
+    def built(self):
+        if self.problem:
+            log.info("the inform can be built again")
+        self.problem = self._said = None
+
+
 def console(backend):
     """The backend's CLI for an SSH login with the site's credentials, only with DEVICE_CONSOLE=1. Off by default: the
     controller's debug console does not use it (that is WebRTC, cmd build-ssh-session), so it would only be a second
@@ -930,10 +954,11 @@ def main():
                adopt_guard=getattr(ports, "adopt_guard", None))
     log.info("device %s %s at %s, adopted=%s", MODEL, MAC, INFORM_URL, state["adopted"])
     wait, outcome, last_ok, was_cut = 1, "starting", None, None
+    unbuilt = Unbuilt()
     while True:
-        beat(outcome, last_ok, ports.problem())
+        beat(outcome, last_ok, ports.problem() or unbuilt.problem)
         # An adoption cuts the wait short, as a real device informs at once.
-        pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem()))
+        pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem() or unbuilt.problem))
         adopt_now.clear()
         ports.tick()
         if ports.offline():
@@ -960,7 +985,13 @@ def main():
             # minute), and the SSH thread's adoption takes the same lock.
             with lock:
                 snap = dict(state)
-            body = json.dumps(payload(snap, ports, ip)).encode()
+            try:
+                body = json.dumps(payload(snap, ports, ip)).encode()
+            except Exception as exc:   # a reading no field of the inform can take must not end the agent
+                unbuilt.failed(exc)
+                wait, outcome = 15, "not informing: the inform cannot be built"
+                continue
+            unbuilt.built()
             packet = inform.encode(body, MAC, snap["authkey"], FLAGS)
             url = snap["inform_url"]
             status, raw = post(url, packet)

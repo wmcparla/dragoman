@@ -140,6 +140,46 @@ class PlayedBackAnswerTest(unittest.TestCase):
         self.assertIn("before the adoption ignored", r.logs)
 
 
+class UnbuiltInformTest(unittest.TestCase):
+    """A reading that breaks the inform: the agent goes on, says why once, and informs again when it can."""
+
+    def test_the_loop_goes_on(self):
+        table, reads, beats = dragoman.Ports.table, [], []
+
+        def broken(ports):
+            reads.append(1)
+            rows = table(ports)
+            if 2 <= len(reads) <= 6:
+                rows[0]["rx_bytes"] = 1 << 1100
+            return rows
+        noop = {"inform": {"_type": "noop", "interval": 10}}
+        with mock.patch.object(replay.Backend, "table", broken), \
+                mock.patch.object(dragoman, "beat", lambda *a: beats.append(a)):
+            r = replay.replay(None, self, (ADOPTED, [noop, noop, noop]))
+        self.assertEqual(len(r.informs), 3)
+        self.assertEqual(r.logs.count("the inform cannot be built: OverflowError"), 1)
+        self.assertEqual(r.logs.count("the inform can be built again"), 1)
+        bad = [b for b in beats if b[2]]
+        self.assertEqual({b[0] for b in bad}, {"not informing: the inform cannot be built"})
+        self.assertIn("rates.py:", bad[0][2])
+        self.assertIsNone(beats[-1][2])
+
+    def test_it_is_said_again_after_an_hour_or_for_another_reason(self):
+        def fail(unbuilt, exc):
+            try:
+                raise exc
+            except Exception as e:
+                unbuilt.failed(e)
+        unbuilt = dragoman.Unbuilt()
+        with mock.patch.object(dragoman.time, "monotonic") as now, self.assertLogs("dragoman", "INFO") as logs:
+            for now.return_value, exc in ((5, ValueError("a")), (10, ValueError("b\nforged")), (20, TypeError("c")),
+                                          (3000, TypeError("c")), (3700, TypeError("c\nforged"))):
+                fail(unbuilt, exc)
+        said = [r.getMessage() for r in logs.records]
+        self.assertEqual(len(said), 3)
+        self.assertNotIn("\n", "".join(said))
+
+
 class PostTest(unittest.TestCase):
     """post() against a server that is not a controller: whatever it sends, the loop gets an OSError in time."""
 

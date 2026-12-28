@@ -331,7 +331,8 @@ after a 120 s start period) fails when
 
 - the file is older than `HEARTBEAT_MAX_AGE` (300 s): the loop is stuck or never started;
 - the switch behind the agent is not served: RESTCONF reads have failed for `CISCO_STALE_MAX` (600 s), or the
-  switch's pinned TLS certificate or SSH host key was refused (`docs/cisco.md`, "Identity pinning").
+  switch's pinned TLS certificate or SSH host key was refused (`docs/cisco.md`, "Identity pinning");
+- no inform can be made from what the switch answered. The log says why, once an hour; the agent tries again every 15 s.
 
 A controller that does not answer leaves the container healthy, because restarting the agent would not fix it. The
 check's output says how the last inform went, and the problem when there is one:
