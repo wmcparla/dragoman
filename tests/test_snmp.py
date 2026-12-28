@@ -10,6 +10,7 @@ from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
 import dragoman
+import polled
 import portcfg
 import snmp
 from snmp import D1D, D1Q, IF, IFX, LLDP
@@ -28,14 +29,14 @@ def key(oid):
 
 
 class Agent(threading.Thread):
-    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}; `vlans` is {VLAN: such tables}, answered
+    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}, except for requests below an OID in `silent`; `vlans` is {VLAN: such tables}, answered
     under "community@VLAN" as classic IOS does. Any other community gets no answer."""
 
-    def __init__(self, mib, community="public", spoil=None, vlans=None):
+    def __init__(self, mib, community="public", spoil=None, vlans=None, silent=()):
         super().__init__(daemon=True)
         views = {community: mib, **{f"{community}@{v}": m for v, m in (vlans or {}).items()}}
         self.views = {c: sorted((key(k), k, v) for k, v in m.items()) for c, m in views.items()}
-        self.spoil, self.asked = spoil, []
+        self.spoil, self.asked, self.silent, self.oids = spoil, [], silent, []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
@@ -54,7 +55,10 @@ class Agent(threading.Thread):
                 continue
             number, _, bulk, binds = snmp.items(pdu[1])
             _, bind = next(snmp.items(binds[1]))
-            after = key(snmp.text_oid(next(snmp.items(bind))[1]))
+            self.oids.append(snmp.text_oid(next(snmp.items(bind))[1]))
+            if any(self.oids[-1].startswith(o) for o in self.silent):
+                continue
+            after = key(self.oids[-1])
             found = [(o, v) for k, o, v in self.views[self.asked[-1]] if k > after][:snmp.value(*bulk)]
             out = b"".join(snmp.tlv(0x30, snmp.ber_oid(o) + (
                 snmp.tlv(4, v) if isinstance(v, bytes) else snmp.ber_oid(v) if isinstance(v, str) else
@@ -512,6 +516,39 @@ class SnmpTest(unittest.TestCase):
             rows, _, neighbours, _ = b.read_state()
             self.assertEqual((len(rows), sum(r["mac_table_count"] for r in rows), len(neighbours), len(b.poe_ports())), (52, 2000, 52, 52))
             self.assertEqual(len(b.read_config().vlans), 500)
+
+    def test_a_switch_that_ignores_requests_for_tables_it_does_not_have(self):
+        """Issue #195, a TP-Link: with only a plain MAC table, Cisco's tables were asked for, and no answer failed the whole read."""
+        plain = {k: v for k, v in mib().items() if not k.startswith(f"{D1D}.7.")} | fdb(1, 101, 16)
+        for maker, why in (({f"{snmp.OBJECT}.0": "1.3.6.1.4.1.11863.5.1"}, "does not report its VLANs"), ({}, "no SNMP answer")):
+            with self.subTest(maker=maker):     # it says who made it, or not
+                b = self.backend(plain | maker, silent=("1.3.6.1.4.1.", "1.2.840."))
+                self.assertEqual(self.clients(b), {1: [(16, 1)]})
+                self.assertEqual((len(b.table()), b.offline()), (3, False))
+                with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaisesRegex(polled.ERRORS, why):
+                    b.read_config()
+
+    def test_only_a_cisco_is_asked_for_ciscos_tables(self):
+        for oid, asked in (("1.3.6.1.4.1.11863.5.1", False), ("1.3.6.1.4.1.9.1.1208", True)):
+            with self.subTest(oid=oid):
+                a = Agent(classic() | {f"{snmp.OBJECT}.0": oid})
+                self.addCleanup(a.sock.close)
+                b = self.backend(mib())
+                b.client.address, b.poe = ("127.0.0.1", a.port), True
+                b.tick()
+                self.assertEqual(len(b.table()), 3)
+                self.assertEqual(any(o.startswith(snmp.CISCO) for o in a.oids), asked)
+
+    def test_a_table_that_stops_answering_is_a_failed_read(self):
+        """Else a lost packet would take an aggregation apart in the controller."""
+        b = self.backend(mib())
+        with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=1):
+            b._extra(snmp.LAG_OF)
+            with mock.patch.object(b.client, "walk", side_effect=ConnectionError("no SNMP answer")) as walk:
+                self.assertRaises(ConnectionError, b._extra, snmp.LAG_OF)
+                self.assertEqual((b._extra(snmp.GROUP), b._extra(snmp.GROUP), walk.call_count), ({}, {}, 2))    # asked once
+            with mock.patch.object(b.client, "walk", side_effect=ConnectionRefusedError()):
+                self.assertRaises(ConnectionRefusedError, b._extra, snmp.PARTNER)
 
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())

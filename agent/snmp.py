@@ -40,6 +40,8 @@ ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
 IF, IFX = "1.3.6.1.2.1.2.2.1", "1.3.6.1.2.1.31.1.1.1"
 D1D, D1Q, LLDP = "1.3.6.1.2.1.17", "1.3.6.1.2.1.17.7.1.4", "1.0.8802.1.1.2.1"
 UPTIME = "1.3.6.1.2.1.1.3"
+OBJECT, CISCO = "1.3.6.1.2.1.1.2", "1.3.6.1.4.1.9."     # sysObjectID, and what a Cisco switch's starts with
+EXTRA_RETRY = 600       # seconds before a table the switch has never answered for is asked for again
 # Which aggregation a port is in, by ifIndex: dot3adAggPortAttachedAggID, and for a Catalyst's static channels pagpGroupIfIndex. 0 or
 # the port itself for none.
 LAG_OF, GROUP = "1.2.840.10006.300.43.1.2.1.1.13", "1.3.6.1.4.1.9.9.98.1.1.1.1.8"
@@ -330,11 +332,39 @@ class SnmpBackend(PolledBackend):
         self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
         self._ifs = {}
         self._gateway_at = 0
+        self._cisco, self._answered, self._silent = None, set(), {}      # _extra()'s: tables that answered, {table: when to ask again}
         self._vlan_macs, self._vlan_at = {}, {}      # {VLAN: _macs() of it}, {VLAN: when to read it again}
         self._cut = set()        # the VLANs whose MAC table was too long to read whole, None for the table of all
         self.poe = os.environ.get("SNMP_POE", "0") == "1"
         self._poe_keys = {}      # {UniFi port: its index in the PoE tables}
         self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
+
+    def _extra(self, column):
+        """walk() of a table the ports can be shown without. Some switches drop a request for a table they do not have instead of saying
+        so: such a table counts as empty. One that has answered before is a failed read, as any other."""
+        if self._silent.get(column, 0) > time.time():
+            return {}
+        try:
+            found = self.client.walk(column)
+        except ConnectionError as exc:
+            if column in self._answered or isinstance(exc, ConnectionRefusedError):     # refused: nothing listens there at all
+                raise
+            if column not in self._silent:
+                log.info("snmp: %s does not answer for the table %s; going on without it", self.host, column)
+            self._silent[column] = time.time() + EXTRA_RETRY
+            return {}
+        self._answered.add(column)
+        self._silent.pop(column, None)
+        return found
+
+    def _is_cisco(self):
+        """Whether to ask for Cisco's own tables: not when the switch says that it is another vendor's."""
+        if self._cisco is None:
+            oid = next(iter(self._extra(OBJECT).values()), None)
+            if not isinstance(oid, bytes) or not oid:
+                return True
+            self._cisco = text_oid(oid).startswith(CISCO)
+        return self._cisco
 
     @in_time
     def _ports(self):
@@ -389,7 +419,7 @@ class SnmpBackend(PolledBackend):
         self._show_channels(rows, channels)
         if self.poe:
             self._read_poe(base)
-        kind, own = (next(iter(self.client.walk(f"{LLDP}.3.{n}").values()), None) for n in (1, 2))
+        kind, own = (next(iter(self._extra(f"{LLDP}.3.{n}").values()), None) for n in (1, 2))
         self.chassis = (chassis_mac(kind, own) or "").lower() or self.chassis
         if not self.uplink:
             self._read_gateway()
@@ -400,7 +430,7 @@ class SnmpBackend(PolledBackend):
         """{ifIndex of an aggregation: [its UniFi ports]}. A switch may give each port in none an aggregation of its own: such a one
         has one port, and is not shown as one."""
         found = {}
-        for table in (self.client.walk(LAG_OF), self.client.walk(GROUP)):
+        for table in (self._extra(LAG_OF), self._extra(GROUP) if self._is_cisco() else {}):
             for n, i in enumerate(self.ports, start=1):
                 agg = str(table.get(i, 0))
                 if agg not in ("0", i) and agg not in self.ports:
@@ -411,7 +441,7 @@ class SnmpBackend(PolledBackend):
         shown = {k: v for k, v in channels.items() if len(v) > 1}
         if not shown:
             return
-        states, partners, live = self.client.walk(LACP_STATE), self.client.walk(PARTNER), {}
+        states, partners, live = self._extra(LACP_STATE), self._extra(PARTNER), {}
         for lag, (agg, members) in enumerate(shown.items(), start=1):
             said = {n: states[self.ports[n - 1]] for n in members if states.get(self.ports[n - 1])}
             partner = partners.get(agg)
@@ -422,11 +452,12 @@ class SnmpBackend(PolledBackend):
 
     # --- PoE ----------------------------------------------------------------------------------------------------------
     def _read_poe(self, base):
-        tables = {k: self.client.walk(oid) for k, oid in POE_COLUMNS.items()}
+        cisco = self._is_cisco()
+        tables = {k: self._extra(oid) if cisco or not oid.startswith(CISCO) else {} for k, oid in POE_COLUMNS.items()}
         keys = {**tables["admin"], **tables["enable"]}
         entities = {}
         if any(tables["entity"].values()):
-            for key, row in self.client.walk(ALIAS).items():
+            for key, row in self._extra(ALIAS).items():
                 oid = text_oid(row) if isinstance(row, bytes) and row else ""
                 if oid.startswith(f"{IF}.1."):
                     entities[int(key.split(".")[0])] = oid.rpartition(".")[2]
@@ -439,9 +470,9 @@ class SnmpBackend(PolledBackend):
         self._poe_keys = found
         self._poe = {n: self._reading(tables, k) for n, k in found.items()}
         self._poe_plus = any(mw > AF_MOST for k in ("max", "drawn") for mw in tables[k].values())
-        watts = sum(self.client.walk(f"{MAIN_PSE}.2").values())
-        if not watts:   # Cisco's own table, in mW: used and remaining
-            watts = sum(sum(self.client.walk(f"{CISCO_MAIN}.{c}").values()) for c in (4, 5)) // 1000
+        watts = sum(self._extra(f"{MAIN_PSE}.2").values())
+        if not watts and cisco:   # Cisco's own table, in mW: used and remaining
+            watts = sum(sum(self._extra(f"{CISCO_MAIN}.{c}").values()) for c in (4, 5)) // 1000
         self._budget = watts
 
     @staticmethod
@@ -489,7 +520,7 @@ class SnmpBackend(PolledBackend):
                 continue
             vid = databases.get(parts[0], int(parts[0])) if len(parts) == 7 else 1
             out.setdefault(base[p], []).append({"mac": mac(parts[-6:]), "vlan": vid, "static": False, "age": 0})
-        if not table:
+        if not table and self._is_cisco():
             self._read_vlans()
             for found in self._vlan_macs.values():
                 for i, entries in found.items():
@@ -500,7 +531,7 @@ class SnmpBackend(PolledBackend):
         """The clients outside VLAN 1 of a Catalyst with classic IOS. Its plain table is VLAN 1's; each other VLAN has
         tables of its own, bridge port numbers too, under the community "community@VLAN". Longest unread first, and
         what does not fit in VLAN_BUDGET waits for the next read: the agent sends no inform in the meantime."""
-        vlans = {v for v, state in self._vtp_vlans().items() if state == 1} - {1}      # 1: operational
+        vlans = {v for v, state in self._vtp_vlans(self._extra).items() if state == 1} - {1}      # 1: operational
         self._vlan_macs = {v: m for v, m in self._vlan_macs.items() if v in vlans}
         self._vlan_at = {v: self._vlan_at.get(v, 0) for v in vlans}
         end = min(time.monotonic() + VLAN_BUDGET, self.client.end - READ_TIME / 2)
@@ -516,10 +547,11 @@ class SnmpBackend(PolledBackend):
                 log.info("snmp: cannot read the clients of VLAN %d (%s); trying again in %d minutes", vid, exc,
                          VLAN_RETRY // 60)
 
-    def _vtp_vlans(self):
+    def _vtp_vlans(self, walk=None):
         """{VLAN id: state} of a Catalyst's Ethernet VLANs (1002-1005 are none); {} on any other switch."""
-        kinds = self.client.walk(f"{VTP_VLANS}.3")
-        return {int(k.rpartition(".")[2]): state for k, state in self.client.walk(f"{VTP_VLANS}.2").items() if kinds.get(k) == 1}
+        walk = walk or self.client.walk
+        kinds = walk(f"{VTP_VLANS}.3")
+        return {int(k.rpartition(".")[2]): state for k, state in walk(f"{VTP_VLANS}.2").items() if kinds.get(k) == 1}
 
     def _vlan_table(self, vid):
         client = Client(*self.client.address, f"{self.client.community}@{vid}")
@@ -552,7 +584,7 @@ class SnmpBackend(PolledBackend):
     def _neighbours(self, ifs, base):
         """LLDP numbers its ports itself: matched by the interface name it gives, else as an ifIndex or bridge port."""
         chassis = self.client.walk(f"{LLDP}.4.1.1.5")
-        enabled, self.kinds = self.client.walk(f"{LLDP}.4.1.1.12") if chassis and not self.uplink else {}, {}
+        enabled, self.kinds = self._extra(f"{LLDP}.4.1.1.12") if chassis and not self.uplink else {}, {}
         if not chassis:
             return []
         kinds, remote = self.client.walk(f"{LLDP}.4.1.1.4"), self.client.walk(f"{LLDP}.4.1.1.7")
@@ -583,6 +615,8 @@ class SnmpBackend(PolledBackend):
         pvid, port_of = self.client.walk(f"{D1Q}.5.1.1"), {i: p for p, i in base.items()}
         member, plain, vlans = vlans_of(tables, base)
         if not vlans or not pvid:
+            if not self._is_cisco():
+                raise SnmpError("the switch does not report its VLANs (Q-BRIDGE-MIB), so they are not compared")
             return self._cisco_config(ifs)
         ports = {}
         for idx, i in enumerate(self.ports, start=1):
