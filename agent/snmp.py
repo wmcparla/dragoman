@@ -78,6 +78,10 @@ class SnmpError(ValueError):
     """The switch answered something that is not the SNMP answer asked for."""
 
 
+class NoVlans(SnmpError, polled.NotCompared):
+    """The switch has none of the VLAN tables this backend knows."""
+
+
 # --- BER ------------------------------------------------------------------------------------------------------------
 
 def tlv(tag, body):
@@ -262,10 +266,12 @@ def chassis_mac(kind, raw):
 
 def pick(ifs, spec):
     """The ifIndexes of the mapped ports, in order: "auto" is every Ethernet interface but a Catalyst's management port
-    (Fa0; its switch ports have a slash in the name), else a list like "1-24,49"."""
+    (Fa0; its switch ports have a slash in the name) and VLAN interfaces, which a TP-Link says are Ethernet too
+    ("Vlan-interface1"), else a list like "1-24,49"."""
     if spec == "auto":
         return [i for i in sorted(ifs["type"], key=int)
-                if ifs["type"][i] in ETHERNET and label(ifs["name"].get(i)) != "Fa0"]
+                if ifs["type"][i] in ETHERNET and
+                not re.match(r"Fa0$|vlan", label(ifs["name"].get(i)) or label(ifs.get("descr", {}).get(i)), re.I)]
     out = []
     for part in spec.split(","):
         lo, _, hi = part.strip().partition("-")
@@ -616,7 +622,7 @@ class SnmpBackend(PolledBackend):
         member, plain, vlans = vlans_of(tables, base)
         if not vlans or not pvid:
             if not self._is_cisco():
-                raise SnmpError("the switch does not report its VLANs (Q-BRIDGE-MIB), so they are not compared")
+                raise NoVlans("the switch does not report its VLANs (Q-BRIDGE-MIB), so they are not compared")
             return self._cisco_config(ifs)
         ports = {}
         for idx, i in enumerate(self.ports, start=1):
@@ -637,7 +643,7 @@ class SnmpBackend(PolledBackend):
         vlans, access = set(self._vtp_vlans()), self.client.walk(ACCESS_VLAN)
         mode, now = self.client.walk(f"{TRUNK}.13"), self.client.walk(f"{TRUNK}.14")
         if not vlans or not (access or mode):
-            raise SnmpError("the switch does not report its VLANs (Q-BRIDGE-MIB or Cisco's own tables), so they are not compared")
+            raise NoVlans("the switch does not report its VLANs (Q-BRIDGE-MIB or Cisco's own tables), so they are not compared")
         native, voice = self.client.walk(f"{TRUNK}.5"), self.client.walk(VOICE_VLAN)
         columns = [self.client.walk(f"{TRUNK}.{n}") for n in TRUNK_VLANS]
         ports = {}

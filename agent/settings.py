@@ -560,7 +560,7 @@ SPEC = [
             "Its read-only SNMPv2c community. It travels in clear text; keep it in an env file.", secret=True,
             required=True),
     Setting("SNMP_PORTS", "auto", "snmp", index_list,
-            "`auto` (every Ethernet interface but a Catalyst's `Fa0`, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
+            "`auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
             "first, e.g. `1-24,49-52`. The agent logs the map it uses."),
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),

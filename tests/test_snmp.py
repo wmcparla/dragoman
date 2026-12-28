@@ -528,6 +528,22 @@ class SnmpTest(unittest.TestCase):
                 with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaisesRegex(polled.ERRORS, why):
                     b.read_config()
 
+    def test_a_vlan_interface_is_no_port(self):
+        """Issue #195: a TP-Link T1500G-8T reports "Vlan-interface1" as Ethernet, before its ports."""
+        ifs = {"type": {"1": 6, "2": 6, "49153": 6, "49154": 6}, "descr": {"2": b"VLAN 20"},
+               "name": {"1": b"Vlan-interface1", "49153": b"gigabitEthernet 1/0/1", "49154": b"Fa0/1"}}
+        self.assertEqual(snmp.pick(ifs, "auto"), ["49153", "49154"])
+        self.assertEqual(snmp.pick(ifs, "1,49153"), ["1", "49153"])      # named, so wanted
+
+    def test_no_vlan_table_is_a_note_and_not_an_error(self):
+        b = self.backend({k: v for k, v in mib().items() if not k.startswith(f"{D1D}.7.")} | {f"{snmp.OBJECT}.0": "1.3.6.1.4.1.11863.5.1"})
+        with self.assertLogs("dragoman") as logs:
+            b.apply(cfg())
+            b._reconcile()
+        said = [x for x in logs.output if "does not report its VLANs" in x]
+        self.assertEqual(len(said), 1)
+        self.assertIn("note about", said[0])
+
     def test_only_a_cisco_is_asked_for_ciscos_tables(self):
         for oid, asked in (("1.3.6.1.4.1.11863.5.1", False), ("1.3.6.1.4.1.9.1.1208", True)):
             with self.subTest(oid=oid):

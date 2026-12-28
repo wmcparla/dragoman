@@ -35,7 +35,7 @@ that needs more than its port can give may do the same on other switches.
 
     snmp: UniFi port 1 is interface 49153 (gigabitEthernet 1/0/1)
 
-If that is not the order on the front of the switch, or a management port is in it, name the interfaces by number:
+VLAN interfaces are left out. If that is not the order on the front of the switch, or a management port is in it, name the interfaces by number:
 `SNMP_PORTS=49153-49176,49177-49178`. The other settings are in `docs/deploy.md`.
 
 ## What it shows

@@ -33,6 +33,10 @@ STALE_MAX = 600        # seconds of failed reads before the agent stops informin
 ERRORS = (OSError, ValueError, TimeoutError)
 
 
+class NotCompared(ValueError):
+    """The switch was read, but does not say enough to compare its config: no fault, and nothing to put right."""
+
+
 class PolledBackend(Backend, abc.ABC):
     label = docs = ""
     optional = frozenset()
@@ -181,7 +185,10 @@ class PolledBackend(Backend, abc.ABC):
             live = self.read_config()   # first: a backend may learn its ports from the switch (SNMP_PORTS=auto)
         except ERRORS as exc:
             if str(exc) != self._said:   # once, not every minute
-                log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
+                if self.read_only and isinstance(exc, NotCompared):
+                    log.info("%s: note about %s: %s. Its ports are shown all the same", self.label, self.host, exc)
+                else:
+                    log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
             self._said = str(exc)
             return None
         want, notes = portcfg.parse(self._cfg, len(self.ports))
