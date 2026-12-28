@@ -73,6 +73,14 @@ class UnsealedAnswerTest(unittest.TestCase):
             inform.decode_answer(b"TNBU", KEY)
 
 
+class SavedConfigTest(unittest.TestCase):
+    def test_a_carriage_return_in_a_name_starts_no_line(self):
+        text = "switch.port.1.name=a\rusers.1.name=evil\nswitch.port.2.name=b\n"
+        with mock.patch.object(lifecycle, "outdated", lambda *a: False):
+            r = replay.replay(None, self, ({"start": {**ADOPTED["start"], "system_cfg": text}}, [{"inform": {"_type": "noop"}}]))
+        self.assertEqual(r.backend.applied, [text])
+
+
 class PlayedBackAnswerTest(unittest.TestCase):
     def test_an_older_or_repeated_answer_is_ignored(self):
         def cfg(version, at):

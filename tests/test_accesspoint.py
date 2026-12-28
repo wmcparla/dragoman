@@ -12,7 +12,7 @@ import backend
 import dragoman
 import polled
 from accesspoint import Air, Radio, Station, Vap
-from devauth import DeviceAuth
+from devauth import DeviceAuth, site_users
 
 NG = Radio("wifi0", "ng", up=True, channel=11, width=20, power=14, min_power=2, max_power=14, nss=3, gain=4, noise=-94,
            busy=13, busy_tx=5, busy_rx=2, generation="n", tx_packets=1000, tx_retries=100, tx_dropped=10, rx_packets=500)
@@ -325,6 +325,16 @@ class OnDisk(unittest.TestCase):
         for name, text in files.items():
             for secret in ("wifi-password", "0123456789abcdef", "radius-password", "new-password"):
                 self.assertNotIn(secret, text, name)
+
+    def test_a_line_break_in_a_name_adds_no_line(self):
+        """Characters splitlines() ends a line at, and the carriage return a text file is read with as one."""
+        for end in "\v\f\r\x1c\x1d\x1e\x85\u2028\u2029":
+            with self.subTest(repr(end)):
+                text = SECRETS.replace("$6$abcdefgh$hash", "$1$abcdefgh$" + "a" * 22).replace("aaa.1.ssid=Lab", f"aaa.1.ssid=Lab{end}users.1.status=disabled{end}aaa.2.id=x{end}aaa.2.ssid=y")
+                name = f"Lab{end}users.1.status=disabled{end}aaa.2.id=x{end}aaa.2.ssid=y"
+                kept = Shown().keep(text)
+                self.assertEqual((accesspoint.wlan_ids(text), accesspoint.wlan_ids(kept)), ({name: ID}, {name: ID}))
+                self.assertEqual(site_users(kept), {"admin": "$1$abcdefgh$" + "a" * 22})
 
     def test_what_is_kept_is_enough_to_start_again(self):
         kept = Shown().keep(SECRETS)

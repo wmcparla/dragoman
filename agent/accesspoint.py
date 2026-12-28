@@ -243,7 +243,7 @@ def vap_table(air, ids, ap_mac, scores=None):
 def wlan_ids(system_cfg):
     """{SSID: the controller's id of that WLAN} from its config."""
     found = {}
-    for line in system_cfg.splitlines():
+    for line in system_cfg.split("\n"):   # not splitlines(): a WLAN name can hold other characters it takes for a line's end
         key, sep, value = line.partition("=")
         part = key.strip().split(".")
         if sep and len(part) == 3 and part[0] == "aaa" and part[2] in ("id", "ssid"):
@@ -315,7 +315,7 @@ class AccessPoint:
 
     def keep(self, system_cfg):
         """Without the Wi-Fi passwords. By name, as FIELDS: a secret the controller adds later is not kept either."""
-        return "".join(line + "\n" for line in system_cfg.splitlines() if KEPT.fullmatch(line.partition("=")[0].strip()))
+        return "".join(line + "\n" for line in system_cfg.split("\n") if KEPT.fullmatch(line.partition("=")[0].strip()))
 
     def inform(self, body):
         body = {k: v for k, v in body.items() if k in FIELDS}

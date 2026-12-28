@@ -899,7 +899,7 @@ def main():
         # apply was off until now, gets the controller's settings without waiting for the next change). If that
         # config had failed before, its cfgversion is reported once it applies.
         try:
-            with open(saved) as fh:
+            with open(saved, newline="") as fh:   # as it came: a carriage return in a name must not become a line's end
                 text = fh.read()
             if ports.keep(text) != text:
                 save_text("system_cfg.txt", ports.keep(text))   # kept by an agent that saved more
