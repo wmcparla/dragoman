@@ -15,6 +15,7 @@ These exist; each guide says what it has run on.
 | `swos` | MikroTik SwOS Lite | `swos.py` | `docs/swos.md` |
 | `swos_full` | MikroTik full SwOS | `swos_full.py`, `swos_full_plan.py` | `docs/swos_full.md` |
 | `tplink` | TP-Link Easy Smart | `tplink.py` | `docs/tplink.md` |
+| `zyxel` | Zyxel GS1200 | `zyxel.py` | `docs/zyxel.md` |
 | `horaco` | Horaco and the same under other brands | `horaco.py`, `horaco_more.py` | `docs/horaco.md` |
 | `rtlplayground` | RTL8372 and RTL8373 on RTLPlayground | `rtlplayground.py`, `rtlplayground_client.py` | `docs/rtlplayground.md` |
 | `junos` | Juniper EX and QFX | `junos.py` | `docs/junos.md` |

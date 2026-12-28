@@ -854,6 +854,9 @@ def main():
     elif kind == "tplink":
         from tplink import TplinkBackend
         ports = TplinkBackend(STATE_DIR, mac=MAC)
+    elif kind == "zyxel":
+        from zyxel import ZyxelBackend
+        ports = ZyxelBackend(STATE_DIR, mac=MAC)
     elif kind == "horaco":
         from horaco import HoracoBackend
         ports = HoracoBackend(STATE_DIR, mac=MAC)

@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG200_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG200_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -166,11 +166,11 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "zyxel", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), "
-            "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
+            "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
             "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, "
@@ -375,6 +375,19 @@ SPEC = [
     Setting("TPLINK_READ_ONLY", "0", "tplink", flag,
             "`1` only shows the switch: the agent asks for its login and four pages, and refuses to send anything else. "
             "The controller is offered no VLANs."),
+    # Zyxel GS1200 backend
+    Setting("ZYXEL_HOST", None, "zyxel", host, "The switch's management address.", required=True),
+    Setting("ZYXEL_PORT", "80", "zyxel", integer(1, 65535), "The port of its web page (HTTP only)."),
+    Setting("ZYXEL_PW", None, "zyxel", None,
+            "Its password. It is only scrambled on the network; keep it in an env file.", secret=True, required=True),
+    Setting("ZYXEL_UPLINK", None, "zyxel", integer(0, 48),
+            "Port number of the uplink: it never leaves a VLAN and its untagged one never changes. Unset or `0`, the agent shows "
+            "the port it takes it to be, and `ZYXEL_APPLY=1` is refused.", empty_ok=True),
+    Setting("ZYXEL_PROTECT", None, "zyxel", port_numbers,
+            "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
+            "(`docs/zyxel.md`, \"Where the agent may run\").", empty_ok=True),
+    Setting("ZYXEL_APPLY", "0", "zyxel", flag, "`1` applies the translated VLANs; `0` only logs what it would send."),
+    Setting("ZYXEL_READ_ONLY", "0", "zyxel", flag, "`1` only shows the switch: the controller is offered no VLANs."),
     # Horaco backend
     Setting("HORACO_HOST", None, "horaco", host, "The switch's management address.", required=True),
     Setting("HORACO_PORT", "80", "horaco", integer(1, 65535), "The port of its web page (HTTP only)."),
@@ -587,7 +600,7 @@ SPEC = [
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
+          "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "zyxel": "zyxel", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
           "sg200": "sg200", "snmp": "snmp", "engenius": "engenius", "image": "health check"}
 
 
@@ -694,6 +707,11 @@ def validate(env):
         errors.append("SWOS_UPLINK: required with SWOS_APPLY=1 (nothing on SwOS undoes a change that cuts the agent off)")
     if backend == "tplink" and env.get("TPLINK_READ_ONLY") == "1" and env.get("TPLINK_APPLY") == "1":
         errors.append("TPLINK_APPLY=1: not possible with TPLINK_READ_ONLY=1")
+    if backend == "zyxel" and env.get("ZYXEL_APPLY") == "1":
+        if not int(env.get("ZYXEL_UPLINK") or 0):
+            errors.append("ZYXEL_UPLINK: required with ZYXEL_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
+        if env.get("ZYXEL_READ_ONLY") == "1":
+            errors.append("ZYXEL_APPLY=1: not possible with ZYXEL_READ_ONLY=1")
     if backend == "swos_full" and env.get("SWOS_APPLY") == "1":
         warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tried on one switch (docs/swos_full.md)")
     if backend == "horaco" and env.get("HORACO_APPLY") == "1":
@@ -732,7 +750,7 @@ def validate(env):
                 errors.append(f"{name}: expected an address of the neighbouring switch")
         if not env.get("SG200_UPLINK_MAC") and (env.get("SG200_UPLINK_SOURCE") or env.get("SG200_UPLINK_VLAN")):
             errors.append("SG200_UPLINK_SOURCE and SG200_UPLINK_VLAN need SG200_UPLINK_MAC and SG200_UPLINK_PORT")
-    if backend in ("routeros", "swos", "swos_full", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp"):
+    if backend in ("routeros", "swos", "swos_full", "tplink", "zyxel", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp"):
         can = OPTIONAL.get(backend, frozenset())
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:

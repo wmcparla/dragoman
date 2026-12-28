@@ -50,7 +50,8 @@ If that is not the order on the front of the switch, or a management port is in 
 | uptime | SNMPv2-MIB |
 | PoE, with `SNMP_POE=1` | POWER-ETHERNET-MIB, CISCO-POWER-ETHERNET-EXT-MIB |
 
-A table the switch does not have leaves its part empty. Of a MAC table with more than 20,000 entries (one per VLAN on classic IOS)
+A table the switch does not have leaves its part empty, also when the switch ignores the request instead of saying so; the log names
+that table once, and it is asked for again every 10 minutes. Cisco's tables are not asked for when the switch says it is another vendor's. Of a MAC table with more than 20,000 entries (one per VLAN on classic IOS)
 only about the first 20,000 are read, and the log says so. The tables of one read have four minutes together, and the MAC table
 gets no more than half of that: what is not read by then is left out, and said in the log. A switch that takes longer for the
 rest counts as one that does not answer. Temperature, CPU and duplex are not read. A port counts as
