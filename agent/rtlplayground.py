@@ -214,13 +214,15 @@ class RtlPlaygroundBackend(polled.PolledBackend):
 
     def _undo(self, before):
         """False once the switch runs its settings from before the push again, None when that is not known."""
+        stays = []
         for _ in range(UNDO_TRIES):   # planned from what the switch runs now, so it can start over
             try:
                 # Without the uplink and RTLP_PROTECT: they keep ports as they were, and this puts them back.
                 cmds, refusals = client_mod.plan_commands(before, self.read_config(), mgmt_vlan=self._mgmt_vlan,
-                                                          sfp_ports=self._sfp_ports)
+                                                          sfp_ports=self._sfp_ports, undo=True)
+                stays = refusals or stays   # the next try may not see it any more: a port's PVID hides its other untagged VLANs
                 self._run(cmds)
-                left = "; ".join(refusals) or self.differs(before, CONFIRM)
+                left = "; ".join(stays) or self.differs(before, CONFIRM)
                 break
             except polled.ERRORS as exc:
                 left = str(exc)

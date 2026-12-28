@@ -501,6 +501,22 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
             self.assertIs(b.apply(self.MOVED), False)
         self.assertEqual(self.running(), before)
 
+    def test_the_undo_puts_back_what_it_can_when_vlan_1_was_empty(self):
+        ports = [1, 2, 3, 4, 5, 6]
+        self.state.mgmt_vlan, self.state.deaf_to = 20, "pvid 4 1"
+        self.state.vlans = {1: {"untagged_members": [], "tagged_members": [], "name": "default", "pvid": []},
+                            20: {"untagged_members": ports, "tagged_members": [], "name": "lan", "pvid": list(ports)}}
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        cfg = "\n".join(["switch.vlan.1.id=1", "switch.vlan.2.id=20",
+                         *(f"switch.port.{i}.pvid={1 if i in (3, 4) else 20}" for i in ports)]) + "\n"
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"), \
+                self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertIsNone(b.apply(cfg))
+        self.assertEqual(self.state.vlans[20]["untagged_members"], ports)
+        self.assertEqual(sorted(self.state.vlans[20]["pvid"]), ports)
+        self.assertNotIn("vlan 1 d", self.state.cmds)
+        self.assertIn("not confirmed (refusing to remove all ports from VLAN 1)", said.output[-1])   # 3 and 4 are still in it
+
     def test_a_port_the_switch_does_not_have_sends_nothing(self):
         for name in ("RTLP_UPLINK", "RTLP_PROTECT"):
             with self.subTest(name), mock.patch.dict(os.environ, {name: "9"}):

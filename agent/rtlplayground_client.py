@@ -295,11 +295,14 @@ def _used_vlans(cfg):
     return vids
 
 
-def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(), mgmt_vlan=1, sfp_ports=frozenset()):
+def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(), mgmt_vlan=1, sfp_ports=frozenset(),
+                  undo=False):
     """Compute (commands, refusals) to move RTLPlayground from `live` to `want`.
 
     Refuses the entire config when any protected port would change (using portcfg.protected()), when uplink has no link (`up` are
     the ports with one), when it would be disabled or lose its PoE, native VLAN or management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
+
+    With `undo`, `want` is what the switch ran before: what is refused then only names what stays, and everything else is put back.
     """
     refusals = portcfg.protected(want, live, set(protect or ()), "RTLP_PROTECT")
     sfp = set(sfp_ports or ())
@@ -333,7 +336,7 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
         if p.native is None and idx in live.ports and live.ports[idx].native is not None:
             refusals.append(f"port {idx} would have no untagged VLAN, which RTLPlayground cannot do")
 
-    if refusals:
+    if refusals and not undo:
         return [], refusals
 
     commands = []
@@ -382,7 +385,7 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
         if vid not in keep_vids:
             commands.append(f"vlan {vid} d")
 
-    return commands, []
+    return commands, refusals
 
 
 class Client:
