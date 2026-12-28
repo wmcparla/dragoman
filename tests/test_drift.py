@@ -171,6 +171,25 @@ class SessionTest(unittest.TestCase):
         with self.assertRaises(session.SessionError):
             run_push(FakeIOS(hang_on="lldp run"), ["lldp run"])
 
+    def test_a_long_answer_is_drawn_once(self):
+        # A long table comes in thousands of pieces; drawing all of it for each one took minutes.
+        row = "Gi1/0/11   0200.0000.0001 mab     UNKNOWN Unauth        0A0A0A0A00000FA1234ABCDE"
+        drawn, real = [], session.render
+        fake = FakeIOS(running="\n".join([row] * 500), chunk=90)
+
+        async def go():
+            s = session.Session(fake, timeout=5)
+            await s.start()
+            return await s.run("show running-config")
+        with mock.patch.object(session, "render", lambda text: drawn.append(len(text)) or real(text)):
+            out = asyncio.run(go()).output
+        self.assertEqual(out, fake.running)
+        self.assertLess(sum(drawn), 10 * len(out))
+
+    def test_an_answer_without_an_end_is_given_up(self):
+        with mock.patch.object(session, "MAX_OUTPUT", 1000), self.assertRaisesRegex(session.SessionError, "endless output"):
+            run_push(FakeIOS(errors={"lldp run": "x" * 2000}), ["lldp run"])
+
     def test_benign_warning_can_be_excluded(self):
         fake = FakeIOS(errors={"spanning-tree portfast": "%Warning: portfast should only be enabled on ports"})
         pred = lambda l: session.is_error(l) and "portfast should only" not in l

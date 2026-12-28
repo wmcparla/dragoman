@@ -42,6 +42,7 @@ def render(text):
 # IOS keeps the first 252 typed characters of a line and drops the rest without a word (proven on 16.12: a long
 # "switchport trunk allowed vlan" list lost its end, and the cut "194" became VLAN 19). Stay well below.
 MAX_LINE = 240
+MAX_OUTPUT = 8 * 1024 * 1024   # characters of one answer, as in clishell.py: far above any running config
 ALLOWED_RE = re.compile(r"(\s*)switchport trunk allowed vlan (\d[\d,\-]*)$")
 
 
@@ -138,8 +139,24 @@ class Session:
 
     def __init__(self, proc, timeout=15):
         self.proc, self.timeout = proc, timeout
-        self.raw = self.buf = ""   # what arrived since the last prompt, and how a terminal would show it
         self.host = None
+        self._clear()
+
+    def _clear(self):
+        self.lines, self.last, self.size = [], "", 0   # since the last prompt: finished lines as shown, the raw rest, all of it
+
+    @property
+    def buf(self):
+        """What arrived since the last prompt, as a terminal would show it."""
+        return "".join(self.lines) + self._last()
+
+    def _last(self):
+        return render(CTRL_RE.sub("", self.last))
+
+    def _at_prompt(self):
+        """The prompt when the last line is one. A long answer comes in thousands of pieces, so each piece is looked at
+        alone, and all of them only when this says that the answer may be complete."""
+        return PROMPT_RE.search(self._last()) if len(self.last) < 4096 else None   # no prompt is as long
 
     async def _more(self, timeout):
         try:
@@ -148,16 +165,22 @@ class Session:
             raise SessionError("no answer from the switch", self.buf[-300:])
         if not chunk:
             raise SessionError("session closed by the switch", self.buf[-300:])
-        self.raw += CTRL_RE.sub("", chunk.replace("\r\n", "\n"))
-        self.buf = render(self.raw)
+        self.size += len(chunk)
+        if self.size > MAX_OUTPUT:
+            raise SessionError("endless output from the switch", self.buf[-300:])
+        head, end, rest = chunk.rpartition("\n")
+        if end:
+            self.lines.append(render(CTRL_RE.sub("", self.last + head)) + "\n")
+            self.last = ""
+        self.last += rest
 
     async def start(self):
         """Read the banner up to the first prompt and learn the hostname from it."""
         while True:
-            m = PROMPT_RE.search(self.buf)
+            m = self._at_prompt()
             if m:
                 self.host = m.group(1)
-                self.raw = self.buf = ""
+                self._clear()
                 if m.group(3) != "#":
                     raise SessionError("logged in without privilege 15 (prompt ends in >)")
                 return
@@ -182,16 +205,18 @@ class Session:
         tail = cmd.strip()[-16:]
         new_host = cmd.split()[1] if re.match(r"\s*hostname \S+$", cmd) else None
         while True:
-            pos = self.buf.find(tail) if tail else self.buf.find("\n")
-            if pos >= 0:
-                after = self.buf[pos + len(tail):]
+            m = self._at_prompt()
+            if m and (same_host(m.group(1), self.host) or same_host(m.group(1), new_host)):
+                text = self.buf
+                pos = text.find(tail) if tail else text.find("\n")
+                after = text[pos + len(tail):] if pos >= 0 else ""
                 m = PROMPT_RE.search(after)
-                if m and "\n" in after and (same_host(m.group(1), self.host) or same_host(m.group(1), new_host)):
+                if m and "\n" in after:
                     if same_host(m.group(1), new_host):
                         self.host = new_host
                     elif len(m.group(1)) > len(self.host):
                         self.host = m.group(1)   # learned from a cut prompt; the exec prompt has it whole
-                    self.raw = self.buf = ""
+                    self._clear()
                     return Result(cmd, after[:m.start()].strip("\n"), m.group(2))
             await self._more(timeout)
 
