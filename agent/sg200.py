@@ -139,8 +139,9 @@ def poe(page, model):
 
 
 def learned(page, model):
-    """({port: its addresses}, the names of other interfaces with addresses, as a link aggregation). The dynamic address
-    table is a single array in a script. Read it as data, including the empty last row."""
+    """({port: its addresses}, the names of other interfaces with addresses, as a link aggregation, the types of entries
+    on a port that are not "Learned"). The dynamic address table is a single array in a script. Read it as data,
+    including the empty last row."""
     match = TABLE_START.search(page.html)
     check(match, "missing forwarding table")
     try:
@@ -148,7 +149,7 @@ def learned(page, model):
     except (ValueError, RecursionError):
         raise ValueError("unknown forwarding table format") from None
     check(TABLE_END.match(page.html, end), "invalid forwarding table")
-    table, others = {port: [] for port in model.ports}, set()
+    table, others, kinds = {port: [] for port in model.ports}, set(), set()
     for record in records:
         if record == []:
             continue
@@ -158,11 +159,14 @@ def learned(page, model):
         if port not in table:
             others.add(port)
             continue
-        check(port == other and kind == "Learned" and
+        if kind != "Learned":
+            kinds.add(kind)
+            continue
+        check(port == other and
               re.fullmatch("[0-9]{1,4}", vlan) and 1 <= int(vlan) <= 4094 and
               re.fullmatch("(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", mac), "invalid learned address")
         table[port].append({"mac": mac.lower(), "vlan": int(vlan), "static": False, "age": 0})
-    return table, others
+    return table, others, kinds
 
 
 class SG200Backend(polled.PolledBackend):
@@ -177,7 +181,7 @@ class SG200Backend(polled.PolledBackend):
         self.expected = env["SG200_CHASSIS"].lower()
         self.show_poe = env.get("SG200_POE", "0") == "1"
         self._power, self._budget = {}, 0
-        self._no_power, self._left_out = None, False      # what the log has said
+        self._no_power, self._left_out, self._not_learned = None, False, False      # what the log has said
         self.peer = env.get("SG200_UPLINK_MAC", "").lower()
         self.remote = int(env.get("SG200_UPLINK_PORT", "0"))
         self.source = env.get("SG200_UPLINK_SOURCE", self.peer).lower()
@@ -218,10 +222,14 @@ class SG200Backend(polled.PolledBackend):
         model, uptime = summary(page(web.SUMMARY), self.expected)
         ports = list(links(page(web.PORTS), model))
         power, budget = self.power(page, model) if self.show_poe and model.poe else ({}, 0)
-        table, others = learned(page(web.ADDRESSES), model)
+        table, others, kinds = learned(page(web.ADDRESSES), model)
         if others and not self._left_out:
             log.info("sg200: left out the addresses on %.100r: only GE1 to GE8 are shown (%s)", sorted(others), self.docs)
             self._left_out = True
+        if kinds and not self._not_learned:
+            log.info("sg200: left out the addresses of type %.100r: only learned ones are shown; please report this (%s)",
+                     sorted(kinds), self.docs)
+            self._not_learned = True
         rows = []
         for link, name in zip(ports, model.ports):
             if link["up"]:

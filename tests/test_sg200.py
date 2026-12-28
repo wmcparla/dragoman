@@ -203,7 +203,7 @@ class SwitchTest(unittest.TestCase):
     def test_incomplete_duplicate_and_unknown_fields(self):
         for name, orig, new in [(web.SUMMARY, b"</HTML>", b""), (web.PORTS, b"Port Settings", b"Other"),
                                 (web.PORTS, b'VALUE="g2"', b'VALUE="g3"'), (web.PORTS, b'VALUE="Full"', b'VALUE="?"'),
-                                (web.ADDRESSES, b"Learned", b"Unexpected"), (web.ADDRESSES, b"arraydata_3_1", b"x"),
+                                (web.ADDRESSES, CLIENT.encode(), b"Unexpected"), (web.ADDRESSES, b"arraydata_3_1", b"x"),
                                 (web.ADDRESSES, b'[["g6"', b"[invalid"), (web.ADDRESSES, b"]];", b"]]")]:
             with self.subTest(name=name, orig=orig):
                 self.switch.pages = pages()
@@ -253,6 +253,18 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(len(unit.lldp()), 1)
         self.assertEqual(len(logs.output), 1)
         self.assertIn("LAG1", logs.output[0])
+
+    def test_an_address_of_another_type_leaves_out_only_itself(self):
+        table = self.switch.pages[web.ADDRESSES]
+        self.switch.pages[web.ADDRESSES] = table.replace(b"[[", b'[["g2", "1", "02:00:00:00:00:77", "g2", "Static", ""], [')
+        self.assertNotEqual(self.switch.pages[web.ADDRESSES], table)
+        with self.assertLogs("dragoman.sg200") as logs:
+            for now in (100, 200):
+                self.unit._read(now)
+        self.assertFalse(self.unit.table_stale)
+        self.assertEqual([a["mac"] for a in self.unit.table()[1]["mac_table"]], [CLIENT])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("Static", logs.output[0])
 
     def test_wrong_counters_do_not_mix_new_power_with_an_old_sample(self):
         self.unit._read(100)
