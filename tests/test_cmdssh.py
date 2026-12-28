@@ -202,6 +202,16 @@ class DeviceAuthTest(unittest.TestCase):
         auth.reset()
         self.assertEqual(auth.check("ubnt", "ubnt"), "factory")
 
+    def test_an_unknown_name_takes_the_same_work(self):
+        auth = devauth.DeviceAuth()
+        auth.configure(site_cfg())
+        for user, pw in ((SITE_USER, "wrong"), ("other", "wrong"), ("other", SITE_PW), ("", SITE_PW), ("nobody", "x")):
+            with self.subTest(user, pw=pw), mock.patch.object(devauth, "CRYPT", mock.Mock(wraps=devauth.CRYPT)) as crypt:
+                self.assertIsNone(auth.check(user, pw))
+                self.assertEqual(crypt.mock_calls, [mock.call.verify(pw, auth.account(SITE_USER))])
+        auth.configure("users.status=disabled\nusers.1.name=x\n")      # no account at all
+        self.assertIsNone(auth.check("x", "x"))
+
     def test_site_turning_off_password_login(self):
         auth = devauth.DeviceAuth()
         auth.configure(site_cfg().replace("sshd.auth.passwd=enabled", "sshd.auth.passwd=disabled"))

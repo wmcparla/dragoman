@@ -91,11 +91,11 @@ class DeviceAuth:
             return "factory" if (username, password) == FACTORY else None
         if not passwords:
             return None
-        h = users.get(username)
-        if h is None:
-            CRYPT.dummy_verify()   # same work for an unknown name as for a wrong password
-            return None
+        # An unknown name is checked against a login the site has: refused at once, or by a hash with other rounds, it would
+        # show in the time which names are right.
+        h = users.get(username) or next(iter(users.values()), None)
         try:
-            return "site" if CRYPT.verify(password, h) else None
+            right = h is not None and CRYPT.verify(password, h)
         except ValueError:
             return None
+        return "site" if right and username in users else None
