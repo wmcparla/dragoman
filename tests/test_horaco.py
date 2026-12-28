@@ -1,6 +1,7 @@
 """Reading with the Horaco backend (agent/horaco.py, docs/horaco.md); writing is in test_horaco_write.py. The fixtures are pages of the vendors' own firmware (V1.9.1,
 V200.1.16 and, for hybrid ports, V200.2.5) run in the rtl51 emulator, without their scripts and styles and with made-up
 addresses. The switch is a small web server that serves them and asks for a login as each generation does."""
+import contextlib
 import http.server
 import os
 import tempfile
@@ -90,6 +91,28 @@ class Parsing(unittest.TestCase):
                 body = piece * (horaco.PAGE_MAX // len(piece))
                 start = time.process_time()
                 horaco.more_macs(body, 1)
+                self.assertLess(time.process_time() - start, 5)
+
+    def test_a_hostile_table(self):
+        """A cell in many pieces, and tables that are all rows, cells or odd tags."""
+        for piece in ("a<b>", "a&b", "<tr>", "<td>", "<tr><td>", "a", "<", "<a", "</", "<!", "<!--", "&", "&#", "<a b='", "<input checked "):
+            with self.subTest(piece):
+                body = "<table><tr><td>" + piece * (horaco.PAGE_MAX // len(piece))
+                start = time.process_time()
+                horaco.Page(body)
+                self.assertLess(time.process_time() - start, 5)
+
+    def test_a_hostile_answer_to_a_form(self):
+        calls = {"alertmsg=": horaco.said, "id='tipinfo'": horaco.said, "id='tipinfo'>": horaco.said}
+        for piece in ("<input ", '<input name="x" ', "<select ", '<select name="x" ', '<select name="x">', '<select name="x"><option value="1"',
+                      '<option value="1" ', 'name="x" '):
+            calls[piece] = lambda body: horaco.more._field(body, "x")
+        for piece, call in calls.items():
+            with self.subTest(piece):
+                body = '<select name="x">' + piece * (horaco.PAGE_MAX // len(piece))
+                start = time.process_time()
+                with contextlib.suppress(ValueError):
+                    call(body)
                 self.assertLess(time.process_time() - start, 5)
 
     def test_config_v1(self):

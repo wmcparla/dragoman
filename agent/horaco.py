@@ -67,14 +67,14 @@ class Page(HTMLParser):
         self.rows, self.checked, self._open = [], set(), False
         self.feed(text)
         self.close()
-        self.rows = [[" ".join(c.split()) for c in r] for r in self.rows]
+        self.rows = [[" ".join("".join(c).split()) for c in r] for r in self.rows]
 
     def handle_starttag(self, tag, attrs):
         if tag == "tr":
             self.rows.append([])
             self._open = False
         elif tag in ("td", "th") and self.rows:
-            self.rows[-1].append("")
+            self.rows[-1].append([])          # its pieces: adding them to one text would copy it each time
             self._open = True
         elif tag == "input" and "checked" in dict(attrs):
             self.checked.add(dict(attrs).get("name"))
@@ -85,7 +85,7 @@ class Page(HTMLParser):
 
     def handle_data(self, data):
         if self._open:
-            self.rows[-1][-1] += data
+            self.rows[-1][-1].append(data)
 
     def under(self, *heads):
         """The rows below the last one that starts with `heads`. ValueError when there is none."""
@@ -509,7 +509,8 @@ def steps(now, to, count, hybrid, again=(), bundled=None):
 
 def said(text):
     """What the switch says when it refuses a form; empty when it says nothing."""
-    m = re.search(r"alertmsg=([^']*)'|id='tipinfo'[^>]*>([^<]*)<", text)
+    # The length limits: see more_macs().
+    m = re.search(r"alertmsg=([^']{0,2000})'|id='tipinfo'[^<>]{0,500}>([^<]{0,2000})<", text)
     return (m[1] or m[2] or "").strip() if m else ""
 
 

@@ -97,9 +97,10 @@ def _rate(text):
 
 def _field(text, name):
     """The value of an input, or the selected option of a select."""
-    m = re.search(rf'<input[^>]*\bname="{name}"[^>]*\bvalue="(\d+)"', text)
+    # A tag has a length limit, and a select ends where the next one starts: see horaco.more_macs().
+    m = re.search(rf'<input[^<>]{{0,500}}\bname="{name}"[^<>]{{0,500}}\bvalue="(\d+)"', text)
     if not m:
-        m = re.search(rf'<select[^>]*\bname="{name}"[^>]*>(?:(?!</select>).)*?<option value="(\d+)"\s+selected', text, re.S)
+        m = re.search(rf'<select[^<>]{{0,500}}\bname="{name}"[^<>]{{0,500}}>(?:(?!</?select).)*?<option value="(\d+)"\s+selected', text, re.S)
     if not m:
         raise ValueError(f"no {name} on a settings page: not a switch this backend knows")
     return m[1]
