@@ -862,6 +862,9 @@ class CiscoBackend(Backend):
                 log.info("WARNING: layer 3 routing no longer claimed: %s, and `ip routing` would make IOS ignore "
                          "its `ip default-gateway`; manage it through its management port and restart the agent to route on it "
                          "(docs/cisco.md, \"Management\")", self.host)
+            if mgmt.kind != "oob" and self.apply_enabled and not self.uplink:
+                log.info("WARNING: CISCO_UPLINK is not set, so a config from UniFi that cuts the agent off from %s is sent like any other: "
+                         "name the port that leads to it (docs/cisco.md, \"Management\")", self.host)
             self.mgmt = mgmt
         record = self._applied()
         self._hand = (*cisco_mgmt.hand_made(running, record), cisco_mgmt.hand_networks(running, record))
