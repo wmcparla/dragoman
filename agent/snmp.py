@@ -144,12 +144,16 @@ def request(community, number, oids, bulk):
 
 
 def response(data, number):
-    """[(OID, value)] of the answer to request `number`; None for the answer to another one."""
-    tag, body, _ = read_tlv(data, 0)
-    parts = list(items(body))
-    if tag != 0x30 or len(parts) != 3 or parts[2][0] != 0xA2:
-        raise SnmpError("not an SNMP answer")
-    pdu = list(items(parts[2][1]))
+    """[(OID, value)] of the answer to request `number`; None for anything else. Anybody can send a packet with the switch's address
+    as its source: one without the number must not end the wait for the real answer."""
+    try:
+        tag, body, _ = read_tlv(data, 0)
+        parts = list(items(body))
+        if tag != 0x30 or len(parts) != 3 or parts[2][0] != 0xA2:
+            return None
+        pdu = list(items(parts[2][1]))
+    except SnmpError:
+        return None
     if len(pdu) != 4 or value(*pdu[0]) != number:
         return None
     if value(*pdu[1]):

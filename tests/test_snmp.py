@@ -397,8 +397,8 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(snmp.pick(ifs, "1,14002"), ["1", "14002"])
 
     def test_wrong_community_and_nonsense(self):
-        for kw, error in (({"community": "other"}, ConnectionError), ({"spoil": lambda a: [b"\x30\x05ab"]}, snmp.SnmpError),
-                          ({"spoil": lambda a: [a[:-9]]}, snmp.SnmpError)):
+        for kw, error in (({"community": "other"}, ConnectionError), ({"spoil": lambda a: [b"\x30\x05ab"]}, ConnectionError),
+                          ({"spoil": lambda a: [a[:-9]]}, ConnectionError)):
             b = self.backend(mib(), **kw)
             with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaises(error):
                 b.client.walk(snmp.UPTIME)
@@ -407,6 +407,12 @@ class SnmpTest(unittest.TestCase):
         other = snmp.tlv(0x30, snmp.ber_int(1) + snmp.tlv(4, b"") + snmp.tlv(
             0xA2, snmp.ber_int(0) + snmp.ber_int(0) + snmp.ber_int(0) + snmp.tlv(0x30, b"")))
         self.assertEqual(self.backend(mib(), spoil=lambda a: [other, a]).client.walk(snmp.UPTIME), {"0": 12345})
+
+    def test_junk_before_the_answer_is_skipped(self):
+        """Anybody can send it with the switch's address as its source, without seeing the traffic."""
+        for junk in (b"", b"\x30\x05", b"\x30\x00", b"\xff" * 40, snmp.tlv(0x30, b"\x02\x01"), snmp.tlv(4, b"x" * 30)):
+            with self.subTest(junk):
+                self.assertEqual(self.backend(mib(), spoil=lambda a: [junk, a]).client.walk(snmp.UPTIME), {"0": 12345})
 
     def test_a_walk_that_goes_round_in_circles_ends(self):
         b = self.backend(mib())
