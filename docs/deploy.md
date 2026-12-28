@@ -96,7 +96,8 @@ SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `HORACO_HOS
 `SNMP_HOST`: UDP 161) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
 its management port (GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it): nothing the agent writes is
 on that path. Managed in band (through an SVI), the agent does not offer routing on it and keeps SSH and HTTPS to
-the management address open in its ACL, so no UniFi setting can cut it off (`docs/cisco.md`, "Management").
+the management address open in its ACL. Set `CISCO_UPLINK` as well: only then is a config that could cut the agent off at
+that port not sent (`docs/cisco.md`, "Management").
 
 ## Secrets
 
