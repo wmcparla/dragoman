@@ -88,9 +88,33 @@ class PlayedBackAnswerTest(unittest.TestCase):
     def test_mark(self):
         state = {}
         self.assertFalse(lifecycle.replayed(state, {}))                      # a controller that sends no time
-        self.assertFalse(lifecycle.replayed(state, {"server_time_in_utc": "9" * 15}, now=1000))
-        self.assertEqual(state["last_answer"], 1000 * 1000 + lifecycle.CLOCK_LEAD)   # a clock far ahead sets no trap
+        self.assertFalse(lifecycle.replayed(state, {"server_time_in_utc": "5"}))
+        self.assertEqual(state["last_answer"], 5)
         self.assertTrue(lifecycle.replayed(state, {"server_time_in_utc": "x"}))
+
+    def test_our_clock_behind_lets_no_recording_in(self):
+        for synced in (False, True):
+            with self.subTest(synced=synced):
+                week, state = 7 * 86400 * 1000, {}
+
+                def taken(at):
+                    return not lifecycle.replayed(state, {"server_time_in_utc": str(at)}, now=1000, synced=lambda: synced)
+                self.assertEqual([taken(week + at) for at in (1, 2, 1, 2, 3)], [True, True, False, False, True])
+
+    def test_a_controllers_clock_that_went_back(self):
+        now, ahead = 10 ** 9, 10 ** 12 + 10 ** 9
+        for sent, synced, want in ((now * 1000 + 7, True, True), (now * 1000 + 7, False, False),
+                                   (now * 1000 - 10 ** 6, True, False),   # recorded before
+                                   (ahead - 1, True, False)):
+            with self.subTest(sent=sent, synced=synced):
+                state = {"last_answer": ahead}
+                self.assertIs(not lifecycle.replayed(state, {"server_time_in_utc": sent}, now, lambda: synced), want)
+                self.assertEqual(state["last_answer"], sent if want else ahead)
+
+    def test_a_mark_an_older_agent_set_too_low_is_put_right(self):
+        state = {"last_answer": 1000 * 1000 + lifecycle.CLOCK_LEAD}
+        self.assertFalse(lifecycle.replayed(state, {"server_time_in_utc": 10 ** 12}, now=1000))
+        self.assertEqual(state["last_answer"], 10 ** 12)
 
     def test_a_new_adoption_starts_a_new_mark(self):
         state = {"last_answer": 5, "cfgversion": "v"}
