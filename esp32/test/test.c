@@ -503,6 +503,14 @@ int main(int argc, char **argv)
     a.renew = false;
     assert(say(&a, "{\"_type\":\"upgrade\",\"version\":\"8.0.10.17910\",\"server_time_in_utc\":\"5101\"}") == 10 && !a.renew);   // no endless restarts
 
+    // an answer nested deeper than the board's stack bears is refused, and nothing in it is done
+    char deep[2048] = "{\"_type\":\"noop\",\"interval\":\"3\",\"x\":";
+    size_t start = strlen(deep);
+    memset(deep + start, '[', 200), memset(deep + start + 200, ']', 200), strcpy(deep + start + 400, "}");
+    assert(say(&a, deep) == 10);
+    strcpy(deep + start, "[[[[[[[[]]]]]]]]}");
+    assert(say(&a, deep) == 3);
+
     // new firmware over Wi-Fi: only with the key, for this connection, and as large as fits. run.sh makes request.bin with tools/update.py
     uint8_t key[UPDATE_KEY], nonce[UPDATE_NONCE], req[UPDATE_REQUEST];
     size_t room = 0;

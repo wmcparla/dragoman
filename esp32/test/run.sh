@@ -9,6 +9,7 @@ if [ ! -f "$OUT/libmbed.a" ]; then
   ar rcs "$OUT/libmbed.a" "$OUT"/*.o
 fi
 gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all -Istub -I"$C" -I"$M/include" \
+  "-D$(grep -o 'CJSON_NESTING_LIMIT=[0-9]*' ../CMakeLists.txt)" \
   test.c ../main/{agent,config,json_out,packet,payload,rtl8370,update_auth}.c "$C/cJSON.c" "$OUT/libmbed.a" -lm -o "$OUT/test"
 gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all stp_test.c ../main/stp.c -o "$OUT/stp"
 gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all -Istub -I"$M/include" \
