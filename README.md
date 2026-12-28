@@ -36,7 +36,7 @@ your UniFi gear.
 | **Cisco SG200-08P and SG200-08** | Starting point | No | One real SG200-08P on 1.0.8.3. SG200-08 simulated only | [sg200](docs/sg200.md) |
 | **Cisco SG350**, 350 and 550 series | Starting point | Starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Starting point | Starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear**, others with SNMP | Starting point | No, except a [GS348T](docs/gs348t.md) as an option | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
+| **TP-Link Omada, Netgear**, others with SNMP | Starting point | No, except a [GS348T](docs/gs348t.md) as an option | Two real Netgear GS348T and a TP-Link T1500G-8T | [snmp](docs/snmp.md) |
 | **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | **Working** | Option, off by default: starting point | Showing: a real 3560V2 and three 2960-X. Changing: one real 2960-X (VLANs, tagging, names) | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 | **EnGenius Private Cloud (EPC)** APs | Starting point | No | Four real APs (EWS356-FIT, EWS276-FIT) on EPC 1.8.8 and a UCG Fiber | [engenius](docs/engenius.md) |
 
