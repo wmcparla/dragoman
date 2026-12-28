@@ -431,7 +431,7 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
             os.environ.update({"FIRST_PUSH": "hold", "RTLP_APPLY": apply})
             with self.subTest(apply=apply), tempfile.TemporaryDirectory() as state:
                 b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
-                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD)
+                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD if apply == "1" else True)
                 self.assertTrue(b.first.held)
                 self.assertEqual(self.state.cmds, [])
                 self.assertTrue(b.apply(self.MATCHING))

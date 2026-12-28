@@ -1,8 +1,10 @@
 """Recorded controller sequences replayed through dragoman.main() (tests/replay.py, docs/testing.md)."""
 import unittest
+from unittest import mock
 
 from tests import replay
 import inform
+import lifecycle
 
 KEY = "6b2e1f0c9d8a7b6c5d4e3f2a1b0c9d8e"   # the made-up authkey of the replay sequences
 
@@ -51,6 +53,13 @@ class ConfigChangeReplayTest(unittest.TestCase):
         self.assertEqual([i["cfgversion"] for i in self.r.informs][:3],
                          ["3b47b8147d6ef115", "3b47b8147d6ef115", "6ae7eaa5899d21f6"])
         self.assertEqual(set(self.r.keys), {KEY})
+
+    def test_a_config_a_dry_run_took_is_held_once_changes_are_on(self):
+        """The version is not reported any more, so the controller shows Provisioning (issue #159)."""
+        with mock.patch.object(replay.Backend, "apply", return_value=lifecycle.HELD):
+            r = replay.replay("config-change.jsonl", self)
+        self.assertEqual({i["cfgversion"] for i in r.informs}, {"?"})
+        self.assertIn("held", r.informs[-1]["commit_errors"])
 
     def test_locate_reaches_the_backend_and_the_inform(self):
         self.assertEqual(self.r.backend.commands, ["set-locate", "unset-locate"])

@@ -205,7 +205,7 @@ class PolledBackend(Backend, abc.ABC):
                 held = self._hold(found, live, words if news else [])
                 if news and not self.apply_enabled:
                     self._dry_run(want, live)
-                return held
+                return held if self.apply_enabled else True     # a dry run changes nothing either way: no Provisioning for good
             log.info("first push: the controller's config matches %s; applying from now on", self.host)
             self.first.release()
         if not found:

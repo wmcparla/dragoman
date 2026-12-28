@@ -598,24 +598,24 @@ class Refusing(Case):
         """Issue #93: ports untagged in more VLANs than one never match UniFi, so the first config stays held."""
         s, b = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
         s.run["in"][10][4] = "U"
-        self.assertIs(self.apply(self.same()), lifecycle.HELD)
+        self.assertIs(self.apply(self.same()), True)
         self.assertIn("UniFi has no setting for what ports [4] do (also untagged in VLAN [10])", self.log)
         self.assertNotIn("set these in the controller", self.log)
         self.assertIn("dry run: would send vlan.cgi", self.log)
         with self.assertNoLogs("dragoman", "INFO"):          # once, not at every check
-            self.assertIs(b._reconcile(), lifecycle.HELD)
+            self.assertIs(b._reconcile(), True)
         self.assertEqual((s.forms, b.first.held), ([], True))
 
     def test_the_hint_is_only_for_what_unifi_cannot_say(self):
         self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
-        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertIs(self.apply(self.same(p3=(10, ()))), True)
         self.assertNotIn("UniFi has no setting", self.log)
         self.assertIn("set these in the controller", self.log)
 
     def test_both_hints_when_only_some_of_it_can_be_set(self):
         s, _ = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
         s.run["in"][10][4] = "U"
-        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertIs(self.apply(self.same(p3=(10, ()))), True)
         self.assertIn("UniFi has no setting for what ports [4] do", self.log)
         self.assertIn("set these in the controller", self.log)
 

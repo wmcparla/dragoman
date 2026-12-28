@@ -192,6 +192,19 @@ class PolledTest(unittest.TestCase):
             self.assertIs(b.apply(cfg({1: {"name": "AP"}})), True)
             self.assertEqual(len(b.pushed), 1)
 
+    def test_a_dry_run_is_not_shown_as_provisioning(self):
+        """What differs is logged, the config counts as taken, and it is held again as soon as changes are on (issue #159)."""
+        with mock.patch.dict(os.environ, {"FIRST_PUSH": "hold"}):
+            b = Fake(self.tmp.name, self.same, apply=False)
+            b.adopted()
+            with self.assertLogs("dragoman", "INFO") as logs:
+                self.assertIs(b.apply(cfg({1: {"name": "AP"}})), True)
+            self.assertIn("HOLDING", "\n".join(logs.output))
+            self.assertTrue(b.first.held)
+            b = Fake(self.tmp.name, self.same)
+            self.assertEqual(b.apply(cfg({1: {"name": "AP"}})), lifecycle.HELD)
+            self.assertEqual(b.pushed, [])
+
     def test_a_config_without_vlans_is_held_where_the_switch_can_be_changed(self):
         with mock.patch.dict(os.environ, {"FIRST_PUSH": "hold"}):
             b = Fake(self.tmp.name, self.same)

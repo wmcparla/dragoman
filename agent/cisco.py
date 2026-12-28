@@ -873,7 +873,9 @@ class CiscoBackend(Backend):
         if running is not None and self._rendered_mgmt is None and self._cfg:
             desired = self._render(self._cfg)[0]   # rendered before the switch could be read: now it is known
         if self.first.held:
-            return self._held(desired, running, vlans)
+            held = self._held(desired, running, vlans)
+            # A dry run changes nothing either way: UniFi must not show the switch as Provisioning for good.
+            return True if held == lifecycle.HELD and not self.apply_enabled else held
         if record is None:
             record = self._applied()
         if running is None:

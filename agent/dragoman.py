@@ -883,7 +883,13 @@ def main():
                 state.pop("pending_cfg", None)
                 save_state(state)
             else:
-                ok, error = lifecycle.apply_result(ports.apply(text))
+                result = ports.apply(text)
+                ok, error = lifecycle.apply_result(result)
+                if result == lifecycle.HELD and not state.get("pending_cfg"):
+                    # Reported as applied by a dry run, and held now that changes are on: the controller must say so. Network 11
+                    # sends the config again for a cfgversion it does not know; 10.6 only with the next change made in it.
+                    state["cfgversion"] = "?"
+                    save_state(state)
         except Exception as exc:
             log.info("backend apply at start failed: %s", exc)
             ok, error = False, f"backend error: {exc}"
