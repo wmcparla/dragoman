@@ -186,7 +186,8 @@ simulated switch, adopted over inform):
   answer sealed with the public default key (anyone on the path between the agent and the controller can make one)
   is ignored as unreadable, whatever it asks (`setdefault`, a config, a reboot). So is one whose flags do not say
   encrypted with AES-GCM: the flags are the sender's word, and an answer that calls itself unencrypted needs no key
-  at all. An answer to the default key that arrives after an adoption over SSH is ignored too.
+  at all. An answer to the default key is ignored too once the device is adopted over SSH, also when the agent was
+  already working on it.
 - **No answer twice.** Every answer but a noop carries the controller's clock, `server_time_in_utc` in milliseconds
   (all 240 the lab agents logged on 10.6.109 and 11.2.51). On an adopted key the agent takes only one newer than the
   last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json`, never more than

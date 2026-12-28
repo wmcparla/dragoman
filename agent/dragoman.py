@@ -12,6 +12,7 @@ config texts) lives in STATE_DIR so an adoption survives a restart. Logs show me
 never a key or a config text.
 """
 
+import contextlib
 import http.client
 import io
 import json
@@ -534,11 +535,13 @@ def _post(opener_, url, body, late):
     return resp.status, raw
 
 
-def take_mgmt(mgmt, state, backend):
+def take_mgmt(mgmt, state, backend, sent, lock):
     """The key and inform URL from a mgmt_cfg (lifecycle.py). Returns False when nothing else of the reply may be
-    taken: an adoption over inform is refused (the backend's adopt_guard), or the device is still not adopted."""
+    taken: an adoption over inform is refused (the backend's adopt_guard), the device is still not adopted, or it was
+    adopted over SSH since `sent`, the state its inform went out with."""
     # The inform URL this mgmt_cfg would leave the agent on: an adoption is judged by it, not by the one before.
-    target = state["inform_url"]
+    current = target = state["inform_url"]
+    adopt = False
     for name in ("mgmt.servers.1.url", "servers.1.url"):
         url = mgmt.get(name)
         if url and url != target:
@@ -548,24 +551,31 @@ def take_mgmt(mgmt, state, backend):
             else:
                 target = url
     key = mgmt.get("authkey")
-    if key and key != state["authkey"]:
+    if key and key != sent["authkey"]:
         if not inform.valid_key(key):
             log.info("mgmt_cfg authkey ignored: not 32 hex digits")
-        elif lifecycle.accept_authkey(state, key):
+        elif lifecycle.accept_authkey(sent, key):
             guard = getattr(backend, "adopt_guard", None)
             reason = guard("inform", target) if guard else None
             if reason:
                 log.info("adoption over inform refused: %s", reason)
                 return False
-            state["authkey"], state["adopted"] = key, True
-            adopted(backend, state)
-            log.info("adoption over inform: new key received")
+            adopt = True
         else:
             log.info("mgmt_cfg carries another authkey while this device is adopted: ignored (only a device on the "
                      "default key takes one)")
-    if not state["adopted"]:
+    if not adopt and not sent["adopted"]:
         return False   # sealed with the public default key and adopting nothing: anyone could have sent it
-    state["inform_url"] = target
+    # Checked and taken in one step: the SSH thread may adopt the device while an answer is worked on.
+    with lock:
+        if state["authkey"] != sent["authkey"]:
+            return False
+        if adopt:
+            state["authkey"], state["adopted"] = key, True
+            adopted(backend, state)
+            log.info("adoption over inform: new key received")
+        if target != current:
+            state["inform_url"] = target
     return True
 
 
@@ -665,12 +675,15 @@ def interval(value, default=10):
     return min(max(seconds, 1), MAX_INTERVAL)
 
 
-def handle(reply, state, backend):
-    """Act on one controller reply; return the seconds to wait before the next inform."""
+def handle(reply, state, backend, sent=None, lock=None):
+    """Act on one controller reply; return the seconds to wait before the next inform. `sent` is the state the inform it
+    answers went out with (default: the current one): its key sealed the reply, so it says whether to believe it. `lock`
+    guards the state against an adoption over SSH; it is never held while the backend works on the switch."""
+    sent = sent or dict(state)
     kind = reply.get("_type")
     if kind == "noop":
         return interval(reply.get("interval"))
-    if kind != "setparam" and not state["adopted"]:
+    if kind != "setparam" and not sent["adopted"]:
         # The default key is public, so the answer proves nothing about its sender. The only thing a controller
         # sends on it is the setparam that adopts (docs/protocol.md, "Over inform").
         log.info("%r answer ignored: this device is not adopted", kind)
@@ -686,8 +699,9 @@ def handle(reply, state, backend):
         before = dict(state)
         # Refused before it is kept: anyone can send one to a device that is not adopted, and enough of them would push the
         # real messages and configs out.
-        if not take_mgmt(mgmt, state, backend):
-            log.info("setparam ignored: this device is not adopted")
+        if not take_mgmt(mgmt, state, backend, sent, lock or contextlib.nullcontext()):
+            log.info("setparam ignored: %s", "this device is not adopted" if state["authkey"] == sent["authkey"]
+                     else "sealed with the key before the adoption")
             return 10
         record(reply, before, backend)
         log.info("setparam with %s", ", ".join(sorted(k for k in reply if not k.startswith("_"))))
@@ -977,7 +991,12 @@ def main():
             reply = json.loads(inform.decode_answer(raw, snap["authkey"])[1])
         except (ValueError, RecursionError):
             reply = None
-        if state["authkey"] != snap["authkey"]:
+        # A forged answer on the default key must not set the replay mark of an adoption made at this moment.
+        with lock:
+            outdated = state["authkey"] != snap["authkey"]
+            again = not outdated and snap["adopted"] and isinstance(reply, dict) and reply.get("_type") != "noop" and \
+                lifecycle.replayed(state, reply)
+        if outdated:
             # Adopted over SSH while this answer was on its way: it was sealed with the key before (the public default
             # one), which no longer counts.
             log.info("inform: answer to the key before the adoption ignored")
@@ -987,14 +1006,14 @@ def main():
             log.info("inform: answer not readable (%d bytes); ignored", len(raw))
             wait = 10
             continue
-        if state["adopted"] and reply.get("_type") != "noop":
-            if lifecycle.replayed(state, reply):
+        if snap["adopted"] and reply.get("_type") != "noop":
+            if again:
                 log.info("inform: %r answer ignored: not newer than the last one (played back?)", reply.get("_type"))
                 wait = 10
                 continue
             save_state(state)
         try:
-            wait = handle(reply, state, ports)
+            wait = handle(reply, state, ports, snap, lock)
         except Exception:
             # One reply the agent cannot act on must not stop it: log it and inform again.
             log.exception("inform: answer %r not handled", reply.get("_type"))
