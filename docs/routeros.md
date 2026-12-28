@@ -216,7 +216,13 @@ within about 4 seconds, no rollback entry was left, and the router answered ever
 as the agent keeps it.
 
 The MikroTik's own LLDP MAC was read from a CHR and compared with its frames. With simulated switches on Network 10.6.109 and 11.1.65, a UniFi switch
-behind one was drawn under it, on the right port, where it had been under an unknown switch before. No report from a physical MikroTik yet.
+behind one was drawn under it, on the right port, where it had been under an unknown switch before.
+
+On a physical CRS305-1G-4S+IN and CRS326-24S+2Q+ (RouterOS 7.17beta4, `ROUTEROS_READ_ONLY=1`), `service_mac` matched the
+recorded LLDP chassis ID on both switches, even though the CRS326's bridge had a different MAC. Both kept a Ubiquiti prefix in
+`DEVICE_MAC`. With dragoman 0.23.0 and 0.24.1, Network 11.1.65 on a UDM Pro drew the CRS305 once under a US-8-150W, with
+a US-8 below it on port 5 (`sfp-sfpplus4`). Only the CRS305 had a downstream UniFi switch in this test
+([issue #200](https://github.com/wmcparla/dragoman/issues/200)).
 
 Not proven: any other change to a physical switch, traffic through a port after its change, the rollback there, hardware offload after one (check the `H` flag in
 `/interface/bridge/port/print` after the first apply), and PoE. IGMP snooping and loop protection were set, but no multicast traffic or loop was put through them.
