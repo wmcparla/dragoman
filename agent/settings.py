@@ -516,8 +516,13 @@ SPEC = [
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
     # Linux bridge backend
-    Setting("LINUXBRIDGE_SNAPSHOT", "/run/linuxbridge/snapshot.json", "linuxbridge", None,
-            "Read-only file refreshed by `tools/linuxbridge-snapshot.py`. Mount its directory (`docs/linuxbridge.md`)."),
+    Setting("LINUXBRIDGE_HOST", None, "linuxbridge", host, "The bridge host's address or name.", required=True),
+    Setting("LINUXBRIDGE_PORT", "22", "linuxbridge", integer(1, 65535), "Its SSH port."),
+    Setting("LINUXBRIDGE_USER", None, "linuxbridge", None, "The account with a forced snapshot command.", required=True),
+    Setting("LINUXBRIDGE_KEY_FILE", "/run/secrets/linuxbridge", "linuxbridge", None,
+            "Dedicated SSH private key. Mount it read-only, mode `0400` or `0600` (`docs/linuxbridge.md`)."),
+    Setting("LINUXBRIDGE_REPIN", "0", "linuxbridge", flag,
+            "`1` replaces the pinned SSH host key once on the next connection. Unset it afterwards."),
     Setting("LINUXBRIDGE_CHASSIS", None, "linuxbridge", mac,
             "The bridge's own LLDP chassis MAC, checked at every read. Must differ from `DEVICE_MAC`.", required=True),
     Setting("LINUXBRIDGE_PORTS", None, "linuxbridge", linuxbridge_ports,
@@ -906,6 +911,12 @@ def check_or_exit(env=None, out=sys.stderr):
         problem = check_state_dir(env.get("STATE_DIR", BY_NAME["STATE_DIR"].default))
         if problem:
             errors.append(problem)
+        if env.get("DEVICE_BACKEND") == "linuxbridge":
+            import linuxbridge
+            try:
+                linuxbridge.private_key(env.get("LINUXBRIDGE_KEY_FILE", BY_NAME["LINUXBRIDGE_KEY_FILE"].default))
+            except ValueError as exc:
+                errors.append(str(exc))
         if env.get("DEVICE_BACKEND") == "sg200":
             import sg200_web
             try:

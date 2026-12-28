@@ -1,6 +1,7 @@
 """A simulated Linux bridge. Feed the collector's output to the container, then replay controller replies."""
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -9,10 +10,15 @@ import time
 import unittest
 from unittest import mock
 
+import asyncssh
+
 from tests import replay, util
+from tests.test_cmdssh import Loop
 import backend
 import dragoman
 import linuxbridge
+import pin
+import polled
 import settings
 
 spec = importlib.util.spec_from_file_location("collector", Path(util.ROOT) / "tools/linuxbridge-snapshot.py")
@@ -23,7 +29,8 @@ CHASSIS = "02:00:00:00:00:ab"
 PARENT = "02:00:00:00:00:01"
 CHILD = "02:00:00:00:00:02"
 CLIENT = "02:00:00:00:00:cc"
-ENV = dict(DEVICE_BACKEND="linuxbridge", DEVICE_MAC="02:00:00:00:00:42", LINUXBRIDGE_PORTS="lan,spare,wan",
+ENV = dict(LINUXBRIDGE_HOST="127.0.0.1", LINUXBRIDGE_USER="reader",
+           DEVICE_BACKEND="linuxbridge", DEVICE_MAC="02:00:00:00:00:42", LINUXBRIDGE_PORTS="lan,spare,wan",
            LINUXBRIDGE_UPLINK="3", LINUXBRIDGE_CHASSIS=CHASSIS.upper(), LINUXBRIDGE_NATIVE_VLAN="10")
 
 
@@ -56,7 +63,33 @@ class BridgeTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.path = self.root / "sample.json"
+        self.path = self.root / "reader"
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        key.write_private_key(self.path)
+        self.path.chmod(0o600)
+        self.commands, self.answer, self.status = [], b"", 0
+
+        class Server(asyncssh.SSHServer):
+            def public_key_auth_supported(self):
+                return True
+
+            def validate_public_key(self, username, offered):
+                return username == "reader" and offered == key.convert_to_public()
+
+        def forced(proc):
+            self.commands.append((proc.command, proc.get_terminal_type()))
+            proc.stdout.write(self.answer)
+            proc.exit(self.status)
+
+        async def listen():
+            return await asyncssh.listen("127.0.0.1", 0, server_factory=Server, process_factory=forced, encoding=None,
+                                         server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")])
+
+        loop = Loop()
+        self.addCleanup(loop.close)
+        server = loop.run(listen())
+        self.addCleanup(loop.stop, server)
+        self.port = server.get_port()
         (self.root / "uptime").write_text("1234.56 987.65\n")
         self.links = [bridge("br0"), nic("wan"), nic("lan"), nic("spare", False), bridge("tagged"),
                       tagged("red", "lan"), tagged("wan.20", "wan"), bridge("unrelated")]
@@ -72,29 +105,51 @@ class BridgeTest(unittest.TestCase):
             if speed:
                 (path / "speed").write_text(str(speed))
                 (path / "duplex").write_text("full\n")
-        self.env = dict(ENV, LINUXBRIDGE_SNAPSHOT=str(self.path))
+        self.env = dict(ENV, LINUXBRIDGE_KEY_FILE=str(self.path), LINUXBRIDGE_PORT=str(self.port))
         self.unit = self.make()
 
     def make(self):
         with mock.patch.dict(os.environ, self.env, clear=True):
             return linuxbridge.LinuxBridgeBackend(str(self.root), self.env["DEVICE_MAC"])
 
-    def collect(self):
+    def collect(self, cli=("lldpcli",)):
         def command(argv, timeout):
             answers = {("ip", "-j", "-d", "-s", "link", "show"): self.links, ("bridge", "-j", "fdb", "show"): self.fdb,
-                       ("lldpcli", "-f", "json0", "show", "interfaces"): {"lldp": [{"interface": self.interfaces}]},
-                       ("lldpcli", "-f", "json0", "show", "neighbors"): {"lldp": [{"interface": self.neighbors}]}}
+                       (*cli, "-f", "json0", "show", "interfaces"): {"lldp": [{"interface": self.interfaces}]},
+                       (*cli, "-f", "json0", "show", "neighbors"): {"lldp": [{"interface": self.neighbors}]}}
             return json.dumps(answers[argv]).encode()
 
         with mock.patch.multiple(collector, NET=self.root, UPTIME=self.root / "uptime"), \
                 mock.patch.object(collector.subprocess, "check_output", command):
-            return collector.snapshot("br0", "lldpcli")
+            return collector.snapshot("br0", cli)
 
     def publish(self, sample=None):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.collect() if sample is None else sample))
-        tmp.replace(self.path)
+        self.answer = json.dumps(self.collect() if sample is None else sample).encode()
         self.unit.tick()
+
+    def test_gold_se(self):
+        # Physical Gold SE. Addresses, counters, uptime and tags replaced, one entry per side and type of link.
+        self.answer = util.fixture("linuxbridge-gold-se.json").encode()
+        self.env.update(LINUXBRIDGE_PORTS="eth3,eth2,eth1,eth0", LINUXBRIDGE_UPLINK="4",
+                        LINUXBRIDGE_CHASSIS="02:00:00:00:00:01")
+        unit = self.make()
+        unit.tick()
+        self.assertFalse(unit.offline())
+        self.assertEqual(self.commands, [("dragoman-linuxbridge", None)])
+        self.assertEqual([r["speed"] for r in unit.table()], [2500, 0, 0, 1000])
+        self.assertEqual([r["mac_table_count"] for r in unit.table()], [2, 0, 0, 0])
+        self.assertEqual(unit.table()[0]["rx_bytes"], 4000)
+        self.assertEqual([r["vlan"] for r in unit.table()[0]["mac_table"]], [10, 21])
+        self.assertEqual([(r["local_port_idx"], r["port_id"]) for r in unit.lldp()],
+                         [(4, "02:00:00:00:00:03"), (1, "Port 1")])
+        with mock.patch.object(replay, "Backend", return_value=unit), mock.patch.object(dragoman, "MODEL", "USFXG"):
+            result = replay.replay("adoption.jsonl", self)
+        self.assertTrue(result.state["adopted"])
+        for report in result.informs:
+            self.assertEqual(report["service_mac"], self.env["LINUXBRIDGE_CHASSIS"])
+            self.assertEqual(report["if_table"][0]["speed"], 1000)
+            self.assertEqual(len(report["port_table"]), 4)
+            self.assertEqual(len(report["lldp_table"]), 2)
 
     def test_one_switch_even_with_renamed_vlan_interfaces(self):
         self.publish()
@@ -110,6 +165,17 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.unit.system(), {"uptime": 1234})
         self.assertEqual([(e["local_port_idx"], e["chassis_id"], e["port_id"]) for e in self.unit.lldp()],
                          [(3, PARENT, "02:00:00:00:00:03"), (1, CHILD, "Port 1")])
+
+    def test_only_learned_clients_even_when_the_host_has_several_addresses(self):
+        management, physical = "02:00:00:00:00:aa", "02:00:00:00:00:bb"
+        self.links[0]["address"], self.links[2]["address"] = management, physical
+        self.fdb = [fdb("lan", management.upper()), fdb("red", physical, "tagged"), fdb("lan", CHASSIS),
+                    fdb("lan", CHILD, state="static"), dict(fdb("lan", PARENT), flags=["self"]),
+                    fdb("lan", self.env["DEVICE_MAC"]), fdb("lan")]
+        sample = self.collect()
+        self.assertEqual([entry["mac"] for entry in sample["fdb"]], [self.env["DEVICE_MAC"], CLIENT])
+        self.publish(sample)
+        self.assertEqual(self.unit.table()[0]["mac_table"], [{"mac": CLIENT, "vlan": 10, "static": False}])
 
     def test_no_native_vlan_guess_and_no_stale_entries_on_a_down_port(self):
         del self.env["LINUXBRIDGE_NATIVE_VLAN"]
@@ -173,42 +239,84 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(len(self.unit.lldp()), 2)
             self.assertEqual(self.unit.chassis, CHASSIS)
 
-    def test_only_a_bounded_regular_file(self):
-        self.path.write_text(" " * (linuxbridge.MAX_BYTES + 1))
-        with self.assertRaisesRegex(ValueError, "too large"):
-            self.unit.read_state()
-        self.path.unlink()
-        os.mkfifo(self.path)
-        with self.assertRaisesRegex(ValueError, "regular"):
-            self.unit.read_state()
+    def test_key_is_private(self):
+        self.path.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "KEY_FILE"):
+            self.make()
+        self.path.chmod(0o600)
+        self.path.write_text("not-a-real-secret")
+        with self.assertRaises(ValueError) as err:
+            self.make()
+        self.assertNotIn("not-a-real-secret", str(err.exception))
+        self.assertFalse(self.commands)
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as stopped:
+            settings.check_or_exit(dict(self.env, STATE_DIR=str(self.root)), out)
+        self.assertEqual(stopped.exception.code, settings.EX_CONFIG)
+        self.assertIn("LINUXBRIDGE_KEY_FILE", out.getvalue())
+        self.assertNotIn("not-a-real-secret", out.getvalue())
 
-    def test_stale_or_partial_sample_then_recovery(self):
-        sample = self.collect()
-        now = sample["captured"]
+    def test_no_fallback_from_a_refused_key(self):
+        asyncssh.generate_private_key("ssh-ed25519").write_private_key(self.path)
+        unit = self.make()
+        with self.assertRaisesRegex(ConnectionError, "PermissionDenied"):
+            unit.read_state()
+        self.assertFalse(self.commands)
+
+    def test_only_the_two_lldp_reads_use_sudo(self):
+        cli = ["sudo", "-n", "--", "/usr/sbin/lldpcli"]
+        with mock.patch.object(collector, "read", wraps=collector.read) as read:
+            self.collect(cli)
+        self.assertEqual([c.args for c in read.call_args_list if c.args[0] == "sudo"],
+                         [(*cli, "-f", "json0", "show", name) for name in ("interfaces", "neighbors")])
+
+    def test_before_the_first_command_the_host_key_must_match(self):
+        self.publish()
+        self.assertEqual(len(self.commands), 1)
+        path = self.root / "pins.json"
+        pins = json.loads(path.read_text())
+        entry = pins[f"ssh 127.0.0.1:{self.port}"]
+        entry["value"] = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
+        path.write_text(json.dumps(pins))
+        unit = self.make()
+        with self.assertLogs("dragoman.pin", "ERROR"), self.assertRaises(pin.PinMismatch):
+            unit.read_state()
+        self.assertIn("REFUSED", unit.problem())
+        self.assertEqual(len(self.commands), 1)
+        self.env["LINUXBRIDGE_REPIN"] = "1"
+        with self.assertLogs("dragoman.pin", "WARNING"):
+            self.make().read_state()
+        self.assertEqual(len(self.commands), 2)
+
+    def test_rejects_an_oversized_answer_and_nonzero_exit(self):
+        self.answer = b" " * 2048
+        with mock.patch.object(linuxbridge, "MAX_BYTES", 1024), self.assertRaisesRegex(ValueError, "too large"):
+            self.unit.read_state()
+        self.status = 1
+        self.publish()
+        self.assertTrue(self.unit.offline())
+
+    def test_partial_sample_and_recovery(self):
+        self.publish()
+        old = self.unit.table()
+        self.answer = b"{"
+        now = time.time()
         with mock.patch.object(time, "time", return_value=now):
-            self.publish(dict(sample, captured=now + 300))
-            self.assertTrue(self.unit.offline())
-            self.publish(sample)
-            self.assertFalse(self.unit.offline())
             self.unit.tick()
             self.assertTrue(self.unit.table_stale)
-            old = self.unit.table()
-            self.path.write_text("{")
-            self.unit.tick()
             self.assertIs(self.unit.table(), old)
             self.assertFalse(self.unit.offline())
-        with mock.patch.object(time, "time", return_value=now + 61):
-            self.assertIn("no current", self.unit.problem())
-            self.publish(sample)
+        with mock.patch.object(time, "time", return_value=now + polled.STALE_MAX + 1):
+            self.unit.tick()
             self.assertTrue(self.unit.offline())
-            self.publish(dict(sample, captured=now + 61))
+            self.publish()
             self.assertFalse(self.unit.offline())
-            self.assertIsNone(self.unit.problem())
             self.assertFalse(self.unit.table_stale)
 
     def test_read_only_even_after_adoption_and_config_pushes(self):
         self.publish()
-        original = self.path.read_bytes()
+        self.assertFalse(self.unit.offline())
+        self.unit.seeder = mock.Mock()
         self.assertEqual(self.unit.features, {"device-ssh"})
         self.assertFalse(self.unit.apply_enabled)
         self.assertTrue(self.unit.read_only)
@@ -217,6 +325,7 @@ class BridgeTest(unittest.TestCase):
             self.unit.push(None, None)
         for command in backend.COMMANDS:
             self.unit.command({"cmd": command, "port": 1, "mac": CLIENT})
+        self.assertEqual(len(self.commands), 1)
         with mock.patch.object(replay, "Backend", return_value=self.unit), \
                 mock.patch.object(self.unit, "push", side_effect=AssertionError) as push, \
                 mock.patch.object(dragoman, "MODEL", "USFXG"):
@@ -234,7 +343,8 @@ class BridgeTest(unittest.TestCase):
                     self.assertNotEqual(r.informs[-1]["cfgversion"], "?")
             push.assert_not_called()
         self.assertFalse(os.path.exists(self.unit.record))
-        self.assertEqual(self.path.read_bytes(), original)
+        self.unit.seeder.seed.assert_not_called()
+        self.assertEqual(set(self.commands), {("dragoman-linuxbridge", None)})
 
     def test_settings(self):
         self.assertEqual(settings.validate(ENV), ([], []))

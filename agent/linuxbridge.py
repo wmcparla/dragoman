@@ -1,37 +1,36 @@
-"""Show a Linux bridge from a read-only file produced by tools/linuxbridge-snapshot.py (docs/linuxbridge.md)."""
+"""Show a Linux bridge over a restricted SSH command (docs/linuxbridge.md)."""
 
+import asyncio
 import json
 import logging
 import os
 import re
 import stat
-import time
+
+import asyncssh
 
 import polled
 import portcfg
 
 log = logging.getLogger("dragoman.linuxbridge")
 MAX_BYTES = 4 * 1024 * 1024
-MAX_AGE = 60
+TIMEOUT = 30
 MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
 
 def unicast(mac):
-    return isinstance(mac, str) and MAC.fullmatch(mac) and int(mac[:2], 16) & 1 == 0 and mac != "00:00:00:00:00:00"
+    return isinstance(mac, str) and MAC.fullmatch(mac) and (int(mac[:2], 16) & 1) == 0 and mac != "00:00:00:00:00:00"
 
 
-def fresh(captured):
-    return -15 <= time.time() - captured <= MAX_AGE
-
-
-def snapshot(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise ValueError("expected a regular snapshot file")
-        data = f.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("bridge snapshot too large")
-    return json.loads(data)
+def private_key(path):
+    try:
+        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) not in (0o400, 0o600) or info.st_size > 65536:
+                raise ValueError("expected an owner-only key file")
+            return asyncssh.import_private_key(f.read(65536))
+    except (OSError, ValueError, asyncssh.Error):
+        raise ValueError("check LINUXBRIDGE_KEY_FILE (unencrypted SSH key, mode 0400 or 0600)") from None
 
 
 def number(n):
@@ -78,7 +77,7 @@ def neighbours(entries, live, own):
 
 def physical(idx, name, link, macs):
     up, enabled, speed = link["up"], link["enabled"], number(link["speed"])
-    if type(up) is not bool or type(enabled) is not bool or up != bool(speed) or up and not enabled:
+    if type(up) is not bool or type(enabled) is not bool or up != bool(speed) or (up and not enabled):
         raise ValueError("inconsistent link state in the bridge snapshot")
     if up and link["duplex"] not in ("full", "half"):
         raise ValueError("unknown duplex on a live port")
@@ -95,19 +94,39 @@ class LinuxBridgeBackend(polled.PolledBackend):
 
     def __init__(self, state_dir, mac=None):
         env = os.environ
-        self.path = env.get("LINUXBRIDGE_SNAPSHOT", "/run/linuxbridge/snapshot.json")
-        super().__init__(state_dir, mac, self.path, env["LINUXBRIDGE_PORTS"].split(","), int(env["LINUXBRIDGE_UPLINK"]),
-                         False, False, "")
+        super().__init__(state_dir, mac, env["LINUXBRIDGE_HOST"], env["LINUXBRIDGE_PORTS"].split(","),
+                         int(env["LINUXBRIDGE_UPLINK"]), False, env.get("LINUXBRIDGE_REPIN", "0") == "1", "LINUXBRIDGE_REPIN")
+        self.port = int(env.get("LINUXBRIDGE_PORT", "22"))
+        self.user = env["LINUXBRIDGE_USER"]
+        self.key = private_key(env.get("LINUXBRIDGE_KEY_FILE", "/run/secrets/linuxbridge"))
         self.expected = env["LINUXBRIDGE_CHASSIS"].lower()
         self.own = {(mac or "").lower(), self.expected}
         self.native = int(env["LINUXBRIDGE_NATIVE_VLAN"]) if "LINUXBRIDGE_NATIVE_VLAN" in env else None
-        self.captured = None
+
+    async def _snapshot(self):
+        # A dedicated key, no agent or user SSH config. The host forces the collector, whatever command is requested.
+        async with asyncio.timeout(TIMEOUT), self.pins.ssh(
+                self.host, self.port, username=self.user, client_keys=[self.key], config=None, agent_path=None,
+                preferred_auth="publickey", disable_trivial_auth=True, agent_forwarding=False) as conn:
+            proc = await conn.create_process("dragoman-linuxbridge", request_pty=False, encoding=None, stderr=asyncssh.DEVNULL)
+            proc.stdin.write_eof()
+            data = bytearray()
+            while chunk := await proc.stdout.read(65536):
+                data.extend(chunk)
+                if len(data) > MAX_BYTES:
+                    raise ValueError("bridge snapshot too large")
+            await proc.wait_closed()
+            if proc.exit_status != 0:
+                raise ValueError("the Linux bridge collector failed (docs/linuxbridge.md)")
+            return json.loads(data)
 
     def read_state(self):
-        sample = snapshot(self.path)
-        captured = number(sample["captured"])
-        if not fresh(captured):
-            raise ValueError("bridge snapshot too old or in the future")
+        try:
+            sample = asyncio.run(self._snapshot())
+        except asyncssh.Error as exc:
+            raise ConnectionError(f"bridge SSH: {type(exc).__name__}") from None
+        except TimeoutError:
+            raise TimeoutError("Linux bridge read timed out") from None
         if not isinstance(sample["fdb"], list) or not isinstance(sample["neighbors"], list):
             raise ValueError("expected a forwarding table and a neighbour list")
         links = sample["ports"]
@@ -120,23 +139,8 @@ class LinuxBridgeBackend(polled.PolledBackend):
         live = {row["name"]: row["port_idx"] for row in rows if row["up"]}
         peers = neighbours(sample["neighbors"], live, self.own)
         uptime = number(sample["uptime"])
-        self.chassis, self.captured = self.expected, captured
+        self.chassis = self.expected
         return rows, {"uptime": uptime}, peers, {}
-
-    def tick(self):
-        before = self.captured
-        super().tick()
-        if self.captured is not None and before == self.captured:
-            self.table_stale = True
-
-    def offline(self):
-        # A stopped collector leaves a perfectly readable file. Never keep sending that reading indefinitely.
-        return super().offline() or (self.captured is not None and not fresh(self.captured))
-
-    def problem(self):
-        if self.offline():
-            return "no current Linux bridge snapshot: not informing"
-        return None
 
     def read_config(self):
         return portcfg.Config({p["port_idx"]: portcfg.Port(enabled=p["enable"]) for p in self.table()})

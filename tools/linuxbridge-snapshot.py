@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 NET = Path("/sys/class/net")
 UPTIME = Path("/proc/uptime")
@@ -75,7 +74,7 @@ def physical(link):
 
 
 def lldp(cli, table):
-    return read(cli, "-f", "json0", "show", table)["lldp"][0].get("interface", [])
+    return read(*cli, "-f", "json0", "show", table)["lldp"][0].get("interface", [])
 
 
 def chassis(row):
@@ -84,7 +83,6 @@ def chassis(row):
 
 
 def snapshot(bridge, cli):
-    captured = int(time.time())
     links = {link["ifname"]: link for link in read("ip", "-j", "-d", "-s", "link", "show")}
     ports = {name: physical(links[name]) for name in members(links, bridge)}
     mapping = port_map(links, bridge, ports)
@@ -102,15 +100,19 @@ def snapshot(bridge, cli):
             peers.append({"port": row["name"], "chassis": chassis(row), "id": port["id"][0]["value"],
                           "descr": port.get("descr", [{}])[0].get("value", "")})
     uptime = int(float(UPTIME.read_text().split()[0]))
-    return {"captured": captured, "uptime": uptime, "ports": ports, "fdb": fdb, "neighbors": peers}
+    return {"uptime": uptime, "ports": ports, "fdb": fdb, "neighbors": peers}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bridge", help="base bridge, e.g. br0")
     parser.add_argument("--lldpcli", default="lldpcli", help="path to lldpcli")
+    parser.add_argument("--sudo-lldp", action="store_true", help="use sudo -n for the two lldpcli reads only")
     args = parser.parse_args()
+    if args.sudo_lldp and not Path(args.lldpcli).is_absolute():
+        parser.error("--sudo-lldp needs an absolute --lldpcli path")
+    cli = ["sudo", "-n", "--", args.lldpcli] if args.sudo_lldp else [args.lldpcli]
     try:
-        print(json.dumps(snapshot(args.bridge, args.lldpcli)))
+        print(json.dumps(snapshot(args.bridge, cli)))
     except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError) as exc:
         sys.exit(f"Cannot read the Linux bridge: {exc}")

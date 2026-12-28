@@ -283,7 +283,11 @@ the two differ or when the code reads a variable that is not in it.
 | `FASTIRON_READ_ONLY` | `0` | fastiron | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
 | `FASTIRON_POE` | `0` | fastiron | `1` shows PoE (`show inline power`). UniFi then also offers PoE Off and Power Cycle, which do nothing without `FASTIRON_APPLY=1` (`docs/fastiron.md`, "PoE"). |
 | `FASTIRON_REPIN` | `0` | fastiron | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
-| `LINUXBRIDGE_SNAPSHOT` | `/run/linuxbridge/snapshot.json` | linuxbridge | Read-only file refreshed by `tools/linuxbridge-snapshot.py`. Mount its directory (`docs/linuxbridge.md`). |
+| `LINUXBRIDGE_HOST` | required | linuxbridge | The bridge host's address or name. |
+| `LINUXBRIDGE_PORT` | `22` | linuxbridge | Its SSH port. |
+| `LINUXBRIDGE_USER` | required | linuxbridge | The account with a forced snapshot command. |
+| `LINUXBRIDGE_KEY_FILE` | `/run/secrets/linuxbridge` | linuxbridge | Dedicated SSH private key. Mount it read-only, mode `0400` or `0600` (`docs/linuxbridge.md`). |
+| `LINUXBRIDGE_REPIN` | `0` | linuxbridge | `1` replaces the pinned SSH host key once on the next connection. Unset it afterwards. |
 | `LINUXBRIDGE_CHASSIS` | required | linuxbridge | The bridge's own LLDP chassis MAC, checked at every read. Must differ from `DEVICE_MAC`. |
 | `LINUXBRIDGE_PORTS` | required | linuxbridge | All physical bridge members in UniFi port order, e.g. `eth0,eth1`. |
 | `LINUXBRIDGE_UPLINK` | required | linuxbridge | Uplink port number, counting from 1 in `LINUXBRIDGE_PORTS`. Its clients are omitted. |
@@ -373,7 +377,6 @@ after a 120 s start period) fails when
 - the file is older than `HEARTBEAT_MAX_AGE` (300 s): the loop is stuck or never started;
 - the switch behind the agent is not served: RESTCONF reads have failed for `CISCO_STALE_MAX` (600 s), or the
   switch's pinned TLS certificate or SSH host key was refused (`docs/cisco.md`, "Identity pinning");
-- the Linux bridge backend has no valid snapshot within the last minute (`docs/linuxbridge.md`).
 - no inform can be made from what the switch answered. The log says why, once an hour; the agent tries again every 15 s.
 
 A controller that does not answer leaves the container healthy, because restarting the agent would not fix it. The

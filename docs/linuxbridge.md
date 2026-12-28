@@ -1,9 +1,8 @@
 # Linux bridges
 
 **Read-only, a starting point.** The container reports the physical ports of a transparent Linux bridge as one
-switch. The gateway keeps routing. A separate collector supplies a file. The backend has no login on the bridge
-host, cannot apply a configuration or restart it, and does not seed the controller. Placement on the map still
-needs a controller test.
+switch. The gateway keeps routing. Each read runs one command over SSH. The backend cannot apply a configuration or
+restart the bridge and does not seed the controller. Placement on the map still needs a controller test.
 
 ## What fits
 
@@ -15,28 +14,44 @@ needs a controller test.
 - No bonds, virtual switch ports, VLAN-aware bridges, router mode or firewall management. Only the base bridge's
   physical interfaces contribute link state and traffic counters.
 
-## Collect a reading
+## Prepare the bridge host
 
-On the bridge host, with Python 3, `ip` and `bridge` from iproute2, sysfs and permission to run the two
-`lldpcli -f json0 show` queries (`interfaces` and `neighbors`), run the standalone
-[collector](../tools/linuxbridge-snapshot.py) from a private directory outside the repository.
-Replace `br0` with the base bridge. Use `--lldpcli /path/to/lldpcli` if needed.
+The [collector](../tools/linuxbridge-snapshot.py) uses Python 3, `ip` and `bridge` from iproute2, sysfs and
+`lldpcli` with `json0` output. It needs no Python packages. Run it once on the bridge host as the dedicated
+reader, replacing `br0` with the base bridge.
 
-```sh
-umask 077
-mkdir -p readings
-python3 /path/to/dragoman/tools/linuxbridge-snapshot.py br0 >readings/next && mv readings/next readings/snapshot.json
+    /usr/bin/python3 -I /usr/local/libexec/linuxbridge-snapshot.py br0
+
+The output is one JSON document. Keep it private. It contains learned addresses, neighbours and the local
+chassis MAC. The account needs the two LLDP reads below. If the socket requires extra privileges, use
+`--sudo-lldp --lldpcli /usr/sbin/lldpcli` on the collector command and allow the reader to run only these
+exact commands without a password, with the actual absolute path on your host.
+
+    /usr/sbin/lldpcli -f json0 show interfaces
+    /usr/sbin/lldpcli -f json0 show neighbors
+
+Keep the executable and its parent directories outside the reader's control. [Include the arguments in the
+sudoers rules](https://man7.org/linux/man-pages/man5/sudoers.5.html) so the reader cannot use `lldpcli` to
+make changes. Do not run the whole collector as root or grant unrestricted access to the control socket.
+
+Use a dedicated SSH key with no passphrase. In the reader's `authorized_keys` give the public key an
+[OpenSSH forced command with `restrict`](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT).
+For `br0` and direct read access, put this on one line with your public key in place of the placeholder.
+
+```text
+restrict,command="/usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/python3 -I /usr/local/libexec/linuxbridge-snapshot.py br0" ssh-ed25519 REPLACE_WITH_PUBLIC_KEY
 ```
 
-The file contains client and neighbour MACs. Keep it private. Have one writer refresh it
-about every 10 seconds. Replace it by rename on the same filesystem so the container always sees a complete file.
-Keep the clocks in sync. If a different machine runs the container, supply the file there over an authenticated
-connection. Check the remote host's identity and restrict the collector to the reads it needs. Do not give the
-container a login on the bridge or access to the LLDP socket.
+If needed, put the two LLDP options after `br0` inside the quotes. The reader must not be able to replace the
+collector or the key restrictions. The agent requests `dragoman-linuxbridge` without a terminal. The server runs
+the fixed command above, ignoring the request text. No interactive shell, forwarding or controller-supplied arguments are needed.
 
 ## Show it in a lab
 
 Copy [linuxbridge.env](../examples/linuxbridge.env) to `switch.env` outside the repository.
+Set `LINUXBRIDGE_HOST` and `LINUXBRIDGE_USER` to the bridge host and reader. SSH defaults to port 22.
+Mount the dedicated private key as `LINUXBRIDGE_KEY_FILE` (default `/run/secrets/linuxbridge`), readable
+by uid 1000 with mode `0400` or `0600`. Keep the key outside the checkout.
 
 1. Set `DEVICE_MAC` to a unique, stable agent identity. Use the container's own address for adoption. Keep the
    bridge's management address and DHCP reservation separate. The example poses as a USW Flex XG. Choose a model
@@ -53,19 +68,24 @@ Copy [linuxbridge.env](../examples/linuxbridge.env) to `switch.env` outside the 
    A VLAN missing from the reading can still pass through the bridge.
 
 Build with `docker build -t dragoman:test agent/` from the repository root and use a
-[disposable controller](testing.md#lab-controller). The following assumes
-the current directory holds `switch.env` and the private `readings` directory. The container's uid 1000 must be able
-to read it. Mount the **directory** so an atomic replacement reaches the container. Substitute the lab controller's IP.
+[disposable controller](testing.md#lab-controller). From the private directory with `switch.env` and the
+dedicated key `reader.key`, substitute the lab controller's IP and start the container.
 
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
     --env-file switch.env -e INFORM_URL=http://192.0.2.1:8080/inform -e DEVICE_SSH_PORT=2222 \
-    -v linuxbridge-lab:/state -v "$PWD/readings:/run/linuxbridge:ro" dragoman:test
+    -v linuxbridge-lab:/state -v "$PWD/reader.key:/run/secrets/linuxbridge:ro" dragoman:test
 ```
 
-The agent waits for a complete first reading with the expected ports and chassis. On a later failure the last good
-reading is usable only until it is 60 seconds old. A reading more than 15 seconds in the future or larger than
-4 MiB is refused. The agent resumes on the next good reading. Repeated readings can give uneven rates in UniFi.
+## Identity pinning
+
+The container pins the SSH host key in its state volume on first use. Make that connection on a trusted network
+and check the logged fingerprint against the host's key. A different key stops the read before the command runs.
+After a verified key change set `LINUXBRIDGE_REPIN=1` for one start, then unset it.
+
+The read timeout is 30 seconds. The agent accepts at most 4 MiB of output with a successful exit status.
+It waits for a complete first reading with the expected ports and chassis. On later failures it can repeat the
+last good reading for up to ten minutes, then stops informing until a read succeeds.
 
 ## What was tested
 
@@ -74,7 +94,8 @@ privileged access for the two reads. It reported a common chassis ID and both LL
 served a base bridge and eight VLAN bridges. The two live links ran at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro
 already saw that chassis on both neighbouring devices before any adoption.
 
-A reading with addresses and VLAN numbers replaced went through the agent with recorded adoption, configuration
-and forget replies. The unit tests simulate the Linux commands and sysfs. **No controller has adopted the bridge
-in these tests.** Check whether the map draws it once, shows the correct port labels with MAC-valued LLDP port IDs
-and leaves the management client's fixed address intact. See [#205](https://github.com/wmcparla/dragoman/issues/205).
+A loopback SSH server returned a [scrubbed reading](../tests/fixtures/linuxbridge-gold-se.json) to the
+backend. The controller replies were replayed. Other tests simulate the Linux commands and sysfs. The forced
+key was not installed on the appliance. **No live adoption was tested.** The map may lack port numbers when
+a peer gives a MAC as its LLDP port ID. Placement between the real neighbours and the management client's
+fixed address after adoption remain unverified. See [#205](https://github.com/wmcparla/dragoman/issues/205).
