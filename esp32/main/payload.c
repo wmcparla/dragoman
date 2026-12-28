@@ -190,7 +190,7 @@ bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *s
     js_str(j, "serial", serial);
     js_str(j, "model", MODEL);
     js_str(j, "model_display", MODEL_DISPLAY);
-    js_str(j, "version", VERSION);
+    js_str(j, "version", a->version[0] ? a->version : VERSION);
     js_str(j, "hostname", d->hostname);
     js_str(j, "ip", d->ip);
     js_str(j, "netmask", d->netmask);

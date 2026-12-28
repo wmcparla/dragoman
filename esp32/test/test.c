@@ -7,6 +7,7 @@
 #include "../main/agent.h"
 #include "../main/door.h"
 #include "../main/packet.h"
+#include "../main/update.h"
 #include "cJSON.h"
 
 static uint16_t regs[0x10000];
@@ -488,6 +489,45 @@ int main(int argc, char **argv)
     assert(a.locating);
     say(&a, "{\"_type\":\"cmd\",\"cmd\":\"unset-locate\",\"server_time_in_utc\":\"5001\"}");
     assert(!a.locating);
+
+    // an update UniFi asks for: its version is reported, once, and nothing else changes
+    static const char *const no[] = {"", "8", "8.0", "8.0.10.", ".8.0.10", "8..0.10", "8.0.10.1.2", "8.0.x", "8.0.10-rc1", "111111.111111.111111.111111"};
+    for (unsigned i = 0; i < sizeof no / sizeof *no; i++) {
+        snprintf(m, sizeof m, "{\"_type\":\"upgrade\",\"server_time_in_utc\":\"%u\",\"version\":\"%s\"}", 5002 + i, no[i]);
+        assert(say(&a, m) == 10 && !a.version[0] && !a.renew);
+    }
+    say(&a, "{\"_type\":\"upgrade\",\"version\":\"8.0.10.17910\",\"server_time_in_utc\":\"5001\"}");   // a recording
+    assert(!a.version[0]);
+    assert(say(&a, "{\"_type\":\"upgrade\",\"version\":\"8.0.10.17910\",\"url\":\"http://x/y.bin\",\"server_time_in_utc\":\"5100\"}") == 1);
+    assert(a.renew && !strcmp(a.version, "8.0.10.17910") && a.s.adopted && !strcmp(a.s.cfgversion, "ghi"));
+    a.renew = false;
+    assert(say(&a, "{\"_type\":\"upgrade\",\"version\":\"8.0.10.17910\",\"server_time_in_utc\":\"5101\"}") == 10 && !a.renew);   // no endless restarts
+
+    // new firmware over Wi-Fi: only with the key, for this connection, and as large as fits. run.sh makes request.bin with tools/update.py
+    uint8_t key[UPDATE_KEY], nonce[UPDATE_NONCE], req[UPDATE_REQUEST];
+    size_t room = 0;
+    assert(update_key_ok("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", key) && key[31] == 31);
+    assert(!update_key_ok("", key) && !update_key_ok("00", key) && !update_key_ok("zz0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", key));
+    for (int i = 0; i < UPDATE_NONCE; i++) nonce[i] = 200 - i;
+    FILE *rq = fopen("request.bin", "rb");
+    if (rq) {
+        assert(fread(req, 1, sizeof req, rq) == sizeof req);
+        fclose(rq);
+        assert(update_allowed(key, nonce, req, 5000, &room) && room == 5000 && !update_allowed(key, nonce, req, 4999, &room));
+        for (unsigned i = 0; i < sizeof req; i++) {
+            req[i] ^= 1;
+            assert(!update_allowed(key, nonce, req, SIZE_MAX, &room));
+            req[i] ^= 1;
+        }
+        nonce[0] ^= 1;
+        assert(!update_allowed(key, nonce, req, 5000, &room));
+        nonce[0] ^= 1;
+        key[0] ^= 1;
+        assert(!update_allowed(key, nonce, req, 5000, &room));
+        puts("update request of tools/update.py read");
+    } else {
+        assert(!"no request.bin: run test/run.sh");
+    }
 
     // packets
     static uint8_t p[4096];

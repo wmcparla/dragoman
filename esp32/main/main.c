@@ -20,6 +20,7 @@
 #include "nvs_flash.h"
 #include "packet.h"
 #include "sdkconfig.h"
+#include "update.h"
 #include "wifi.h"
 
 static const char *TAG = "main";
@@ -31,7 +32,7 @@ static SemaphoreHandle_t bus, chip;    // for one transfer; for a whole job
 static sw_state_t sw;
 static memory_t memory;
 static agent_t agent;
-static struct { char ssid[33], password[65], url[URL_MAX]; uint8_t uplink, apply; } settings;
+static struct { char ssid[33], password[65], url[URL_MAX], update_key[2 * UPDATE_KEY + 1]; uint8_t uplink, apply; } settings;
 
 void random_bytes(void *out, size_t n) { esp_fill_random(out, n); }
 void pause_ms(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
@@ -165,6 +166,8 @@ static bool settings_load(void)        // what tools/setup.py wrote
     bool ok = nvs_get_str(h, "ssid", settings.ssid, &a) == ESP_OK && nvs_get_str(h, "password", settings.password, &b) == ESP_OK &&
               nvs_get_str(h, "url", settings.url, &c) == ESP_OK && nvs_get_u8(h, "uplink", &settings.uplink) == ESP_OK;
     if (nvs_get_u8(h, "apply", &settings.apply) != ESP_OK) settings.apply = 0;
+    c = sizeof settings.update_key;
+    if (nvs_get_str(h, "update_key", settings.update_key, &c) != ESP_OK) settings.update_key[0] = 0;
     nvs_close(h);
     return ok && settings.ssid[0] && settings.uplink >= 1 && settings.uplink <= SW_PORTS;
 }
@@ -196,6 +199,7 @@ static void state_load(void)
 {
     if (!load("state", &agent.s, sizeof agent.s) || !agent_state_ok(&agent.s)) agent_reset(&agent);
     else if (!load("config", &agent.c, sizeof agent.c)) memset(&agent.c, 0, sizeof agent.c);
+    if (!load("version", agent.version, sizeof agent.version)) agent.version[0] = 0;   // apart from the state: an older firmware's state stays readable
     agent_start(&agent);
 }
 
@@ -223,6 +227,7 @@ static int inform(uint8_t *buf, device_t *d)
     if (now) settimeofday(&(struct timeval){.tv_sec = now}, NULL);
     ESP_LOGI(TAG, "inform %u bytes, HTTP %d, %u back, adopted %d, cfgversion %s, bus retries %u, heap %u", (unsigned)len, status, (unsigned)got,
              agent.s.adopted, agent.s.cfgversion, sw_retries(), (unsigned)esp_get_minimum_free_heap_size());
+    if (status == 200) update_works();
     if (status != 200 || !got) return 10;   // 404: waiting to be adopted
     if (pkt_open(buf, BUF_SIZE, got, d->mac, key) < 0) {
         ESP_LOGW(TAG, "answer refused: not sealed with this device's key");
@@ -230,6 +235,14 @@ static int inform(uint8_t *buf, device_t *d)
     }
     int wait = agent_handle(&agent, (char *)buf + PKT_HEADER);
     state_save();
+    if (agent.renew) {
+        agent.renew = false;
+        if (save("version", agent.version, sizeof agent.version)) {
+            chip_lock();               // not in the middle of a job on the switch
+            bus_lock();
+            esp_restart();
+        }
+    }
     if (agent.restart) {
         ESP_LOGI(TAG, "restart asked for");
         if (!sw_restart()) ESP_LOGW(TAG, "the switch chip did not start anew");
@@ -273,6 +286,7 @@ void app_main(void)
     ESP_ERROR_CHECK(bus && chip ? ESP_OK : ESP_ERR_NO_MEM);
     tree_start(d.mac);
     door_start(d.mac, d.hostname);
+    update_start(settings.update_key);
     bool found = false, blinking = false;
     int refused = 0;                   // times in a row that the switch answered and did not do as told
     for (;;) {

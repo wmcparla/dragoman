@@ -3,12 +3,14 @@
 
     setup.py --ssid <network> --url http://<controller's address>:8080/inform --uplink <front port, 1 to 8> --port <serial port> [--apply]
 
-Run it in ESP-IDF's environment. It asks for the Wi-Fi password, or takes it from WIFI_PASSWORD. --image <file> makes the partition without writing
+Run it in ESP-IDF's environment. It asks for the Wi-Fi password, or takes it from WIFI_PASSWORD. With an update
+key in UPDATE_KEY (64 hex digits, `openssl rand -hex 32`) the board takes new firmware over Wi-Fi from tools/update.py; without one it never does. --image <file> makes the partition without writing
 it to a board. --apply lets the controller change the switch; without it the switch is only shown. The settings are not encrypted on the board: whoever holds it can read the password."""
 import argparse
 import getpass
 import ipaddress
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,6 +41,11 @@ def main():
     if not 1 <= len(a.ssid.encode()) <= 32 or not 8 <= len(password.encode()) <= 64:
         sys.exit("the network's name has 1 to 32 characters and its password 8 to 64")
     rows = [("ssid", "string", a.ssid), ("password", "string", password), ("url", "string", a.url), ("uplink", "u8", str(a.uplink)), ("apply", "u8", str(int(a.apply)))]
+    key = os.environ.get("UPDATE_KEY", "").strip().lower()
+    if key:
+        if not re.fullmatch("[0-9a-f]{64}", key):
+            sys.exit("UPDATE_KEY has 64 hex digits")
+        rows.append(("update_key", "string", key))
     with tempfile.TemporaryDirectory() as d:
         table, image = os.path.join(d, "settings.csv"), a.image or os.path.join(d, "settings.bin")
         with open(table, "w") as f:
