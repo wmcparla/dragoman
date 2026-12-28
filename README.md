@@ -114,6 +114,8 @@ and take a backup. This example is for MikroTik RouterOS.
 
 [`docs/deploy.md`](docs/deploy.md) has every setting, networking, health checks and upgrades.
 
+On Unraid, use the template instead of Docker Compose: [`docs/unraid.md`](docs/unraid.md).
+
 ### On the switch: OpenWrt
 
 1. Download the binary for your switch's processor from the

@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Maintainer of dragoman, which manages switches you already own from a UniFi Network controller. Please report problems on the project's GitHub issues page.</Profile>
+  <Icon>https://raw.githubusercontent.com/wmcparla/dragoman/main/unraid/dragoman.png</Icon>
+  <WebPage>https://github.com/wmcparla/dragoman</WebPage>
+</CommunityApplications>

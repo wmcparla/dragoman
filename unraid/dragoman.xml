@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>dragoman</Name>
+  <Repository>ghcr.io/wmcparla/dragoman:latest</Repository>
+  <Registry>https://github.com/wmcparla/dragoman/pkgs/container/dragoman</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/wmcparla/dragoman/issues</Support>
+  <Project>https://github.com/wmcparla/dragoman</Project>
+  <ReadMe>https://github.com/wmcparla/dragoman/blob/main/docs/unraid.md</ReadMe>
+  <Overview>Manage switches you already own from your UniFi Network controller. dragoman makes a Cisco, MikroTik, TP-Link, Zyxel, Juniper, Ruckus or other supported switch appear in UniFi as a UniFi switch.
+
+BEFORE YOU INSTALL: create the settings file for your switch at /mnt/user/appdata/dragoman/switch.env. Without it the container cannot be created. The steps are in the Read Me.
+
+One container manages one switch. It starts in dry run: it logs what it would change and changes nothing until you turn that on in the settings file. How well each switch is supported differs, so check the table on the project page first.
+
+Unofficial community project, not affiliated with or endorsed by Ubiquiti. A UniFi Network update can break it without notice. The code was written with AI (Claude); the project page says how it was tested.</Overview>
+  <Category>Network:Management</Category>
+  <Icon>https://raw.githubusercontent.com/wmcparla/dragoman/main/unraid/dragoman.png</Icon>
+  <ExtraParams>--env-file=/mnt/user/appdata/dragoman/switch.env --user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --restart=on-failure:5</ExtraParams>
+  <Config Name="Controller inform URL" Target="INFORM_URL" Default="" Mode="" Description="Your UniFi controller, by IP address, for example http://192.168.1.1:8080/inform" Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="State folder" Target="/state" Default="/mnt/user/appdata/dragoman/state" Mode="rw" Description="Holds the adoption: keep it across updates, and back it up as a secret. Each switch needs its own folder." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="SSH port in the container" Target="DEVICE_SSH_PORT" Default="2222" Mode="" Description="Leave at 2222 on the bridge network. See the Read Me before using a custom network such as br0." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+</Container>
