@@ -170,7 +170,8 @@ running config before its first push and again with every later read (logged onc
   SVI, anything typed by hand) is never rewritten or removed: a network UniFi routes on that VLAN is logged and not
   routed by the agent. The same for `ip routing` set before the agent wanted it: the agent never writes or removes
   it. Delete such an SVI by hand to let UniFi route its VLAN. A state directory that starts empty (a new volume)
-  therefore treats the agent's own earlier SVIs as hand-made.
+  therefore treats the agent's own earlier SVIs as hand-made. Isolate Network does not work for a network on such
+  an SVI, which is logged as a warning; it does keep other networks from it (Layer 3, below).
 
 Until the running config has been read once (the switch did not answer at start), the agent renders as if in
 band and unknown: no routing, the ACL keeping `CISCO_HOST` open; nothing is pushed until it can read the switch
@@ -577,7 +578,7 @@ switch static route. Nothing is rendered while `switch.routing_enabled` is false
 | each `switch.routing_interface.N` (the routed networks and the controller's transit, VLAN 4040) | `vlan <id>` (even if no port carries it), `interface Vlan<id>` with `description <name>`, `ip address <ip> <mask>`, `no shutdown` |
 | `opmode=dhcp_relay`, `dhcp_relay.K.ip` | `ip helper-address <ip>` per server on the SVI |
 | `opmode=dhcp_server`, `dhcp_server.*` | `ip dhcp pool UNIFI-<vlan>` with `network`, `default-router`, `dns-server`, `lease <d> [<h> [<m>]]` (none for one day, IOS's default; a gateway that is not an IPv4 address becomes the SVI's own address, and a lease time that is not whole seconds up to a year leaves the default, each logged); `ip dhcp excluded-address` for the rest of the subnet (IOS leases from all of it otherwise) and for the SVI's own address if it lies in the range |
-| `purpose=guest` (Isolate Network) | `ip access-list extended UNIFI-ISOLATE-<vlan>`: `deny` to and from each other network routed on the switch, then `permit ip any any`; applied `in` and `out` on the network's SVI |
+| `purpose=guest` (Isolate Network) | `ip access-list extended UNIFI-ISOLATE-<vlan>`: `deny` to and from each other network routed on the switch, on whichever interface, then `permit ip any any`; applied `in` and `out` on the network's SVI |
 | `route.K` with `gateway=<ip>` / `gateway=Null0` / `interface=<id>` | `ip route <prefix> <mask> <ip>` / `... Null0` / `... Vlan<id of that network>`; the transit's route 1 is the switch's default route |
 
 Decisions:
@@ -597,6 +598,15 @@ Decisions:
   catches traffic routed into the network). The transit is left open: the gateway is the network's way out and,
   for networks the gateway routes, decides itself (disunified's reading, NOTICE). DHCP relay answers come from the
   switch itself and are not filtered by the outbound list.
+  - The networks on interfaces the agent did not make count too (another SVI, VLAN 1's, a routed port), with the
+    addresses the running config shows, secondary ones included, whatever UniFi has for that VLAN. Not one in a VRF
+    or shut down: the switch does not route there. An interface made or changed later is in the list from the next
+    push or drift check. For an address by DHCP the running config names no network: UniFi's for that VLAN is taken,
+    and without one a warning says what the isolated networks are not kept from.
+  - The gateway may be in one of those, so the DHCP relay servers (UDP 67, and port 53) and DNS servers (port 53)
+    UniFi gives the isolated network stay reachable there. A DNS server elsewhere that a relayed DHCP server hands
+    out is not known to the agent and is blocked there.
+  - A network behind a router in another network (a static route) is not in the list.
 - **Not done:** route distances (the controller does not push them), OSPF, BGP, routed ports and VRRP (not claimed:
   OSPF and BGP need their own bits and a routing daemon config the agent would have to translate, routed ports
   `no switchport` on a mapped port, VRRP a second switch), `switch.netconf.public.*` (unused).

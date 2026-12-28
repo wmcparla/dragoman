@@ -21,7 +21,7 @@ from typing import NamedTuple, Optional
 
 from cisco_drift import parse_running
 
-ADDR_RE = re.compile(r"ip address (\d+\.\d+\.\d+\.\d+) \d+\.\d+\.\d+\.\d+( secondary)?")
+ADDR_RE = re.compile(r"ip address (\d+\.\d+\.\d+\.\d+) (\d+\.\d+\.\d+\.\d+)( secondary)?")
 VRF_RE = re.compile(r"(?:ip )?vrf forwarding (\S+)")
 
 
@@ -85,3 +85,21 @@ def hand_made(running_text, record):
     svis = {int(m.group(1)) for m in map(re.compile(r"interface Vlan(\d+)").fullmatch, sections) if m}
     routing = "ip routing" in top and "ip routing" not in record.get("routing", [])
     return frozenset(svis - mine), routing
+
+
+def hand_networks(running_text, record):
+    """((interface, (network, ...)), ...): what the switch routes beside the networks the agent configures, for
+    Isolate Network (cisco_l3.py). Every interface in the global routing table that is not shut counts, also a routed
+    port, with its secondary addresses. Of an SVI the agent made only the secondary ones do: its own address is
+    UniFi's. No networks: the interface gets its address by DHCP, so the running config does not say."""
+    out = []
+    for head, kids in parse_running(running_text)[1].items():
+        m = re.fullmatch(r"interface (\S+)", head)
+        if not m or "shutdown" in kids or any(map(VRF_RE.fullmatch, kids)):
+            continue
+        mine = m.group(1).startswith("Vlan") and m.group(1) in record
+        nets = tuple(ipaddress.IPv4Interface(f"{a.group(1)}/{a.group(2)}").network
+                     for a in map(ADDR_RE.fullmatch, kids) if a and (a.group(3) or not mine))
+        if nets or any(k.startswith("ip address dhcp") for k in kids):
+            out.append((m.group(1), nets))
+    return tuple(out)

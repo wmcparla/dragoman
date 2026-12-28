@@ -75,13 +75,15 @@ def _lease(seconds):
     return None if fields == [1] else "lease " + " ".join(map(str, fields))
 
 
-def render(l3, describe=lambda name: name, hand_svis=frozenset(), hand_routing=False):
+def render(l3, describe=lambda name: name, hand_svis=frozenset(), hand_routing=False, hand_nets=()):
     """({SVI block: lines}, {"routing": [...], "dhcp-pools": [...], "isolation": [...]}, extra VLAN ids, notes).
     `describe` turns a network name into an IOS description (or None). Nothing is rendered while routing is off:
     `ip routing` and everything else the agent made is then removed through the applied record. `hand_svis` are
     the VLANs whose SVI the switch has and the agent did not make (cisco_mgmt.hand_made): such a network is not
     routed by the agent, so an operator's SVI (a management address) is never rewritten or later deleted.
-    `hand_routing`: the switch ran `ip routing` before the agent wanted it, so the agent never writes or removes it."""
+    `hand_routing`: the switch ran `ip routing` before the agent wanted it, so the agent never writes or removes it.
+    `hand_nets`: what the switch routes on interfaces the agent did not make (cisco_mgmt.hand_networks); an isolated
+    network is kept from these too."""
     svis, notes, vlans = {}, [], set()
     blocks = {"routing": [], "dhcp-pools": [], "isolation": []}
     if not l3["enabled"]:
@@ -89,6 +91,7 @@ def render(l3, describe=lambda name: name, hand_svis=frozenset(), hand_routing=F
     routing, pools, isolation = ([] if hand_routing else ["ip routing"]), [], []
     excluded = []
     by_id, routed = {}, []   # routing_interface id -> VLAN id; the networks a guest network is isolated from
+    skipped = {}             # SVI the agent leaves alone -> the network UniFi has there
     for n, i in sorted(l3["ifaces"].items()):
         try:
             vid = int(i.get("vlan", ""))
@@ -100,11 +103,13 @@ def render(l3, describe=lambda name: name, hand_svis=frozenset(), hand_routing=F
             # VLAN 1's SVI is the switch's own in-band address (cisco/base-config.txt); 1002-1005 are IOS's.
             notes.append(f"routed network {i.get('name', n)!r}: VLAN {vid} cannot be routed by the agent; "
                          "not translated")
+            skipped[f"Vlan{vid}"] = addr.network
             continue
         if vid in hand_svis:
             notes.append(f"routed network {i.get('name', n)!r}: the switch already has interface Vlan{vid}, which "
                          "the agent did not make; left as it is and not routed by the agent (remove it by hand to "
                          "let UniFi route this network)")
+            skipped[f"Vlan{vid}"] = addr.network
             continue
         by_id[i.get("id", str(n))] = vid
         vlans.add(vid)
@@ -127,14 +132,28 @@ def render(l3, describe=lambda name: name, hand_svis=frozenset(), hand_routing=F
             lines += [f"ip access-group {acl} in", f"ip access-group {acl} out"]
         lines.append("no shutdown")
         svis[f"Vlan{vid}"] = lines
+    # The transit stays open also when its SVI is not the agent's (its state was lost).
+    transit = {f"Vlan{i.get('vlan')}" for i in l3["ifaces"].values() if i.get("type") is None}
+    # An address by DHCP is not in the running config: UniFi's network for that VLAN stands in for it.
+    beside = {name: nets or ((skipped[name],) if name in skipped else ())
+              for name, nets in hand_nets if name not in transit}
     for n, i in sorted(l3["ifaces"].items()):
-        if i.get("purpose") == "guest" and f"Vlan{i.get('vlan')}" in svis:
+        svi = f"Vlan{i.get('vlan')}"
+        if i.get("purpose") == "guest" and svi in svis:
             vid = int(i["vlan"])
-            isolation += _isolation(vid, [net for v, net in routed if v != vid])
+            isolation += _isolation(vid, [net for v, net in routed if v != vid],
+                                    [net for name, nets in beside.items() if name != svi for net in nets],
+                                    [s for s in i["relay"] if _is_ip(s)], [s for s in i["dns"] if _is_ip(s)])
+        elif i.get("purpose") == "guest" and svi in beside:
+            notes.append(f"WARNING: routed network {i.get('name', n)!r} is NOT isolated: Isolate Network is on in "
+                         f"UniFi, but the agent did not make interface {svi} and does not change it")
         for k, r in sorted(i["routes"].items()):
             line = _route(r, by_id, notes)
             if line and line not in routing:
                 routing.append(line)
+    if isolation:
+        notes += [f"WARNING: isolated networks are NOT kept from the network on {name}: it gets its address by DHCP, "
+                  "so the agent does not know which network that is" for name, nets in beside.items() if not nets]
     blocks["routing"] = routing + excluded
     blocks["dhcp-pools"] = pools
     blocks["isolation"] = isolation
@@ -216,16 +235,23 @@ def _dhcp_pool(vid, addr, i):
     return pool, excl, notes
 
 
-def _isolation(vid, others):
+def _isolation(vid, others, hand, relay, dns):
     """The access list that keeps an isolated network apart from the switch's other routed networks, both ways (the
     transit is left open: the gateway is the network's way out). Applied in and out on the network's SVI, so it sees
-    traffic routed from and to the network; DHCP relay answers come from the switch itself and are not filtered."""
-    out = [f"ip access-list extended {ISOLATE.format(vid=vid)}"]
-    for net in dict.fromkeys(others):
-        w = ipaddress.IPv4Address(int(net.hostmask))
-        out += [f" deny ip any {net.network_address} {w}", f" deny ip {net.network_address} {w} any"]
-    out.append(" permit ip any any")
-    return out
+    traffic routed from and to the network; DHCP relay answers come from the switch itself and are not filtered.
+    `others` are the networks the agent routes, `hand` those on interfaces it did not make. The gateway may be in one
+    of these, so the DHCP and DNS servers UniFi gives the network stay reachable there; a relay's server is taken for
+    a DNS server too, since the agent does not see which one it hands out."""
+    near = lambda servers: [s for s in servers if any(ipaddress.IPv4Address(s) in net for net in hand)]
+    entries = []
+    for proto, port, servers in (("udp", 67, relay), ("udp", 53, relay + dns), ("tcp", 53, relay + dns)):
+        for s in near(servers):
+            entries += [f" permit {proto} any host {s} eq {port}", f" permit {proto} host {s} eq {port} any"]
+    for net in others + hand:
+        # A loopback's /32 is `host`, as IOS shows it: written with a wildcard it would be drift at every check.
+        side = f"host {net.network_address}" if net.prefixlen == 32 else f"{net.network_address} {net.hostmask}"
+        entries += [f" deny ip any {side}", f" deny ip {side} any"]
+    return [f"ip access-list extended {ISOLATE.format(vid=vid)}", *dict.fromkeys(entries), " permit ip any any"]
 
 
 def undo(old, new):

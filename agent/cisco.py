@@ -182,7 +182,8 @@ WITHHELD_PORT_KEYS = {"lldp-med": ("lldpmed.opmode", "lldpmed.topology_notify", 
 
 
 def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, blocked=None, own_macs=frozenset(),
-           radius=(None, None), features=None, keep_open=(), hand_svis=frozenset(), hand_routing=False):
+           radius=(None, None), features=None, keep_open=(), hand_svis=frozenset(), hand_routing=False,
+           hand_nets=()):
     """Desired IOS config as blocks: "global" (sent line by line), "@stp", "@egress" and "@dot1x" (global blocks
     sent whole when they change), one block per mapped interface, a "Port-channelN" block per aggregation, "late"
     (global lines sent after the interfaces), "monitor" (SPAN lines) and the set blocks "mrouter" and "blocked"
@@ -193,9 +194,9 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     switch's own addresses in IOS's dotted form, which are never dropped. `radius` is (CISCO_RADIUS_VRF,
     CISCO_RADIUS_SOURCE). `features` is what the backend claims (None: all): the translator of an optional feature
     the operator withholds is skipped, and its blocks left out, so nothing is written or removed for it.
-    `keep_open` (the management addresses of a switch managed in band), `hand_svis` and `hand_routing` (an SVI or
-    `ip routing` the agent did not make) come from the running config (cisco_mgmt.py). Returns (blocks, notes);
-    commands() turns two of these into the IOS commands between them."""
+    `keep_open` (the management addresses of a switch managed in band), `hand_svis`, `hand_routing` and
+    `hand_nets` (SVIs, `ip routing` and routed networks the agent did not make) come from the running config
+    (cisco_mgmt.py). Returns (blocks, notes); commands() turns two of these into the IOS commands between them."""
     out, notes = {}, list(cfg.get("notes", []))
     claimed = (lambda name: True) if features is None else features.__contains__
     # Port keys of the withheld edge-port features (the controller sends the voice line even without the LLDP-MED
@@ -212,7 +213,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
         g.append(f"qos queue-softmax-multiplier {softmax}")
     elif softmax == 0:   # IOS refuses the bare "no" form (Incomplete command); 100 is its default and not shown
         g.append("qos queue-softmax-multiplier 100")
-    svis, l3_blocks, l3_vlans, l3_notes = (cisco_l3.render(cfg["l3"], description, hand_svis, hand_routing)
+    svis, l3_blocks, l3_vlans, l3_notes = (cisco_l3.render(cfg["l3"], description, hand_svis, hand_routing, hand_nets)
                                            if claimed("l3-routing") else ({}, {}, set(), []))
     notes += l3_notes
     for vid in sorted({int(d["id"]) for d in cfg["vlans"].values()} | l3_vlans):
@@ -454,9 +455,10 @@ class CiscoBackend(Backend):
             # Any port could be the way up, and 802.1X on it would cut off every port behind it: not offered.
             self.features = self.features - {"dot1x"}
             log.info("802.1X not claimed: no uplink set (CISCO_UPLINK)")
-        # How the agent reaches the switch, and the SVIs and `ip routing` it did not make: read from the running
-        # config (cisco_mgmt.py) before the first render and with every later read. None until read.
-        self.mgmt, self._hand, self._rendered_mgmt = None, (frozenset(), False), None
+        # How the agent reaches the switch, and the SVIs, `ip routing` and networks it did not make: read from the
+        # running config (cisco_mgmt.py) before the first render and with every later read. None until read.
+        self.mgmt, self._hand = None, (frozenset(), False, ())
+        self._rendered = None   # both as the last render had them
         # A channel takes at least two ports; one SPAN session is all the agent was proven with.
         # Layer 3 as a USW Pro Aggregation claims it (64 routed networks, 256 routes): far inside a 3850's limits.
         self.limits = {"max_aggregate_sessions": min(len(self.ports) // 2, lagmirror.MAX_CHANNEL),
@@ -780,7 +782,8 @@ class CiscoBackend(Backend):
             return {}
 
     def _render(self, system_cfg):
-        mgmt = self._rendered_mgmt = self.mgmt
+        mgmt = self.mgmt
+        self._rendered = (mgmt, self._hand)
         # Not read yet: no routing (as if withheld: nothing written or removed), the ACL keeps CISCO_HOST open.
         features = self.features if mgmt is not None else self.features - {"l3-routing"}
         keep_open = mgmt.keep_open if mgmt is not None else tuple(sorted(cisco_mgmt.addresses(self.host)))
@@ -859,7 +862,8 @@ class CiscoBackend(Backend):
                          "its `ip default-gateway`; manage it through its management port and restart the agent to route on it "
                          "(docs/cisco.md, \"Management\")", self.host)
             self.mgmt = mgmt
-        self._hand = cisco_mgmt.hand_made(running, self._applied())
+        record = self._applied()
+        self._hand = (*cisco_mgmt.hand_made(running, record), cisco_mgmt.hand_networks(running, record))
 
     def _reconcile(self, desired, live=None, record=None):
         """Compare `desired` with the running config (`live`, as (running, vlans), or read now) and push the
@@ -870,8 +874,9 @@ class CiscoBackend(Backend):
         except (session.SessionError, OSError, asyncssh.Error) as exc:
             running = vlans = None
             log.info("translator: cannot read the running config of %s (%s)", self.host, exc)
-        if running is not None and self._rendered_mgmt is None and self._cfg:
-            desired = self._render(self._cfg)[0]   # rendered before the switch could be read: now it is known
+        if running is not None and self._cfg and self._rendered != (self.mgmt, self._hand):
+            # Rendered before the switch could be read, or an interface was made by hand since: now it is known.
+            desired = self._render(self._cfg)[0]
         if self.first.held:
             held = self._held(desired, running, vlans)
             # A dry run changes nothing either way: UniFi must not show the switch as Provisioning for good.
