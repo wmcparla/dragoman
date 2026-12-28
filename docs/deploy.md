@@ -295,7 +295,7 @@ the two differ or when the code reads a variable that is not in it.
 | `EPC_EMAIL` | required | engenius | EPC login email. |
 | `EPC_PASSWORD` | required | engenius | EPC login password. |
 | `EPC_TIMEZONE` | `UTC` | engenius | Timezone header sent to `/api/v1/user/auth`. |
-| `EPC_TLS_PIN` | `0` | engenius | `1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. |
+| `EPC_TLS_PIN` | `0` | engenius | `1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. Needs an `https://` `EPC_URL`. |
 | `EPC_REPIN` | `0` | engenius | `1` replaces the pinned TLS certificate once per start (when `EPC_TLS_PIN=1`); unset it afterwards. |
 | `EPC_AP_MAC` | unset | engenius | Target AP MAC address on EPC (recommended when EPC manages multiple APs). |
 | `EPC_AP_ID` | unset | engenius | Target AP ID on EPC (alternative to `EPC_AP_MAC`). |

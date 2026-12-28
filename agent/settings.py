@@ -513,7 +513,7 @@ SPEC = [
     Setting("EPC_EMAIL", None, "engenius", None, "EPC login email.", required=True),
     Setting("EPC_PASSWORD", None, "engenius", None, "EPC login password.", secret=True, required=True),
     Setting("EPC_TIMEZONE", "UTC", "engenius", None, "Timezone header sent to `/api/v1/user/auth`."),
-    Setting("EPC_TLS_PIN", "0", "engenius", flag, "`1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs."),
+    Setting("EPC_TLS_PIN", "0", "engenius", flag, "`1` pins a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs. Needs an `https://` `EPC_URL`."),
     Setting("EPC_REPIN", "0", "engenius", flag, "`1` replaces the pinned TLS certificate once per start (when `EPC_TLS_PIN=1`); unset it afterwards."),
     Setting("EPC_AP_MAC", None, "engenius", mac, "Target AP MAC address on EPC (recommended when EPC manages multiple APs).", empty_ok=True),
     Setting("EPC_AP_ID", None, "engenius", None, "Target AP ID on EPC (alternative to `EPC_AP_MAC`).", empty_ok=True),
@@ -689,6 +689,11 @@ def validate(env):
             errors.append("RTLP_UPLINK: required with RTLP_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("RTLP_READ_ONLY") == "1":
             errors.append("RTLP_APPLY=1: not possible with RTLP_READ_ONLY=1")
+    if backend == "engenius" and urllib.parse.urlsplit(env["EPC_URL"]).scheme == "http":
+        if env.get("EPC_TLS_PIN") == "1":
+            errors.append("EPC_TLS_PIN=1: not possible with an http:// EPC_URL, which has no certificate to pin")
+        else:
+            warnings.append("EPC_URL: http:// sends the EPC login in clear text; use https:// if the EPC controller has it")
     for name in ("EDGESWITCH", "FASTIRON", "SG350"):
         if backend == name.lower() and env.get(f"{name}_APPLY") == "1":
             if not int(env.get(f"{name}_UPLINK") or 0):

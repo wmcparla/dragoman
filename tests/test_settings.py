@@ -222,6 +222,15 @@ class Validate(unittest.TestCase):
                           "never close)"])
         self.assertEqual(settings.validate(dict(CISCO, CISCO_UPLINK="0", DEVICE_FEATURES_OFF="dot1x"))[1], [])
 
+    def test_an_epc_over_http_warns_and_cannot_be_pinned(self):
+        epc = dict(DEVICE_BACKEND="engenius", DEVICE_MAC="02:00:00:00:00:01", INFORM_URL="http://192.0.2.1:8080/inform",
+                   EPC_URL="http://192.0.2.2", EPC_EMAIL="a@example.com", EPC_PASSWORD="p")
+        errs, warns = settings.validate(epc)
+        self.assertEqual((errs, len(warns)), ([], 1))
+        self.assertIn("clear text", warns[0])
+        self.assertIn("EPC_TLS_PIN=1: not possible with an http:// EPC_URL", self.errors(dict(epc, EPC_TLS_PIN="1"))[0])
+        self.assertEqual(settings.validate(dict(epc, EPC_URL="https://192.0.2.2", EPC_TLS_PIN="1")), ([], []))
+
     def test_controller_access_is_checked_whole(self):
         self.assertEqual(self.errors(dict(CISCO, CONTROLLER_URL="https://192.0.2.1", CONTROLLER_USER="admin")),
                          ["CONTROLLER_*: CONTROLLER_USER and CONTROLLER_PASS go together"])
