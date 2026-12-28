@@ -264,6 +264,37 @@ class Writing(unittest.TestCase):
             self.assertIsNone(b.apply(config(CHANGE)))
         self.assertEqual(self.sw.typed, [])
 
+    def test_a_change_cut_off_after_one_that_was_not_saved(self):
+        b = self.ready(EDGESWITCH_SAVE="0")
+        nets = [*NETS, (40, "exclude")]
+        self.assertTrue(b.apply(config({5: {"pvid": 40, "@1": "exclude", "@4": "untagged"}}, nets)))
+        before = copy.deepcopy(self.sw.run)
+        self.sw.strike["shutdown"] = "drop"
+        self.assertIsNone(b.apply(config({5: {"pvid": 20, "@1": "exclude", "@2": "untagged"}, 6: {"status": "disabled"}}, nets)))
+        self.sw.strike.clear()
+        self.sw.restart()                                      # which takes VLAN 40 away, as nothing was saved
+        b = self.backend(EDGESWITCH_SAVE="0")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(b.unsettled(), False)
+        self.assertIn(40, self.sw.run["vlans"])
+        self.assertEqual(self.sw.run["ports"], before["ports"])
+        self.assertIn("lost VLANs [40]", "\n".join(logs.output))
+        self.assertIn("vlan 20, vlan 30 changed meanwhile", "\n".join(logs.output))
+        self.assertTrue(b.apply(config({7: {"status": "disabled"}}, nets)))
+
+    def test_an_undo_after_a_restart_names_what_else_is_gone(self):
+        b = self.ready(EDGESWITCH_SAVE="0")
+        self.assertTrue(b.apply(config({9: {"status": "disabled"}}, NETS)))
+        self.sw.strike["shutdown"] = "drop"
+        self.assertIsNone(b.apply(config({9: {"status": "disabled"}, 5: {"pvid": 20, "@1": "exclude", "@2": "untagged"}, 6: {"status": "disabled"}}, NETS)))
+        self.sw.strike.clear()
+        self.sw.restart()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(self.backend(EDGESWITCH_SAVE="0").unsettled(), False)
+        said = "\n".join(logs.output)
+        self.assertIn("0/9", said[said.index("the change is undone"):])
+        self.assertNotIn("runs its settings from before", said)
+
     def test_saving(self):
         b = self.ready(EDGESWITCH_SAVE="0")
         self.assertTrue(b.apply(config(CHANGE)))
@@ -531,6 +562,27 @@ class More(Writing):
         self.assertIn("switchport protected 0", self.sw.typed)
         self.assertEqual((p["protected"], p["storm"], p["threshold"]), (False, {}, {}))
         self.assertNotIn("goal", b._note)
+
+    def test_a_limit_the_switch_stops_showing_is_not_called_undone_without_a_warning(self):
+        b, show, asked = self.ready(), "show interfaces cos-queue 0/5", itertools.count()
+        self.sw.strike[show] = lambda: self.sw._show(show) if next(asked) == 0 else ""     # right only before the change is compared
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(b.apply(config({5: {"egress_rate_limit_kbps": 500000}})), False)
+        self.assertTrue(self.sw.run["ports"][5]["shape"])
+        self.assertIn("no longer says all of its settings", "\n".join(logs.output))
+
+    def test_isolation_and_storm_control_lost_in_a_restart_are_put_back(self):
+        b, had = self.ready(EDGESWITCH_SAVE="0"), {"isolation": "enabled", "stormctrl.status": "enabled", "stormctrl.type": "level",
+                                                   "stormctrl.bcast": "10"}
+        self.assertTrue(b.apply(config({4: had})))
+        before = copy.deepcopy(self.sw.run["ports"][4])
+        self.sw.strike = {"interface 0/5": "drop"}
+        self.assertIsNone(b.apply(config({4: {**had, "stp.edge": "enabled"}, 5: {"status": "disabled"}})))
+        self.sw.strike = {}
+        self.sw.restart()
+        self.assertFalse(self.sw.run["ports"][4]["protected"])
+        self.assertIs(self.backend(EDGESWITCH_SAVE="0").unsettled(), False)
+        self.assertEqual(self.sw.run["ports"][4], before)
 
     def test_isolation_is_not_offered_when_the_switch_cannot_show_it(self):
         self.sw.strike = {"show running-config interface 0/4": "refuse"}
