@@ -199,10 +199,10 @@ class PolledBackend(Backend, abc.ABC):
         if self.first.held:
             if self.read_only:
                 # `found`, not `shown`: the switch's settings are still written into the controller
-                self._hold([f for f in found if not f[2]], live, words if news else [])
+                self._hold([f for f in found if not f[2]], live, words if news else [], shown)
                 return True   # nothing will ever be sent: holding would show the switch as Provisioning for good
             if any(not harmless for *_, harmless in found):
-                held = self._hold(found, live, words if news else [])
+                held = self._hold(found, live, words if news else [], shown)
                 if news and not self.apply_enabled:
                     self._dry_run(want, live)
                 return held if self.apply_enabled else True     # a dry run changes nothing either way: no Provisioning for good
@@ -253,15 +253,16 @@ class PolledBackend(Backend, abc.ABC):
         elif not self.read_only:
             self.rehearse(want, live)
 
-    def _hold(self, found, live, words):
+    def _hold(self, found, live, words, shown):
         """The first config after an adoption would change the switch: nothing is sent, and the switch's own
-        settings for the ports that differ are written into the controller, when there is access to it."""
+        settings for the ports that differ are written into the controller, when there is access to it. `words` are
+        the differences to log, from `shown`: of a read-only switch those the controller's config says something about."""
         if words:
             log.info("first push: %s the controller's config, which differs from %s:",
                      "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
-            hard = {(i, t) for i, t, harmless in found if not harmless}
+            hard = {(i, t) for i, t, harmless in shown if not harmless}
             beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
             odd = sorted(i for i, _ in beyond)
             if hard - beyond and not self.seeder:

@@ -619,6 +619,20 @@ class Refusing(Case):
         self.assertIn("UniFi has no setting for what ports [4] do", self.log)
         self.assertIn("set these in the controller", self.log)
 
+    def test_read_only_hints_only_about_what_the_log_shows(self):
+        """Issue #93: a config that names no VLANs differs in them, which is not logged and so nothing to set either."""
+        for ports, hint in (({}, False), ({3: (1, (), "off")}, True)):
+            with self.subTest(hint=hint):
+                s, b = self.start(HORACO_READ_ONLY="1", HORACO_APPLY="0", FIRST_PUSH="hold")
+                s.run["in"][10][4] = "U"
+                text = "\n".join(x for x in cfg(9, ports).split("\n") if not x.startswith("switch.vlan."))
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    self.assertIs(b.apply(text), True)
+                log = "\n".join(logs.output)
+                self.assertIn("names no VLANs", log)
+                self.assertIn("UniFi has no setting for what ports [4] do", log)
+                self.assertEqual("set these in the controller" in log, hint, log)
+
     def test_a_tag_only_port_keeps_its_pvid(self):
         """Its PVID means nothing, but a switch may be managed in that VLAN (issue #93)."""
         for pvid, after in ((10, 10), (20, 1)):               # 20: not one of the VLANs it is to carry
