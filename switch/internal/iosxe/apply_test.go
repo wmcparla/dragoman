@@ -477,3 +477,19 @@ func TestADynamicUplinkOrProtectedPortStays(t *testing.T) {
 		t.Errorf("a port that is not in the config: %v", p.Commands)
 	}
 }
+
+// IOS has no trunk without a native VLAN, so such a port stays as it is, and the log must say so.
+func TestAPortWithoutANativeVLANIsNamed(t *testing.T) {
+	for _, want := range []string{"/ desk", "/30 desk"} {
+		r := newRig(t, ModeApply)
+		r.c.set("v2", unifi(with(1, want)...))
+		r.cycles(3)
+		r.want(r.read("sent.txt") == "", "sent:\n%s", r.read("sent.txt"))
+		r.want(strings.Contains(r.out.String(), "port 1 (Gi1/0/1): NOT DONE") && strings.Contains(r.out.String(), "keeps untagged VLAN 20, tagged none"), "no word of it")
+	}
+	// A switch that has it already needs no word.
+	running := ParseRunning("interface GigabitEthernet1/0/1\n switchport trunk allowed vlan 30\n switchport mode trunk\n!\n")
+	if p := MakePlan(unifi("/30 desk"), []string{"Gi1/0/1"}, nil, running, map[int]bool{1: true, 20: true, 30: true}, Rules{}); len(p.Notes) != 0 {
+		t.Errorf("%v", p.Notes)
+	}
+}

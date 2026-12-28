@@ -276,10 +276,11 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 		}
 		var lines, words []string
 		untagged, tagged, ok := wantedVLANs(cfg, i+1, known)
+		noNative := !ok && inConfig && len(known) > 0
 		if inConfig {
 			if mode := p.Keys["opmode"]; mode != "" && mode != "switch" {
 				note("port %d (%s): %q is not translated; its VLANs are left alone", i+1, name, mode)
-				ok = false
+				ok, noNative = false, false
 			}
 			if on := p.Keys["status"] != "disabled"; on == live.IsShutdown {
 				lines = append(lines, map[bool]string{true: "no shutdown", false: "shutdown"}[on])
@@ -291,15 +292,20 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 				words = append(words, fmt.Sprintf("name %q", n))
 			}
 		}
-		if ok && live.Left != "" {
-			note("port %d (%s): its VLANs are left alone: %s", i+1, name, live.Left)
-		} else if ok {
-			haveUntagged, haveTagged := live.carries(all)
-			for v := range haveTagged { // a VLAN UniFi does not know is not UniFi's to remove
-				if !known[v] {
-					tagged[v] = true
-				}
+		haveUntagged, haveTagged := live.carries(all)
+		for v := range haveTagged { // a VLAN UniFi does not know is not UniFi's to remove
+			if !known[v] {
+				tagged[v] = true
 			}
+		}
+		if (ok || noNative) && live.Left != "" {
+			note("port %d (%s): its VLANs are left alone: %s", i+1, name, live.Left)
+		} else if noNative {
+			if haveUntagged != 0 || !sameSet(tagged, haveTagged) {
+				note("port %d (%s): NOT DONE: it has no native VLAN in UniFi, which is not translated. It keeps untagged VLAN %d, tagged %s", i+1, name,
+					haveUntagged, orNone(joinVLANs(sorted(haveTagged))))
+			}
+		} else if ok {
 			if untagged != haveUntagged || !sameSet(tagged, haveTagged) {
 				lines = append(vlanLines(live, untagged, sorted(tagged)), lines...)
 				words = append(words, fmt.Sprintf("untagged VLAN %d, tagged %s (now %d, %s)", untagged, orNone(joinVLANs(sorted(tagged))),

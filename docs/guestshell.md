@@ -80,10 +80,15 @@ since UniFi would otherwise show the switch as provisioning for ever; the log sa
 ## Changing the switch
 
 Set from UniFi: a port's untagged and tagged VLANs, its name (the description) and whether it is on. VLANs that UniFi has and the
-switch lacks are made. A port that UniFi gives no tagged VLAN becomes a fixed access port: without `switchport mode access` in its
-config a Catalyst port is `dynamic auto`, and the device on it could make it a trunk. Everything else in the config is left alone, and so are the VLANs of a port that is routed, in a
-port-channel, or has a voice VLAN; the log names them. The uplink and the ports in `protect` stay dynamic if they are; the log
-names those too.
+switch lacks are made. A port without tagged VLANs in UniFi becomes a fixed access port: without `switchport mode access` in its
+config a Catalyst port is `dynamic auto`, and the device on it could make it a trunk. Everything else in the config is left alone.
+
+The agent also leaves these alone, and the log names them:
+
+- the VLANs of a port that is routed, in a port-channel, or has a voice VLAN
+- **the VLANs of a port with Native VLAN None in UniFi, whatever its tagged VLANs.** UniFi shows the config as applied all the same, while
+  the port keeps the VLANs it had (`NOT DONE` in the log). To take a port off a network, give it another native VLAN or disable it.
+- the dynamic mode of the uplink and of the ports in `protect`
 
 **Use a switch you can do without, have a console cable at hand, and save its config first.** Then:
 
