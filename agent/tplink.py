@@ -439,7 +439,7 @@ class TplinkBackend(PolledBackend):
         """False once the switch runs its settings from before the push again, None when that is not known."""
         try:
             self._send(restore(self._read_patiently(), raw))
-        except polled.ERRORS as exc:
+        except (*polled.ERRORS, LookupError) as exc:      # LookupError: it says now that it has fewer ports
             log.info("translator: %s did not take the old settings back (%s)", self.host, exc)
         # Without what UniFi cannot express, an odd port would count as different from itself.
         left = "" if self._same(raw) else self.differs(live, CONFIRM)

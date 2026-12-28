@@ -114,6 +114,8 @@ def config(fwd, vlan, link, rstp, lacp, power=None):
         raise ValueError("not the full SwOS settings this backend knows")
     lists(fwd, ("vlan", "vlni", "dvid"), count)
     lists(lacp, ("grp",), count)
+    if not all(isinstance(n, int) for name in ("vlan", "vlni", "dvid") for n in fwd[name]):
+        raise ValueError("not the full SwOS settings this backend knows (fwd.b)")
     numbers(fwd, ("fvid",))
     numbers(rstp, ("ena",))
     for v in vlan:
@@ -306,7 +308,7 @@ class SwosFullBackend(PolledBackend):
             if self.apply_enabled:
                 pages += [text(self.api("sys.b")["brd"]), self.api("poe.b") if self.budget else None]
             found = config(*pages[:5], *pages[6:])
-        except (AttributeError, KeyError, TypeError) as exc:
+        except (AttributeError, LookupError, TypeError, OverflowError, RecursionError) as exc:   # push() must get to its undo
             raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
         self._found(len(found.ports))
         self._raw, self._live = plan.Raw(*pages)._replace(closed=self.protect | {self.uplink} - {None}), found
@@ -458,7 +460,7 @@ class SwosFullBackend(PolledBackend):
             log.info("  vlan.b %s", swos.encode(rows))
             self.api.post("vlan.b", rows)
             self.read_config()
-            if plan.before("vlan.b", self._raw) == rows:
+            if not plan.unknown(self._raw) and plan.before("vlan.b", self._raw) == rows:
                 self._keep_own(self._own - vids)
                 log.info("translator: VLAN %s taken out of %s, read back", names, self.host)
                 return
@@ -477,7 +479,8 @@ class SwosFullBackend(PolledBackend):
         its VLANs (mode, receive, Force VLAN ID), and a switch may answer a write it did not take with 200."""
         end = time.monotonic() + CONFIRM
         while not (left := self.differs(want, max(end - time.monotonic(), 0.01))):
-            left = ", ".join(f"{page} reads back differently" for page, value in pages.items() if plan.before(page, self._raw) != value)
+            left = "; ".join(plan.unknown(self._raw)) or \
+                ", ".join(f"{page} reads back differently" for page, value in pages.items() if plan.before(page, self._raw) != value)
             if not left or time.monotonic() >= end:
                 break
             time.sleep(2)

@@ -219,7 +219,8 @@ class Client:
 
 
 def in_time(read):
-    """A backend's method whose walks, taken together, have READ_TIME seconds."""
+    """A backend's method whose walks, taken together, have READ_TIME seconds. A table with values of another type than its MIB says is
+    an SnmpError too, so that a push whose check reads one gets to its undo."""
     @functools.wraps(read)
     def run(self, *args):
         if self.client.end:         # part of a longer read
@@ -227,6 +228,8 @@ def in_time(read):
         self.client.end, self.client.late = time.monotonic() + READ_TIME, False
         try:
             return read(self, *args)
+        except (AttributeError, LookupError, TypeError, OverflowError) as exc:
+            raise SnmpError(f"a table is not as its MIB says ({type(exc).__name__}: {exc})") from None
         finally:
             self.client.end = None
     return run

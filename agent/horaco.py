@@ -12,6 +12,7 @@ Many brands sell these switches with the same pages.
 HTTP only. The switch knows a login by a cookie that is the MD5 of user name and password.
 """
 
+import functools
 import hashlib
 from html.parser import HTMLParser
 import http.client
@@ -583,6 +584,17 @@ class Changed(Exception):
     """A setting the agent did not touch is not what it was."""
 
 
+def known(read):
+    """A method that raises ValueError for a page of another shape, so that a push whose check reads one gets to its undo."""
+    @functools.wraps(read)
+    def run(*args):
+        try:
+            return read(*args)
+        except (AttributeError, LookupError, TypeError, OverflowError) as exc:
+            raise ValueError(f"a page this backend does not know ({type(exc).__name__}: {exc})") from None
+    return run
+
+
 class HoracoBackend(PolledBackend):
     label, docs = "horaco", "docs/horaco.md"
     read_every = READ_EVERY
@@ -711,6 +723,7 @@ class HoracoBackend(PolledBackend):
             system["root_switch"] = about["Root MAC Address"].lower()
         return out, system
 
+    @known
     def read_config(self):
         page, groups = self._ports()
         static, text = self._page(VLANS), self.web.get(PVIDS)
@@ -727,6 +740,7 @@ class HoracoBackend(PolledBackend):
             out = more.show_speed(more.show(out, self._now, self._sfp), self._now)
         return out
 
+    @known
     def _read_cells(self):
         if not self._more or self.read_only:
             return cells(self._page("port.cgi"), self._page(VLANS), self._page(PVIDS))
@@ -801,6 +815,7 @@ class HoracoBackend(PolledBackend):
                        "Change the config in UniFi, or restart the agent to try it again")
         return out
 
+    @known
     def _steps(self, now, to, again=()):
         return steps(now, to, len(self.ports), self._hybrid, again, self._bundled)
 
@@ -867,6 +882,7 @@ class HoracoBackend(PolledBackend):
             self._confirm(page, now, after, CONFIRM_TREE if stops else CONFIRM)
             now = after
 
+    @known
     def _port_shows(self, after):
         """Whether the Port Setting page has what the last form changed."""
         have = more.expand(cells(self._page("port.cgi"), Page(""), None), self._bundled)

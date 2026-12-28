@@ -137,7 +137,7 @@ class Raw:
         except (KeyError, TypeError) as exc:
             raise ValueError(f"not the SwOS Lite settings this backend knows ({exc} missing)") from None
         if not self.count or any(not isinstance(x, list) or len(x) != self.count for x in lists) \
-                or not all(isinstance(n, int) for n in numbers):
+                or not all(isinstance(n, int) for n in (*numbers, *self.members, *self.members.values(), *(n for x in lists for n in x))):
             raise ValueError("not the SwOS Lite settings this backend knows")
 
 
@@ -332,9 +332,12 @@ class SwosBackend(PolledBackend):
         self.ports = [f"port{i}" for i in range(1, count + 1)]
 
     def read_config(self):
-        self._raw = Raw(*(self.api("GET", p) for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b")))
-        self._found(self._raw.count)
-        return config(self._raw, self.sfp)
+        try:
+            self._raw = Raw(*(self.api("GET", p) for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b")))
+            self._found(self._raw.count)
+            return config(self._raw, self.sfp)
+        except (AttributeError, LookupError, TypeError, OverflowError, RecursionError) as exc:   # push() must get to its undo
+            raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
 
     def _reconcile(self, drift=False):
         if not self.ports:   # the number of ports comes from the switch
