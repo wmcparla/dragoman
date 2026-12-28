@@ -106,9 +106,9 @@ class AclTest(unittest.TestCase):
 
 
 class BackendTest(unittest.TestCase):
-    def backend(self, host, running):
+    def backend(self, host, running, **more):
         env = {"CISCO_HOST": host, "CISCO_USER": "u", "CISCO_PW": "p", "CISCO_PORTS": "Te2/1/1-2",
-               "CISCO_UPLINK": "2", "CISCO_APPLY": "0"}
+               "CISCO_UPLINK": "2", "CISCO_APPLY": "0", **more}
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         with mock.patch.dict(os.environ, env):
@@ -119,6 +119,16 @@ class BackendTest(unittest.TestCase):
             return [running, VLANS, ""] if cmds[0] == "show running-config" else [""] * len(cmds)
         b._show = show
         return b
+
+    def test_no_uplink_in_band_is_a_warning_when_changes_are_on(self):
+        for running, host, more, warned in ((INBAND, "198.18.13.5", {"CISCO_UPLINK": "", "CISCO_APPLY": "1"}, True), (INBAND, "198.18.13.5", {"CISCO_APPLY": "1"}, False),
+                                            (INBAND, "198.18.13.5", {"CISCO_UPLINK": ""}, False), (OOB, "192.0.2.12", {"CISCO_UPLINK": "", "CISCO_APPLY": "1"}, False)):
+            with self.subTest(host=host, **more):
+                b = self.backend(host, running, **more)
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    b._observe(running)
+                    b._observe(running)
+                self.assertEqual(sum("CISCO_UPLINK is not set" in l for l in logs.output), int(warned))
 
     def dry_run(self, b, name):
         with self.assertLogs("dragoman.cisco", logging.INFO) as logs:
