@@ -5,7 +5,7 @@
 
 Run it in ESP-IDF's environment. It asks for the Wi-Fi password, or takes it from WIFI_PASSWORD. With an update
 key in UPDATE_KEY (64 hex digits, `openssl rand -hex 32`) the board takes new firmware over Wi-Fi from tools/update.py; without one it never does. --image <file> makes the partition without writing
-it to a board. --apply lets the controller change the switch; without it the switch is only shown. The settings are not encrypted on the board: whoever holds it can read the password."""
+it to a board; the file holds the password and the key as they are, and only you can read it. --apply lets the controller change the switch; without it the switch is only shown. The settings are not encrypted on the board: whoever holds it can read the password."""
 import argparse
 import getpass
 import ipaddress
@@ -46,6 +46,9 @@ def main():
         if not re.fullmatch("[0-9a-f]{64}", key):
             sys.exit("UPDATE_KEY has 64 hex digits")
         rows.append(("update_key", "string", key))
+    os.umask(0o077)
+    if a.image and os.path.exists(a.image):   # one that is there keeps its mode
+        os.chmod(a.image, 0o600)
     with tempfile.TemporaryDirectory() as d:
         table, image = os.path.join(d, "settings.csv"), a.image or os.path.join(d, "settings.bin")
         with open(table, "w") as f:
