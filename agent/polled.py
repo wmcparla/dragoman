@@ -77,6 +77,10 @@ class PolledBackend(Backend, abc.ABC):
         """Why push() would not send `want`, in words; empty when it would. A dry run logs it."""
         return []
 
+    def differences(self, want, live):
+        """Every way `live` differs from `want`, as portcfg.diff; a backend may add differences its switch cares about."""
+        return portcfg.diff(want, live)
+
     def rehearse(self, want, live):
         """Log what push() would send. Called in a dry run for a config it would not refuse."""
 
@@ -186,7 +190,7 @@ class PolledBackend(Backend, abc.ABC):
             return None
         want, notes = portcfg.parse(self._cfg, len(self.ports))
         want = self.fit(portcfg.limit(want, self.features, notes), notes)
-        found = portcfg.diff(want, live)
+        found = self.differences(want, live)
         shown = found
         if self.read_only:   # it claims neither VLANs nor spanning tree, so the controller may say nothing about them
             shown = portcfg.diff(portcfg.as_said(want, live, self._cfg, notes), live)
@@ -237,7 +241,7 @@ class PolledBackend(Backend, abc.ABC):
         end, left = time.monotonic() + seconds, "never read back"
         while time.monotonic() < end:
             try:
-                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
+                left = "; ".join(f"{w}: {t}" for w, t, _ in self.differences(want, self.read_config()))
                 if not left:
                     return ""
             except ERRORS as exc:

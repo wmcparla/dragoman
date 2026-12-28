@@ -1452,16 +1452,43 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(created[0][1][1], struct.pack(">H", 150) + bytes(2))  # 8-port width: two zero bitmap bytes
         self.assertEqual(self.fake.vlans[150], (set(), set()))
         self.assertEqual(b.read_config().vlans, frozenset({1, 120, 140, 150}))
-        # Remove it again: empty then delete (push directly because diff only looks for missing VLANs).
-        want, _ = self.want_config(ports, NETS)
-        live = b.read_config()
+        # Remove it again through the normal apply path: extra VLANs are detected, emptied, then deleted.
         n2 = len(self.fake.op3)
-        self.assertIs(b.push(want, live), True)
+        self.assertIs(self.apply_ports(ports, NETS), True)
         ops = self.fake.op3[n2:]
         self.assertEqual([tlvs[1][0] for tlvs in ops], [0x2800, 0x2c00])
         self.assertEqual(ops[0][1][1], struct.pack(">H", 150) + b"\x00\x00")
         self.assertEqual(ops[1][1][1], struct.pack(">H", 150))
         self.assertNotIn(150, self.fake.vlans)
+
+    def test_apply_removes_only_an_obsolete_empty_vlan(self):
+        b = self.start(model=MODEL_108, vlans={
+            1: (set(range(1, 9)), set()), 120: (set(), set()), 140: (set(), set()), 150: (set(), set())})
+        b.read_state()
+        n = len(self.fake.op3)
+        self.assertIs(self.apply_ports(self.same108(), NETS), True)
+        ops = self.fake.op3[n:]
+        self.assertEqual([tlvs[1][0] for tlvs in ops], [0x2800, 0x2c00])
+        self.assertNotIn(150, self.fake.vlans)
+        self.assertEqual(b.read_config().vlans, frozenset({1, 120, 140}))
+
+    def test_rollback_detects_an_undeleted_vlan(self):
+        b = self.start(model=MODEL_108)
+        b.read_state()
+        ports = self.same108()
+        ports[2] = access(2)
+        nets = [(1, "untagged"), (120, "untagged")]
+        self.fake.break_on_write = 2
+        orig_apply = self.fake._apply
+
+        def ignore_delete(tlvs):
+            return orig_apply([(tag, value) for tag, value in tlvs if tag != 0x2c00])
+
+        self.fake._apply = ignore_delete
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertIsNone(self.apply_ports(ports, nets))
+        self.assertIn(120, self.fake.vlans)
+        self.assertIn("VLANs to remove: 120", "\n".join(logs.output))
 
     def test_vlan1_is_never_emptied_or_deleted(self):
         b = self.start(model=MODEL_108)

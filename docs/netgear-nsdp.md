@@ -60,8 +60,10 @@ the NSDP protocol is the only management surface used on these switches.
   length/value error; `0x0600` write without leading `0x001a`; `0x0700`
   password mismatch (GS108PEv2); `0x0d00` wrong auth-v2 token; `0x0e00` auth
   lockout; `0x0f00` Plus Utility disabled / non-discovery reads blocked.
-- Every write is confirmed by a fresh readback and rolled back to the previous
-  raw state on mismatch. There is no save step: writes persist immediately.
+- Every write is confirmed by a fresh readback, including the exact VLAN set
+  (so an obsolete empty VLAN the switch failed to delete is not reported as
+  success), and rolled back to the previous raw state on mismatch. There is no
+  save step: writes persist immediately.
 - Reading the write path is deliberately limited: the backend only writes
   `0x2800` (VLAN membership/create), `0x2c00` (delete VLAN), `0x3000` (PVID)
   and `0x9400` (port admin on GS116Ev2/JGS516PE). It never sends VLAN mode,

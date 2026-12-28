@@ -1242,12 +1242,25 @@ class NetgearNsdpBackend(PolledBackend):
             self._auth_blocked = True
             raise
 
+    def differences(self, want, live):
+        """portcfg.diff plus VLANs that exist on the switch but are not in the wanted target, so VLAN deletion is
+        compared and confirmed exactly (portcfg.diff only reports missing VLANs)."""
+        out = portcfg.diff(want, live)
+        if want.vlans is not None and live.vlans is not None:
+            expected = set(target(want))
+            if 1 in live.vlans:
+                expected.add(1)
+            extra = set(live.vlans) - expected
+            if extra:
+                out.append(("switch", f"VLANs to remove: {portcfg.ranges(extra)}", False))
+        return out
+
     def _differs_cfg(self, want):
         end = time.monotonic() + CONFIRM
         left = "never read back"
         while time.monotonic() < end:
             try:
-                left = "; ".join(f"{where}: {words}" for where, words, _ in portcfg.diff(want, self.read_config()))
+                left = "; ".join(f"{where}: {words}" for where, words, _ in self.differences(want, self.read_config()))
                 if not left:
                     return ""
             except polled.ERRORS as exc:
