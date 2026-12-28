@@ -515,6 +515,21 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
                     self.assertIs(b.apply(self.MOVED), False)
                 self.assertEqual(self.running(), before)
 
+    def test_a_change_that_breaks_off_anywhere_is_put_back(self):
+        # After the first command port 2 has left VLAN 1, and its PVID still names it.
+        before = self.running()
+        for how in ("deaf_to", "cut_on"):
+            for cmd in ("vlan 1 1 3 4 5 6", "vlan 40 2 6t", "pvid 2 40", "port 2 name Cam2", "poe port 2 off"):
+                if (how, cmd) == ("deaf_to", "vlan 1 1 3 4 5 6"):
+                    continue   # does not show when the config is read back
+                with self.subTest(how, cmd=cmd), tempfile.TemporaryDirectory() as state:
+                    setattr(self.state, how, cmd)
+                    self.state.cut_for = 1
+                    b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                    with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
+                        self.assertIs(b.apply(self.MOVED), False)
+                    self.assertEqual(self.running(), before)
+
     def test_the_undo_puts_back_what_it_can_when_vlan_1_was_empty(self):
         ports = [1, 2, 3, 4, 5, 6]
         self.state.mgmt_vlan, self.state.deaf_to = 20, "pvid 4 1"
