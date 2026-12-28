@@ -14,6 +14,7 @@ import urllib.parse
 
 import polled
 import portcfg
+import webread
 
 log = logging.getLogger("dragoman.rtlplayground")
 
@@ -86,6 +87,14 @@ def sanitize_port_name(name):
         return None
     safe = re.sub(r"[^A-Za-z0-9_.\-]", "_", cleaned)[:PORT_NAME_MAX]
     return safe or None
+
+
+def _read(resp):
+    """The whole body, up to webread's limit. Read with a limit, http.client says nothing about a body cut short."""
+    raw = webread.read(resp)
+    if resp.length:
+        raise http.client.IncompleteRead(raw, resp.length)
+    return raw
 
 
 def _extract_cookie(set_cookie_headers):
@@ -400,9 +409,10 @@ class Client:
             headers["Content-Length"] = str(len(body))
         conn = self._conn()
         try:
-            conn.request(method, path, body=body, headers=headers)
-            resp = conn.getresponse()
-            raw = resp.read()
+            with webread.deadline(conn):
+                conn.request(method, path, body=body, headers=headers)
+                resp = conn.getresponse()
+                raw = _read(resp)
             status = resp.status
             location = resp.getheader("Location") or ""
             set_cookies = resp.headers.get_all("Set-Cookie") or []
@@ -425,13 +435,14 @@ class Client:
         body = urllib.parse.urlencode({"pwd": self.password}).encode("ascii")
         conn = self._conn()
         try:
-            conn.request("POST", "/login", body=body, headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Content-Length": str(len(body)),
-                "Connection": "close",
-            })
-            resp = conn.getresponse()
-            resp.read()
+            with webread.deadline(conn):
+                conn.request("POST", "/login", body=body, headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Content-Length": str(len(body)),
+                    "Connection": "close",
+                })
+                resp = conn.getresponse()
+                _read(resp)
             location = resp.getheader("Location") or ""
             set_cookies = resp.headers.get_all("Set-Cookie") or []
         except http.client.HTTPException as exc:
