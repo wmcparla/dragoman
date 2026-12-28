@@ -521,6 +521,11 @@ class CiscoBackend(Backend):
             ifs = self.tel.interfaces()
         except Exception as exc:
             now = time.time()
+            missing = getattr(exc, "code", None) == 404 and not self._rows     # never answered: it is not there
+            if missing and not self._stale_since:
+                log.info("WARNING: %s has no RESTCONF (%s), which this backend reads the switch with. A Catalyst with classic IOS (2960, "
+                         "3560, 3750) has none: use DEVICE_BACKEND=snmp instead (docs/snmp.md). On IOS XE turn it on with `restconf`",
+                         self.host, exc)
             self._stale_since = self._stale_since or now
             if now - self._stale_since < STALE_MAX:
                 log.info("restconf read failed (%s); reporting the last port table", exc)
@@ -530,8 +535,8 @@ class CiscoBackend(Backend):
                 # the switch disconnected instead of its ports and clients as they once were.
                 if self.table_stale:
                     log.info("WARNING: restconf reads of %s have failed for %d s (%s): not informing until a read "
-                             "works, so the controller shows the switch disconnected (a refused TLS pin needs "
-                             "CISCO_REPIN=1)", self.host, int(now - self._stale_since), exc)
+                             "works, so the controller shows the switch disconnected (%s)", self.host, int(now - self._stale_since), exc,
+                             "no RESTCONF: see the first warning" if missing else "a refused TLS pin needs CISCO_REPIN=1")
                 self.table_stale = False
             return self._rows or []
         if self._stale_since:
@@ -896,8 +901,8 @@ class CiscoBackend(Backend):
     def _held(self, desired, running, vlans):
         """The first config after an adoption: applied only when every difference from the running config is
         harmless (cisco_seed.harmless); otherwise nothing is sent, and the switch's own settings for what differs
-        are written into the controller, whose next config then matches. Returns lifecycle.HELD while held, so the
-        cfgversion is not reported as applied and the controller shows the device as Provisioning."""
+        are written into the controller, whose next config then matches. Returns lifecycle.HELD while held, so that (but in a
+        dry run) the cfgversion is not reported as applied and the controller shows the device as Provisioning."""
         self._held_t = time.time()
         if running is None:
             return None
