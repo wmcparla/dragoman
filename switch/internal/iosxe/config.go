@@ -178,6 +178,13 @@ func ParseVLANs(text string) map[int]bool {
 
 func usable(vlan int) bool { return vlan < 1002 || vlan > 1005 }
 
+// negotiates says whether the port has a dynamic mode, which IOS leaves out where it is the default. It is an access
+// port until the device on it asks for a trunk.
+func (p PortConfig) negotiates() bool {
+	const mode = "switchport mode "
+	return !p.Trunk && !slices.Contains(p.Lines[mode], mode+"access")
+}
+
 // untagged and tagged are what the port carries, of the VLANs that exist. 0: nothing untagged.
 func (p PortConfig) carries(exist map[int]bool) (untagged int, tagged map[int]bool) {
 	tagged = map[int]bool{}
@@ -300,6 +307,13 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 				if name == rules.Uplink && untagged != haveUntagged {
 					plan.Refused = append(plan.Refused, fmt.Sprintf("port %d (%s) is the uplink and its untagged VLAN would change from %d to %d",
 						i+1, name, haveUntagged, untagged))
+				}
+			} else if inConfig && live.negotiates() {
+				if name == rules.Uplink || slices.Contains(rules.Protect, name) {
+					note("port %d (%s): its mode is dynamic, so the device on it could make it a trunk. It is left alone, as the uplink or in protect", i+1, name)
+				} else {
+					lines = append([]string{"switchport mode access"}, lines...)
+					words = append(words, "fixed as an access port (now its mode is dynamic, so the device on it could make it a trunk)")
 				}
 			}
 		}

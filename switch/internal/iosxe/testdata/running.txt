@@ -14,6 +14,7 @@ interface GigabitEthernet1/0/1
 !
 interface GigabitEthernet1/0/2
  description desk is up, line protocol is up
+ switchport mode access
  shutdown
 !
 interface TenGigabitEthernet1/0/37

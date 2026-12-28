@@ -150,6 +150,8 @@ func (a *Agent) fullNames() map[string]string {
 	return out
 }
 
+func (a *Agent) rules() Rules { return Rules{Uplink: a.set.Uplink, Protect: a.set.Protect} }
+
 // work goes on with a change that waits, or starts the one that UniFi asks for. It runs before each inform.
 func (a *Agent) work(ctx context.Context) {
 	if a.w.change != nil {
@@ -178,7 +180,7 @@ func (a *Agent) work(ctx context.Context) {
 		return
 	}
 	a.logOnce("config", "")
-	plan := MakePlan(text, a.ports, a.fullNames(), running, vlans, Rules{Uplink: a.set.Uplink, Protect: a.set.Protect})
+	plan := MakePlan(text, a.ports, a.fullNames(), running, vlans, a.rules())
 	a.logOnce("notes", "%s", strings.Join(plan.Notes, "\n"))
 	if plan.Empty() {
 		a.log.Printf("config %s: the switch has it", version)
@@ -196,7 +198,7 @@ func (a *Agent) work(ctx context.Context) {
 			strings.Join(plan.Commands, "\n  "))
 	case held:
 		a.logOnce("plan", "config %s: HELD, nothing was changed. After an adoption UniFi sends its own defaults, so the first config must match the "+
-			"switch. Change these in UniFi (or set first_push = apply to overwrite the switch):\n%s", version, what)
+			"switch. Change these in UniFi, or on the switch (or set first_push = apply to overwrite the switch):\n%s", version, what)
 	default:
 		a.logOnce("plan", "")
 		a.log.Printf("config %s: applying:\n%s", version, what)
@@ -219,7 +221,7 @@ func (a *Agent) apply(ctx context.Context, version, text string, plan Plan, befo
 		var running map[string]PortConfig
 		var vlans map[int]bool
 		if running, vlans, err = a.readConfig(ctx); err == nil {
-			rest := MakePlan(text, a.ports, a.fullNames(), running, vlans, Rules{})
+			rest := MakePlan(text, a.ports, a.fullNames(), running, vlans, a.rules())
 			if !rest.Empty() {
 				err = fmt.Errorf("the switch did not take: %s", strings.Join(rest.Words, "; "))
 			}

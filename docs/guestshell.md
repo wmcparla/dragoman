@@ -80,14 +80,18 @@ since UniFi would otherwise show the switch as provisioning for ever; the log sa
 ## Changing the switch
 
 Set from UniFi: a port's untagged and tagged VLANs, its name (the description) and whether it is on. VLANs that UniFi has and the
-switch lacks are made. Everything else in the config is left alone, and so are the VLANs of a port that is routed, in a
-port-channel, or has a voice VLAN; the log names them.
+switch lacks are made. A port that UniFi gives no tagged VLAN becomes a fixed access port: without `switchport mode access` in its
+config a Catalyst port is `dynamic auto`, and the device on it could make it a trunk. Everything else in the config is left alone, and so are the VLANs of a port that is routed, in a
+port-channel, or has a voice VLAN; the log names them. The uplink and the ports in `protect` stay dynamic if they are; the log
+names those too.
 
 **Use a switch you can do without, have a console cable at hand, and save its config first.** Then:
 
 1. `mode = dry-run`, with `uplink` set, and restart the agent. **Adopt the switch now**: with `apply` an adoption is refused, because
    whoever adopts it could then change it. UniFi does not show it as connected until both sides match.
 2. The log lists what differs, and the commands. Change UniFi until the log says "the switch has it", port by port.
+   A port that is still dynamic has to be changed on the switch: type `switchport mode access` on it, or let the first config do it
+   with `first_push = apply`.
 3. `mode = apply`, restart, and change one port that does not matter.
 
 What keeps a change from doing harm:

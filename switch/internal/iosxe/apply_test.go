@@ -428,3 +428,52 @@ func TestAnUndoLeavesADescriptionThatDidNotChange(t *testing.T) {
 	r.cycles(1)
 	r.want(r.same("running.txt") && r.a.w.change == nil && !strings.Contains(r.read("sent.txt"), "description"), "sent:\n%s", r.read("sent.txt"))
 }
+
+// A port without "switchport mode access" is dynamic: it matches an access port only until a device asks for a trunk.
+func TestADynamicPortIsFixedAsAnAccessPort(t *testing.T) {
+	for _, mode := range []string{"", " switchport mode dynamic auto\n", " switchport mode dynamic desirable\n"} {
+		r := newRig(t, ModeApply)
+		dynamic := strings.Replace(r.read("running.txt"), " switchport access vlan 20\n switchport mode access\n spanning-tree", " switchport access vlan 20\n"+mode+" spanning-tree", 1)
+		r.write("running.txt", dynamic)
+		r.start = dynamic
+		r.set.Mode = ModeDryRun
+		r.restart()
+		r.c.set("v2", unifi(asIs()...))
+		r.cycles(3)
+		r.want(r.read("sent.txt") == "" && r.c.version() == "v1" && strings.Contains(r.out.String(), "port 1 (Gi1/0/1): fixed as an access port"), "a dry run")
+		r.set.Mode = ModeApply
+		r.a.w.note.Matched = false
+		r.a.saveNote()
+		r.restart()
+		r.cycles(3)
+		r.want(r.read("sent.txt") == "" && r.c.version() == "v1" && strings.Contains(r.out.String(), "HELD"), "not held")
+		r.a.matched()
+		r.offset += checkEvery
+		r.a.cycle(context.Background())
+		r.want(r.read("sent.txt") == "interface GigabitEthernet1/0/1\nswitchport mode access\nexit\nend\n", "sent:\n%s", r.read("sent.txt"))
+		r.c.down(true)
+		r.cycles(20)
+		r.want(r.same("running.txt"), "not undone")
+		r.c.down(false)
+		r.c.set("v3", unifi(asIs()...))
+		r.cycles(5)
+		r.want(r.c.version() == "v3" && !ParseRunning(r.read("running.txt"))["Gi1/0/1"].negotiates(), "not applied")
+	}
+}
+
+func TestADynamicUplinkOrProtectedPortStays(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.set.Uplink, r.set.Protect = "Gi1/0/1", []string{"Gi1/0/2"}
+	r.write("running.txt", strings.ReplaceAll(r.read("running.txt"), " switchport mode access\n", ""))
+	r.restart()
+	r.c.set("v2", unifi(with(3, "30 ap")...)) // a change elsewhere goes on
+	r.cycles(5)
+	r.want(r.c.version() == "v2" && !strings.Contains(r.read("sent.txt"), "GigabitEthernet1/0/1\n") && !strings.Contains(r.read("sent.txt"), "GigabitEthernet1/0/2\n"),
+		"%s, sent:\n%s", r.c.version(), r.read("sent.txt"))
+	r.want(strings.Contains(r.out.String(), "port 1 (Gi1/0/1): its mode is dynamic") && strings.Contains(r.out.String(), "port 2 (Gi1/0/2): its mode is dynamic"), "no word of it")
+	// Nor one that the config does not name.
+	running := map[string]PortConfig{"Gi1/0/3": {Access: 1, Native: 1}}
+	if p := MakePlan("switch.vlan.1.id=1\nswitch.vlan.1.mode=untagged\n", []string{"Gi1/0/3"}, nil, running, map[int]bool{1: true}, Rules{}); !p.Empty() {
+		t.Errorf("a port that is not in the config: %v", p.Commands)
+	}
+}
