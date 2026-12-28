@@ -17,13 +17,18 @@ void bus_lock(void);
 
 static const char *TAG = "update";
 #define TRIAL_S 300                    // new firmware that has not reported to the controller by then goes away again
+enum { WAIT_MS = 10000, REQUEST_MS = 5000, IMAGE_MS = 180000 };   // for one piece; for all of the request, which comes by itself; for all of the image (840 KB took 9 s)
 static uint8_t key[UPDATE_KEY];
 static uint8_t block[4096];
 static esp_timer_handle_t trial;
 
-static bool get(int s, void *to, size_t n)
+static bool get(int s, void *to, size_t n, int64_t end)   // end: only one sender is served at a time, so none may take as long as it likes
 {
     for (size_t at = 0; at < n;) {
+        int64_t left = (end - esp_timer_get_time()) / 1000;
+        if (left <= 0) return false;
+        if (left > WAIT_MS) left = WAIT_MS;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){.tv_sec = left / 1000, .tv_usec = left % 1000 * 1000}, sizeof(struct timeval));
         int r = recv(s, (uint8_t *)to + at, n - at, 0);
         if (r <= 0) return false;
         at += r;
@@ -39,9 +44,10 @@ static bool take(int s, const esp_partition_t *to, size_t len, const uint8_t sha
     if (esp_ota_begin(to, OTA_WITH_SEQUENTIAL_WRITES, &h) != ESP_OK) return false;   // erased as it comes: the other tasks wait for milliseconds, not seconds
     mbedtls_sha256_init(&c);
     bool ok = !mbedtls_sha256_starts(&c, 0);
+    int64_t end = esp_timer_get_time() + IMAGE_MS * 1000LL;
     for (size_t left = len; ok && left;) {
         size_t n = left < sizeof block ? left : sizeof block;
-        ok = get(s, block, n) && !mbedtls_sha256_update(&c, block, n) && esp_ota_write(h, block, n) == ESP_OK;
+        ok = get(s, block, n, end) && !mbedtls_sha256_update(&c, block, n) && esp_ota_write(h, block, n) == ESP_OK;
         left -= n;
         vTaskDelay(1);
     }
@@ -59,11 +65,10 @@ static void serve(int s)
     uint8_t hello[16 + UPDATE_NONCE], request[UPDATE_REQUEST];
     const esp_partition_t *to = esp_ota_get_next_update_partition(NULL);
     size_t len;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){.tv_sec = 10}, sizeof(struct timeval));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_sec = 10}, sizeof(struct timeval));
     memcpy(hello, UPDATE_HELLO, 16);
     random_bytes(hello + 16, UPDATE_NONCE);
-    if (send(s, hello, sizeof hello, 0) != sizeof hello || !get(s, request, sizeof request)) return;
+    if (send(s, hello, sizeof hello, 0) != sizeof hello || !get(s, request, sizeof request, esp_timer_get_time() + REQUEST_MS * 1000LL)) return;
     if (!to || !update_allowed(key, hello + 16, request, to->size, &len)) {
         ESP_LOGW(TAG, "refused");
         send(s, "R", 1, 0);

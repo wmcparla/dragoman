@@ -97,6 +97,8 @@ The first load goes over USB. After that the board takes new firmware over Wi-Fi
 - **Without a key nothing listens.** With one, the board listens on TCP port 3232. Before it writes anything the sender has to prove that it has the key, for this connection and this very image
   (HMAC-SHA256 over a number the board draws, the length and the SHA-256). The image is sent in the clear; it holds no secrets.
 - It goes to the half of the flash that is not in use. An image that breaks off or arrives changed is dropped, and the board goes on as it is.
+- One sender is served at a time. It has 5 seconds to prove itself and three minutes for the image; then the next one has its turn. Somebody who connects over and over can still keep
+  updates out, which is one more reason to let only your own machine reach the port.
 - **New firmware is on trial** until it has read the switch and the controller has answered. If it crashes before that, or five minutes pass, the board goes back to the firmware before.
 - The settings, the adoption and the config stay. The switch goes on by itself while the board restarts; with spanning tree on, the ports are shut for some seconds as after every start of the board.
 - **From a version without this** (one `factory` partition): one more load over USB, with `idf.py flash`. It leaves the settings and the adoption as they are; `setup.py` adds the key.
