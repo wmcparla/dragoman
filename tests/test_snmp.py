@@ -452,6 +452,67 @@ class SnmpTest(unittest.TestCase):
         said = [m for m in logs.output if "more than 50 entries" in m]
         self.assertEqual((len(said), len([m for m in said if "VLAN 4" in m])), (2, 1))
 
+    def slow(self, tables, seconds, **agent):
+        """A switch that takes so long for every packet."""
+        return self.backend(tables, spoil=lambda a: time.sleep(seconds) or [a], **agent)
+
+    def test_a_read_ends_in_time(self):
+        """A row at a time, each well inside TIMEOUT: one table without an end, or many that take too long together."""
+        endless = self.backend(mib())
+        rows = iter(range(1, 1 << 30))
+        endless.client._ask = lambda *_: time.sleep(0.01) or [(f"{IF}.2.{next(rows)}", b"x")]
+        for b in (endless, self.slow(mib(), 0.03)):
+            for read in (b.read_state, b.read_config):
+                with mock.patch.object(snmp, "READ_TIME", 0.2):
+                    start = time.monotonic()
+                    with self.assertRaisesRegex(TimeoutError, "longer than 0.2 s"):
+                        read()
+                    self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(len(b.read_state()[0]), 3)         # the next read has its own time
+
+    def test_a_mac_table_that_takes_too_long_is_cut(self):
+        """Somebody fills the table of a slow switch: the ports, VLANs and neighbours are still read."""
+        flood = {f"{D1D}.7.1.2.2.1.{column}.7.2.0.0.0.1.{n}": v for column, v in ((2, 1), (3, 3)) for n in range(5000)}
+        b = self.slow(mib() | flood, 0.01)
+        with mock.patch.object(snmp, "READ_TIME", 3), self.assertLogs("dragoman.snmp") as logs:
+            for _ in range(2):
+                b._read_t = 0
+                b.tick()
+                self.assertFalse(b.table_stale)
+                self.assertEqual(len(b.table()), 3)
+                self.assertTrue(0 < b.table()[0]["mac_table_count"] < 5000)
+                self.assertEqual(len(b.lldp()), 1)
+        self.assertEqual(len([m for m in logs.output if "not read in time" in m]), 1)
+
+    def test_a_large_slow_switch_has_time_enough(self):
+        """52 ports with PoE and a neighbour each, 500 VLANs and 2000 clients, and half a second for every packet."""
+        m = {k: v for k, v in mib().items() if k.startswith((snmp.UPTIME, f"{D1D}.2.7"))} | {f"{snmp.MAIN_PSE}.2.1": 370}
+        columns = [*snmp.PORT_COLUMNS.values(), *(c for both in snmp.COUNTERS.values() for c in both), f"{D1D}.1.4.1.2", f"{D1D}.2.15.1.3",
+                   f"{D1D}.2.15.1.5", f"{D1Q}.5.1.1", snmp.LAG_OF]
+        for n in range(1, 53):
+            m |= {f"{c}.{n}": n for c in columns} | {f"{IF}.3.{n}": 6, f"{IFX}.1.{n}": b"%d" % n, f"{LLDP}.3.7.1.3.{n}": b"%d" % n}
+            m |= {f"{snmp.PSE}.{c}.1.{n}": 1 for c in (3, 6, 10)}
+            m |= {f"{LLDP}.4.1.1.{c}.0.{n}.1": v for c, v in ((4, 4), (5, bytes(6)), (7, b"x"), (8, b"x"), (12, b"\0"))}
+        for v in range(1, 501):
+            m |= {f"{D1Q}.{c}.{v}": bytes(8) for c in ("3.1.2", "3.1.4")}
+        for n in range(2000):
+            m |= {f"{D1D}.7.1.2.2.1.{c}.1.2.0.0.0.{n >> 8}.{n & 255}": v for c, v in ((2, 1), (3, 3))}
+        with mock.patch.dict(os.environ, {"SNMP_POE": "1"}), tempfile.TemporaryDirectory() as tmp:
+            a = Agent(m)
+            self.addCleanup(a.sock.close)
+            os.environ.update(SNMP_HOST="127.0.0.1", SNMP_PORT=str(a.port), SNMP_COMMUNITY="public")
+            b = snmp.SnmpBackend(tmp)
+        clock, ask = [0], b.client._ask
+
+        def half_a_second(*args):
+            clock[0] += 0.5
+            return ask(*args)
+        b.client._ask = half_a_second
+        with mock.patch.object(snmp.time, "monotonic", lambda: clock[0]):
+            rows, _, neighbours, _ = b.read_state()
+            self.assertEqual((len(rows), sum(r["mac_table_count"] for r in rows), len(neighbours), len(b.poe_ports())), (52, 2000, 52, 52))
+            self.assertEqual(len(b.read_config().vlans), 500)
+
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())
         with mock.patch.object(b.client, "_ask", return_value=[]), self.assertRaises(snmp.SnmpError):

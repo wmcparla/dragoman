@@ -11,6 +11,7 @@ SNMPv2c with a small client of its own (GetBulk over UDP, no package needed). Th
 give the switch a read-only one that answers this host alone.
 """
 
+import functools
 import logging
 import os
 import random
@@ -29,6 +30,10 @@ log = logging.getLogger("dragoman.snmp")
 
 TIMEOUT, TRIES, BULK = 3, 3, 25
 MAX_ROWS = 20000       # of one table: a switch that never ends a walk must not hold the agent
+# Seconds for all tables of one read. TIMEOUT counts for one packet, so a switch that sends a row at a time could hold the agent for
+# hours. A switch with 52 ports, PoE, neighbours and 2000 clients takes 270 packets, so each may take half a second. And it is less than
+# HEARTBEAT_MAX_AGE (300), after which the agent counts as stuck. The MAC table is cut at the half: anybody can fill it.
+READ_TIME = 240
 READ_EVERY = 20
 ETHERNET = (6, 117)    # ifType ethernetCsmacd, gigabitEthernet
 
@@ -170,6 +175,7 @@ def response(data, number):
 class Client:
     def __init__(self, host, port, community):
         self.address, self.community = (host, port), community
+        self.end, self.late = None, False      # when the read under way has to be over; whether a table was cut for that
 
     def _ask(self, sock, oid):
         number = random.randrange(1, 1 << 31)
@@ -187,12 +193,17 @@ class Client:
         raise ConnectionError("no SNMP answer (address, community, or the switch's SNMP access list)")
 
     def walk(self, column, cut=False):
-        """{index: value} of one table column; {} when the switch does not have it. More than MAX_ROWS rows are an error, or with
-        `cut` the end of it: the rows read until then are returned."""
-        out, at = {}, column
+        """{index: value} of one table column; {} when the switch does not have it. More than MAX_ROWS rows, or no end in
+        time, are an error, or with `cut` the end of it: the rows read until then are returned."""
+        out, at, end = {}, column, (self.end or time.monotonic() + READ_TIME) - (READ_TIME / 2 if cut else 0)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(self.address)   # answers from any other address are dropped by the kernel
             while True:
+                if time.monotonic() > end:
+                    if cut:
+                        self.late = True
+                        return out
+                    raise TimeoutError(f"the switch's tables take longer than {READ_TIME} s")
                 got = self._ask(sock, at)
                 if not got:
                     raise SnmpError(f"{column}: an answer with nothing in it")
@@ -205,6 +216,20 @@ class Client:
                     if cut:
                         return out
                     raise SnmpError(f"{column} has more than {MAX_ROWS} rows")
+
+
+def in_time(read):
+    """A backend's method whose walks, taken together, have READ_TIME seconds."""
+    @functools.wraps(read)
+    def run(self, *args):
+        if self.client.end:         # part of a longer read
+            return read(self, *args)
+        self.client.end, self.client.late = time.monotonic() + READ_TIME, False
+        try:
+            return read(self, *args)
+        finally:
+            self.client.end = None
+    return run
 
 
 # --- meaning --------------------------------------------------------------------------------------------------------
@@ -308,6 +333,7 @@ class SnmpBackend(PolledBackend):
         self._poe_keys = {}      # {UniFi port: its index in the PoE tables}
         self._poe, self._poe_plus, self._budget, self._poe_said = {}, False, 0, None
 
+    @in_time
     def _ports(self):
         """The interface table; the port map is made from it once, and logged so it can be checked."""
         ifs = {k: self.client.walk(oid) for k, oid in PORT_COLUMNS.items()}
@@ -329,6 +355,7 @@ class SnmpBackend(PolledBackend):
         return {int(p): str(i) for p, i in self.client.walk(f"{D1D}.1.4.1.2").items()} or \
             {int(i): i for i in self.ports}
 
+    @in_time
     def read_state(self):
         ifs, base = self._ports(), self._bridge()
         counters = {}
@@ -434,14 +461,15 @@ class SnmpBackend(PolledBackend):
     def poe_status(self):
         return self._poe
 
-    def _note_cut(self, table, vid=None):
-        """Log a MAC table that walk() cut, once until it fits again."""
-        if len(table) <= MAX_ROWS:
+    def _note_cut(self, table, late, vid=None):
+        """Log a MAC table that walk() cut, for its length or because it was `late`, once until it fits again."""
+        if len(table) <= MAX_ROWS and not late:
             self._cut.discard(vid)
         elif vid not in self._cut:
             self._cut.add(vid)
-            log.info("snmp: the MAC table of %s%s has more than %d entries; the clients after those are not shown", self.host,
-                     f" for VLAN {vid}" if vid else "", MAX_ROWS)
+            log.info("snmp: the MAC table of %s%s %s; the clients after those are not shown", self.host,
+                     f" for VLAN {vid}" if vid else "", f"was not read in time, only {len(table)} entries" if late else
+                     f"has more than {MAX_ROWS} entries")
 
     def _macs(self, base):
         """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one. Any device can fill these tables with made-up
@@ -450,7 +478,7 @@ class SnmpBackend(PolledBackend):
         table = self.client.walk(f"{D1D}.7.1.2.2.1.2", cut=True)      # index: filtering database, then the MAC
         plain = {} if table else self.client.walk(f"{D1D}.4.3.1.2", cut=True)
         kind = self.client.walk(f"{D1D}.7.1.2.2.1.3" if table else f"{D1D}.4.3.1.3", cut=True)
-        self._note_cut(table or plain)
+        self._note_cut(table or plain, self.client.late)
         databases = {str(v): int(k.rpartition(".")[2]) for k, v in self.client.walk(f"{D1Q}.2.1.3").items()}
         for key, p in (table or plain).items():
             parts = key.split(".")
@@ -472,7 +500,7 @@ class SnmpBackend(PolledBackend):
         vlans = {v for v, state in self._vtp_vlans().items() if state == 1} - {1}      # 1: operational
         self._vlan_macs = {v: m for v, m in self._vlan_macs.items() if v in vlans}
         self._vlan_at = {v: self._vlan_at.get(v, 0) for v in vlans}
-        end = time.monotonic() + VLAN_BUDGET
+        end = min(time.monotonic() + VLAN_BUDGET, self.client.end - READ_TIME / 2)
         for vid in sorted(vlans, key=lambda v: (self._vlan_at[v], v)):
             if self._vlan_at[vid] > time.time() or time.monotonic() > end:
                 break
@@ -492,8 +520,9 @@ class SnmpBackend(PolledBackend):
 
     def _vlan_table(self, vid):
         client = Client(*self.client.address, f"{self.client.community}@{vid}")
+        client.end = self.client.end
         found = client.walk(f"{D1D}.4.3.1.2", cut=True)
-        self._note_cut(found, vid)
+        self._note_cut(found, client.late, vid)
         if not found:
             return {}
         kind, base = client.walk(f"{D1D}.4.3.1.3", cut=True), client.walk(f"{D1D}.1.4.1.2")
@@ -542,6 +571,7 @@ class SnmpBackend(PolledBackend):
                         "port_id": port.decode() if printable else mac(port)})
         return out
 
+    @in_time
     def read_config(self):
         ifs, base = self._ports(), self._bridge()
         tables = {"egress": f"{D1Q}.3.1.2", "untagged": f"{D1Q}.3.1.4", "egress_now": f"{D1Q}.2.1.4",
