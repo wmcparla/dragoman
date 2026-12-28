@@ -193,7 +193,7 @@ func (a *Agent) readSlow(ctx context.Context) {
 	show("show version", func(t string) { a.version, a.versionAt = ParseVersion(t), a.now() })
 }
 
-// inform does one round trip. answered says that the controller that adopted the switch answered; wait is the time to the next.
+// inform does one round trip. answered says that the controller that adopted the switch sent a new setparam; wait is the time to the next.
 func (a *Agent) inform(ctx context.Context) (answered bool, wait time.Duration) {
 	target := a.session.InformURL()
 	if p := config.URLProblem(target); p != "" {
@@ -261,7 +261,9 @@ func (a *Agent) inform(ctx context.Context) (answered bool, wait time.Duration) 
 		a.logOnce("adoption", "ADOPTION REFUSED: mode is apply. If it was you: set mode = dry-run, restart the agent, adopt it, then go back to apply")
 		return false, pendingWait
 	}
-	return key != inform.DefaultKey, a.handle(a.session.Apply(a.now(), plain))
+	// Only a setparam confirms: it carries a time that the guard has checked, while a noop has none and may be an old one played
+	// back. As long as a change waits its version is not reported, so the controller sends it with every answer.
+	return key != inform.DefaultKey && exchange.IsSetparam(plain), a.handle(a.session.Apply(a.now(), plain))
 }
 
 // backoff is the wait after a failed inform: 10 s, doubling to a minute.

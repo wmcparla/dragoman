@@ -156,7 +156,7 @@ func (a *Agent) rules() Rules { return Rules{Uplink: a.set.Uplink, Protect: a.se
 func (a *Agent) work(ctx context.Context) {
 	if a.w.change != nil {
 		if !a.w.undoing && a.now().After(a.w.deadline) {
-			a.log.Printf("config %s: no answer from the controller for %d s: undoing it", a.w.change.Version, a.set.Rollback)
+			a.log.Printf("config %s: no confirmation from the controller for %d s: undoing it", a.w.change.Version, a.set.Rollback)
 			a.w.undoing = true
 		}
 		if a.w.undoing {

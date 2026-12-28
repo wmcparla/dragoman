@@ -517,3 +517,20 @@ func TestAForgetWhileAChangeWaits(t *testing.T) {
 	r.cycles(5)
 	r.want(r.a.session.Adopted() && r.read("sent.txt") == "" && strings.Contains(r.out.String(), "HELD"), "not held:\n%s", r.read("sent.txt"))
 }
+
+// A noop has no time, so one recorded earlier can be played back: it does not show that the controller is still there.
+func TestARecordedAnswerDoesNotConfirm(t *testing.T) {
+	for name, answer := range map[string]map[string]any{"noop": {"_type": "noop", "interval": 28},
+		"noop with a time": {"_type": "noop", "interval": 28, "server_time_in_utc": 1000}, "setparam": {"_type": "setparam", "cfgversion": "v1", "server_time_in_utc": 1000}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, ModeApply)
+			r.c.set("v2", unifi(with(1, "30 other")...))
+			r.a.inform(context.Background())
+			r.c.say(seal(answer))
+			r.cycles(3)
+			r.want(r.a.w.change != nil && r.same("startup.txt"), "confirmed")
+			r.cycles(17)
+			r.want(r.same("running.txt") && r.same("startup.txt"), "not undone")
+		})
+	}
+}

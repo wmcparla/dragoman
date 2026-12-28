@@ -106,7 +106,8 @@ What keeps a change from doing harm:
 - **The uplink is never turned off and keeps its untagged VLAN.** Such a config is refused whole, as is one that would change a port in
   `protect`. If the management port `GigabitEthernet0/0` is plugged into this same switch, put that port in `protect`.
 - **Every change is read back.** If the switch did not take all of it, all of it is undone.
-- **It must survive the controller's next answer**, within `rollback` seconds, or it is undone. The agent is on the switch, so it can do
+- **The controller must still answer after it**, within `rollback` seconds, or it is undone. An empty "nothing new" answer does not
+  count, as anybody on the way could play back an old one; until a change is confirmed the controller sends the config with every answer. The agent is on the switch, so it can do
   that with the network down. If it is stopped in between, it undoes the change at its next start. A description
   comes back in plain ASCII: a letter such as `ü` is left out, and the log has the old text.
 - **Only then is it saved.** Until then a reload brings back the old config. Saving writes the whole running config, also what
