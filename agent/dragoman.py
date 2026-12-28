@@ -674,13 +674,17 @@ def handle(reply, state, backend):
             # The config that failed, sent again with every answer until it is confirmed: nothing new to keep or
             # log until its pause is over.
             return 10
-    record(reply, state, backend)
-    if kind == "setparam":
-        names = sorted(k for k in reply if not k.startswith("_"))
-        log.info("setparam with %s", ", ".join(names))
+        before = dict(state)
+        # Refused before it is kept: anyone can send one to a device that is not adopted, and enough of them would push the
+        # real messages and configs out.
         if not take_mgmt(mgmt, state, backend):
             log.info("setparam ignored: this device is not adopted")
             return 10
+        record(reply, before, backend)
+        log.info("setparam with %s", ", ".join(sorted(k for k in reply if not k.startswith("_"))))
+    else:
+        record(reply, state, backend)
+    if kind == "setparam":
         if isinstance(reply.get("mgmt_cfg"), str):
             save_text("mgmt_cfg.txt", reply["mgmt_cfg"])
         for key in ("system_cfg", "port_cfg"):

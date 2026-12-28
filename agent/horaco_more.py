@@ -19,6 +19,7 @@ TREE = frozenset({"stp", "stp-auto-edge"})             # HORACO_STP=1
 FEATURES = frozenset({"port-speed", "lacp", "isolation", "mirror", "storm-control", "storm-control-percent",
                       "egress-rate-limit", "igmp-snooping"}) | TREE
 LIMITS = {"max_aggregate_sessions": 2, "max_mirror_sessions": 1}
+PORT_MAX = 64                                          # no such switch has more ports; a higher number is not read
 GROUP_MAX = 4                                          # ports in one aggregation
 
 TRUNK, UNTRUNK = "trunk.cgi?page=group", "trunk.cgi?page=group_remove"
@@ -65,13 +66,20 @@ def _rows(page, width):
     return out
 
 
+def span(first, last, top):
+    """The numbers of a range on a page. ValueError past `top`: the page may ask for more than fits in the memory."""
+    if int(last or first) > top:
+        raise ValueError(f"{first}-{last or first}: over {top}")
+    return set(range(int(first), int(last or first) + 1))
+
+
 def _numbers(text, bundled):
     """{4, 5, 6} of "4,Trunk1"."""
     out = set()
     for part in re.split(r"[,\s]+", text):
         m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
         if m:
-            out |= set(range(int(m[1]), int(m[2] or m[1]) + 1))
+            out |= span(m[1], m[2], PORT_MAX)
         elif part in bundled.values():
             out |= {p for p, name in bundled.items() if name == part}
         elif part not in ("", "-"):

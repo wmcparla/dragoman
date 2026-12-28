@@ -37,6 +37,7 @@ REFUSED = 600            # seconds without another try after a refused login
 CONFIRM = 20             # seconds a written form has to read back; the port page takes up to 9 to show a change
 CONFIRM_TREE = 90        # the same for a form after which spanning tree starts anew: 31 in the emulator
 MAC_PAGES = 10           # pages of the MAC table read each time
+PAGE_MAX = 1024 * 1024   # bytes of one page; the real ones are a few KB
 MAX_VLANS = 32           # VLAN 1 included
 STATS, VLANS, PVIDS = "port.cgi?page=stats", "vlan.cgi?page=static", "vlan.cgi?page=port_based"
 TRUNKS, MACS, RESTART = "trunk.cgi?page=group", "mac.cgi?page=fwd_tbl", "reboot.cgi"
@@ -105,13 +106,13 @@ def port_name(text):
     return None if not m else int(m[1]) if m[1] else m[2]
 
 
-def members(text):
-    """{1, 2, 3, "Trunk1"} of "1-3,Trunk1"; the switch writes "-" for none."""
+def members(text, top=more.PORT_MAX):
+    """{1, 2, 3, "Trunk1"} of "1-3,Trunk1"; the switch writes "-" for none. ValueError for a number over `top`."""
     out = set()
     for part in re.split(r"[,\s]+", text):
         m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
         if m:
-            out |= set(range(int(m[1]), int(m[2] or m[1]) + 1))
+            out |= more.span(m[1], m[2], top)
         elif re.fullmatch(r"Trunk\d+", part):
             out.add(part)
         elif part not in ("", "-"):
@@ -209,10 +210,11 @@ def macs_of(page):
 
 def more_macs(text, shown):
     """The form that asks for the page of the MAC table after page `shown`; None on the last one."""
-    pages = re.search(r"/\s*(?:<[^>]*>\s*)*(\d+)(?:\s|<[^>]*>)*Pages", text)
+    # A tag ends at the next "<" and has a length limit: without them the time grows with the square of a hostile page's size.
+    pages = re.search(r"/\s*(?:<[^<>]{0,500}>\s*)*(\d+)(?:\s|<[^<>]{0,500}>)*Pages", text)
     if pages:                                            # V200.x
         return {"pageidx": shown + 1, "cmd": "goto"} if shown < int(pages[1]) else None
-    button = re.search(r"<input[^>]*\bid=\"?next\b[^>]*>", text)
+    button = re.search(r"<input[^<>]{0,500}\bid=\"?next\b[^<>]{0,500}>", text)
     return {"cmd": "nextpage"} if button and "disabled" not in button[0] else None
 
 
@@ -265,13 +267,13 @@ def port_type(name, r):
     if kind == "access":
         return kind, int(r[2]), frozenset(), frozenset()
     if kind == "trunk":
-        return kind, int(r[3]), frozenset(members(r[4])), frozenset()
+        return kind, int(r[3]), frozenset(members(r[4], portcfg.VLAN_MAX)), frozenset()
     if not kind.startswith("hybrid"):
         raise ValueError(f"port {name}: VLAN type {r[1]!r} is not known")
     m = re.fullmatch(r"(?:Tagged VLAN: ?([\d,\s-]*))?(?:Untagged VLAN: ?([\d,\s-]*))?", r[4])
     if not m:
         raise ValueError(f"port {name}: {r[4]!r} is not a list of VLANs")
-    return kind, int(r[3]), frozenset(members(m[1] or "")), frozenset(members(m[2] or ""))
+    return kind, int(r[3]), *(frozenset(members(cell or "", portcfg.VLAN_MAX)) for cell in m.groups())
 
 
 def typed_vlans(static, ports):
@@ -539,7 +541,7 @@ class Web:
                 conn.request("GET" if form is None else "POST", f"/{path}",
                              None if form is None else urllib.parse.urlencode(form), headers)
                 r = conn.getresponse()
-                body = webread.read(r).decode("utf-8", "replace")
+                body = webread.read(r, PAGE_MAX).decode("utf-8", "replace")
         except http.client.HTTPException as exc:
             raise OSError(f"{path}: {type(exc).__name__}") from None
         finally:

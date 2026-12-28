@@ -55,9 +55,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None   # urllib then raises HTTPError with the 30x
 
 
-def read(response):
-    """The whole body, or AnswerTooBig."""
-    body = response.read(MAX_ANSWER + 1)
-    if len(body) > MAX_ANSWER:
-        raise AnswerTooBig(f"answer over {MAX_ANSWER} bytes")
+def read(response, limit=None):
+    """The whole body, or AnswerTooBig when it is over `limit` bytes (MAX_ANSWER)."""
+    limit = limit or MAX_ANSWER
+    body = response.read(limit + 1)
+    if len(body) > limit:
+        raise AnswerTooBig(f"answer over {limit} bytes")
     return body

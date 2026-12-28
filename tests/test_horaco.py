@@ -5,6 +5,7 @@ import http.server
 import os
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.parse
@@ -76,6 +77,20 @@ class Parsing(unittest.TestCase):
         self.assertEqual(len(horaco.macs_of(page("v200-macs"))[2]), 9)
         self.assertEqual(horaco.more_macs(text("v200-macs"), 1), {"pageidx": 2, "cmd": "goto"})
         self.assertIsNone(horaco.more_macs(text("v200-macs"), 5))
+
+    def test_a_hostile_page(self):
+        # Reported by @NurstarK from an AI scan of the source: a range filled the memory, a page of "/<" held the agent for hours.
+        for call in (lambda: horaco.members("1-99999999999"), lambda: horaco.members("65"),
+                     lambda: horaco.more._numbers("1-99999999999", {}), lambda: horaco.port_type(1, ["1", "Trunk", "", "1", "1-4095"])):
+            with self.assertRaisesRegex(ValueError, "over"):
+                call()
+        self.assertEqual(len(horaco.port_type(1, ["1", "Trunk", "", "1", "1-4094"])[2]), 4094)
+        for piece in ("/<", "/ ", "/<a>", "<input ", "<input id=next ", "/<a", "/1<b>"):
+            with self.subTest(piece):
+                body = piece * (horaco.PAGE_MAX // len(piece))
+                start = time.process_time()
+                horaco.more_macs(body, 1)
+                self.assertLess(time.process_time() - start, 5)
 
     def test_config_v1(self):
         got = config("v1", 9, {"Trunk1": {4, 5}})

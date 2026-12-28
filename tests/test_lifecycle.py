@@ -288,6 +288,18 @@ class RejectedKeyTest(unittest.TestCase):
         self.assertEqual(sum("WARNING" in line for line in logs.output), 1)
 
 
+class RefusedSetparamTest(AgentCase):
+    def test_nothing_of_it_is_kept(self):
+        # Reported by @NurstarK from an AI scan of the source: the refused messages pushed the real ones and the configs out.
+        self.state.update(authkey=inform.DEFAULT_KEY, adopted=False)
+        before = dict(self.state)
+        with mock.patch.object(dragoman, "CFG_HISTORY", 2), self.assertLogs("dragoman", "INFO") as logs:
+            wait = dragoman.handle({"_type": "setparam", "cfgversion": "v9", "system_cfg": "a=b\n", "x\nforged": 1}, self.state, self.ports)
+        self.assertEqual((wait, self.state), (10, before))
+        self.assertEqual([n for n in ("messages.jsonl", "cfg") if os.path.exists(os.path.join(self.tmp.name, n))], [])
+        self.assertNotIn("forged", "\n".join(logs.output))
+
+
 class MissedForgetAgentTest(AgentCase):
     def test_by_default_a_run_of_400s_changes_nothing(self):
         # Anyone on the path can send an empty 400: it must not cost the device its key.
