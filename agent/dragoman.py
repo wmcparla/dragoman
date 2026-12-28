@@ -866,6 +866,9 @@ def main():
     elif kind == "fastiron":
         from fastiron import FastIronBackend
         ports = FastIronBackend(STATE_DIR, mac=MAC)
+    elif kind == "sg200":
+        from sg200 import SG200Backend
+        ports = SG200Backend(STATE_DIR, mac=MAC)
     elif kind == "sg350":
         from sg350 import SG350Backend
         ports = SG350Backend(STATE_DIR, mac=MAC)

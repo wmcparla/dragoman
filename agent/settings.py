@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG200_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -166,14 +166,15 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius"),
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
-            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg350` (a Cisco of the 350 and 550 series, "
+            "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, "
+            "`docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, "
             "`docs/sg350.md`) or `snmp` (TP-Link Omada, Netgear "
             "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`)."),
     Setting("DEVICE_MAC", None, "all", mac,
@@ -456,6 +457,21 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Cisco eight-port SG200 backend
+    Setting("SG200_HOST", None, "sg200", ipv4, "The switch's management IPv4 address. HTTP on a trusted network only.", required=True),
+    Setting("SG200_PORT", "80", "sg200", integer(1, 65535), "Its HTTP port."),
+    Setting("SG200_USER", None, "sg200", None, "The login used with `tools/sg200-login.py`.", required=True),
+    Setting("SG200_LOGIN_FILE", "/run/secrets/sg200.json", "sg200", None,
+            "The private file from `tools/sg200-login.py`. Mount it read-only (`docs/sg200.md`)."),
+    Setting("SG200_CHASSIS", None, "sg200", mac,
+            "The MAC on System Summary. Checked at every read, distinct from `DEVICE_MAC`.", required=True),
+    Setting("SG200_READ_EVERY", "60", "sg200", integer(30, 300), "Seconds between reads (30-300)."),
+    Setting("SG200_POE", "0", "sg200", flag, "`1` shows PoE on the SG200-08P. The agent cannot change it."),
+    Setting("SG200_UPLINK", None, "sg200", integer(1, 8), "Local uplink port, 1-8. Addresses learned here are left out of the client list.", required=True),
+    Setting("SG200_UPLINK_MAC", None, "sg200", mac, "Optional MAC of the neighbouring switch, for the topology map."),
+    Setting("SG200_UPLINK_PORT", None, "sg200", integer(1), "Port on that neighbour. Set with `SG200_UPLINK_MAC`."),
+    Setting("SG200_UPLINK_SOURCE", None, "sg200", mac, "The address to look for on the uplink if the neighbour sends from a different MAC."),
+    Setting("SG200_UPLINK_VLAN", "1", "sg200", integer(1, 4094), "The VLAN on which to look for that address."),
     # Cisco 350 and 550 series backend
     Setting("SG350_HOST", None, "sg350", host, "The switch's management address.", required=True),
     Setting("SG350_PORT", "22", "sg350", integer(1, 65535), "Its SSH port."),
@@ -572,7 +588,7 @@ SPEC = [
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
           "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
-          "snmp": "snmp", "engenius": "engenius", "image": "health check"}
+          "sg200": "sg200", "snmp": "snmp", "engenius": "engenius", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -706,7 +722,17 @@ def validate(env):
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
-    if backend in ("routeros", "swos", "swos_full", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp"):
+    if backend == "sg200":
+        if env["SG200_CHASSIS"].lower() == env["DEVICE_MAC"].lower():
+            errors.append("SG200_CHASSIS: give the agent a DEVICE_MAC different from the switch's own MAC")
+        if bool(env.get("SG200_UPLINK_MAC")) != bool(env.get("SG200_UPLINK_PORT")):
+            errors.append("SG200_UPLINK_MAC and SG200_UPLINK_PORT: set both or neither")
+        for name in ("SG200_UPLINK_MAC", "SG200_UPLINK_SOURCE"):
+            if env.get(name, "").lower() in (env["DEVICE_MAC"].lower(), env["SG200_CHASSIS"].lower()):
+                errors.append(f"{name}: expected an address of the neighbouring switch")
+        if not env.get("SG200_UPLINK_MAC") and (env.get("SG200_UPLINK_SOURCE") or env.get("SG200_UPLINK_VLAN")):
+            errors.append("SG200_UPLINK_SOURCE and SG200_UPLINK_VLAN need SG200_UPLINK_MAC and SG200_UPLINK_PORT")
+    if backend in ("routeros", "swos", "swos_full", "tplink", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp"):
         can = OPTIONAL.get(backend, frozenset())
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:
@@ -773,6 +799,13 @@ def check_or_exit(env=None, out=sys.stderr):
         problem = check_state_dir(env.get("STATE_DIR", BY_NAME["STATE_DIR"].default))
         if problem:
             errors.append(problem)
+        if env.get("DEVICE_BACKEND") == "sg200":
+            import sg200_web
+            try:
+                sg200_web.load_login(env.get("SG200_LOGIN_FILE", BY_NAME["SG200_LOGIN_FILE"].default), env["SG200_HOST"],
+                                     int(env.get("SG200_PORT", BY_NAME["SG200_PORT"].default)), env["SG200_USER"])
+            except ValueError as exc:
+                errors.append(str(exc))
     for w in warnings:
         print(f"settings: warning: {w}", file=out)
     if errors:

@@ -22,7 +22,8 @@ Whoever adopts dragoman runs the switch, as far as the backend can change it. Wh
 - **The path to the switch** depends on the backend. The Catalyst, RouterOS, Juniper, ICX, EdgeSwitch and SG350 backends pin the switch's
   identity on first use, so the first connection is the one to make on a network you trust. TP-Link Easy Smart,
   Horaco and RTLPlayground switches take their password in clear text, and SNMPv2c sends its community the same way: keep those on a
-  management network.
+  management network. A Cisco SG200 belongs there too: its login crosses plain HTTP in a form that anyone who reads it can send
+  again, for full access, and nothing proves which switch answers. Its login file (`docs/sg200.md`) is as secret as the password.
 
 `docs/protocol.md` ("Adoption", "Lifecycle", "Device SSH") has the details.
 

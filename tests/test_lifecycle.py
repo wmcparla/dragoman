@@ -482,6 +482,16 @@ class RatesTest(unittest.TestCase):
         self.assertEqual(r.apply(self.rows(1000, 0), now=120, stale=True)[0]["rx_bytes-r"], 100.0)
         self.assertEqual(r.apply(self.rows(3000, 0), now=130)[0]["rx_bytes-r"], 100.0)  # over 20 s, from 110
 
+    def test_a_port_without_a_link_has_no_rate(self):
+        r = rates.Rates()
+        up, down = {"port_idx": 1, "up": True, "tx_bytes": 0}, {"port_idx": 1, "up": False}   # a backend may leave the counters out
+        r.apply([dict(up, rx_bytes=0)], now=100)
+        self.assertEqual(r.apply([dict(up, rx_bytes=1000)], now=110)[0]["bytes-r"], 100.0)
+        self.assertEqual(r.apply([down], now=120)[0]["bytes-r"], 0.0)
+        self.assertEqual(r.apply([down], now=130, stale=True)[0]["bytes-r"], 0.0)
+        self.assertEqual(r.apply([dict(up, rx_bytes=9000)], now=140)[0]["bytes-r"], 0.0)      # a first reading again
+        self.assertEqual(r.apply([dict(up, rx_bytes=9500)], now=150)[0]["bytes-r"], 50.0)
+
     def test_inform_carries_them(self):
         state = {"authkey": KEY, "cfgversion": "v1", "adopted": True, "inform_url": "http://192.0.2.1/inform"}
         with mock.patch.object(dragoman, "RATES", rates.Rates()):

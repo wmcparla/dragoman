@@ -32,6 +32,7 @@ your UniFi gear.
 | **Brocade, Ruckus** ICX | **Working** | Starting point | Showing: a real ICX7250. Changing: a simulated switch only, no report yet | [fastiron](docs/fastiron.md) |
 | **RTLPlayground** (RTL8372/RTL8373) | Starting point | Starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
 | **Ubiquiti EdgeSwitch** | Starting point | Starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
+| **Cisco SG200-08P and SG200-08** | Starting point | No | One real SG200-08P on 1.0.8.3. SG200-08 simulated only | [sg200](docs/sg200.md) |
 | **Cisco SG350**, 350 and 550 series | Starting point | Starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | Starting point | Starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Starting point | No, except a [GS348T](docs/gs348t.md) as an option | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
@@ -89,7 +90,7 @@ and take a backup. This example is for MikroTik RouterOS.
    ```
 
    For another switch, copy its file instead: `switch-a.env` or `catalyst-3650-48.env` (Catalyst), `mikrotik-swos.env`, `mikrotik-swos-full.env`, `tplink.env`, `juniper.env`,
-   `icx.env`, `edgeswitch.env`, `sg350.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`.
+   `icx.env`, `edgeswitch.env`, `sg350.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`. For `sg200.env`, follow [the SG200 guide](docs/sg200.md) to make and mount its login file.
 
 2. Edit the files:
    - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be

@@ -1,5 +1,5 @@
 """How the agent reads the answers of the web services it asks: the controller's API, RESTCONF, RouterOS's REST,
-EnGenius's EPC, and the web pages of SwOS Lite, TP-Link Easy Smart, Horaco and RTLPlayground switches (plain HTTP, all they offer).
+EnGenius's EPC, and the web pages of SwOS Lite, TP-Link Easy Smart, Horaco, Cisco SG200 and RTLPlayground switches (plain HTTP).
 
 The HTTPS ones are trusted peers (a checked or pinned certificate), and still: an answer is read up to a limit, so one that never
 ends cannot fill the memory, one that comes a byte at a time cannot hold the agent (deadline(), within()), and a redirect is an error, as urllib would send the login on to wherever it points.

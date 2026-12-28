@@ -20,6 +20,7 @@ These exist; each guide says what it has run on.
 | `junos` | Juniper EX and QFX | `junos.py` | `docs/junos.md` |
 | `fastiron` | Brocade and Ruckus ICX | `fastiron.py`, `fastiron_plan.py` | `docs/fastiron.md` |
 | `edgeswitch` | Ubiquiti EdgeSwitch | `edgeswitch.py`, `edgeswitch_plan.py` | `docs/edgeswitch.md` |
+| `sg200` | Cisco SG200-08P and SG200-08, read-only | `sg200.py`, `sg200_web.py` | `docs/sg200.md` |
 | `sg350` | Cisco 350 and 550 series | `sg350.py`, `sg350_plan.py` | `docs/sg350.md` |
 | `snmp` | others, read-only; a Netgear GS348T can be changed | `snmp.py`, `gs348t.py` | `docs/snmp.md`, `docs/gs348t.md` |
 | `engenius` | EnGenius Private Cloud (EPC) APs, read-only | `engenius.py` | `docs/engenius.md` |
