@@ -1,11 +1,13 @@
 """The TP-Link Easy Smart backend (agent/tplink.py, docs/tplink.md), against a small web server that behaves like a
 TL-SG108PE v2: page data and answers in its form, a login by address, and a flash that a restart goes back to."""
+import contextlib
 import copy
 import http.client
 import http.server
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from unittest import mock
@@ -167,6 +169,25 @@ class TplinkTest(unittest.TestCase):
         self.assertEqual(c.ports[4], portcfg.Port(native=140))
         self.assertEqual(c.ports[8], portcfg.Port(tagged=frozenset({140})))
         self.assertEqual({c.ports[i] for i in (1, 2, 3, 5, 6, 7)}, {portcfg.Port()})
+
+    def test_a_hostile_page(self):
+        """Its time grew with the square of its size, long after the limit for reading it had ended."""
+        for piece in ("state:[", "state: [", "state:['", "state:[''", "state:['a',", "state:[1,", "state:['\\", "state:", "state: ", "['", "state:[0x"):
+            for read in (tplink.numbers, tplink.number, tplink.strings):
+                with self.subTest(piece, read=read.__name__):
+                    page = piece * (tplink.PAGE_MAX // len(piece))
+                    start = time.process_time()
+                    with contextlib.suppress(ValueError):
+                        read(page, "state")
+                    self.assertLess(time.process_time() - start, 5)
+
+    def test_brackets_in_a_vlan_name(self):
+        self.assertEqual(tplink.strings("names:[\n'a[1]',\n'b'\n],", "names"), ["a[1]", "b"])
+
+    def test_more_ports_than_there_are(self):
+        b = self.start()
+        with mock.patch.object(b.web, "_page", return_value="portNum:999999999,"), self.assertRaisesRegex(ValueError, "999999999 ports"):
+            b.read_state()
 
     def test_a_refused_login_is_not_repeated(self):
         b = self.start(password="other")

@@ -33,6 +33,8 @@ READ_EVERY = 30          # seconds between visits
 CONFIRM = 20             # seconds a written config has to read back
 REFUSED = 600            # seconds without another try after a refused login
 SPEEDS = {2: 10, 3: 10, 4: 100, 5: 100, 6: 1000}   # spd_act; 0: no link
+PAGE_MAX = 1024 * 1024   # bytes of one page; the real ones are a few KB
+PORT_MAX, VLAN_MAX = 64, 4094   # more than any of these switches has
 HALF = (2, 4)
 WITH_FLOW = (1, 6)       # speed settings for which the page sends flow control: auto and 1000M
 UNTAGGED, TAGGED, OUT = 0, 1, 2   # selType_N
@@ -46,7 +48,8 @@ READING = frozenset({("POST", "/logon.cgi"), ("GET", "/Logout.htm"), ("GET", "/V
 
 def numbers(page, key):
     """The list `key:[1,0x8]` of a page's data. Raises ValueError when it is not there."""
-    m = re.search(rf"\b{key}:\s*\[([^\]]*)\]", page)
+    # Without "[" in the list: else each start on a page of "key:[key:[" is searched to the end of the page.
+    m = re.search(rf"\b{key}:\s*\[([^\[\]]*)\]", page)
     if not m:
         raise ValueError(f"no {key} on the page: not an Easy Smart switch this backend knows")
     return [int(x, 0) for x in m[1].split(",") if x.strip()]
@@ -60,7 +63,7 @@ def number(page, key):
 
 
 def strings(page, key):
-    m = re.search(rf"\b{key}:\s*\[([^\]]*)\]", page)
+    m = re.search(rf"\b{key}:\s*\[((?:'[^']*'|[^'\[\]])*)\]", page)
     return re.findall(r"'([^']*)'", m[1]) if m else []
 
 
@@ -85,7 +88,7 @@ class Web:
             with webread.deadline(conn):
                 conn.request(method, path, None if form is None else urllib.parse.urlencode(form), headers)
                 r = conn.getresponse()
-                body = webread.read(r).decode("latin-1")
+                body = webread.read(r, PAGE_MAX).decode("latin-1")
                 self.cookie = (r.getheader("Set-Cookie") or "").partition(";")[0].strip() or self.cookie
         except http.client.HTTPException as exc:   # what it does for a page it does not have
             raise OSError(f"{page}: {type(exc).__name__}") from None
@@ -145,6 +148,8 @@ class Raw:
             raise ValueError("802.1Q VLAN is off on the switch; turn it on there first (that deletes its port-based VLANs)")
         self.count, self.most = number(vlan, "portNum"), number(vlan, "maxVids")
         ids, plain, tagged = (numbers(vlan, k) for k in ("vids", "untagMbrs", "tagMbrs"))
+        if len(ids) > VLAN_MAX:
+            raise ValueError(f"{len(ids)} VLANs: not an Easy Smart switch this backend knows")
         names = strings(vlan, "names")
         self.pvids, self.lags = numbers(pvid, "pvids"), numbers(vlan, "lagIds")
         self.state, self.speed, self.flow, self.actual = (numbers(port, k)[:self.count] for k in ("state", "spd_cfg", "fc_cfg", "spd_act"))
@@ -301,6 +306,8 @@ class TplinkBackend(PolledBackend):
 
     def _found(self, count):
         """The switch says how many ports it has."""
+        if count > PORT_MAX:
+            raise ValueError(f"{count} ports: not an Easy Smart switch this backend knows")
         if self.uplink > count:
             raise ValueError(f"TPLINK_UPLINK={self.uplink}: the switch has {count} ports")
         if any(p > count for p in self.protect):
