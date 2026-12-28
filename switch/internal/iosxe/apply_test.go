@@ -334,6 +334,7 @@ func TestVLANLists(t *testing.T) {
 // Whatever UniFi asks for, the switch either gets it or is as before, and ports that are not the agent's business stay.
 func TestRandomConfigs(t *testing.T) {
 	r := newRig(t, ModeApply)
+	r.write("running.txt", strings.Replace(r.read("running.txt"), "is up\n switchport mode access\n", "is up\n", 1)) // port 2 is dynamic
 	rnd := rand.New(rand.NewSource(1))
 	ids := []int{1, 20, 30}
 	applied := 0
@@ -350,13 +351,17 @@ func TestRandomConfigs(t *testing.T) {
 					tagged = append(tagged, fmt.Sprint(v))
 				}
 			}
-			ports[n] = fmt.Sprintf("%d/%s n%d", untagged, strings.Join(tagged, ","), rnd.Intn(100))
+			native := fmt.Sprint(untagged)
+			if rnd.Intn(12) == 0 {
+				native = "" // None
+			}
+			ports[n] = fmt.Sprintf("%s/%s n%d", native, strings.Join(tagged, ","), rnd.Intn(100))
 			if rnd.Intn(4) == 0 {
 				ports[n] += "|off"
 			}
 		}
 		before := r.read("running.txt")
-		r.write("faults.json", []string{"{}", "{}", `{"refuse":"mode trunk"}`, `{"ignore":"native"}`, `{"die":"after"}`}[rnd.Intn(5)])
+		r.write("faults.json", []string{"{}", "{}", `{"refuse":"mode trunk"}`, `{"ignore":"native"}`, `{"die":"after"}`, `{"refuse":"mode access"}`}[rnd.Intn(6)])
 		version := fmt.Sprintf("r%d", i)
 		r.c.set(version, unifi(ports...))
 		r.cycles(2)
