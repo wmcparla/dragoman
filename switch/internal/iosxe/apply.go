@@ -150,11 +150,13 @@ func (a *Agent) fullNames() map[string]string {
 	return out
 }
 
+func (a *Agent) rules() Rules { return Rules{Uplink: a.set.Uplink, Protect: a.set.Protect} }
+
 // work goes on with a change that waits, or starts the one that UniFi asks for. It runs before each inform.
 func (a *Agent) work(ctx context.Context) {
 	if a.w.change != nil {
 		if !a.w.undoing && a.now().After(a.w.deadline) {
-			a.log.Printf("config %s: no answer from the controller for %d s: undoing it", a.w.change.Version, a.set.Rollback)
+			a.log.Printf("config %s: no confirmation from the controller for %d s: undoing it", a.w.change.Version, a.set.Rollback)
 			a.w.undoing = true
 		}
 		if a.w.undoing {
@@ -178,7 +180,7 @@ func (a *Agent) work(ctx context.Context) {
 		return
 	}
 	a.logOnce("config", "")
-	plan := MakePlan(text, a.ports, a.fullNames(), running, vlans, Rules{Uplink: a.set.Uplink, Protect: a.set.Protect})
+	plan := MakePlan(text, a.ports, a.fullNames(), running, vlans, a.rules())
 	a.logOnce("notes", "%s", strings.Join(plan.Notes, "\n"))
 	if plan.Empty() {
 		a.log.Printf("config %s: the switch has it", version)
@@ -196,7 +198,7 @@ func (a *Agent) work(ctx context.Context) {
 			strings.Join(plan.Commands, "\n  "))
 	case held:
 		a.logOnce("plan", "config %s: HELD, nothing was changed. After an adoption UniFi sends its own defaults, so the first config must match the "+
-			"switch. Change these in UniFi (or set first_push = apply to overwrite the switch):\n%s", version, what)
+			"switch. Change these in UniFi, or on the switch (or set first_push = apply to overwrite the switch):\n%s", version, what)
 	default:
 		a.logOnce("plan", "")
 		a.log.Printf("config %s: applying:\n%s", version, what)
@@ -219,7 +221,7 @@ func (a *Agent) apply(ctx context.Context, version, text string, plan Plan, befo
 		var running map[string]PortConfig
 		var vlans map[int]bool
 		if running, vlans, err = a.readConfig(ctx); err == nil {
-			rest := MakePlan(text, a.ports, a.fullNames(), running, vlans, Rules{})
+			rest := MakePlan(text, a.ports, a.fullNames(), running, vlans, a.rules())
 			if !rest.Empty() {
 				err = fmt.Errorf("the switch did not take: %s", strings.Join(rest.Words, "; "))
 			}
@@ -239,11 +241,14 @@ func (a *Agent) apply(ctx context.Context, version, text string, plan Plan, befo
 func (a *Agent) takeBack(ctx context.Context) {
 	u := a.w.change
 	a.w.undoing, a.w.refused = true, u.Version
+	const descr = "description "
+	var running map[string]PortConfig
 	different := func() ([]string, error) {
-		running, vlans, err := a.readConfig(ctx)
+		now, vlans, err := a.readConfig(ctx)
 		if err != nil {
 			return nil, err
 		}
+		running = now
 		made := slices.DeleteFunc(slices.Clone(u.VLANs), func(v int) bool { return !vlans[v] })
 		return undoCommands(u.Before, running, u.Ports, a.fullNames(), made), nil
 	}
@@ -264,6 +269,12 @@ func (a *Agent) takeBack(ctx context.Context) {
 		return
 	}
 	a.logOnce("undo", "")
+	for _, p := range u.Ports {
+		was, is := u.Before[p].Lines[descr], running[p].Lines[descr]
+		if !slices.Equal(was, is) && !slices.Equal(was, sendable(was)) && slices.Equal(is, sendable(was)) {
+			a.log.Printf("%s: its description from before was %q. It came back without the characters that this agent may not send", p, strings.Join(was, ""))
+		}
+	}
 	a.log.Printf("config %s: undone, the switch has its settings from before. It is not tried again until UniFi sends another", u.Version)
 	a.w.change, a.w.undoing = nil, false
 }

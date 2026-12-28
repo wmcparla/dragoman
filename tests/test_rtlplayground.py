@@ -94,6 +94,7 @@ class _MockState:
         self.cut_on = None      # a command after which it closes every connection without an answer
         self.cut_for = 1000     # so many connections
         self.cut = 0
+        self.odd = []           # what /ports.json answers once commands were sent, one after the other
 
 
 def _make_handler(state):
@@ -133,7 +134,7 @@ def _make_handler(state):
             if parsed.path == "/information.json":
                 self._send_json(SAMPLE_INFO)
             elif parsed.path == "/ports.json":
-                self._send_json(state.ports)
+                self._send_json(state.odd.pop(0) if state.cmds and state.odd else state.ports)
             elif parsed.path == "/traffic.json":
                 self._send_json(SAMPLE_TRAFFIC)
             elif parsed.path == "/poe.json":
@@ -431,8 +432,9 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
             os.environ.update({"FIRST_PUSH": "hold", "RTLP_APPLY": apply})
             with self.subTest(apply=apply), tempfile.TemporaryDirectory() as state:
                 b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
-                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD)
+                self.assertEqual(b.apply(self.MATCHING + "switch.port.1.poe=shutdown\n"), lifecycle.HELD if apply == "1" else True)
                 self.assertTrue(b.first.held)
+                self.assertFalse(b.power_cycle(1))
                 self.assertEqual(self.state.cmds, [])
                 self.assertTrue(b.apply(self.MATCHING))
                 self.assertFalse(b.first.held)
@@ -500,6 +502,49 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
             self.assertIs(b.apply(self.MOVED), False)
         self.assertEqual(self.running(), before)
+
+    def test_an_odd_answer_after_a_change_leads_to_the_undo(self):
+        before = self.running()
+        for odd in ({"error": "busy"}, [{"name": "no number"}], [{"port": None}], ["port 1"], 7):
+            with self.subTest(odd), tempfile.TemporaryDirectory() as state:
+                self.state.cmds.clear()
+                self.state.odd, self.state.deaf_to = [odd] * 2, "poe port 2 off"   # the check and the first try of the undo
+                b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                with mock.patch.object(rtlplayground, "CONFIRM", 0.001), mock.patch.object(polled.time, "sleep"):
+                    b.differs = lambda want, seconds, d=b.differs: d(want, seconds if self.state.odd else 0.3)
+                    self.assertIs(b.apply(self.MOVED), False)
+                self.assertEqual(self.running(), before)
+
+    def test_a_change_that_breaks_off_anywhere_is_put_back(self):
+        # After the first command port 2 has left VLAN 1, and its PVID still names it.
+        before = self.running()
+        for how in ("deaf_to", "cut_on"):
+            for cmd in ("vlan 1 1 3 4 5 6", "vlan 40 2 6t", "pvid 2 40", "port 2 name Cam2", "poe port 2 off"):
+                if (how, cmd) == ("deaf_to", "vlan 1 1 3 4 5 6"):
+                    continue   # does not show when the config is read back
+                with self.subTest(how, cmd=cmd), tempfile.TemporaryDirectory() as state:
+                    setattr(self.state, how, cmd)
+                    self.state.cut_for = 1
+                    b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                    with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"):
+                        self.assertIs(b.apply(self.MOVED), False)
+                    self.assertEqual(self.running(), before)
+
+    def test_the_undo_puts_back_what_it_can_when_vlan_1_was_empty(self):
+        ports = [1, 2, 3, 4, 5, 6]
+        self.state.mgmt_vlan, self.state.deaf_to = 20, "pvid 4 1"
+        self.state.vlans = {1: {"untagged_members": [], "tagged_members": [], "name": "default", "pvid": []},
+                            20: {"untagged_members": ports, "tagged_members": [], "name": "lan", "pvid": list(ports)}}
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        cfg = "\n".join(["switch.vlan.1.id=1", "switch.vlan.2.id=20",
+                         *(f"switch.port.{i}.pvid={1 if i in (3, 4) else 20}" for i in ports)]) + "\n"
+        with mock.patch.object(rtlplayground, "CONFIRM", 0.3), mock.patch.object(polled.time, "sleep"), \
+                self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            self.assertIsNone(b.apply(cfg))
+        self.assertEqual(self.state.vlans[20]["untagged_members"], ports)
+        self.assertEqual(sorted(self.state.vlans[20]["pvid"]), ports)
+        self.assertNotIn("vlan 1 d", self.state.cmds)
+        self.assertIn("not confirmed (refusing to remove all ports from VLAN 1)", said.output[-1])   # 3 and 4 are still in it
 
     def test_a_port_the_switch_does_not_have_sends_nothing(self):
         for name in ("RTLP_UPLINK", "RTLP_PROTECT"):

@@ -24,6 +24,8 @@ static bool have;
 static config_t there;                 // as it is on the chip, with the ports in the networks their devices belong in
 static int placed[SW_PORTS];           // where that has them: access_vlan()
 static int sock[ACCESS_ASKS];
+static uint8_t was_in[SW_PORTS][ACCESS_HOSTS][6];    // who was let in when the port was looked at last
+enum { LIST = 2 * ACCESS_HOSTS };      // addresses read from a port at most, twice its devices: one can stand there once for each network
 
 static int64_t clock_ms(void) { return esp_timer_get_time() / 1000 + 1; }
 
@@ -93,16 +95,17 @@ static bool move(int port)
 // Who was let in before this board restarted still is, in the chip. A port that hears such a device stays as it is until the server has been asked.
 static void adopt(void)
 {
-    sw_seen_t seen[ACCESS_HOSTS];
+    static sw_seen_t seen[LIST];
     for (int p = 0; p < SW_PORTS; p++) {
         if (base.port[p].access != ACCESS_BY_MAC || !sw_guarded(p)) continue;
-        int n = sw_seen(p, seen, ACCESS_HOSTS);
+        int n = sw_seen(p, seen, LIST);
         for (int i = 0; i < n; i++) {
             if (!seen[i].in) continue;
             int vlan = base.vlans ? seen[i].vlan : 0;
             for (int k = 0; k < base.vlans; k++) if (base.vlan[k].id == vlan && base.vlan[k].members >> p & 1) vlan = 0;   // one of the port's own
             access_adopt(&a, p, seen[i].mac, vlan, clock_ms());
         }
+        if (n == LIST) sw_forget(p);          // there may be more who are marked; keep() puts back those who stay
     }
 }
 
@@ -129,9 +132,27 @@ uint8_t door_open(void)
 }
 
 // Marks the addresses on the port as access.c has them. First with `in` false: who has to go goes before the port changes its network.
-static void marks(int port, const sw_seen_t *seen, int n, bool in)
+static bool marks(int port, const sw_seen_t *seen, int n, bool in)
 {
-    for (int i = 0; i < n; i++) if (seen[i].in != in && access_in(&a, port, seen[i].mac) == in) sw_let(port, seen[i].mac, seen[i].vlan, in, seen[i].age);
+    bool done = true;
+    for (int i = 0; i < n; i++) if (seen[i].in != in && access_in(&a, port, seen[i].mac) == in) done &= sw_let(port, seen[i].mac, seen[i].vlan, in, seen[i].age);
+    return done;
+}
+
+// Whoever was in and no longer is loses the mark, also where the list was too short to show it: a device can fill the list with made-up addresses. The port's addresses are
+// all forgotten then, and keep() puts back those who are in.
+static bool put_out(int port, sw_seen_t *seen, int *n)
+{
+    static const uint8_t nobody[6];
+    bool gone = false;
+    if (!marks(port, seen, *n, false)) return false;
+    for (int i = 0; i < ACCESS_HOSTS; i++) gone |= memcmp(was_in[port][i], nobody, 6) && !access_in(&a, port, was_in[port][i]);
+    if (gone && *n == LIST) {
+        if (!sw_forget(port)) return false;
+        *n = 0;
+    }
+    for (int i = 0; i < ACCESS_HOSTS; i++) memcpy(was_in[port][i], access_in(&a, port, a.host[port][i].mac) ? a.host[port][i].mac : nobody, 6);
+    return true;
 }
 
 // The chip forgets a device that is silent for five minutes, and with it the mark: the first it says after that would be lost. So its entry is kept, at an age that does not
@@ -149,7 +170,7 @@ static void keep(int port, const sw_seen_t *seen, int n)
 
 static void look(int p, int64_t now)
 {
-    static sw_seen_t seen[2 * ACCESS_HOSTS];          // twice: an address can stand there once for each network
+    static sw_seen_t seen[LIST];
     bool lost;
     if (base.port[p].access != ACCESS_BY_MAC) return;
     int up = sw_link(p, &lost), n = 0;
@@ -159,9 +180,9 @@ static void look(int p, int64_t now)
         access_link(&a, p, false);
     }
     access_link(&a, p, up);
-    if (up && (n = sw_seen(p, seen, 2 * ACCESS_HOSTS)) < 0) return;
+    if (up && (n = sw_seen(p, seen, LIST)) < 0) return;
     for (int i = 0; i < n; i++) if (seen[i].age >= AGE_LATELY) access_seen(&a, p, seen[i].mac, now);
-    marks(p, seen, n, false);
+    if (!put_out(p, seen, &n)) return;                // the next look tries again
     if (access_vlan(&a, p) == placed[p]) {
         marks(p, seen, n, true);
         if (up) keep(p, seen, n);

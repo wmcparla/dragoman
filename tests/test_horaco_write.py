@@ -598,26 +598,40 @@ class Refusing(Case):
         """Issue #93: ports untagged in more VLANs than one never match UniFi, so the first config stays held."""
         s, b = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
         s.run["in"][10][4] = "U"
-        self.assertIs(self.apply(self.same()), lifecycle.HELD)
+        self.assertIs(self.apply(self.same()), True)
         self.assertIn("UniFi has no setting for what ports [4] do (also untagged in VLAN [10])", self.log)
         self.assertNotIn("set these in the controller", self.log)
         self.assertIn("dry run: would send vlan.cgi", self.log)
         with self.assertNoLogs("dragoman", "INFO"):          # once, not at every check
-            self.assertIs(b._reconcile(), lifecycle.HELD)
+            self.assertIs(b._reconcile(), True)
         self.assertEqual((s.forms, b.first.held), ([], True))
 
     def test_the_hint_is_only_for_what_unifi_cannot_say(self):
         self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
-        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertIs(self.apply(self.same(p3=(10, ()))), True)
         self.assertNotIn("UniFi has no setting", self.log)
         self.assertIn("set these in the controller", self.log)
 
     def test_both_hints_when_only_some_of_it_can_be_set(self):
         s, _ = self.start(HORACO_APPLY="0", FIRST_PUSH="hold")
         s.run["in"][10][4] = "U"
-        self.assertIs(self.apply(self.same(p3=(10, ()))), lifecycle.HELD)
+        self.assertIs(self.apply(self.same(p3=(10, ()))), True)
         self.assertIn("UniFi has no setting for what ports [4] do", self.log)
         self.assertIn("set these in the controller", self.log)
+
+    def test_read_only_hints_only_about_what_the_log_shows(self):
+        """Issue #93: a config that names no VLANs differs in them, which is not logged and so nothing to set either."""
+        for ports, hint in (({}, False), ({3: (1, (), "off")}, True)):
+            with self.subTest(hint=hint):
+                s, b = self.start(HORACO_READ_ONLY="1", HORACO_APPLY="0", FIRST_PUSH="hold")
+                s.run["in"][10][4] = "U"
+                text = "\n".join(x for x in cfg(9, ports).split("\n") if not x.startswith("switch.vlan."))
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    self.assertIs(b.apply(text), True)
+                log = "\n".join(logs.output)
+                self.assertIn("names no VLANs", log)
+                self.assertIn("UniFi has no setting for what ports [4] do", log)
+                self.assertEqual("set these in the controller" in log, hint, log)
 
     def test_a_tag_only_port_keeps_its_pvid(self):
         """Its PVID means nothing, but a switch may be managed in that VLAN (issue #93)."""

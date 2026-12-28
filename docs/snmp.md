@@ -1,7 +1,7 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
 > **Read-only by default. Showing works on older Cisco Catalysts with classic IOS; on every other switch it is a starting point.** It shows a switch in the UniFi controller; it changes one only as an option, on two kinds of switch ("Why it does not write"). It has
-> shown two real Netgear GS348T (issue #109), a Cisco Catalyst 3560V2 (issue #139) and a 2960-X (issue #146). **We have no report from a TP-Link or another Netgear
+> shown two real Netgear GS348T (issue #109), a Cisco Catalyst 3560V2 (issue #139), a 2960-X (issue #146) and a TP-Link T1500G-8T (issue #195). **We have no report from another TP-Link or Netgear
 > model yet**: it is built on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
 > switch.
 
@@ -35,8 +35,10 @@ that needs more than its port can give may do the same on other switches.
 
     snmp: UniFi port 1 is interface 49153 (gigabitEthernet 1/0/1)
 
-If that is not the order on the front of the switch, or a management port is in it, name the interfaces by number:
+VLAN interfaces are left out. If that is not the order on the front of the switch, or a management port is in it, name the interfaces by number:
 `SNMP_PORTS=49153-49176,49177-49178`. The other settings are in `docs/deploy.md`.
+
+When there are fewer ports than before, UniFi keeps showing the ones that are gone, empty. Forget the switch and adopt it again.
 
 ## What it shows
 
@@ -50,8 +52,16 @@ If that is not the order on the front of the switch, or a management port is in 
 | uptime | SNMPv2-MIB |
 | PoE, with `SNMP_POE=1` | POWER-ETHERNET-MIB, CISCO-POWER-ETHERNET-EXT-MIB |
 
-A table the switch does not have leaves its part empty. Temperature, CPU and duplex are not read. A port counts as
+A table the switch does not have leaves its part empty, also when the switch ignores the request instead of saying so; the log names
+that table once, and it is asked for again every 10 minutes. Cisco's tables are not asked for when the switch says it is another vendor's. Of a MAC table with more than 20,000 entries (one per VLAN on classic IOS)
+only about the first 20,000 are read, and the log says so. The tables of one read have four minutes together, and the MAC table
+gets no more than half of that: what is not read by then is left out, and said in the log. A switch that takes longer for the
+rest counts as one that does not answer. Temperature, CPU and duplex are not read. A port counts as
 SFP+ when it runs at 10G or its name says so.
+
+**Spanning tree shows "-" on a TP-Link?** Its web interface has two settings: one for the switch (Spanning Tree, STP Config) and a Status for
+each port (Port Config). A port whose Status is off takes no part, and the switch reports it as disabled. Turning it on can interrupt the
+network for up to about a minute.
 
 ## Classic IOS
 
@@ -149,9 +159,13 @@ speeds, traffic, clients, the LLDP neighbours in the topology, and the VLANs, re
 a modified dragoman based on 0.18.0, which reads the switch through this backend. The neighbours need the fix of
 #108, which is in no release up to 0.20.0. Only 16-character communities were tried.
 
+On a TP-Link T1500G-8T, with UniFi Network 11.1.67 on a Cloud Gateway Fiber and dragoman 0.24.1, reported by @jcesclapez in issue #195: the
+port map with `SNMP_PORTS=49153-49160`, link, speed, traffic, clients and the uplink. It does not have the standard VLAN tables, so VLANs are not
+compared. It reported spanning tree as disabled on every port, so its other states were not seen. Versions 0.23.0 and 0.24.0 cannot read it.
+
 On a RouterOS 7.25.3 CHR: ports, traffic, clients with their VLAN, spanning tree and uptime, and adoption by a UniFi
 Network 10.6.109 lab controller. On a vQFX with Junos 19.4R1: interfaces, traffic and uptime. A wrong community is
 reported as such.
 
-Not proven: every TP-Link, other Netgear and Cisco models and firmware, and link aggregation: a simulated
+Not proven: other TP-Link, Netgear and Cisco models and firmware, and link aggregation: a simulated
 switch's was shown right by Network 10.6.109 and 11.1.65, also with one link down.

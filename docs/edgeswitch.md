@@ -187,7 +187,8 @@ UniFi's defaults cannot replace settings that were made on the switch. The log n
 - When it is not right, or the switch refused a command, the ports are put back as they were, the VLANs just made are deleted, and
   nothing is saved. When the switch stops saying how something is set meanwhile, the log warns that it may differ. Only a port name stays, and a setting that the switch does not let go. The same config is not sent again until it is changed in UniFi.
 - When the switch cannot be reached, nothing is saved and the log says that turning it off and on brings its saved settings back. The
-  agent remembers the change, also when it is restarted, and finishes or undoes it before anything else.
+  agent remembers the change, also when it is restarted, and finishes or undoes it before anything else. VLANs that the old settings
+  need and that were lost with the restart of the switch, as they were not saved, are made again.
 - Every minute the settings are compared again. What was changed by hand is set back to UniFi's, at most every 10 minutes.
 
 In a dry run, and with `EDGESWITCH_READ_ONLY=1`, the code sends no command but `show ...`, `enable` and `terminal length 0`. The

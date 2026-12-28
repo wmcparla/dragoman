@@ -1,6 +1,7 @@
 """Before adoption an answer is sealed with the public default key: only one that adopts is acted on."""
 import os
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -49,6 +50,57 @@ class UnadoptedTest(unittest.TestCase):
         step = {"inform": {"_type": "setparam", "mgmt_cfg": f"authkey={KEY}\nmgmt.servers.1.url={OTHER}\ncfgversion=c1\n"}}
         r = replay.replay(None, self, ({}, [step, NOOP]))
         self.assertEqual((r.state["adopted"], r.state["authkey"], r.state["inform_url"]), (True, KEY, OTHER))
+
+
+class AdoptedMeanwhileTest(unittest.TestCase):
+    """The controller adopts over SSH while an answer to the default key is worked on."""
+
+    def setUp(self):
+        self.controllers = controllers = []
+
+        class Controller(replay.Controller):
+            def __init__(self, *args):
+                super().__init__(*args)
+                controllers.append(self)
+        p = mock.patch.object(replay, "Controller", Controller)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_forged_answer_is_not_taken_as_the_controllers(self):
+        kv = dragoman.kv
+        for mgmt in ("", f"authkey={'ee' * 16}\n"):
+            with self.subTest(mgmt=mgmt):
+                done = []
+
+                def slow_kv(text):   # as with a config so long that reading it takes a second
+                    done.append(1)
+                    if len(done) == 2:   # the fake controller reads it first
+                        self.controllers[-1].on_adopt(dragoman.INFORM_URL, KEY)
+                        self.controllers[-1].key = KEY
+                    return kv(text)
+                forged = {"_type": "setparam", "cfgversion": "forged", "system_cfg": USERS,
+                          "mgmt_cfg": f"{mgmt}mgmt.servers.1.url={OTHER}\ncfgversion=forged\n"}
+                with mock.patch.object(dragoman, "kv", slow_kv):
+                    r = replay.replay(None, self, ({}, [{"inform": forged, "sealed": "default"}, NOOP]))
+                self.assertEqual((r.state["adopted"], r.state["authkey"], r.state["inform_url"], r.state["cfgversion"]),
+                                 (True, KEY, dragoman.INFORM_URL, "?"))
+                self.assertEqual(r.backend.applied, [])
+                self.assertIsNone(r.auth.check("demo", "pw"))
+                self.assertIn("setparam ignored: sealed with the key before the adoption", r.logs)
+
+    def test_ssh_does_not_wait_for_the_switch(self):
+        waited = []
+
+        def apply(backend, system_cfg):
+            t = threading.Thread(target=self.controllers[-1].on_adopt, args=(OTHER, "ee" * 16), daemon=True)
+            t.start()
+            t.join(5)
+            waited.append(t.is_alive())
+            return True
+        step = {"inform": {"_type": "setparam", "cfgversion": "c1", "system_cfg": USERS, "mgmt_cfg": f"authkey={KEY}\n"}}
+        with mock.patch.object(replay.Backend, "apply", apply):
+            r = replay.replay(None, self, ({}, [step, NOOP]))
+        self.assertEqual((waited, r.state["authkey"]), ([False], KEY))
 
 
 class ForgottenTest(unittest.TestCase):

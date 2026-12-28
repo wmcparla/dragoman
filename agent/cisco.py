@@ -88,7 +88,7 @@ def gigabit_cage(name):
 def parse_cfg(text):
     """The parts of UniFi's system_cfg the translator understands."""
     kv = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):   # not splitlines(): it also ends a line at characters a port name may hold (portcfg.py)
         k, sep, v = line.partition("=")
         if sep:
             kv[k.strip()] = v.strip()
@@ -182,7 +182,8 @@ WITHHELD_PORT_KEYS = {"lldp-med": ("lldpmed.opmode", "lldpmed.topology_notify", 
 
 
 def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, blocked=None, own_macs=frozenset(),
-           radius=(None, None), features=None, keep_open=(), hand_svis=frozenset(), hand_routing=False):
+           radius=(None, None), features=None, keep_open=(), hand_svis=frozenset(), hand_routing=False,
+           hand_nets=()):
     """Desired IOS config as blocks: "global" (sent line by line), "@stp", "@egress" and "@dot1x" (global blocks
     sent whole when they change), one block per mapped interface, a "Port-channelN" block per aggregation, "late"
     (global lines sent after the interfaces), "monitor" (SPAN lines) and the set blocks "mrouter" and "blocked"
@@ -193,9 +194,9 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     switch's own addresses in IOS's dotted form, which are never dropped. `radius` is (CISCO_RADIUS_VRF,
     CISCO_RADIUS_SOURCE). `features` is what the backend claims (None: all): the translator of an optional feature
     the operator withholds is skipped, and its blocks left out, so nothing is written or removed for it.
-    `keep_open` (the management addresses of a switch managed in band), `hand_svis` and `hand_routing` (an SVI or
-    `ip routing` the agent did not make) come from the running config (cisco_mgmt.py). Returns (blocks, notes);
-    commands() turns two of these into the IOS commands between them."""
+    `keep_open` (the management addresses of a switch managed in band), `hand_svis`, `hand_routing` and
+    `hand_nets` (SVIs, `ip routing` and routed networks the agent did not make) come from the running config
+    (cisco_mgmt.py). Returns (blocks, notes); commands() turns two of these into the IOS commands between them."""
     out, notes = {}, list(cfg.get("notes", []))
     claimed = (lambda name: True) if features is None else features.__contains__
     # Port keys of the withheld edge-port features (the controller sends the voice line even without the LLDP-MED
@@ -212,7 +213,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
         g.append(f"qos queue-softmax-multiplier {softmax}")
     elif softmax == 0:   # IOS refuses the bare "no" form (Incomplete command); 100 is its default and not shown
         g.append("qos queue-softmax-multiplier 100")
-    svis, l3_blocks, l3_vlans, l3_notes = (cisco_l3.render(cfg["l3"], description, hand_svis, hand_routing)
+    svis, l3_blocks, l3_vlans, l3_notes = (cisco_l3.render(cfg["l3"], description, hand_svis, hand_routing, hand_nets)
                                            if claimed("l3-routing") else ({}, {}, set(), []))
     notes += l3_notes
     for vid in sorted({int(d["id"]) for d in cfg["vlans"].values()} | l3_vlans):
@@ -454,9 +455,10 @@ class CiscoBackend(Backend):
             # Any port could be the way up, and 802.1X on it would cut off every port behind it: not offered.
             self.features = self.features - {"dot1x"}
             log.info("802.1X not claimed: no uplink set (CISCO_UPLINK)")
-        # How the agent reaches the switch, and the SVIs and `ip routing` it did not make: read from the running
-        # config (cisco_mgmt.py) before the first render and with every later read. None until read.
-        self.mgmt, self._hand, self._rendered_mgmt = None, (frozenset(), False), None
+        # How the agent reaches the switch, and the SVIs, `ip routing` and networks it did not make: read from the
+        # running config (cisco_mgmt.py) before the first render and with every later read. None until read.
+        self.mgmt, self._hand = None, (frozenset(), False, ())
+        self._rendered = None   # both as the last render had them
         # A channel takes at least two ports; one SPAN session is all the agent was proven with.
         # Layer 3 as a USW Pro Aggregation claims it (64 routed networks, 256 routes): far inside a 3850's limits.
         self.limits = {"max_aggregate_sessions": min(len(self.ports) // 2, lagmirror.MAX_CHANNEL),
@@ -466,6 +468,7 @@ class CiscoBackend(Backend):
         self.ssh_timeout = 15   # seconds to wait for any answer from the switch's CLI
         self.boot = drift.BootWatch(state_dir)
         self.repairs = drift.Repairs()
+        self._bad = ()   # of the last push: the blocks with an error and the commands IOS refused
         self.verify_every = drift.interval()
         self._verify_t, self._clean, self._reapply, self._cfg = 0, None, False, None
         self.stp_mode = cisco_stp.valid_mode(cisco_stp.MODE)
@@ -521,6 +524,11 @@ class CiscoBackend(Backend):
             ifs = self.tel.interfaces()
         except Exception as exc:
             now = time.time()
+            missing = getattr(exc, "code", None) == 404 and not self._rows     # never answered: it is not there
+            if missing and not self._stale_since:
+                log.info("WARNING: %s has no RESTCONF (%s), which this backend reads the switch with. A Catalyst with classic IOS (2960, "
+                         "3560, 3750) has none: use DEVICE_BACKEND=snmp instead (docs/snmp.md). On IOS XE turn it on with `restconf`",
+                         self.host, exc)
             self._stale_since = self._stale_since or now
             if now - self._stale_since < STALE_MAX:
                 log.info("restconf read failed (%s); reporting the last port table", exc)
@@ -530,8 +538,8 @@ class CiscoBackend(Backend):
                 # the switch disconnected instead of its ports and clients as they once were.
                 if self.table_stale:
                     log.info("WARNING: restconf reads of %s have failed for %d s (%s): not informing until a read "
-                             "works, so the controller shows the switch disconnected (a refused TLS pin needs "
-                             "CISCO_REPIN=1)", self.host, int(now - self._stale_since), exc)
+                             "works, so the controller shows the switch disconnected (%s)", self.host, int(now - self._stale_since), exc,
+                             "no RESTCONF: see the first warning" if missing else "a refused TLS pin needs CISCO_REPIN=1")
                 self.table_stale = False
             return self._rows or []
         if self._stale_since:
@@ -775,7 +783,8 @@ class CiscoBackend(Backend):
             return {}
 
     def _render(self, system_cfg):
-        mgmt = self._rendered_mgmt = self.mgmt
+        mgmt = self.mgmt
+        self._rendered = (mgmt, self._hand)
         # Not read yet: no routing (as if withheld: nothing written or removed), the ACL keeps CISCO_HOST open.
         features = self.features if mgmt is not None else self.features - {"l3-routing"}
         keep_open = mgmt.keep_open if mgmt is not None else tuple(sorted(cisco_mgmt.addresses(self.host)))
@@ -853,8 +862,12 @@ class CiscoBackend(Backend):
                 log.info("WARNING: layer 3 routing no longer claimed: %s, and `ip routing` would make IOS ignore "
                          "its `ip default-gateway`; manage it through its management port and restart the agent to route on it "
                          "(docs/cisco.md, \"Management\")", self.host)
+            if mgmt.kind != "oob" and self.apply_enabled and not self.uplink:
+                log.info("WARNING: CISCO_UPLINK is not set, so a config from UniFi that cuts the agent off from %s is sent like any other: "
+                         "name the port that leads to it (docs/cisco.md, \"Management\")", self.host)
             self.mgmt = mgmt
-        self._hand = cisco_mgmt.hand_made(running, self._applied())
+        record = self._applied()
+        self._hand = (*cisco_mgmt.hand_made(running, record), cisco_mgmt.hand_networks(running, record))
 
     def _reconcile(self, desired, live=None, record=None):
         """Compare `desired` with the running config (`live`, as (running, vlans), or read now) and push the
@@ -865,12 +878,16 @@ class CiscoBackend(Backend):
         except (session.SessionError, OSError, asyncssh.Error) as exc:
             running = vlans = None
             log.info("translator: cannot read the running config of %s (%s)", self.host, exc)
-        if running is not None and self._rendered_mgmt is None and self._cfg:
-            desired = self._render(self._cfg)[0]   # rendered before the switch could be read: now it is known
+        if running is not None and self._cfg and self._rendered != (self.mgmt, self._hand):
+            # Rendered before the switch could be read, or an interface was made by hand since: now it is known.
+            desired = self._render(self._cfg)[0]
         if self.first.held:
-            return self._held(desired, running, vlans)
+            held = self._held(desired, running, vlans)
+            # A dry run changes nothing either way: UniFi must not show the switch as Provisioning for good.
+            return True if held == lifecycle.HELD and not self.apply_enabled else held
         if record is None:
             record = self._applied()
+        refused = {}
         if running is None:
             if self.apply_enabled:
                 return None   # the push would need the same session; the next drift check or reapply tries again
@@ -878,26 +895,56 @@ class CiscoBackend(Backend):
         else:
             found = drift.diff(desired, running, vlans)
             if self.apply_enabled:   # a dry run pushed nothing, so no drift is known to come back after a push
+                refused = self._refused(desired, running, vlans, record, found)
                 found = self.repairs.known(desired, found)
             base = drift.live_base(desired, running, vlans, record, found)
         cmds = commands(desired, base)
+        if running is not None and cmds and self._cuts_off(desired, running, record) and self.apply_enabled:
+            return False
+        if refused:
+            log.info("translator: IOS keeps refusing lines in %s; not sent again before their settings change in UniFi or the agent restarts",
+                     ", ".join(sorted(refused)))
         if not cmds:
-            log.info("translator: nothing to change on %s", self.host)
-            if self.apply_enabled and record != desired:
-                self._write_record(desired)   # the switch runs it already
-            return True
+            runs = drift.merge_record(desired, refused, refused)
+            if not refused:
+                log.info("translator: nothing to change on %s", self.host)
+            if self.apply_enabled and record != runs:
+                self._write_record(runs)   # the switch runs it already
+            return not refused
         log.info("translator: %d command lines for %s%s", len(cmds), self.host, "" if self.apply_enabled else " (dry run)")
         for c in cmds:
             log.info("  %s", c)
         if not self.apply_enabled:
             return True
-        return self._send(desired, cmds, base)
+        return self._send(desired, cmds, base, refused)
+
+    def _cuts_off(self, desired, running, record):
+        """True, and logged, when `desired` must not be sent because it could cut the agent off from a switch managed in band
+        (cisco_mgmt.refusals). Nothing of it is sent, as with the other backends: what one port gets may depend on another."""
+        if not self.uplink:
+            return False
+        uplink = self.ports[self.uplink - 1]
+        group = [l for l in desired[uplink] if lagmirror.GROUP_RE.match(l)]
+        beside = [(i, p) for i, p in enumerate(self.ports, start=1) if p != uplink and set(group) & set(desired[p])]
+        no = cisco_mgmt.refusals(desired, running, record, self.mgmt, [(self.uplink, uplink), *beside])
+        if no:
+            log.info("translator: %s to %s: %s", "NOT SENT" if self.apply_enabled else "dry run: would not be sent", self.host,
+                     "; ".join(no))
+        return bool(no)
+
+    def _refused(self, desired, running, vlans, record, found):
+        """{block: what the switch runs of it} for the blocks with a guard (802.1X, port security, ...) that IOS keeps refusing.
+        They are not sent again, but the record and with it the port table say what the switch does, and the config does not
+        count as applied: a port UniFi closes may be open."""
+        keys = self.repairs.refused(desired, found)
+        live = drift.live_base(desired, running, vlans, record, found) if keys else {}
+        return {k: live.get(k, []) for k in keys}
 
     def _held(self, desired, running, vlans):
         """The first config after an adoption: applied only when every difference from the running config is
         harmless (cisco_seed.harmless); otherwise nothing is sent, and the switch's own settings for what differs
-        are written into the controller, whose next config then matches. Returns lifecycle.HELD while held, so the
-        cfgversion is not reported as applied and the controller shows the device as Provisioning."""
+        are written into the controller, whose next config then matches. Returns lifecycle.HELD while held, so that (but in a
+        dry run) the cfgversion is not reported as applied and the controller shows the device as Provisioning."""
         self._held_t = time.time()
         if running is None:
             return None
@@ -999,10 +1046,10 @@ class CiscoBackend(Backend):
         if self.seeder:
             self.seeder.written.clear()
 
-    def _send(self, desired, cmds, base):
+    def _send(self, desired, cmds, base, refused=None):
         """Push cmds. Blocks that went through are recorded as desired; a block with an IOS error keeps its
-        `base` record, so it is sent again next time. Returns True, False (IOS refused lines) or None (the session
-        broke off; nothing is recorded)."""
+        `base` record, so it is sent again next time; `refused` are the blocks left out of cmds (_refused). Returns True,
+        False (IOS refused lines) or None (the session broke off; nothing is recorded)."""
         # DHCP snooping starts only if the port it trusts is trusted: a refused or skipped trust line holds back
         # the late block (it stays unrecorded and goes again with the next push).
         trust = {k for k, v in desired.items() if drift.is_interface(k) and "ip dhcp snooping trust" in v}
@@ -1014,14 +1061,15 @@ class CiscoBackend(Backend):
         for r in results:
             for e in r.errors(ios_error):
                 log.info("IOS: %s  <- %s", e, r.cmd.strip())
-        self._write_record(drift.merge_record(desired, base, failed))
+        self._bad = failed, [r.cmd for r in results if r.errors(ios_error)]
+        self._write_record(drift.merge_record(drift.merge_record(desired, base, failed), refused or {}, refused or ()))
         if failed:
             log.info("translator: IOS refused lines in %s; those blocks are sent again next time",
                      ", ".join(sorted(failed)))
         else:
             log.info("translator: applied to %s (%s)", self.host, {None: "running config only", True: "saved",
                                                                     False: "save FAILED"}[saved])
-        return not failed
+        return not failed and not refused
 
     def _rebooted(self, uptime):
         own = self.cmd.reloaded_at
@@ -1061,13 +1109,17 @@ class CiscoBackend(Backend):
         for key, d in fresh.items():
             for line in d:
                 log.info("drift on %s: %s", key, line)
+        if self._cuts_off(desired, running, self._applied()) and self.apply_enabled:
+            return
         base = drift.repair_base(desired, fresh, sections)
         cmds = commands(desired, base)
         log.info("drift: %d command lines put it back%s", len(cmds), "" if self.apply_enabled else " (dry run)")
         for c in cmds:
             log.info("  %s", c)
-        if not (self.apply_enabled and cmds) or self._send(desired, cmds, base) is not None:
-            self.repairs.pushed(desired, fresh)   # a broken session is tried again at the next check
+        self._bad = ()
+        refused = self._refused(desired, running, vlans, self._applied(), found) if self.apply_enabled else {}
+        if not (self.apply_enabled and cmds) or self._send(desired, cmds, base, refused) is not None:
+            self.repairs.pushed(desired, fresh, *self._bad)   # a broken session is tried again at the next check
 
     def _connect(self):
         # connect_timeout: an unreachable switch fails the read in seconds, not after the system's TCP timeout.
@@ -1075,7 +1127,7 @@ class CiscoBackend(Backend):
                              connect_timeout=self.ssh_timeout)
 
     async def _open(self, conn):
-        proc = await conn.create_process(term_type="vt100", term_size=(511, 50))
+        proc = await asyncio.wait_for(conn.create_process(term_type="vt100", term_size=(511, 50)), self.ssh_timeout)
         sess = session.Session(proc, self.ssh_timeout)
         await sess.start()
         await sess.run("terminal length 0")

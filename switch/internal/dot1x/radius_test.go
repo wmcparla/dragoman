@@ -210,7 +210,7 @@ func FuzzFrames(f *testing.F) {
 	own := mac{2, 0, 0, 0, 0, 1}
 	f.Add(frame(own, mac{2, 0, 0, 0, 0, 9}, []byte{eapResponse, 1, 0, 6, eapIdentity, 'a'}))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if m, e, ok := parseEAPOL(b, own); ok && (!m.station() || m == own || e.Type == eapolEAP && (len(e.EAP) < 5 || len(e.EAP) > eapMax || e.EAP[0] != eapResponse)) {
+		if m, e, ok := parseEAPOL(b, own); ok && (!m.station() || e.Type == eapolEAP && (len(e.EAP) < 5 || len(e.EAP) > eapMax || e.EAP[0] != eapResponse)) {
 			t.Errorf("% x: %v %+v", b, m, e)
 		}
 		_, _ = decode(b, 1, [16]byte{}, secret)

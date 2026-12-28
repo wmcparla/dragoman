@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"syscall"
@@ -21,6 +22,8 @@ const (
 	ndaVLAN          = 5
 	ntfMaster        = 0x04
 	nudNoARP         = 0x40
+	nudPermanent     = 0x80
+	ndmsgLen         = 12 // struct ndmsg
 	nlaHdr           = 4
 )
 
@@ -48,7 +51,9 @@ func (Netlink) SetLocked(netdev string, on bool) error {
 // Locked is the bridge ports whose locked flag is set.
 func (Netlink) Locked() (map[string]bool, error) {
 	out := map[string]bool{}
-	err := request(syscall.RTM_GETLINK, syscall.NLM_F_DUMP, make([]byte, syscall.SizeofIfInfomsg), func(m syscall.NetlinkMessage) {
+	body := make([]byte, syscall.SizeofIfInfomsg)
+	body[0] = syscall.AF_BRIDGE
+	err := request(syscall.RTM_GETLINK, syscall.NLM_F_DUMP, body, func(m syscall.NetlinkMessage) {
 		if m.Header.Type != syscall.RTM_NEWLINK || len(m.Data) < syscall.SizeofIfInfomsg {
 			return
 		}
@@ -70,37 +75,86 @@ func (Netlink) Locked() (map[string]bool, error) {
 	return out, err
 }
 
-// AddStatic makes mac a static address of a bridge port in a VLAN; an entry of the same address and VLAN moves here.
+// errPermanent is AddStatic's answer for an address the bridge has as its own.
+var errPermanent = errors.New("the bridge has it as an address of the switch")
+
+// AddStatic makes mac a static address of a bridge port in a VLAN; an entry of the same address and VLAN moves here. A permanent
+// one does not: it is how the bridge knows the switch's own address, and the kernel would replace it and never make it again.
 func (Netlink) AddStatic(netdev, mac string, vlan int) error {
-	return neigh(syscall.RTM_NEWNEIGH, syscall.NLM_F_CREATE|syscall.NLM_F_REPLACE, netdev, mac, vlan)
+	index, hw, err := station(netdev, mac)
+	if err != nil {
+		return err
+	}
+	flags := syscall.NLM_F_CREATE | syscall.NLM_F_REPLACE
+	switch own, err := permanent(index, hw, vlan); {
+	case err == syscall.ENOENT:
+		flags = syscall.NLM_F_CREATE | syscall.NLM_F_EXCL // one the kernel makes meanwhile stays
+	case err != nil:
+		return err
+	case own:
+		return errPermanent
+	}
+	return neigh(syscall.RTM_NEWNEIGH, flags|syscall.NLM_F_ACK, nudNoARP, index, hw, vlan, nil)
 }
 
-// DelStatic takes the address off the port; one that is not there is no error.
+// DelStatic takes the address off the port; one that is not there is no error. A permanent entry stays: the kernel, which makes one
+// when a port gets the address, may have put it in the place of ours.
 func (Netlink) DelStatic(netdev, mac string, vlan int) error {
-	err := neigh(syscall.RTM_DELNEIGH, 0, netdev, mac, vlan)
+	index, hw, err := station(netdev, mac)
+	if err != nil {
+		return err
+	}
+	own, err := permanent(index, hw, vlan)
+	if err == nil && !own {
+		err = neigh(syscall.RTM_DELNEIGH, syscall.NLM_F_ACK, nudNoARP, index, hw, vlan, nil)
+	}
 	if err == syscall.ENOENT {
 		return nil
 	}
 	return err
 }
 
-func neigh(typ, flags int, netdev, mac string, vlan int) error {
+// Permanent says whether the bridge of a port has mac as an address of its own in one of the VLANs. It asks for that address only: a
+// dump of the table makes the driver read the chip's.
+func (Netlink) Permanent(netdev, mac string, vlans []int) (bool, error) {
+	index, hw, err := station(netdev, mac)
+	if err != nil {
+		return false, err
+	}
+	for _, v := range vlans {
+		if own, err := permanent(index, hw, v); own || err != nil && err != syscall.ENOENT {
+			return own, err
+		}
+	}
+	return false, nil
+}
+
+// permanent is whether the entry of an address and VLAN, on whatever port it is, is a permanent one; ENOENT if there is none.
+func permanent(index int, hw net.HardwareAddr, vlan int) (own bool, err error) {
+	err = neigh(syscall.RTM_GETNEIGH, syscall.NLM_F_ACK, 0, index, hw, vlan, func(m syscall.NetlinkMessage) {
+		own = m.Header.Type == syscall.RTM_NEWNEIGH && len(m.Data) >= ndmsgLen && binary.NativeEndian.Uint16(m.Data[8:10])&nudPermanent != 0
+	})
+	return own, err
+}
+
+func station(netdev, mac string) (int, net.HardwareAddr, error) {
 	ifc, err := net.InterfaceByName(netdev)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	hw, err := net.ParseMAC(mac)
-	if err != nil {
-		return err
-	}
-	b := make([]byte, 12) // struct ndmsg
+	return ifc.Index, hw, err
+}
+
+func neigh(typ, flags int, state uint16, index int, hw net.HardwareAddr, vlan int, f func(syscall.NetlinkMessage)) error {
+	b := make([]byte, ndmsgLen)
 	b[0] = syscall.AF_BRIDGE
-	binary.NativeEndian.PutUint32(b[4:8], uint32(ifc.Index))
-	binary.NativeEndian.PutUint16(b[8:10], nudNoARP)
+	binary.NativeEndian.PutUint32(b[4:8], uint32(index))
+	binary.NativeEndian.PutUint16(b[8:10], state)
 	b[10] = ntfMaster
 	b = append(b, attr(ndaLLAddr, hw)...)
 	b = append(b, attr(ndaVLAN, binary.NativeEndian.AppendUint16(nil, uint16(vlan)))...)
-	return request(typ, flags|syscall.NLM_F_ACK, b, nil)
+	return request(typ, flags, b, f)
 }
 
 // ifinfo is a struct ifinfomsg of family AF_BRIDGE for one interface.
@@ -140,9 +194,6 @@ func attrs(b []byte, f func(typ uint16, v []byte)) {
 
 // request sends one message and reads its answer: the acknowledgement, or every message of a dump, each given to f.
 func request(typ, flags int, body []byte, f func(syscall.NetlinkMessage)) error {
-	if typ == syscall.RTM_GETLINK {
-		body[0] = syscall.AF_BRIDGE
-	}
 	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_ROUTE)
 	if err != nil {
 		return err

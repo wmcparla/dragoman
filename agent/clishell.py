@@ -6,15 +6,22 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 
 import asyncssh
 
-from polled import PolledBackend
+from pin import CLOSE_TIMEOUT
+from polled import STALE_MAX, PolledBackend
 
 log = logging.getLogger("dragoman.clishell")
 
 SSH_TIMEOUT, TIMEOUT = 30, 60       # seconds; an ICX6450 takes several for the key exchange alone
+# TIMEOUT is for each piece of an answer, so a long table from a slow switch is no failure. ANSWER_MAX is for a whole read, and for
+# all that one command of a change says: a character now and then would otherwise hold the agent for ever. After that long without
+# a good read the agent stops informing anyway.
+ANSWER_MAX = STALE_MAX
 MAX_OUTPUT = 8 * 1024 * 1024        # characters of one command
+ENDLESS = "the switch did not come to the end of its answers in time"
 # What old firmware offers and nothing newer (FastIron 08.0.30, say). Behind the current ones, so a newer release never
 # uses them.
 LEGACY = {"kex_algs": "+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
@@ -62,6 +69,7 @@ class Cli:
     def __init__(self, proc, enable_password="", timeout=TIMEOUT):
         self.proc, self.enable_password, self.timeout = proc, enable_password, timeout
         self.buf, self.host, self.at = "", None, None       # `at`: the last prompt
+        self.end = time.monotonic() + ANSWER_MAX            # of the greeting, then of what follows each command
 
     async def _until(self, found):
         """Read until found(clean text) is true; its value and the text."""
@@ -76,10 +84,12 @@ class Cli:
                 self.proc.stdin.write(" ")
             if (end := self.buf.rfind("\n") + 1) > at:
                 before, at = before + len(self.pager.findall(self.buf, at, end)), end
+            if (left := self.end - time.monotonic()) <= 0:
+                raise ConnectionError(ENDLESS)
             try:
-                chunk = await asyncio.wait_for(self.proc.stdout.read(65536), self.timeout)
+                chunk = await asyncio.wait_for(self.proc.stdout.read(65536), min(self.timeout, left))
             except asyncio.TimeoutError:
-                raise ConnectionError("the switch stopped answering") from None
+                raise ConnectionError("the switch stopped answering" if self.timeout < left else ENDLESS) from None
             if not chunk:
                 raise ConnectionError("the switch closed the session")
             self.buf += chunk
@@ -120,6 +130,7 @@ class Cli:
     def _send(self, command):
         if not self.allowed.fullmatch(command):
             raise CliError(f"not sent, not a command of this backend: {command[:60]!r}")
+        self.end = time.monotonic() + ANSWER_MAX
         self.proc.stdin.write(command + "\n")
 
     async def run(self, command):
@@ -173,15 +184,20 @@ class CliBackend(PolledBackend):
         """A session of the class `cli`, logged in and at the privileged level."""
         async with self.pins.ssh(self.host, self.port, username=self.user, password=self.password, client_keys=[],
                                  agent_path=None, connect_timeout=SSH_TIMEOUT, login_timeout=SSH_TIMEOUT, **LEGACY) as conn:
-            async with conn.create_process(term_type="vt100", term_size=(200, 0), errors="replace") as proc:
+            proc = await asyncio.wait_for(conn.create_process(term_type="vt100", term_size=(200, 0), errors="replace"), TIMEOUT)
+            try:
                 session = cli(proc, self.enable_password)
                 session.login = self.user, self.password
                 await session.start()
                 yield session
+            finally:                    # not `async with proc`: that waits without a limit for a switch that says nothing any more
+                proc.close()
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(proc.wait_closed(), CLOSE_TIMEOUT)
 
     async def _ask(self, commands, needed):
         out = {}
-        async with self._login(self.cli) as cli:
+        async with asyncio.timeout(ANSWER_MAX), self._login(self.cli) as cli:
             for c in commands:
                 try:
                     out[c] = await cli.run(c)
@@ -199,6 +215,8 @@ class CliBackend(PolledBackend):
             return asyncio.run(self._ask(commands, needed))
         except asyncssh.Error as exc:
             raise ConnectionError(str(exc) or type(exc).__name__) from None
+        except TimeoutError as exc:
+            raise ConnectionError(str(exc) or ENDLESS) from None
 
     def push(self, want, live):
         raise NotImplementedError("read-only")   # never called: apply_enabled is False

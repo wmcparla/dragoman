@@ -40,6 +40,8 @@ typedef struct {
     unsigned checks;
     bool unknown;                      // what the chip holds is not known: it is to start anew before the first config
     bool restart;                      // the controller asked for one
+    char version[24];                  // the firmware version UniFi is told: the last one it asked to install. Empty: the one built in
+    bool renew;                        // it has just changed: to be saved, and the board starts again, as after an update
     bool locating;
     const char *home_url;              // where a forgotten device goes back to
 } agent_t;

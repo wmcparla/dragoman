@@ -5,10 +5,17 @@ import collections
 import json
 import os
 import re
+import sys
 
 DIR = os.environ["IOS_DIR"]
 ConfigResult = collections.namedtuple("ConfigResult", "success command line output notes")
 DEFAULTS = ("switchport access vlan 1", "switchport trunk native vlan 1", "switchport trunk allowed vlan 1-4094")
+
+
+if sys.version_info[0] > 2:  # bytes in and out as they are, as Python 2.7 has them
+    import functools
+    open = functools.partial(open, encoding="latin-1")
+    sys.stdout.reconfigure(encoding="latin-1")
 
 
 def path(name):
@@ -110,5 +117,4 @@ def show(command):
 
 
 if __name__ == "__main__":
-    import sys
     print(show(sys.argv[1]))

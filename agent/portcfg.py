@@ -13,6 +13,7 @@ from cisco_num import ascii_int
 import seed
 
 ALL = seed.ALL   # a trunk that carries every VLAN
+VLAN_MAX = 4094
 
 
 class Port(NamedTuple):

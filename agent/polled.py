@@ -33,6 +33,10 @@ STALE_MAX = 600        # seconds of failed reads before the agent stops informin
 ERRORS = (OSError, ValueError, TimeoutError)
 
 
+class NotCompared(ValueError):
+    """The switch was read, but does not say enough to compare its config: no fault, and nothing to put right."""
+
+
 class PolledBackend(Backend, abc.ABC):
     label = docs = ""
     optional = frozenset()
@@ -185,7 +189,10 @@ class PolledBackend(Backend, abc.ABC):
             live = self.read_config()   # first: a backend may learn its ports from the switch (SNMP_PORTS=auto)
         except ERRORS as exc:
             if str(exc) != self._said:   # once, not every minute
-                log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
+                if self.read_only and isinstance(exc, NotCompared):
+                    log.info("%s: note about %s: %s. Its ports are shown all the same", self.label, self.host, exc)
+                else:
+                    log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
             self._said = str(exc)
             return None
         want, notes = portcfg.parse(self._cfg, len(self.ports))
@@ -203,13 +210,13 @@ class PolledBackend(Backend, abc.ABC):
         if self.first.held:
             if self.read_only:
                 # `found`, not `shown`: the switch's settings are still written into the controller
-                self._hold([f for f in found if not f[2]], live, words if news else [])
+                self._hold([f for f in found if not f[2]], live, words if news else [], shown)
                 return True   # nothing will ever be sent: holding would show the switch as Provisioning for good
             if any(not harmless for *_, harmless in found):
-                held = self._hold(found, live, words if news else [])
+                held = self._hold(found, live, words if news else [], shown)
                 if news and not self.apply_enabled:
                     self._dry_run(want, live)
-                return held
+                return held if self.apply_enabled else True     # a dry run changes nothing either way: no Provisioning for good
             log.info("first push: the controller's config matches %s; applying from now on", self.host)
             self.first.release()
         if not found:
@@ -257,15 +264,16 @@ class PolledBackend(Backend, abc.ABC):
         elif not self.read_only:
             self.rehearse(want, live)
 
-    def _hold(self, found, live, words):
+    def _hold(self, found, live, words, shown):
         """The first config after an adoption would change the switch: nothing is sent, and the switch's own
-        settings for the ports that differ are written into the controller, when there is access to it."""
+        settings for the ports that differ are written into the controller, when there is access to it. `words` are
+        the differences to log, from `shown`: of a read-only switch those the controller's config says something about."""
         if words:
             log.info("first push: %s the controller's config, which differs from %s:",
                      "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
-            hard = {(i, t) for i, t, harmless in found if not harmless}
+            hard = {(i, t) for i, t, harmless in shown if not harmless}
             beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
             odd = sorted(i for i, _ in beyond)
             if hard - beyond and not self.seeder:

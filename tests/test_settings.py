@@ -60,6 +60,8 @@ class OtherBackends(unittest.TestCase):
         for env, word in ((dict(ROUTEROS, ROUTEROS_PORTS="ether1-"), "ROUTEROS_PORTS"),
                           (dict(JUNOS, JUNOS_PORTS="uplink"), "JUNOS_PORTS"),
                           (dict(ROUTEROS, ROUTEROS_UPLINK="27"), "ROUTEROS_UPLINK"),
+                          (dict(ROUTEROS, ROUTEROS_PROTECT="1,27"), "ROUTEROS_PROTECT"),
+                          (dict(ROUTEROS, ROUTEROS_PROTECT="ether1"), "ROUTEROS_PROTECT"),
                           (dict(ROUTEROS, ROUTEROS_READ_ONLY="1", ROUTEROS_APPLY="1"), "ROUTEROS_APPLY"),
                           (dict(ROUTEROS, ROUTEROS_READ_ONLY="1", ROUTEROS_ALLOW_REBOOT="1"), "ROUTEROS_ALLOW_REBOOT"),
                           (dict(ROUTEROS, ROUTEROS_READ_ONLY="1", ROUTEROS_POE="150"), "ROUTEROS_POE"),
@@ -93,10 +95,10 @@ class OtherBackends(unittest.TestCase):
 
 
 class Withholding(unittest.TestCase):
-    CLASSES = {"routeros": "RouterOSBackend", "swos": "SwosBackend", "swos_full": "SwosFullBackend", "tplink": "TplinkBackend", "horaco": "HoracoBackend",
+    CLASSES = {"routeros": "RouterOSBackend", "swos": "SwosBackend", "swos_full": "SwosFullBackend", "tplink": "TplinkBackend", "zyxel": "ZyxelBackend", "horaco": "HoracoBackend",
                "rtlplayground": "RtlPlaygroundBackend", "junos": "JunosBackend", "fastiron": "FastIronBackend",
                "edgeswitch": "EdgeSwitchBackend", "sg350": "SG350Backend", "snmp": "SnmpBackend", "gs348t": "GS348TBackend",
-               "catalyst": "CatalystBackend"}
+               "catalyst": "CatalystBackend", "sg200": "SG200Backend"}
 
     def test_the_check_allows_what_each_backend_can_withhold(self):
         for name, cls in self.CLASSES.items():
@@ -131,7 +133,7 @@ class DocsMatchCode(unittest.TestCase):
         self.assertEqual(block, settings.markdown_table(), "run python3 tools/env-table.py")
 
     def test_docs_name_only_real_settings(self):
-        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|SG350|SNMP|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
+        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|SG200|SG350|SNMP|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
         paths = [os.path.join(DOCS, fn) for fn in os.listdir(DOCS) if fn.endswith(".md")]
         paths.append(os.path.join(tests.util.ROOT, "README.md"))
         for path in paths:
@@ -191,7 +193,7 @@ class Validate(unittest.TestCase):
                "HEARTBEAT_MAX_AGE": "5"}
         errs = "\n".join(self.errors(env))
         for name in ("DEVICE_SSH_PORT='70000': must be 1-65535",
-                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, swos_full, tplink, horaco, rtlplayground, junos, fastiron, edgeswitch, sg350, snmp, engenius, netgear_nsdp",
+                     "DEVICE_BACKEND='simulated': must be one of sim, cisco, routeros, swos, swos_full, tplink, zyxel, horaco, rtlplayground, junos, fastiron, edgeswitch, sg350, snmp, engenius, sg200, netgear_nsdp",
                      "DEVICE_MAC='01:00:5e:00:00:01': is a multicast", "DEVICE_IP='controller': must be an IPv4",
                      "INFORM_URL='controller:8080'", "DEVICE_SYSID='0xeb36': must be a whole number",
                      "HEARTBEAT_MAX_AGE='5': must be at least 30"):
@@ -253,6 +255,15 @@ class Validate(unittest.TestCase):
         both = dict(NETGEAR, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56",
                     NETGEAR_NSDP_UPLINK_PORT_ID="Port 2")
         self.assertEqual(self.errors(both), [])
+
+    def test_an_epc_over_http_warns_and_cannot_be_pinned(self):
+        epc = dict(DEVICE_BACKEND="engenius", DEVICE_MAC="02:00:00:00:00:01", INFORM_URL="http://192.0.2.1:8080/inform",
+                   EPC_URL="http://192.0.2.2", EPC_EMAIL="a@example.com", EPC_PASSWORD="p")
+        errs, warns = settings.validate(epc)
+        self.assertEqual((errs, len(warns)), ([], 1))
+        self.assertIn("clear text", warns[0])
+        self.assertIn("EPC_TLS_PIN=1: not possible with an http:// EPC_URL", self.errors(dict(epc, EPC_TLS_PIN="1"))[0])
+        self.assertEqual(settings.validate(dict(epc, EPC_URL="https://192.0.2.2", EPC_TLS_PIN="1")), ([], []))
 
     def test_controller_access_is_checked_whole(self):
         self.assertEqual(self.errors(dict(CISCO, CONTROLLER_URL="https://192.0.2.1", CONTROLLER_USER="admin")),

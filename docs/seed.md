@@ -24,12 +24,16 @@ harmless (`cisco_seed.harmless`):
 
 Anything else holds the config: nothing is sent, and the log says what the push would have changed, block by
 block (`first push: HOLDING ...`, once per distinct set of differences, and again as `STILL HOLDING` each hour).
-A held config is not reported as applied: the agent keeps the earlier cfgversion with `commit_errors` ("held: ..."),
+A held config is not reported as applied, except in a dry run (below): the agent keeps the earlier cfgversion with `commit_errors` ("held: ..."),
 so the controller shows the device as Provisioning for as long as the hold lasts, and retries it with the usual
 pause (docs/protocol.md, "Lifecycle"). Some holds never end by themselves (a hostname the controller renders
 differently, different spanning-tree priorities per VLAN, a site-wide setting): Provisioning is where the operator
 sees them. While held, the drift check does not run either. A `show vlan brief` that lists no VLAN 1 (cut short, or
 output the parser does not know) holds the config too: with no VLANs every trunk narrowing would read as harmless.
+
+In a dry run (`_APPLY=0`) the config counts as taken, held or not: nothing is sent either way, and for somebody who is only looking the switch would stay in
+Provisioning, "Getting Ready" in the app, for good. The log still says what differs. When changes are turned on, the agent no longer reports that config:
+Network 11.1.65 then shows Provisioning until it matches, 10.6.109 as soon as something is changed on the switch in UniFi.
 
 Once a config passes, the hold ends for good (`first-push.json` in the state directory) and the harmless lines are
 pushed; from then on the controller's configs are applied as always. That push is worked out from the running
@@ -142,7 +146,7 @@ Without `CONTROLLER_URL` the log names every difference and says to set those po
 
 ## Adoption with applying on
 
-While a backend applies (`CISCO_APPLY=1`, `ROUTEROS_APPLY=1`, `SWOS_APPLY=1`, `TPLINK_APPLY=1`, `HORACO_APPLY=1` or `JUNOS_APPLY=1`), an adoption with the
+While a backend applies (`CISCO_APPLY=1`, `ROUTEROS_APPLY=1`, `SWOS_APPLY=1`, `TPLINK_APPLY=1`, `ZYXEL_APPLY=1`, `HORACO_APPLY=1` or `JUNOS_APPLY=1`), an adoption with the
 factory login is refused: that login is public, and whoever adopts the agent runs the switch. It is let through when both hold: the first push is held (`FIRST_PUSH=hold`), and
 the new inform URL reaches the same controller as `INFORM_URL` (same port, host names resolving to a common
 address). An adoption into any other controller is still refused. An adoption over the inform alone (below) needs

@@ -346,6 +346,42 @@ class Writing(unittest.TestCase):
         self.assertTrue(self.backend().apply(config(CHANGE)))
         self.assertEqual((self.sw.saves, self.sw.flash), (1, self.sw.run))
 
+    def test_a_change_cut_off_after_one_that_was_not_saved(self):
+        for settings in (self.sw.run, self.sw.flash):
+            settings["vlans"][1]["stp"] = "spanning-tree 802-1w"      # a new VLAN gets it too
+        b = self.ready(FASTIRON_SAVE="0")
+        nets = [*NETS, (40, "exclude")]
+        self.assertTrue(b.apply(config({5: {"pvid": 40, "@1": "exclude", "@4": "untagged"}}, nets)))
+        before = copy.deepcopy(self.sw.run)
+        self.sw.strike["disable"] = "drop"
+        self.assertIsNone(b.apply(config({5: {"pvid": 20, "@1": "exclude", "@2": "untagged"}, 6: {"status": "disabled"}}, nets)))
+        self.sw.strike.clear()
+        self.sw.restart()                                      # which takes VLAN 40 away, as nothing was saved
+        b = self.backend(FASTIRON_SAVE="0")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.sw.strike["spanning-tree 802-1w"] = "cut"     # the undo is cut off as well, with the VLAN made but not set
+            with self.assertRaises(ConnectionError):
+                b.unsettled()
+            self.sw.strike.clear()
+            self.assertIs(self.backend(FASTIRON_SAVE="0").unsettled(), False)
+        self.assertEqual((self.sw.run["ports"], self.sw.run["vlans"][40]), (before["ports"], before["vlans"][40]))
+        self.assertIn("lost VLANs [40]", "\n".join(logs.output))
+        self.assertIn("vlan 20, vlan 30 changed meanwhile", "\n".join(logs.output))
+        self.assertTrue(b.apply(config({7: {"status": "disabled"}}, nets)))
+
+    def test_an_undo_after_a_restart_names_what_else_is_gone(self):
+        b = self.ready(FASTIRON_SAVE="0")
+        self.assertTrue(b.apply(config({9: {"status": "disabled"}}, NETS)))
+        self.sw.strike["disable"] = "drop"
+        self.assertIsNone(b.apply(config({9: {"status": "disabled"}, 5: {"pvid": 20, "@1": "exclude", "@2": "untagged"}, 6: {"status": "disabled"}}, NETS)))
+        self.sw.strike.clear()
+        self.sw.restart()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(self.backend(FASTIRON_SAVE="0").unsettled(), False)
+        said = "\n".join(logs.output)
+        self.assertIn("1/1/9", said[said.index("the change is undone"):])
+        self.assertNotIn("runs its settings from before", said)
+
     def test_saving(self):
         b = self.ready(FASTIRON_SAVE="0")
         self.assertTrue(b.apply(config(CHANGE)))

@@ -84,8 +84,10 @@ in `SWOS_PROTECT` until you trust it.
 - Only ports that differ are touched. What a port has that UniFi cannot say (a mode other than strict, Force VLAN ID) stays until
   its VLANs change; the port is then made strict. A VLAN keeps its name and settings, also without members. UniFi does not send the
   names of networks: a VLAN the agent adds has none.
-- VLANs are widened before a port moves and narrowed after. What was written is read back for up to 30 s, and if it differs the
-  pages that were sent are put back as they were read.
+- VLANs are widened before a port moves and narrowed after. What was written is read back for up to 30 s, VLAN mode, "VLAN
+  Receive" and Force VLAN ID included, and if it differs the pages that were sent are put back as they were read. They count as put
+  back only when every setting on them reads back as before; otherwise the log warns to check the switch's web page,
+  and the next try writes these ports again, until they are strict (not across a restart of the agent).
 - A port whose default VLAN is 1 without being a member of it is what the controller calls "Default" there, and is left so: VLAN 1 is
   not added.
 - **VLAN 1 for another port.** Moving a port to VLAN 1 ("Default") adds the row for it if the switch has none. Switching a port off and

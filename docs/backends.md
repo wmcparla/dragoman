@@ -15,11 +15,13 @@ These exist; each guide says what it has run on.
 | `swos` | MikroTik SwOS Lite | `swos.py` | `docs/swos.md` |
 | `swos_full` | MikroTik full SwOS | `swos_full.py`, `swos_full_plan.py` | `docs/swos_full.md` |
 | `tplink` | TP-Link Easy Smart | `tplink.py` | `docs/tplink.md` |
+| `zyxel` | Zyxel GS1200 | `zyxel.py` | `docs/zyxel.md` |
 | `horaco` | Horaco and the same under other brands | `horaco.py`, `horaco_more.py` | `docs/horaco.md` |
 | `rtlplayground` | RTL8372 and RTL8373 on RTLPlayground | `rtlplayground.py`, `rtlplayground_client.py` | `docs/rtlplayground.md` |
 | `junos` | Juniper EX and QFX | `junos.py` | `docs/junos.md` |
 | `fastiron` | Brocade and Ruckus ICX | `fastiron.py`, `fastiron_plan.py` | `docs/fastiron.md` |
 | `edgeswitch` | Ubiquiti EdgeSwitch | `edgeswitch.py`, `edgeswitch_plan.py` | `docs/edgeswitch.md` |
+| `sg200` | Cisco SG200-08P and SG200-08, read-only | `sg200.py`, `sg200_web.py` | `docs/sg200.md` |
 | `sg350` | Cisco 350 and 550 series | `sg350.py`, `sg350_plan.py` | `docs/sg350.md` |
 | `netgear_nsdp` | Netgear ProSAFE Plus (GS108PEv2, GS116Ev2, JGS516PE; JGS516PE untested) | `netgear_nsdp.py` | `docs/netgear-nsdp.md` |
 | `snmp` | others, read-only; a Netgear GS348T can be changed | `snmp.py`, `gs348t.py` | `docs/snmp.md`, `docs/gs348t.md` |
@@ -69,7 +71,8 @@ what it would send, also while the first config is held.
 Read port names through `portcfg.clean_name()`, or one with a sign the controller's name loses never matches.
 
 `clishell.CliBackend` (`agent/clishell.py`) adds a login over SSH for a switch with a command line: the prompt, paging, `enable`,
-and a list of the only commands that may be sent. ICX, EdgeSwitch and SG350 use it. `agent/cliwrite.py` adds the changing side for a switch
+and a list of the only commands that may be sent. ICX, EdgeSwitch and SG350 use it. A switch may be silent for a minute (three while it
+saves), and a whole read, or all that one command of a change says, may take ten. `agent/cliwrite.py` adds the changing side for a switch
 that runs a command at once and forgets it at a restart until it is saved: a second list of commands, the journal, reading back,
 taking back and saving. Such a backend adds a planner: the states of its ports, and the commands from one to another.
 

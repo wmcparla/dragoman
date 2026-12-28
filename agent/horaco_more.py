@@ -19,6 +19,7 @@ TREE = frozenset({"stp", "stp-auto-edge"})             # HORACO_STP=1
 FEATURES = frozenset({"port-speed", "lacp", "isolation", "mirror", "storm-control", "storm-control-percent",
                       "egress-rate-limit", "igmp-snooping"}) | TREE
 LIMITS = {"max_aggregate_sessions": 2, "max_mirror_sessions": 1}
+PORT_MAX = 64                                          # no such switch has more ports; a higher number is not read
 GROUP_MAX = 4                                          # ports in one aggregation
 
 TRUNK, UNTRUNK = "trunk.cgi?page=group", "trunk.cgi?page=group_remove"
@@ -65,13 +66,20 @@ def _rows(page, width):
     return out
 
 
+def span(first, last, top):
+    """The numbers of a range on a page. ValueError past `top`: the page may ask for more than fits in the memory."""
+    if int(last or first) > top:
+        raise ValueError(f"{first}-{last or first}: over {top}")
+    return set(range(int(first), int(last or first) + 1))
+
+
 def _numbers(text, bundled):
     """{4, 5, 6} of "4,Trunk1"."""
     out = set()
     for part in re.split(r"[,\s]+", text):
         m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
         if m:
-            out |= set(range(int(m[1]), int(m[2] or m[1]) + 1))
+            out |= span(m[1], m[2], PORT_MAX)
         elif part in bundled.values():
             out |= {p for p, name in bundled.items() if name == part}
         elif part not in ("", "-"):
@@ -89,9 +97,10 @@ def _rate(text):
 
 def _field(text, name):
     """The value of an input, or the selected option of a select."""
-    m = re.search(rf'<input[^>]*\bname="{name}"[^>]*\bvalue="(\d+)"', text)
+    # A tag has a length limit, and a select ends where the next one starts: see horaco.more_macs().
+    m = re.search(rf'<input[^<>]{{0,500}}\bname="{name}"[^<>]{{0,500}}\bvalue="(\d+)"', text)
     if not m:
-        m = re.search(rf'<select[^>]*\bname="{name}"[^>]*>(?:(?!</select>).)*?<option value="(\d+)"\s+selected', text, re.S)
+        m = re.search(rf'<select[^<>]{{0,500}}\bname="{name}"[^<>]{{0,500}}>(?:(?!</?select).)*?<option value="(\d+)"\s+selected', text, re.S)
     if not m:
         raise ValueError(f"no {name} on a settings page: not a switch this backend knows")
     return m[1]

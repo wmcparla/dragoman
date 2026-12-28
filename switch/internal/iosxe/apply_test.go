@@ -334,6 +334,7 @@ func TestVLANLists(t *testing.T) {
 // Whatever UniFi asks for, the switch either gets it or is as before, and ports that are not the agent's business stay.
 func TestRandomConfigs(t *testing.T) {
 	r := newRig(t, ModeApply)
+	r.write("running.txt", strings.Replace(r.read("running.txt"), "is up\n switchport mode access\n", "is up\n", 1)) // port 2 is dynamic
 	rnd := rand.New(rand.NewSource(1))
 	ids := []int{1, 20, 30}
 	applied := 0
@@ -350,13 +351,17 @@ func TestRandomConfigs(t *testing.T) {
 					tagged = append(tagged, fmt.Sprint(v))
 				}
 			}
-			ports[n] = fmt.Sprintf("%d/%s n%d", untagged, strings.Join(tagged, ","), rnd.Intn(100))
+			native := fmt.Sprint(untagged)
+			if rnd.Intn(12) == 0 {
+				native = "" // None
+			}
+			ports[n] = fmt.Sprintf("%s/%s n%d", native, strings.Join(tagged, ","), rnd.Intn(100))
 			if rnd.Intn(4) == 0 {
 				ports[n] += "|off"
 			}
 		}
 		before := r.read("running.txt")
-		r.write("faults.json", []string{"{}", "{}", `{"refuse":"mode trunk"}`, `{"ignore":"native"}`, `{"die":"after"}`}[rnd.Intn(5)])
+		r.write("faults.json", []string{"{}", "{}", `{"refuse":"mode trunk"}`, `{"ignore":"native"}`, `{"die":"after"}`, `{"refuse":"mode access"}`}[rnd.Intn(6)])
 		version := fmt.Sprintf("r%d", i)
 		r.c.set(version, unifi(ports...))
 		r.cycles(2)
@@ -384,5 +389,153 @@ func TestRandomConfigs(t *testing.T) {
 	}
 	if applied < 5 || applied > 24 {
 		t.Errorf("%d of 25 applied: the test does not test much", applied)
+	}
+}
+
+// A description from before may hold what the agent may not send. The rest is undone all the same.
+func TestAnUndoWithADescriptionThatCannotBeSent(t *testing.T) {
+	for name, c := range map[string]struct{ was, want string }{"a letter": {"Büro 1", "Bro 1"}, "Latin-1": {"B\xfcro", "Bro"},
+		"nothing left": {"üü", ""}, "a control character": {"a\x03 b", "a b"}, "too long": {strings.Repeat("a", 300), strings.Repeat("a", 240)}} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart %v", name, restart), func(t *testing.T) {
+				r := newRig(t, ModeApply)
+				r.write("running.txt", strings.Replace(r.read("running.txt"), "description desk\n", "description "+c.was+"\n", 1))
+				ports := with(1, "30 other")
+				ports[2] = "30 ap"
+				r.c.set("v2", unifi(ports...))
+				r.a.inform(context.Background())
+				r.c.down(true)
+				r.cycles(1)
+				r.want(ParseRunning(r.read("running.txt"))["Gi1/0/1"].Name == "other", "nothing was changed")
+				if restart {
+					r.restart()
+				}
+				r.cycles(20)
+				p := ParseRunning(r.read("running.txt"))
+				r.want(p["Gi1/0/1"].Access == 20 && p["Te1/0/37"].Native == 20 && r.a.w.change == nil, "not undone")
+				r.want(p["Gi1/0/1"].Name == c.want, "description %q", p["Gi1/0/1"].Name)
+				r.want(strings.Contains(r.out.String(), "Gi1/0/1: its description from before was"), "the log does not say so")
+			})
+		}
+	}
+}
+
+// A port that keeps such a description through the change keeps it through the undo.
+func TestAnUndoLeavesADescriptionThatDidNotChange(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.write("running.txt", strings.Replace(r.read("running.txt"), "description desk\n", "description B\xfcro\n", 1))
+	r.start = r.read("running.txt")
+	r.c.set("v2", unifi(with(1, "30 Port 1")...))
+	r.a.inform(context.Background())
+	r.c.down(true)
+	r.cycles(1)
+	r.restart()
+	r.cycles(1)
+	r.want(r.same("running.txt") && r.a.w.change == nil && !strings.Contains(r.read("sent.txt"), "description"), "sent:\n%s", r.read("sent.txt"))
+}
+
+// A port without "switchport mode access" is dynamic: it matches an access port only until a device asks for a trunk.
+func TestADynamicPortIsFixedAsAnAccessPort(t *testing.T) {
+	for _, mode := range []string{"", " switchport mode dynamic auto\n", " switchport mode dynamic desirable\n"} {
+		r := newRig(t, ModeApply)
+		dynamic := strings.Replace(r.read("running.txt"), " switchport access vlan 20\n switchport mode access\n spanning-tree", " switchport access vlan 20\n"+mode+" spanning-tree", 1)
+		r.write("running.txt", dynamic)
+		r.start = dynamic
+		r.set.Mode = ModeDryRun
+		r.restart()
+		r.c.set("v2", unifi(asIs()...))
+		r.cycles(3)
+		r.want(r.read("sent.txt") == "" && r.c.version() == "v1" && strings.Contains(r.out.String(), "port 1 (Gi1/0/1): fixed as an access port"), "a dry run")
+		r.set.Mode = ModeApply
+		r.a.w.note.Matched = false
+		r.a.saveNote()
+		r.restart()
+		r.cycles(3)
+		r.want(r.read("sent.txt") == "" && r.c.version() == "v1" && strings.Contains(r.out.String(), "HELD"), "not held")
+		r.a.matched()
+		r.offset += checkEvery
+		r.a.cycle(context.Background())
+		r.want(r.read("sent.txt") == "interface GigabitEthernet1/0/1\nswitchport mode access\nexit\nend\n", "sent:\n%s", r.read("sent.txt"))
+		r.c.down(true)
+		r.cycles(20)
+		r.want(r.same("running.txt"), "not undone")
+		r.c.down(false)
+		r.c.set("v3", unifi(asIs()...))
+		r.cycles(5)
+		r.want(r.c.version() == "v3" && !ParseRunning(r.read("running.txt"))["Gi1/0/1"].negotiates(), "not applied")
+	}
+}
+
+func TestADynamicUplinkOrProtectedPortStays(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.set.Uplink, r.set.Protect = "Gi1/0/1", []string{"Gi1/0/2"}
+	r.write("running.txt", strings.ReplaceAll(r.read("running.txt"), " switchport mode access\n", ""))
+	r.restart()
+	r.c.set("v2", unifi(with(3, "30 ap")...)) // a change elsewhere goes on
+	r.cycles(5)
+	r.want(r.c.version() == "v2" && !strings.Contains(r.read("sent.txt"), "GigabitEthernet1/0/1\n") && !strings.Contains(r.read("sent.txt"), "GigabitEthernet1/0/2\n"),
+		"%s, sent:\n%s", r.c.version(), r.read("sent.txt"))
+	r.want(strings.Contains(r.out.String(), "port 1 (Gi1/0/1): its mode is dynamic") && strings.Contains(r.out.String(), "port 2 (Gi1/0/2): its mode is dynamic"), "no word of it")
+	// Nor one that the config does not name.
+	running := map[string]PortConfig{"Gi1/0/3": {Access: 1, Native: 1}}
+	if p := MakePlan("switch.vlan.1.id=1\nswitch.vlan.1.mode=untagged\n", []string{"Gi1/0/3"}, nil, running, map[int]bool{1: true}, Rules{}); !p.Empty() {
+		t.Errorf("a port that is not in the config: %v", p.Commands)
+	}
+}
+
+// IOS has no trunk without a native VLAN, so such a port stays as it is, and the log must say so.
+func TestAPortWithoutANativeVLANIsNamed(t *testing.T) {
+	for _, want := range []string{"/ desk", "/30 desk"} {
+		r := newRig(t, ModeApply)
+		r.c.set("v2", unifi(with(1, want)...))
+		r.cycles(3)
+		r.want(r.read("sent.txt") == "", "sent:\n%s", r.read("sent.txt"))
+		r.want(strings.Contains(r.out.String(), "port 1 (Gi1/0/1): NOT DONE") && strings.Contains(r.out.String(), "keeps untagged VLAN 20, tagged none"), "no word of it")
+	}
+	// A switch that has it already needs no word.
+	running := ParseRunning("interface GigabitEthernet1/0/1\n switchport trunk allowed vlan 30\n switchport mode trunk\n!\n")
+	if p := MakePlan(unifi("/30 desk"), []string{"Gi1/0/1"}, nil, running, map[int]bool{1: true, 20: true, 30: true}, Rules{}); len(p.Notes) != 0 {
+		t.Errorf("%v", p.Notes)
+	}
+}
+
+// A Forget is an answer too, but it must not confirm the change that waits, nor end the hold on the next first config.
+func TestAForgetWhileAChangeWaits(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.c.set("v2", unifi(with(1, "30 desk")...))
+	r.cycles(2)
+	r.want(r.a.w.change != nil, "no change waits")
+	r.c.say(seal(map[string]any{"_type": "setdefault", "server_time_in_utc": clock.Add(1)}))
+	r.cycles(1)
+	r.want(!r.a.session.Adopted() && !r.a.w.note.Matched, "still adopted or matched")
+	r.c.say(nil)
+	r.c.forget()
+	r.cycles(1)
+	r.want(r.same("running.txt") && r.same("startup.txt") && r.a.w.change == nil, "not undone, or saved")
+	r.c.set("d1", unifi("1/20,30 Port 1", "1/20,30 Port 2", "1/20,30 Port 3", "1/20,30 Port 4", "1/20,30 Port 5", "1/20,30 Port 6", "1/20,30 Port 7"))
+	r.set.Mode = ModeDryRun
+	r.restart()
+	r.cycles(3)
+	r.set.Mode = ModeApply
+	r.restart()
+	r.write("sent.txt", "")
+	r.cycles(5)
+	r.want(r.a.session.Adopted() && r.read("sent.txt") == "" && strings.Contains(r.out.String(), "HELD"), "not held:\n%s", r.read("sent.txt"))
+}
+
+// A noop has no time, so one recorded earlier can be played back: it does not show that the controller is still there.
+func TestARecordedAnswerDoesNotConfirm(t *testing.T) {
+	for name, answer := range map[string]map[string]any{"noop": {"_type": "noop", "interval": 28},
+		"noop with a time": {"_type": "noop", "interval": 28, "server_time_in_utc": 1000}, "setparam": {"_type": "setparam", "cfgversion": "v1", "server_time_in_utc": 1000}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, ModeApply)
+			r.c.set("v2", unifi(with(1, "30 other")...))
+			r.a.inform(context.Background())
+			r.c.say(seal(answer))
+			r.cycles(3)
+			r.want(r.a.w.change != nil && r.same("startup.txt"), "confirmed")
+			r.cycles(17)
+			r.want(r.same("running.txt") && r.same("startup.txt"), "not undone")
+		})
 	}
 }

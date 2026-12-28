@@ -445,6 +445,16 @@ class BackendHoldTest(unittest.TestCase):
         self.assertEqual(cfg.report()["cfgversion"], "old")
         self.assertIn("held", cfg.report()["commit_errors"])
 
+    def test_a_dry_run_is_not_shown_as_provisioning(self):
+        b = self.backend()
+        b.apply_enabled = False
+        self.assertIs(b.apply(default_cfg()), True)
+        self.assertTrue(b.first.held)
+        self.assertEqual(self.fake.typed, [])
+        self.assertTrue(self.ctl.puts)          # and seeded all the same
+        b.apply_enabled = True
+        self.assertEqual(b.apply(default_cfg()), lifecycle.HELD)
+
     def test_release_removes_nothing_the_earlier_adoption_made(self):
         # Found in review: the release push was built with the earlier adoption's applied record, so it removed
         # VLANs and SPAN sessions that record named and the new config lacks: lines the hold check never showed.

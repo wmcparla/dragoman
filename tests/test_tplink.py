@@ -1,10 +1,13 @@
 """The TP-Link Easy Smart backend (agent/tplink.py, docs/tplink.md), against a small web server that behaves like a
 TL-SG108PE v2: page data and answers in its form, a login by address, and a flash that a restart goes back to."""
+import contextlib
 import copy
+import http.client
 import http.server
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from unittest import mock
@@ -22,15 +25,19 @@ LAGS = "lagIds:[\n%s\n],\nlagMbrs:[\n0,0x0,0x0\n]\n};var tip = \"\";\n</script>"
 
 
 class Switch(http.server.ThreadingHTTPServer):
-    """`drop`: cgi pages that answer but do nothing. `break_on`: the number of the change that gets no answer."""
+    """`drop`: cgi pages that answer but do nothing. `break_on`: the number of the change that gets no answer.
+    `mute`: a VLAN change is carried out (unless dropped) and never answered, as on a TL-SG108PE 5.0."""
     daemon_threads = True
 
-    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200):
+    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200, cookies=False, mute=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.password, self.drop, self.break_on = password, set(drop), break_on
         self.login_status = login_status   # of its login page: 401 on a TL-SG108E from 2017
+        self.cookies, self.cookie = cookies, None     # a TL-SG108PE v5 goes by a cookie, not by the address
         self.run = {"vlans": {1: ["Default", 0xF7, 0], 140: ["VLAN140", 0x8, 0x80]}, "pvids": [1, 1, 1, 140, 1, 1, 1, 1],
                     "state": [1] * 8}
+        self.mute, self.closing, self.referers = mute, threading.Event(), {}
+        self.stale = False               # a login came with a cookie from before
         self.lags = [0] * 8              # the aggregation of each port
         self.flash = copy.deepcopy(self.run)
         self.enabled, self.open, self.logins, self.changes, self.saves, self.lost = 1, False, 0, [], 0, []
@@ -41,8 +48,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, body, status=200):
+    def answer(self, body, status=200, cookie=None):
         self.send_response(status)
+        if cookie:
+            self.send_header("Set-Cookie", cookie + ";Max-Age=600")
         self.end_headers()
         self.wfile.write(body.encode())
 
@@ -59,7 +68,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "logon.cgi":
             s.logins += 1
             s.open = form["password"] == s.password
-            return self.answer(LOGIN % (0 if s.open else 1), 200 if s.open else s.login_status)
+            s.stale = s.stale or "Cookie" in self.headers
+            s.cookie = f"H_P_SSID={s.logins:061}" if s.cookies and s.open else None
+            return self.answer(LOGIN % (0 if s.open else 1), 200 if s.open else s.login_status, s.cookie)
+        if s.cookies and self.headers.get("Cookie") != s.cookie:
+            return self.answer(LOGIN % 0, s.login_status)
         if path == "Logout.htm" or not s.open:
             s.open = False
             return self.answer(LOGIN % 0, s.login_status)
@@ -84,6 +97,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path not in ("qvlanSet.cgi", "vlanPvidSet.cgi", "port_setting.cgi"):
             return None
         s.changes.append((path, q))
+        s.referers[path] = self.headers["Referer"].rpartition("/")[2]
         if len(s.changes) == s.break_on:
             return None                                   # the connection just closes
         if path not in s.drop:
@@ -99,6 +113,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 r["state"][int(q["portid"]) - 1] = int(q["state"])
             # Ports that are not in the VLAN of their PVID right now.
             s.lost.append([i + 1 for i, p in enumerate(r["pvids"]) if not r["vlans"].get(p, ["", 0, 0])[1] >> i & 1])
+        if s.mute and path == "qvlanSet.cgi":
+            s.closing.wait(5)
+            return None
         return self.answer('<script>var tip = "";</script>')
 
 
@@ -119,6 +136,7 @@ class TplinkTest(unittest.TestCase):
         self.switch = Switch(**kw)
         self.addCleanup(self.switch.server_close)
         self.addCleanup(self.switch.shutdown)
+        self.addCleanup(self.switch.closing.set)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = {"TPLINK_HOST": "127.0.0.1", "TPLINK_PORT": str(self.switch.server_address[1]), "TPLINK_USER": "admin",
@@ -152,6 +170,25 @@ class TplinkTest(unittest.TestCase):
         self.assertEqual(c.ports[8], portcfg.Port(tagged=frozenset({140})))
         self.assertEqual({c.ports[i] for i in (1, 2, 3, 5, 6, 7)}, {portcfg.Port()})
 
+    def test_a_hostile_page(self):
+        """Its time grew with the square of its size, long after the limit for reading it had ended."""
+        for piece in ("state:[", "state: [", "state:['", "state:[''", "state:['a',", "state:[1,", "state:['\\", "state:", "state: ", "['", "state:[0x"):
+            for read in (tplink.numbers, tplink.number, tplink.strings):
+                with self.subTest(piece, read=read.__name__):
+                    page = piece * (tplink.PAGE_MAX // len(piece))
+                    start = time.process_time()
+                    with contextlib.suppress(ValueError):
+                        read(page, "state")
+                    self.assertLess(time.process_time() - start, 5)
+
+    def test_brackets_in_a_vlan_name(self):
+        self.assertEqual(tplink.strings("names:[\n'a[1]',\n'b'\n],", "names"), ["a[1]", "b"])
+
+    def test_more_ports_than_there_are(self):
+        b = self.start()
+        with mock.patch.object(b.web, "_page", return_value="portNum:999999999,"), self.assertRaisesRegex(ValueError, "999999999 ports"):
+            b.read_state()
+
     def test_a_refused_login_is_not_repeated(self):
         b = self.start(password="other")
         self.assertRaisesRegex(PermissionError, "TPLINK_PW", b.read_config)
@@ -167,6 +204,17 @@ class TplinkTest(unittest.TestCase):
         self.assertRaisesRegex(PermissionError, "refused the login", b.read_config)
         self.assertRaisesRegex(PermissionError, "tried again", b.read_config)
         self.assertEqual(self.switch.logins, 1)
+
+    def test_a_login_by_cookie(self):
+        b = self.start(cookies=True)
+        for _ in range(2):                           # each visit has its own
+            b._read_t = 0
+            b.read_state()
+            self.assertIsNone(b.web.cookie)
+            self.assertFalse(self.switch.open)       # logged out, which takes the cookie too
+        self.assertEqual((self.switch.logins, self.switch.stale), (2, False))
+        self.assertIs(self.apply({**same(), 2: access(3)}), True)
+        self.assertEqual((self.switch.run["pvids"][1], self.switch.saves), (140, 1))
 
     def test_other_pages_are_a_failed_read(self):
         self.start()
@@ -315,6 +363,61 @@ class TplinkTest(unittest.TestCase):
                 self.assertIs(self.apply({**same(), 3: access(2), 8: {}}), False)
                 self.assertEqual((self.switch.run, self.switch.saves), (before, 0))
                 self.assertFalse(self.switch.open)
+
+    def test_a_vlan_change_without_an_answer_is_looked_up(self):
+        self.start(mute=True, cookies=True)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3):
+            self.assertIs(self.apply({**same(), 3: access(2), 8: {}}), True)     # makes VLAN 120
+            self.assertEqual((self.switch.run["vlans"][120][1], self.switch.run["pvids"][2]), (0x4, 120))
+            self.assertEqual((self.switch.run, self.switch.saves), (self.switch.flash, 1))
+            self.assertIs(self.apply(same()), True)                              # and deletes it
+        self.assertNotIn(120, self.switch.run["vlans"])
+        self.assertEqual((self.switch.run, self.switch.saves), (self.switch.flash, 2))
+        self.assertTrue(all(not ports for ports in self.switch.lost), self.switch.lost)
+        self.assertEqual(len(self.switch.changes), len({str(c) for c in self.switch.changes}))   # nothing sent twice
+        self.assertEqual(self.switch.referers, {"qvlanSet.cgi": "Vlan8021QRpm.htm", "vlanPvidSet.cgi": "Vlan8021QPvidRpm.htm"})
+
+    def test_only_the_first_vlan_change_without_an_answer_is_waited_for_long(self):
+        self.start(mute=True)
+        waits = []
+
+        class Connection(http.client.HTTPConnection):
+            def request(self, method, url, *args, **kw):
+                waits.append((url[1:].partition("?")[0], self.timeout))
+                super().request(method, url, *args, **kw)
+
+        with mock.patch.object(tplink, "TIMEOUT", 0.6), mock.patch.object(tplink, "SILENT", 0.2), \
+                mock.patch.object(tplink.http.client, "HTTPConnection", Connection):
+            self.assertIs(self.apply({**same(), 3: access(2), 8: {}}), True)
+            self.assertIs(self.apply(same()), True)
+        vlans = [t for page, t in waits if page == "qvlanSet.cgi"]
+        self.assertGreater(len(vlans), 2)
+        self.assertEqual(vlans, [0.6] + [0.2] * (len(vlans) - 1))                    # the next push remembers it too
+        self.assertEqual({t for page, t in waits if page != "qvlanSet.cgi"}, {0.6})
+        self.assertEqual((self.switch.run, self.switch.saves), (self.switch.flash, 2))
+
+    def test_a_change_that_is_lost_is_undone_after_the_short_wait_too(self):
+        self.start(mute=True)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3), mock.patch.object(tplink, "SILENT", 0.2):
+            self.assertIs(self.apply({**same(), 3: access(2)}), True)
+            before = copy.deepcopy(self.switch.run)
+            self.switch.drop.add("qvlanSet.cgi")
+            self.assertIs(self.apply(same()), False)
+        self.assertEqual((self.switch.run, self.switch.flash, self.switch.saves), (before, before, 1))
+
+    def test_no_answer_and_no_change_is_undone_and_not_saved(self):
+        self.start(mute=True, drop={"qvlanSet.cgi"})
+        before = copy.deepcopy(self.switch.run)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3):
+            self.assertIs(self.apply({**same(), 3: access(3)}), False)
+        self.assertEqual((self.switch.run, self.switch.saves, len(self.switch.changes)), (before, 0, 1))
+
+    def test_no_answer_and_a_later_failure_is_undone(self):
+        self.start(mute=True, drop={"vlanPvidSet.cgi"})
+        before = copy.deepcopy(self.switch.run)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3):
+            self.assertIs(self.apply({**same(), 3: access(3)}), False)
+        self.assertEqual((self.switch.run, self.switch.saves), (before, 0))
 
     def test_a_failed_save_is_tried_again(self):
         self.start()

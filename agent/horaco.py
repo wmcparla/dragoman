@@ -12,6 +12,7 @@ Many brands sell these switches with the same pages.
 HTTP only. The switch knows a login by a cookie that is the MD5 of user name and password.
 """
 
+import functools
 import hashlib
 from html.parser import HTMLParser
 import http.client
@@ -37,6 +38,7 @@ REFUSED = 600            # seconds without another try after a refused login
 CONFIRM = 20             # seconds a written form has to read back; the port page takes up to 9 to show a change
 CONFIRM_TREE = 90        # the same for a form after which spanning tree starts anew: 31 in the emulator
 MAC_PAGES = 10           # pages of the MAC table read each time
+PAGE_MAX = 1024 * 1024   # bytes of one page; the real ones are a few KB
 MAX_VLANS = 32           # VLAN 1 included
 STATS, VLANS, PVIDS = "port.cgi?page=stats", "vlan.cgi?page=static", "vlan.cgi?page=port_based"
 TRUNKS, MACS, RESTART = "trunk.cgi?page=group", "mac.cgi?page=fwd_tbl", "reboot.cgi"
@@ -66,14 +68,14 @@ class Page(HTMLParser):
         self.rows, self.checked, self._open = [], set(), False
         self.feed(text)
         self.close()
-        self.rows = [[" ".join(c.split()) for c in r] for r in self.rows]
+        self.rows = [[" ".join("".join(c).split()) for c in r] for r in self.rows]
 
     def handle_starttag(self, tag, attrs):
         if tag == "tr":
             self.rows.append([])
             self._open = False
         elif tag in ("td", "th") and self.rows:
-            self.rows[-1].append("")
+            self.rows[-1].append([])          # its pieces: adding them to one text would copy it each time
             self._open = True
         elif tag == "input" and "checked" in dict(attrs):
             self.checked.add(dict(attrs).get("name"))
@@ -84,7 +86,7 @@ class Page(HTMLParser):
 
     def handle_data(self, data):
         if self._open:
-            self.rows[-1][-1] += data
+            self.rows[-1][-1].append(data)
 
     def under(self, *heads):
         """The rows below the last one that starts with `heads`. ValueError when there is none."""
@@ -105,13 +107,13 @@ def port_name(text):
     return None if not m else int(m[1]) if m[1] else m[2]
 
 
-def members(text):
-    """{1, 2, 3, "Trunk1"} of "1-3,Trunk1"; the switch writes "-" for none."""
+def members(text, top=more.PORT_MAX):
+    """{1, 2, 3, "Trunk1"} of "1-3,Trunk1"; the switch writes "-" for none. ValueError for a number over `top`."""
     out = set()
     for part in re.split(r"[,\s]+", text):
         m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
         if m:
-            out |= set(range(int(m[1]), int(m[2] or m[1]) + 1))
+            out |= more.span(m[1], m[2], top)
         elif re.fullmatch(r"Trunk\d+", part):
             out.add(part)
         elif part not in ("", "-"):
@@ -209,10 +211,11 @@ def macs_of(page):
 
 def more_macs(text, shown):
     """The form that asks for the page of the MAC table after page `shown`; None on the last one."""
-    pages = re.search(r"/\s*(?:<[^>]*>\s*)*(\d+)(?:\s|<[^>]*>)*Pages", text)
+    # A tag ends at the next "<" and has a length limit: without them the time grows with the square of a hostile page's size.
+    pages = re.search(r"/\s*(?:<[^<>]{0,500}>\s*)*(\d+)(?:\s|<[^<>]{0,500}>)*Pages", text)
     if pages:                                            # V200.x
         return {"pageidx": shown + 1, "cmd": "goto"} if shown < int(pages[1]) else None
-    button = re.search(r"<input[^>]*\bid=\"?next\b[^>]*>", text)
+    button = re.search(r"<input[^<>]{0,500}\bid=\"?next\b[^<>]{0,500}>", text)
     return {"cmd": "nextpage"} if button and "disabled" not in button[0] else None
 
 
@@ -265,13 +268,13 @@ def port_type(name, r):
     if kind == "access":
         return kind, int(r[2]), frozenset(), frozenset()
     if kind == "trunk":
-        return kind, int(r[3]), frozenset(members(r[4])), frozenset()
+        return kind, int(r[3]), frozenset(members(r[4], portcfg.VLAN_MAX)), frozenset()
     if not kind.startswith("hybrid"):
         raise ValueError(f"port {name}: VLAN type {r[1]!r} is not known")
     m = re.fullmatch(r"(?:Tagged VLAN: ?([\d,\s-]*))?(?:Untagged VLAN: ?([\d,\s-]*))?", r[4])
     if not m:
         raise ValueError(f"port {name}: {r[4]!r} is not a list of VLANs")
-    return kind, int(r[3]), frozenset(members(m[1] or "")), frozenset(members(m[2] or ""))
+    return kind, int(r[3]), *(frozenset(members(cell or "", portcfg.VLAN_MAX)) for cell in m.groups())
 
 
 def typed_vlans(static, ports):
@@ -507,7 +510,8 @@ def steps(now, to, count, hybrid, again=(), bundled=None):
 
 def said(text):
     """What the switch says when it refuses a form; empty when it says nothing."""
-    m = re.search(r"alertmsg=([^']*)'|id='tipinfo'[^>]*>([^<]*)<", text)
+    # The length limits: see more_macs().
+    m = re.search(r"alertmsg=([^']{0,2000})'|id='tipinfo'[^<>]{0,500}>([^<]{0,2000})<", text)
     return (m[1] or m[2] or "").strip() if m else ""
 
 
@@ -539,7 +543,7 @@ class Web:
                 conn.request("GET" if form is None else "POST", f"/{path}",
                              None if form is None else urllib.parse.urlencode(form), headers)
                 r = conn.getresponse()
-                body = webread.read(r).decode("utf-8", "replace")
+                body = webread.read(r, PAGE_MAX).decode("utf-8", "replace")
         except http.client.HTTPException as exc:
             raise OSError(f"{path}: {type(exc).__name__}") from None
         finally:
@@ -578,6 +582,17 @@ class Web:
 
 class Changed(Exception):
     """A setting the agent did not touch is not what it was."""
+
+
+def known(read):
+    """A method that raises ValueError for a page of another shape, so that a push whose check reads one gets to its undo."""
+    @functools.wraps(read)
+    def run(*args):
+        try:
+            return read(*args)
+        except (AttributeError, LookupError, TypeError, OverflowError) as exc:
+            raise ValueError(f"a page this backend does not know ({type(exc).__name__}: {exc})") from None
+    return run
 
 
 class HoracoBackend(PolledBackend):
@@ -708,6 +723,7 @@ class HoracoBackend(PolledBackend):
             system["root_switch"] = about["Root MAC Address"].lower()
         return out, system
 
+    @known
     def read_config(self):
         page, groups = self._ports()
         static, text = self._page(VLANS), self.web.get(PVIDS)
@@ -724,6 +740,7 @@ class HoracoBackend(PolledBackend):
             out = more.show_speed(more.show(out, self._now, self._sfp), self._now)
         return out
 
+    @known
     def _read_cells(self):
         if not self._more or self.read_only:
             return cells(self._page("port.cgi"), self._page(VLANS), self._page(PVIDS))
@@ -798,6 +815,7 @@ class HoracoBackend(PolledBackend):
                        "Change the config in UniFi, or restart the agent to try it again")
         return out
 
+    @known
     def _steps(self, now, to, again=()):
         return steps(now, to, len(self.ports), self._hybrid, again, self._bundled)
 
@@ -864,6 +882,7 @@ class HoracoBackend(PolledBackend):
             self._confirm(page, now, after, CONFIRM_TREE if stops else CONFIRM)
             now = after
 
+    @known
     def _port_shows(self, after):
         """Whether the Port Setting page has what the last form changed."""
         have = more.expand(cells(self._page("port.cgi"), Page(""), None), self._bundled)

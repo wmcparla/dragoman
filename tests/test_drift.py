@@ -171,6 +171,57 @@ class SessionTest(unittest.TestCase):
         with self.assertRaises(session.SessionError):
             run_push(FakeIOS(hang_on="lldp run"), ["lldp run"])
 
+    def test_a_long_answer_is_drawn_once(self):
+        # A long table comes in thousands of pieces; drawing all of it for each one took minutes.
+        row = "Gi1/0/11   0200.0000.0001 mab     UNKNOWN Unauth        0A0A0A0A00000FA1234ABCDE"
+        drawn, real = [], session.render
+        fake = FakeIOS(running="\n".join([row] * 500), chunk=90)
+
+        async def go():
+            s = session.Session(fake, timeout=5)
+            await s.start()
+            return await s.run("show running-config")
+        with mock.patch.object(session, "render", lambda text: drawn.append(len(text)) or real(text)):
+            out = asyncio.run(go()).output
+        self.assertEqual(out, fake.running)
+        self.assertLess(sum(drawn), 10 * len(out))
+
+    def test_an_answer_without_an_end_is_given_up(self):
+        with mock.patch.object(session, "MAX_OUTPUT", 1000), self.assertRaisesRegex(session.SessionError, "endless output"):
+            run_push(FakeIOS(errors={"lldp run": "x" * 2000}), ["lldp run"])
+
+    def test_a_switch_that_dribbles_does_not_hold_the_agent(self):
+        class Slow(FakeIOS):
+            async def read(self, n):
+                await asyncio.sleep(0.05)
+                return "x" if self.typed else await super().read(n)
+
+        async def go(patience):
+            s = session.Session(Slow(chunk=4096), timeout=0.2)
+            await s.start()
+            with mock.patch.object(session, "PATIENCE", patience):
+                await asyncio.wait_for(s.run("show running-config"), 5)
+        with self.assertRaisesRegex(session.SessionError, "did not finish its answer in time"):
+            asyncio.run(go(2))
+
+    def test_a_long_answer_may_take_longer_than_a_silence(self):
+        class Slow(FakeIOS):
+            async def read(self, n):
+                await asyncio.sleep(0.05)
+                return await super().read(n)
+
+        async def go():
+            s = session.Session(Slow(running="line\n" * 20, chunk=10), timeout=0.2)
+            await s.start()
+            return await s.run("show running-config")
+        self.assertEqual(asyncio.run(go()).output.count("line"), 20)
+
+    def test_each_kind_of_answer_has_its_limit(self):
+        async def limit(silence):
+            return session.Session._end(silence) - asyncio.get_running_loop().time()
+        for silence, whole in ((15, 60), (60, 240), (120, 240)):
+            self.assertAlmostEqual(asyncio.run(limit(silence)), whole, delta=1)
+
     def test_benign_warning_can_be_excluded(self):
         fake = FakeIOS(errors={"spanning-tree portfast": "%Warning: portfast should only be enabled on ports"})
         pred = lambda l: session.is_error(l) and "portfast should only" not in l
@@ -367,6 +418,16 @@ class RepairsTest(unittest.TestCase):
         self.assertEqual(r.filter(desired, found), ({}, found))   # reported once
         self.assertEqual(r.filter(desired, found), ({}, {}))      # then quiet
         self.assertEqual(r.filter({"Gi1/0/1": ["y"]}, found)[0], found)   # new desired lines: try again
+
+    def test_a_refused_line_belongs_to_its_own_block(self):
+        # Every global block counts as failed then, but the type 6 key IOS took is not one it refused.
+        desired = {"global": ["qos queue-softmax-multiplier 1200"], "@dot1x": ["radius server unifi-1", " key 0 s"]}
+        found = {"global": [drift.Diff("qos", "value")], "@dot1x": [drift.Diff("missing: key s", "missing", line="key s")]}
+        r = drift.Repairs()
+        r.pushed(desired, found, {"top"}, ["qos queue-softmax-multiplier 1200"])
+        self.assertEqual(r.refused(desired, found), set())
+        r.pushed(desired, found, {"top"}, ["radius server unifi-1"])
+        self.assertEqual(r.refused(desired, found), {"@dot1x"})
 
 
 class BackendTest(unittest.TestCase):
@@ -595,6 +656,53 @@ class BackendTest(unittest.TestCase):
         b._connect = self.backend(fake)._connect
         b.verify()
         self.assertIn("interface TenGigabitEthernet1/0/5", fake.typed)
+
+    def test_a_switch_that_opens_no_shell_does_not_hold_the_agent(self):
+        class Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def create_process(self, **kw):
+                await asyncio.sleep(5)
+        b = self.backend(None)
+        b._connect, b.ssh_timeout = Conn, 0.1
+        began = time.monotonic()
+        self.assertIsNone(b.apply(lab_cfg()))
+        self.assertLess(time.monotonic() - began, 4)
+
+    def refusing(self, *refused):
+        """A backend whose switch refuses the lines `refused`, after a config, a drift check and the config again, now with
+        another name on port 1; and the two results."""
+        cfg = lab_cfg() + "\nswitch.dot1x.status=enabled\nswitch.port.3.dot1x.mode=auto\nswitch.vlan.2.port.3.mode=exclude"
+        fake = FakeIOS(errors={l: "% Invalid input detected at '^' marker." for l in refused}, width=511)
+        with mock.patch.dict(os.environ, {"CISCO_UPLINK": "12"}):
+            b = self.backend(fake)
+        live = {p: [] for p in PORTS_12}
+        b._show = lambda cmds: asyncio.sleep(0, [running_config(live), VLANS, ""])
+        first = b.apply(cfg)
+        # What the switch took, as its running config then shows it.
+        desired = cisco.render(cisco.parse_cfg(cfg), PORTS_12, uplink=12)[0]
+        for p in PORTS_12:
+            live[p] = [l for l in desired[p] if l not in refused and not l.startswith("no ")]
+        b.verify()
+        fake.typed.clear()
+        return b, fake, first, b.apply(cfg + "\nswitch.port.1.name=door")
+
+    def test_a_port_ios_refuses_to_close_is_never_reported_as_closed(self):
+        b, fake, first, again = self.refusing("authentication port-control auto", "authentication host-mode multi-host")
+        self.assertEqual((first, again), (False, False))
+        self.assertIn("interface TenGigabitEthernet1/0/1", fake.typed)       # the rest is still sent
+        self.assertNotIn("interface TenGigabitEthernet1/0/3", fake.typed)    # what IOS refuses is not
+        self.assertNotIn("authentication port-control auto", self.record(b)["TenGigabitEthernet1/0/3"])
+        self.assertEqual(b._dot1x_fields(3, "TenGigabitEthernet1/0/3", b._applied()),
+                         {"dot1x_mode": "force_auth", "dot1x_status": "authorized"})
+
+    def test_a_refused_line_that_guards_nothing_does_not_hold_the_config_back(self):
+        _, _, first, again = self.refusing("spanning-tree portfast")
+        self.assertEqual((first, again), (False, True))
 
     def test_verify_dry_run_sends_nothing(self):
         with mock.patch.dict(os.environ, {"CISCO_APPLY": "0"}):

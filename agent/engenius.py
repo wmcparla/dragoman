@@ -230,14 +230,16 @@ class EpcClient:
         self.time_zone = time_zone
         self.timeout = timeout
         self.token = None
-        handlers = [webread.NoRedirect()]
-        if pins is not None:
-            handlers.append(pins.https_handler())
-        self.opener = urllib.request.build_opener(*handlers)
+        self._socks = []   # of the request that runs now
+        https = pins.https_handler() if pins is not None else urllib.request.HTTPSHandler()
+        self.opener = urllib.request.build_opener(webread.NoRedirect(), webread.watched(urllib.request.HTTPHandler(), self._socks),
+                                                  webread.watched(https, self._socks))
 
     def _open_json(self, req):
-        with self.opener.open(req, timeout=self.timeout) as resp:
-            return json.loads(webread.read(resp).decode())
+        self._socks.clear()
+        with webread.within(self._socks), self.opener.open(req, timeout=self.timeout) as resp:
+            body = webread.read(resp)
+        return json.loads(body.decode())
 
     def login(self):
         url = f"{self.base}/api/v1/user/auth"

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 import asyncssh
@@ -72,6 +73,14 @@ class UnsealedAnswerTest(unittest.TestCase):
             inform.decode_answer(b"TNBU", KEY)
 
 
+class SavedConfigTest(unittest.TestCase):
+    def test_a_carriage_return_in_a_name_starts_no_line(self):
+        text = "switch.port.1.name=a\rusers.1.name=evil\nswitch.port.2.name=b\n"
+        with mock.patch.object(lifecycle, "outdated", lambda *a: False):
+            r = replay.replay(None, self, ({"start": {**ADOPTED["start"], "system_cfg": text}}, [{"inform": {"_type": "noop"}}]))
+        self.assertEqual(r.backend.applied, [text])
+
+
 class PlayedBackAnswerTest(unittest.TestCase):
     def test_an_older_or_repeated_answer_is_ignored(self):
         def cfg(version, at):
@@ -87,9 +96,33 @@ class PlayedBackAnswerTest(unittest.TestCase):
     def test_mark(self):
         state = {}
         self.assertFalse(lifecycle.replayed(state, {}))                      # a controller that sends no time
-        self.assertFalse(lifecycle.replayed(state, {"server_time_in_utc": "9" * 15}, now=1000))
-        self.assertEqual(state["last_answer"], 1000 * 1000 + lifecycle.CLOCK_LEAD)   # a clock far ahead sets no trap
+        self.assertFalse(lifecycle.replayed(state, {"server_time_in_utc": "5"}))
+        self.assertEqual(state["last_answer"], 5)
         self.assertTrue(lifecycle.replayed(state, {"server_time_in_utc": "x"}))
+
+    def test_our_clock_behind_lets_no_recording_in(self):
+        for synced in (False, True):
+            with self.subTest(synced=synced):
+                week, state = 7 * 86400 * 1000, {}
+
+                def taken(at):
+                    return not lifecycle.replayed(state, {"server_time_in_utc": str(at)}, now=1000, synced=lambda: synced)
+                self.assertEqual([taken(week + at) for at in (1, 2, 1, 2, 3)], [True, True, False, False, True])
+
+    def test_a_controllers_clock_that_went_back(self):
+        now, ahead = 10 ** 9, 10 ** 12 + 10 ** 9
+        for sent, synced, want in ((now * 1000 + 7, True, True), (now * 1000 + 7, False, False),
+                                   (now * 1000 - 10 ** 6, True, False),   # recorded before
+                                   (ahead - 1, True, False)):
+            with self.subTest(sent=sent, synced=synced):
+                state = {"last_answer": ahead}
+                self.assertIs(not lifecycle.replayed(state, {"server_time_in_utc": sent}, now, lambda: synced), want)
+                self.assertEqual(state["last_answer"], sent if want else ahead)
+
+    def test_a_mark_an_older_agent_set_too_low_is_put_right(self):
+        state = {"last_answer": 1000 * 1000 + lifecycle.CLOCK_LEAD}
+        self.assertFalse(lifecycle.replayed(state, {"server_time_in_utc": 10 ** 12}, now=1000))
+        self.assertEqual(state["last_answer"], 10 ** 12)
 
     def test_a_new_adoption_starts_a_new_mark(self):
         state = {"last_answer": 5, "cfgversion": "v"}
@@ -105,6 +138,46 @@ class PlayedBackAnswerTest(unittest.TestCase):
         r = replay.replay(None, self, ({}, steps))
         self.assertEqual((r.state["authkey"], r.state["adopted"]), (KEY, True))
         self.assertIn("before the adoption ignored", r.logs)
+
+
+class UnbuiltInformTest(unittest.TestCase):
+    """A reading that breaks the inform: the agent goes on, says why once, and informs again when it can."""
+
+    def test_the_loop_goes_on(self):
+        table, reads, beats = dragoman.Ports.table, [], []
+
+        def broken(ports):
+            reads.append(1)
+            rows = table(ports)
+            if 2 <= len(reads) <= 6:
+                rows[0]["rx_bytes"] = 1 << 1100
+            return rows
+        noop = {"inform": {"_type": "noop", "interval": 10}}
+        with mock.patch.object(replay.Backend, "table", broken), \
+                mock.patch.object(dragoman, "beat", lambda *a: beats.append(a)):
+            r = replay.replay(None, self, (ADOPTED, [noop, noop, noop]))
+        self.assertEqual(len(r.informs), 3)
+        self.assertEqual(r.logs.count("the inform cannot be built: OverflowError"), 1)
+        self.assertEqual(r.logs.count("the inform can be built again"), 1)
+        bad = [b for b in beats if b[2]]
+        self.assertEqual({b[0] for b in bad}, {"not informing: the inform cannot be built"})
+        self.assertIn("rates.py:", bad[0][2])
+        self.assertIsNone(beats[-1][2])
+
+    def test_it_is_said_again_after_an_hour_or_for_another_reason(self):
+        def fail(unbuilt, exc):
+            try:
+                raise exc
+            except Exception as e:
+                unbuilt.failed(e)
+        unbuilt = dragoman.Unbuilt()
+        with mock.patch.object(dragoman.time, "monotonic") as now, self.assertLogs("dragoman", "INFO") as logs:
+            for now.return_value, exc in ((5, ValueError("a")), (10, ValueError("b\nforged")), (20, TypeError("c")),
+                                          (3000, TypeError("c")), (3700, TypeError("c\nforged"))):
+                fail(unbuilt, exc)
+        said = [r.getMessage() for r in logs.records]
+        self.assertEqual(len(said), 3)
+        self.assertNotIn("\n", "".join(said))
 
 
 class PostTest(unittest.TestCase):
@@ -127,8 +200,11 @@ class PostTest(unittest.TestCase):
 
     def test_an_answer_that_is_not_http(self):
         for junk in (b"GARBAGE\r\n\r\n", b"HTTP/1.1 200 OK\r\n" + b"a: b\r\n" * 200 + b"\r\n", b"\x00" * 70000,
-                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"):
-            with self.assertRaises(OSError):
+                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nx",
+                     b"HTTP/1.1 404 X\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nx",
+                     b"HTTP/1.1 302 Found\r\nLocation: http://[\r\nContent-Length: 0\r\n\r\n"):
+            with self.subTest(junk[:80]), self.assertRaisesRegex(OSError, "bad HTTP answer"):
                 dragoman.post(self.serve(lambda c: c.sendall(junk)), b"x")
 
     def test_a_trickled_answer_is_cut_off(self):
@@ -139,16 +215,30 @@ class PostTest(unittest.TestCase):
                     conn.sendall(b"a")
                     time.sleep(0.05)
             return talk
-        for head in (b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: "):
-            with mock.patch.object(dragoman, "ANSWER_DEADLINE", 0.4):
+        for head in (b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: ",
+                     b"HTTP/1.1 404 X\r\nContent-Length: 100000\r\n\r\n"):
+            with self.subTest(head), mock.patch.object(dragoman, "ANSWER_DEADLINE", 0.4):
                 start = time.monotonic()
-                with self.assertRaises(OSError):
+                with self.assertRaises(OSError) as caught:
                     dragoman.post(self.serve(drip(head)), b"x")
+                self.assertNotIsInstance(caught.exception, urllib.error.HTTPError)
                 self.assertLess(time.monotonic() - start, 3)
 
     def test_a_normal_answer(self):
         url = self.serve(lambda c: c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
         self.assertEqual(dragoman.post(url, b"x"), (200, b"ok"))
+
+    def test_an_http_error_keeps_its_status_and_body(self):
+        for code, body in ((400, b""), (400, b"why"), (404, b"")):    # an empty 400 may be a Forget, one with a body is not
+            answer = b"HTTP/1.1 %d X\r\nContent-Length: %d\r\n\r\n%s" % (code, len(body), body)
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                dragoman.post(self.serve(lambda c: c.sendall(answer)), b"x")
+            self.assertEqual((caught.exception.code, caught.exception.read()), (code, body))
+
+    def test_a_stop_during_the_exchange_is_not_held_back(self):
+        for stop in (SystemExit, KeyboardInterrupt):
+            with mock.patch.object(dragoman, "_post", side_effect=stop), self.assertRaises(stop):
+                dragoman.post("http://127.0.0.1/inform", b"x")
 
 
 class SetAdoptTest(unittest.TestCase):
@@ -281,6 +371,12 @@ class SSHLimitsTest(unittest.TestCase):
         url = "http://192.0.2.1:8080/inform"
         self.assertEqual(self.run_cmd(f"mca-cli-op set-adopt {url} {KEY} " + "x" * sshd.MAX_COMMAND), 1)
         self.assertEqual(self.adopted, [])
+
+    def test_a_command_cannot_write_log_lines(self):
+        with self.assertLogs("dragoman.ssh", "INFO") as logs:
+            self.run_cmd("echo caf\u00e9\n2026-01-01 00:00:00,000 forged\r\x1b[2J\x85\u2028" + KEY + "\n" + KEY)
+        line = next(m for r in logs.records if "ssh command" in (m := r.getMessage()))
+        self.assertEqual(line, "ssh command: echo caf\u00e9\\n2026-01-01 00:00:00,000 forged\\r\\x1b[2J\\x85\\u2028<key>\\n<key>")
 
     def test_refused_password_is_delayed(self):
         async def go():

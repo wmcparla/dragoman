@@ -42,6 +42,12 @@ def render(text):
 # IOS keeps the first 252 typed characters of a line and drops the rest without a word (proven on 16.12: a long
 # "switchport trunk allowed vlan" list lost its end, and the cut "194" became VLAN 19). Stay well below.
 MAX_LINE = 240
+MAX_OUTPUT = 8 * 1024 * 1024   # characters of one answer, as in clishell.py: far above any running config
+# Seconds for one answer from start to end. The other limits are for a silence, so a switch that sends a character now and
+# then would hold the agent for good. An answer gets four times the silence it is allowed, at most twice the longest one
+# (120 s, for `write memory`): a minute for a line of config, four minutes for a long `show`, still below the 300 s after
+# which the health check calls the agent stuck.
+PATIENCE, WHOLE = 4, 240
 ALLOWED_RE = re.compile(r"(\s*)switchport trunk allowed vlan (\d[\d,\-]*)$")
 
 
@@ -115,6 +121,13 @@ def is_error(line):
     return line.startswith("%") or line.startswith("Command rejected")
 
 
+def shown(cmd):
+    """A command as an error may name it: cut, and without what follows `key`. The log filter (cisco_dot1x.mask) knows a
+    secret only whole and as it is, so not after a cut or in repr()'s spelling."""
+    cmd = cmd.strip()
+    return "'key <secret>'" if cmd.startswith("key ") else repr(cmd[:60])
+
+
 class Result:
     def __init__(self, cmd, output, mode):
         self.cmd, self.output, self.mode = cmd, output, mode   # mode: None (exec) or "config", "config-if", ...
@@ -131,30 +144,60 @@ class Session:
 
     def __init__(self, proc, timeout=15):
         self.proc, self.timeout = proc, timeout
-        self.raw = self.buf = ""   # what arrived since the last prompt, and how a terminal would show it
         self.host = None
+        self._clear()
 
-    async def _more(self, timeout):
+    def _clear(self):
+        self.lines, self.last, self.size = [], "", 0   # since the last prompt: finished lines as shown, the raw rest, all of it
+
+    @property
+    def buf(self):
+        """What arrived since the last prompt, as a terminal would show it."""
+        return "".join(self.lines) + self._last()
+
+    def _last(self):
+        return render(CTRL_RE.sub("", self.last))
+
+    def _at_prompt(self):
+        """The prompt when the last line is one. A long answer comes in thousands of pieces, so each piece is looked at
+        alone, and all of them only when this says that the answer may be complete."""
+        return PROMPT_RE.search(self._last()) if len(self.last) < 4096 else None   # no prompt is as long
+
+    @staticmethod
+    def _end(timeout):
+        """When an answer must be complete whose silences may last `timeout`."""
+        return asyncio.get_running_loop().time() + min(PATIENCE * timeout, WHOLE)
+
+    async def _more(self, timeout, end):
+        left = end - asyncio.get_running_loop().time()
         try:
-            chunk = await asyncio.wait_for(self.proc.stdout.read(4096), timeout)
+            chunk = await asyncio.wait_for(self.proc.stdout.read(4096), max(0, min(timeout, left)))
         except asyncio.TimeoutError:
-            raise SessionError("no answer from the switch", self.buf[-300:])
+            raise SessionError("no answer from the switch" if timeout < left else "the switch did not finish its answer in time",
+                               self.buf[-300:])
         if not chunk:
             raise SessionError("session closed by the switch", self.buf[-300:])
-        self.raw += CTRL_RE.sub("", chunk.replace("\r\n", "\n"))
-        self.buf = render(self.raw)
+        self.size += len(chunk)
+        if self.size > MAX_OUTPUT:
+            raise SessionError("endless output from the switch", self.buf[-300:])
+        head, end, rest = chunk.rpartition("\n")
+        if end:
+            self.lines.append(render(CTRL_RE.sub("", self.last + head)) + "\n")
+            self.last = ""
+        self.last += rest
 
     async def start(self):
         """Read the banner up to the first prompt and learn the hostname from it."""
+        end = self._end(self.timeout)
         while True:
-            m = PROMPT_RE.search(self.buf)
+            m = self._at_prompt()
             if m:
                 self.host = m.group(1)
-                self.raw = self.buf = ""
+                self._clear()
                 if m.group(3) != "#":
                     raise SessionError("logged in without privilege 15 (prompt ends in >)")
                 return
-            await self._more(self.timeout)
+            await self._more(self.timeout, end)
 
     async def run(self, cmd, timeout=None):
         """Send one line and return its Result once the prompt after its echo has arrived."""
@@ -162,31 +205,34 @@ class Session:
         if not re.fullmatch(r"[\x20-\x7e]*", cmd) or "?" in cmd:
             # Defence in depth: a control character would end the line early or leave configuration mode, and a
             # "?" calls up IOS's help instead of completing the line. Nothing the agent builds contains either.
-            raise SessionError(f"refused to send a line with a control, non-ASCII or '?' character: {cmd[:60]!r}")
+            raise SessionError(f"refused to send a line with a control, non-ASCII or '?' character: {shown(cmd)}")
         self.proc.stdin.write(cmd + "\n")
         try:
             return await self._result(cmd, timeout)
         except SessionError as exc:
-            raise SessionError(f"{exc} after {cmd.strip()[:60]!r}", exc.tail) from None
+            raise SessionError(f"{exc} after {shown(cmd)}", exc.tail) from None
 
     async def _result(self, cmd, timeout):
         # IOS echoes what was typed; a line wider than the terminal is scrolled and its start replaced by "$", so
         # wait for the end of the line. An empty line has no echo: wait for the newline.
         tail = cmd.strip()[-16:]
         new_host = cmd.split()[1] if re.match(r"\s*hostname \S+$", cmd) else None
+        end = self._end(timeout)
         while True:
-            pos = self.buf.find(tail) if tail else self.buf.find("\n")
-            if pos >= 0:
-                after = self.buf[pos + len(tail):]
+            m = self._at_prompt()
+            if m and (same_host(m.group(1), self.host) or same_host(m.group(1), new_host)):
+                text = self.buf
+                pos = text.find(tail) if tail else text.find("\n")
+                after = text[pos + len(tail):] if pos >= 0 else ""
                 m = PROMPT_RE.search(after)
-                if m and "\n" in after and (same_host(m.group(1), self.host) or same_host(m.group(1), new_host)):
+                if m and "\n" in after:
                     if same_host(m.group(1), new_host):
                         self.host = new_host
                     elif len(m.group(1)) > len(self.host):
                         self.host = m.group(1)   # learned from a cut prompt; the exec prompt has it whole
-                    self.raw = self.buf = ""
+                    self._clear()
                     return Result(cmd, after[:m.start()].strip("\n"), m.group(2))
-            await self._more(timeout)
+            await self._more(timeout, end)
 
 
 async def push(sess, cmds, pred=is_error):
@@ -216,7 +262,7 @@ async def push(sess, cmds, pred=is_error):
             r = await sess.run(part)
             results.append(r)
             if r.mode is None:
-                raise SessionError(f"left configuration mode after {part.strip()[:60]!r}")
+                raise SessionError(f"left configuration mode after {shown(part)}")
             if r.errors(pred):
                 failed.add(key)
         if not indented:

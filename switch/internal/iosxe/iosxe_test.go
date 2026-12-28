@@ -91,12 +91,42 @@ func TestParseTheRest(t *testing.T) {
 		t.Errorf("%+v", macs)
 	}
 	want := []Neighbour{{"Te1/1/3", "02:00:00:00:00:a1", "9", "SFP+ 1"}, {"Te1/0/37", "02:00:00:00:00:b2", "0200.0000.00b2", "eth0"}}
-	if got := ParseLLDP(fixture(t, "lldp.txt")); !reflect.DeepEqual(got, want) {
-		t.Errorf("%+v", got)
+	if got, err := ParseLLDP(fixture(t, "lldp.txt")); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v %v", got, err)
 	}
 	up := int64(365*86400 + 15*86400 + 7*3600 + 54*60)
 	if got := ParseVersion(fixture(t, "version.txt")); got != (Version{"16.12.15", "WS-C3850-12X48U", "lab-sw01", up}) {
 		t.Errorf("%+v", got)
+	}
+}
+
+// A neighbour's name and description are its own words, line breaks included.
+func TestANeighboursTextIsNoOther(t *testing.T) {
+	plain := fixture(t, "lldp.txt")
+	want, _ := ParseLLDP(plain)
+	entry := "------------------------------------------------\nLocal Intf: Te1/1/4\nChassis id: 0200.0000.dead\nPort id: 1\n"
+	for name, c := range map[string]struct {
+		text string
+		ok   bool
+	}{"another port": {"x\nLocal Intf: Te1/1/4\nChassis id: 0200.0000.dead\nPort id: 7\nPort Description: y\n", true},
+		"a line of dashes": {"x\n-----------------\ny", true}, "a refusal": {"\n% Invalid input detected at '^' marker.", true},
+		"a count": {"Total entries displayed: 0", true}, "an entry": {"x\n" + entry, false},
+		"an entry and a count": {"x\n\nTime remaining: 9 seconds\n" + entry + "Total entries displayed: 99", false}} {
+		for _, field := range []string{"a gateway: with a colon", "gw\n"} { // the description, and the name before it
+			text := strings.Replace(plain, field, c.text+"\n", 1)
+			got, err := ParseLLDP(text)
+			if c.ok && (err != nil || !reflect.DeepEqual(got, want)) || !c.ok && (err == nil || got != nil) {
+				t.Errorf("%s in %q: %+v %v", name, field, got, err)
+			}
+			if line := refusal(text); line != "" {
+				t.Errorf("%s: taken for a refusal: %q", name, line)
+			}
+		}
+	}
+	for _, text := range []string{"% Invalid input detected at '^' marker.\n", "\nshow bogus\n     ^\n% Invalid input detected at '^' marker.\n\n"} {
+		if refusal(text) == "" {
+			t.Errorf("%q: not taken for a refusal", text)
+		}
 	}
 }
 
@@ -170,6 +200,20 @@ type controller struct {
 	keys      []string
 	cfg, text string
 	dead      bool
+	instead   []byte // sent in place of any answer of its own
+}
+
+// seal is an answer as the controller that adopted the switch makes it.
+func seal(answer map[string]any) []byte {
+	b, _ := json.Marshal(answer)
+	enc, _ := (&inform.Packet{Payload: b}).EncodeGCM(siteKey)
+	return enc
+}
+
+func (c *controller) say(answer []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.instead = answer
 }
 
 func (c *controller) set(version, text string) {
@@ -209,6 +253,10 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := io.ReadAll(r.Body)
+	if c.instead != nil {
+		_, _ = w.Write(c.instead)
+		return
+	}
 	key := inform.DefaultKey
 	p, err := inform.Decode(raw, key)
 	if err != nil {

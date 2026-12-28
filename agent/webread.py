@@ -1,8 +1,8 @@
-"""How the agent reads the answers of the web services it asks: the controller's API, RESTCONF, RouterOS's REST, and
-the web pages of SwOS Lite, TP-Link Easy Smart and Horaco switches (plain HTTP, all they offer).
+"""How the agent reads the answers of the web services it asks: the controller's API, RESTCONF, RouterOS's REST,
+EnGenius's EPC, and the web pages of SwOS Lite, TP-Link Easy Smart, Zyxel GS1200, Horaco, Cisco SG200 and RTLPlayground switches (plain HTTP).
 
 The HTTPS ones are trusted peers (a checked or pinned certificate), and still: an answer is read up to a limit, so one that never
-ends cannot fill the memory, one that comes a byte at a time cannot hold the agent (deadline()), and a redirect is an error, as urllib would send the login on to wherever it points.
+ends cannot fill the memory, one that comes a byte at a time cannot hold the agent (deadline(), within()), and a redirect is an error, as urllib would send the login on to wherever it points.
 """
 
 import contextlib
@@ -25,17 +25,16 @@ class AnswerTooSlow(OSError):
 
 
 @contextlib.contextmanager
-def deadline(conn, seconds=None):
-    """Connect the http.client connection `conn` and end it when what is done with it takes longer than `seconds` (ANSWER_TIME). The
-    timeout of a connection counts from the last byte only."""
+def within(socks, seconds=None):
+    """End the connections in `socks` when what is done with them takes longer than `seconds` (ANSWER_TIME). The timeout of a
+    connection counts from the last byte only."""
     seconds, late = seconds or ANSWER_TIME, threading.Event()
-    conn.connect()
-    sock = conn.sock                # the connection lets go of it once an answer without a length begins
 
     def cut():
         late.set()
-        with contextlib.suppress(OSError):
-            sock.shutdown(socket.SHUT_RDWR)
+        for sock in socks:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
     timer = threading.Timer(seconds, cut)
     timer.daemon = True
     timer.start()
@@ -50,14 +49,43 @@ def deadline(conn, seconds=None):
         raise AnswerTooSlow(f"answer not complete after {seconds} s")
 
 
+@contextlib.contextmanager
+def deadline(conn, seconds=None):
+    """Connect the http.client connection `conn`, with within() for what is done with it."""
+    conn.connect()
+    with within([conn.sock], seconds):   # the connection lets go of its socket once an answer without a length begins
+        yield
+
+
+def watched(handler, socks):
+    """The urllib `handler` (HTTP or HTTPS), which puts the socket of every connection it makes in `socks`: for within(), as
+    urllib keeps its connections to itself."""
+    do_open = handler.do_open
+
+    def watching(http_class, req, **kwargs):
+        def connection(*args, **more):
+            conn = http_class(*args, **more)
+            connect = conn.connect
+
+            def connected():
+                connect()
+                socks.append(conn.sock)
+            conn.connect = connected
+            return conn
+        return do_open(connection, req, **kwargs)
+    handler.do_open = watching
+    return handler
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None   # urllib then raises HTTPError with the 30x
 
 
-def read(response):
-    """The whole body, or AnswerTooBig."""
-    body = response.read(MAX_ANSWER + 1)
-    if len(body) > MAX_ANSWER:
-        raise AnswerTooBig(f"answer over {MAX_ANSWER} bytes")
+def read(response, limit=None):
+    """The whole body, or AnswerTooBig when it is over `limit` bytes (MAX_ANSWER)."""
+    limit = limit or MAX_ANSWER
+    body = response.read(limit + 1)
+    if len(body) > limit:
+        raise AnswerTooBig(f"answer over {limit} bytes")
     return body

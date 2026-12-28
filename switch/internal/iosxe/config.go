@@ -178,6 +178,13 @@ func ParseVLANs(text string) map[int]bool {
 
 func usable(vlan int) bool { return vlan < 1002 || vlan > 1005 }
 
+// negotiates says whether the port has a dynamic mode, which IOS leaves out where it is the default. It is an access
+// port until the device on it asks for a trunk.
+func (p PortConfig) negotiates() bool {
+	const mode = "switchport mode "
+	return !p.Trunk && !slices.Contains(p.Lines[mode], mode+"access")
+}
+
 // untagged and tagged are what the port carries, of the VLANs that exist. 0: nothing untagged.
 func (p PortConfig) carries(exist map[int]bool) (untagged int, tagged map[int]bool) {
 	tagged = map[int]bool{}
@@ -196,9 +203,10 @@ func (p PortConfig) carries(exist map[int]bool) (untagged int, tagged map[int]bo
 }
 
 var (
-	reNotInName = regexp.MustCompile(`[^\x20-\x7e]|["\\?$;{}]`) // characters that mean something on a command line
-	reSpaces    = regexp.MustCompile(` +`)
-	reStandard  = regexp.MustCompile(`^(Port|SFP\+?|SFP28) \d+$`)
+	reNotInName    = regexp.MustCompile(`[^\x20-\x7e]|["\\?$;{}]`) // characters that mean something on a command line
+	reNotPrintable = regexp.MustCompile(`[^\x20-\x7e]`)
+	reSpaces       = regexp.MustCompile(` +`)
+	reStandard     = regexp.MustCompile(`^(Port|SFP\+?|SFP28) \d+$`)
 )
 
 // cleanName is a port name as an IOS description, "" for UniFi's own names ("Port 3").
@@ -268,10 +276,11 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 		}
 		var lines, words []string
 		untagged, tagged, ok := wantedVLANs(cfg, i+1, known)
+		noNative := !ok && inConfig && len(known) > 0
 		if inConfig {
 			if mode := p.Keys["opmode"]; mode != "" && mode != "switch" {
 				note("port %d (%s): %q is not translated; its VLANs are left alone", i+1, name, mode)
-				ok = false
+				ok, noNative = false, false
 			}
 			if on := p.Keys["status"] != "disabled"; on == live.IsShutdown {
 				lines = append(lines, map[bool]string{true: "no shutdown", false: "shutdown"}[on])
@@ -283,15 +292,20 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 				words = append(words, fmt.Sprintf("name %q", n))
 			}
 		}
-		if ok && live.Left != "" {
-			note("port %d (%s): its VLANs are left alone: %s", i+1, name, live.Left)
-		} else if ok {
-			haveUntagged, haveTagged := live.carries(all)
-			for v := range haveTagged { // a VLAN UniFi does not know is not UniFi's to remove
-				if !known[v] {
-					tagged[v] = true
-				}
+		haveUntagged, haveTagged := live.carries(all)
+		for v := range haveTagged { // a VLAN UniFi does not know is not UniFi's to remove
+			if !known[v] {
+				tagged[v] = true
 			}
+		}
+		if (ok || noNative) && live.Left != "" {
+			note("port %d (%s): its VLANs are left alone: %s", i+1, name, live.Left)
+		} else if noNative {
+			if haveUntagged != 0 || !sameSet(tagged, haveTagged) {
+				note("port %d (%s): NOT DONE: it has no native VLAN in UniFi, which is not translated. It keeps untagged VLAN %d, tagged %s", i+1, name,
+					haveUntagged, orNone(joinVLANs(sorted(haveTagged))))
+			}
+		} else if ok {
 			if untagged != haveUntagged || !sameSet(tagged, haveTagged) {
 				lines = append(vlanLines(live, untagged, sorted(tagged)), lines...)
 				words = append(words, fmt.Sprintf("untagged VLAN %d, tagged %s (now %d, %s)", untagged, orNone(joinVLANs(sorted(tagged))),
@@ -299,6 +313,13 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 				if name == rules.Uplink && untagged != haveUntagged {
 					plan.Refused = append(plan.Refused, fmt.Sprintf("port %d (%s) is the uplink and its untagged VLAN would change from %d to %d",
 						i+1, name, haveUntagged, untagged))
+				}
+			} else if inConfig && live.negotiates() {
+				if name == rules.Uplink || slices.Contains(rules.Protect, name) {
+					note("port %d (%s): its mode is dynamic, so the device on it could make it a trunk. It is left alone, as the uplink or in protect", i+1, name)
+				} else {
+					lines = append([]string{"switchport mode access"}, lines...)
+					words = append(words, "fixed as an access port (now its mode is dynamic, so the device on it could make it a trunk)")
 				}
 			}
 		}
@@ -386,13 +407,26 @@ func chunks(list string) []string {
 	return out
 }
 
+// sendable is a port's lines as they can be put back. A description may hold what may not be sent (an "ü"): that is
+// left out, or one description would keep every other line of an undo from being sent.
+func sendable(lines []string) []string {
+	out := slices.Clone(lines)
+	for i, l := range out {
+		if d, ok := strings.CutPrefix(l, "description "); ok && !allowed.MatchString(l) {
+			d = strings.TrimSpace(reNotPrintable.ReplaceAllString(d, ""))
+			out[i] = "description " + strings.TrimSpace(d[:min(len(d), 240)])
+		}
+	}
+	return slices.DeleteFunc(out, func(l string) bool { return l == "description " })
+}
+
 // undoCommands takes ports back to their lines in before, and removes the VLANs made since.
 func undoCommands(before, now map[string]PortConfig, ports []string, full map[string]string, made []int) []string {
 	var out []string
 	for _, name := range ports {
 		var lines []string
 		for _, o := range owned {
-			was, is := before[name].Lines[o.start], now[name].Lines[o.start]
+			was, is := sendable(before[name].Lines[o.start]), sendable(now[name].Lines[o.start])
 			if slices.Equal(was, is) {
 				continue
 			}

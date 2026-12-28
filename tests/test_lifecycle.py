@@ -241,6 +241,7 @@ class UrlTest(unittest.TestCase):
                          ("http://192.0.2.1:99999/inform", "not a URL"), ("http://192.0.2.1:0/inform", "port 0"),
                          ("http://u:p@192.0.2.1:8080/inform", "credentials"),
                          ("http://192.0.2.1:8080/inform?x=1", "query"), ("http://192.0.2.1/in form", "whitespace"),
+                         ("http://192.0.2.1/\x9b2J", "control"),
                          ("http://192.0.2.1/" + "a" * 2100, "too long"), ("", "empty"), (None, "empty"),
                          ("http://192.0.2.1:port/inform", "not a URL")):
             self.assertIn(why, lifecycle.url_problem(url) or "", url)
@@ -286,6 +287,18 @@ class RejectedKeyTest(unittest.TestCase):
             for t in range(0, 300, 10):
                 self.assertFalse(r.note(400, 0, True, now=t))
         self.assertEqual(sum("WARNING" in line for line in logs.output), 1)
+
+
+class RefusedSetparamTest(AgentCase):
+    def test_nothing_of_it_is_kept(self):
+        # Reported by @NurstarK from an AI scan of the source: the refused messages pushed the real ones and the configs out.
+        self.state.update(authkey=inform.DEFAULT_KEY, adopted=False)
+        before = dict(self.state)
+        with mock.patch.object(dragoman, "CFG_HISTORY", 2), self.assertLogs("dragoman", "INFO") as logs:
+            wait = dragoman.handle({"_type": "setparam", "cfgversion": "v9", "system_cfg": "a=b\n", "x\nforged": 1}, self.state, self.ports)
+        self.assertEqual((wait, self.state), (10, before))
+        self.assertEqual([n for n in ("messages.jsonl", "cfg") if os.path.exists(os.path.join(self.tmp.name, n))], [])
+        self.assertNotIn("forged", "\n".join(logs.output))
 
 
 class MissedForgetAgentTest(AgentCase):
@@ -468,6 +481,16 @@ class RatesTest(unittest.TestCase):
         r.apply(self.rows(1000, 0), now=110)
         self.assertEqual(r.apply(self.rows(1000, 0), now=120, stale=True)[0]["rx_bytes-r"], 100.0)
         self.assertEqual(r.apply(self.rows(3000, 0), now=130)[0]["rx_bytes-r"], 100.0)  # over 20 s, from 110
+
+    def test_a_port_without_a_link_has_no_rate(self):
+        r = rates.Rates()
+        up, down = {"port_idx": 1, "up": True, "tx_bytes": 0}, {"port_idx": 1, "up": False}   # a backend may leave the counters out
+        r.apply([dict(up, rx_bytes=0)], now=100)
+        self.assertEqual(r.apply([dict(up, rx_bytes=1000)], now=110)[0]["bytes-r"], 100.0)
+        self.assertEqual(r.apply([down], now=120)[0]["bytes-r"], 0.0)
+        self.assertEqual(r.apply([down], now=130, stale=True)[0]["bytes-r"], 0.0)
+        self.assertEqual(r.apply([dict(up, rx_bytes=9000)], now=140)[0]["bytes-r"], 0.0)      # a first reading again
+        self.assertEqual(r.apply([dict(up, rx_bytes=9500)], now=150)[0]["bytes-r"], 50.0)
 
     def test_inform_carries_them(self):
         state = {"authkey": KEY, "cfgversion": "v1", "adopted": True, "inform_url": "http://192.0.2.1/inform"}

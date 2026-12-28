@@ -8,7 +8,7 @@ import tests.util
 import horaco_more
 import settings
 
-COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "SwOS": "swos_full", "TP-Link": "tplink", "Horaco": "horaco", "Juniper": "junos",
+COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "SwOS": "swos_full", "TP-Link": "tplink", "Zyxel": "zyxel", "Horaco": "horaco", "Juniper": "junos",
            "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350",
            "Netgear NSDP": "netgear_nsdp"}
 # What a backend claims on some of its switches only: "some" in the README.

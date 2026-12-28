@@ -25,6 +25,7 @@ log = logging.getLogger("dragoman.cliwrite")
 
 SAVE_TIME = 180             # seconds: the switch may not answer while it saves
 READ_BACK = (0, 5, 15)      # seconds before each try to read a change back
+OVER = dict.fromkeys(("before", "goal", "made", "vlans", "remade", "config"))       # what the journal forgets of a change that is over
 
 
 # A planner's State is a NamedTuple with settled(), the part of it that has to read back, and vlans(), all it uses.
@@ -183,7 +184,8 @@ class CliWriteBackend(CliBackend):
         to, make = self._plan(want, live)
         commands = self._steps(before, to, make)
         log.info("translator: %d commands for %s", len(commands), self.host)
-        self._write_note(before=self.plan.dump(before), goal=self.plan.dump(to), made=sorted(make), config=self.plan.digest(want))
+        self._write_note(before=self.plan.dump(before), goal=self.plan.dump(to), made=sorted(make), vlans=sorted(live.vlans or ()),
+                         config=self.plan.digest(want))
         why = ""
         try:
             self._send(commands)
@@ -202,7 +204,7 @@ class CliWriteBackend(CliBackend):
             log.info("translator: %s stored the names of ports %s differently; left so", self.host, [i for i, _ in names_])
             left = []
         if not left:
-            self._write_note(before=None, goal=None, made=None, config=None, failed=None, unsaved=True)
+            self._write_note(**OVER, failed=None, unsaved=True)
             return True
         log.info("translator: NOT CONFIRMED on %s (%s); taking the change back", self.host,
                  why or "; ".join(f"{w}: {t}" for w, t, _ in left))
@@ -227,38 +229,64 @@ class CliWriteBackend(CliBackend):
         """`states` of the journal without what the switch no longer says since: waited for, that would never come."""
         return states
 
-    def _unseen(self, now, goal):
-        """`now` of the ports a change touched, with what it may have set there although the switch does not show it: that has to go too."""
+    def _unseen(self, now, goal, to):
+        """`now` of the ports a change touched, with what it may have set there although the switch does not show it: that has to go too,
+        unless it is in `to`, the State to put back. Then it counts as shown, or it would not be sent."""
         return now
+
+    def _gone(self, live, was, sent, to, made):
+        """The VLANs that the old settings of what the change touched need and the switch no longer has: they were not saved, and it was
+        turned off and on. Without them it refuses those settings."""
+        need = {v for p in to if p in was and was[p] != sent.get(p) for v in to[p].vlans()} - {None}
+        need |= {int(p[5:]) for p in was if p.startswith("vlan ") and was[p] != sent.get(p)}
+        # Only those it had: a trunk may name VLANs that never were. A journal of an earlier version does not say which.
+        return (need & set(self._note.get("vlans", ()))) - live.vlans - made if live.vlans else set()
 
     def _undo(self):
         """Take the change in the journal back: the ports it touched, and the VLANs it made that no other port uses. True once
         the switch runs its old settings; None, and tried again later, when it does not."""
         live, now, made = self.read_config(), self._now, set(self._note["made"])
-        was, goal = self.plan.load(self._note["before"]), self._readable(self.plan.load(self._note["goal"]))
-        before = self._readable(was)
+        was, sent = self.plan.load(self._note["before"]), self.plan.load(self._note["goal"])
+        before, goal = self._readable(was), self._readable(sent)
         touched = {p for p in before if before[p] != goal[p]}
         to = {p: self._back(before[p], s) if p in touched else s for p, s in now.items()}
+        gone = self._gone(live, was, sent, to, made)
+        if gone:
+            log.info("translator: %s lost VLANs %s, most likely in a restart before they were saved; made again for its old settings",
+                     self.host, sorted(gone))
+            self._write_note(remade=sorted(gone | set(self._note.get("remade", ()))))
+        # Their own settings went with them. They are put back too, also when this is cut off after the VLAN itself.
+        own = {p: was[p] for p in (f"vlan {v}" for v in self._note.get("remade", ())) if p in was}
+        to.update(own)
+        touched |= own.keys()
         used = {v for s in to.values() for v in s.vlans()}
         drop = (made & (live.vlans or frozenset())) - used
-        commands = self._steps({**now, **self._unseen({p: now[p] for p in touched if p in now}, goal)}, to, drop=drop)
+        commands = self._steps({**now, **self._unseen({p: now[p] for p in touched if p in now}, goal, to)}, to, gone, drop)
         if commands:
             self._send(commands, lenient=True)
-            self._read_back()
+            live = self._read_back()
             before = self._readable(was)
             touched &= before.keys()
-        if before != was:
+        if before != was or any(goal[p] != sent[p] for p in goal):      # what was sent and is not said cannot be taken back
             log.info("WARNING: %s no longer says all of its settings, so some may not be as they were before the change", self.host)
-        if not self.plan.same({p: self._now[p] for p in touched}, {p: before[p] for p in touched}):
+        if gone - (live.vlans or set()) or not self.plan.same({p: self._now[p] for p in touched & self._now.keys()},
+                                                              {p: before[p] for p in touched}):
             log.info("WARNING: %s does not run all of its old settings yet; tried again later", self.host)
             return None
+        # What else was not saved went in the same restart. Sending that is for the comparison with UniFi, which comes next.
+        other = {p for p in before.keys() - touched if p not in self._now or self._now[p].settled() != before[p].settled()}
+        other |= {f"vlan {v}" for v in set(self._note.get("vlans", ())) - live.vlans} if live.vlans else set()
         self._failed()
-        log.info("translator: %s runs its settings from before the change again", self.host)
+        if other:
+            log.info("translator: the change is undone on %s, but %s changed meanwhile: a restart before they were saved, or by hand",
+                     self.host, ", ".join(sorted(other)))
+        else:
+            log.info("translator: %s runs its settings from before the change again", self.host)
         return True
 
     def _failed(self):
         """The change in the journal is off the switch: over, and its config is not sent again."""
-        self._write_note(before=None, goal=None, made=None, config=None, failed=self._note.get("config"))
+        self._write_note(**OVER, failed=self._note.get("config"))
 
     def unsettled(self):
         """Finish a change that was cut off, by a lost connection or a restart of the agent, before anything is compared."""
@@ -267,7 +295,7 @@ class CliWriteBackend(CliBackend):
         self.read_config()
         if self.plan.same(self._now, self._readable(self.plan.load(self._note["goal"]))):
             log.info("translator: %s runs the change that was cut off", self.host)
-            self._write_note(before=None, goal=None, made=None, config=None, unsaved=True)
+            self._write_note(**OVER, unsaved=True)
             return False
         if self.plan.same(self._now, self._readable(self.plan.load(self._note["before"]))) and not self._note["made"]:
             # Most likely it was turned off and on after a lockout. Sent again, the config would lock the agent out again.

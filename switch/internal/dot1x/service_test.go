@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -31,6 +32,9 @@ type world struct {
 	at      time.Time
 	failOn  string // SetLocked fails on this port
 	noFlood bool   // the driver knows no flood flags
+	own     []mac  // of the switch's interfaces
+	byHand  mac    // a permanent entry that is on none
+	listed  int    // times the interfaces were listed
 	logs    bytes.Buffer
 	cancel  context.CancelFunc
 }
@@ -80,6 +84,15 @@ func (w *world) AddVLAN(dev string, v bridge.VLAN) error {
 }
 func (w *world) DelVLAN(dev string, id int) error { delete(w.ports[dev].VLANs, id); return nil }
 func (w *world) Link(dev string) bridge.Link      { return w.link[dev] }
+
+func (w *world) Own() (out []net.HardwareAddr, err error) {
+	w.listed++
+	for _, m := range w.own {
+		out = append(out, m[:])
+	}
+	return out, nil
+}
+func (w *world) Permanent(_, mac string, _ []int) (bool, error) { return mac == w.byHand.String(), nil }
 
 func (w *world) Watch(string, []mac, bool, func([]byte, bool)) error { return nil }
 func (w *world) Unwatch(string)                                      {}
@@ -401,6 +414,65 @@ func TestAnAddressInUseElsewhere(t *testing.T) {
 	w.data("lan3", mac{3, 0, 0, 0, 0, 1})
 	if h := w.Service.ports["lan3"].hosts; h[ownMAC] != nil || h[mac{3, 0, 0, 0, 0, 1}] != nil {
 		t.Error("the switch's own and group addresses are no hosts")
+	}
+}
+
+// The bridge's address is not always the one in the settings, and a host that gets it takes the switch's place.
+func TestTheSwitchsOwnAddresses(t *testing.T) {
+	own, vlanDev, byHand := mac{2, 0, 0, 0, 1, 1}, mac{2, 0, 0, 0, 1, 2}, mac{2, 0, 0, 0, 1, 3}
+	router := mac{0, 0, 0x5e, 0, 1, 7} // a virtual router's address (VRRP) is a host's like any other
+	d := dot1x(accepts(t, nil, ownMAC, own, vlanDev, byHand, router, a), map[string]string{"lan1": openwrt.Dot1XAuto, "lan2": openwrt.Dot1XMACBased,
+		"lan3": openwrt.Dot1XMultiHost})
+	d.Fallback = 30
+	p := d.Ports["lan1"]
+	p.Allow = []string{own.String(), a.String()}
+	d.Ports["lan1"] = p
+	w := start(t, d, func(w *world) { w.own, w.byHand = []mac{own, own, vlanDev}, byHand })
+	try := func(m mac) {
+		w.data("lan2", m)                 // by its address
+		w.eap("lan3", m, eapolStart, nil) // with 802.1X
+		w.pass(25 * time.Second)          // and silent after it, which leads to the fallback VLAN
+	}
+	for _, m := range []mac{ownMAC, own, vlanDev, byHand} {
+		try(m)
+		if len(w.in(m)) != 0 || w.Service.ports["lan2"].hosts[m] != nil || w.Service.ports["lan3"].hosts[m] != nil {
+			t.Errorf("%s is the switch's, and yet %v", m, w.in(m))
+		}
+	}
+	w.login("lan1", a, "good") // the port opens to its list
+	if len(w.in(own)) != 0 || len(w.in(a)) != 2 {
+		t.Errorf("of the list: %v", w.fdb)
+	}
+	w.data("lan2", router)
+	if len(w.in(router)) != 2 {
+		t.Errorf("a virtual router: %v", w.fdb)
+	}
+	// A host that is in, and then the bridge gets its address.
+	w.login("lan3", b, "good")
+	w.own = []mac{b}
+	w.pass(2 * time.Minute)
+	if len(w.in(b)) != 0 {
+		t.Errorf("still in: %v", w.fdb)
+	}
+	if w.data("lan2", own); len(w.in(own)) != 2 {
+		t.Errorf("an address that is not the switch's any more: %v", w.fdb)
+	}
+}
+
+func TestAFloodFromTheSwitchsAddress(t *testing.T) {
+	own := mac{2, 0, 0, 0, 1, 1}
+	w := start(t, dot1x(accepts(t, nil), map[string]string{"lan2": openwrt.Dot1XMACBased}), func(w *world) { w.own = []mac{own} })
+	before := w.listed
+	for range 60 {
+		for range 50 {
+			w.data("lan2", own)
+			w.data("lan2", ownMAC)
+			w.eap("lan2", own, eapolStart, nil)
+		}
+		w.pass(time.Second)
+	}
+	if n := strings.Count(w.logs.String(), "an address of this switch"); n != 1 || w.listed-before > 2 {
+		t.Errorf("logged %d times, interfaces listed %d times", n, w.listed-before)
 	}
 }
 

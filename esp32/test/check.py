@@ -93,3 +93,15 @@ for n in range(1500):
 print("1500 made-up configs read as agent/portcfg.py does,", refused, "of them refused")
 storm = parsed("switch.port.3.stormctrl.status=enabled\nswitch.port.3.stormctrl.type=rate\nswitch.port.3.stormctrl.bcast=100\nswitch.port.3.stormctrl.ucast=7\n")
 assert storm["ports"][2]["storm"] == [100, 0, 7] and "percent" in parsed("switch.port.3.stormctrl.status=enabled\nswitch.port.3.stormctrl.type=level\n")["no"]
+
+# setup.py --image: the file holds the Wi-Fi password and the update key, so nobody else on this computer may read it, not even where one lay before
+os.umask(0o022)
+with tempfile.TemporaryDirectory() as d:
+    for there in (False, True):
+        image = os.path.join(d, "settings.bin")
+        if there:
+            os.chmod(image, 0o644)
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../tools/setup.py"), "--ssid", "lab", "--url", "http://192.0.2.1:8080/inform",
+                        "--uplink", "8", "--image", image], check=True, env={**os.environ, "WIFI_PASSWORD": "not-a-real-one", "UPDATE_KEY": "00" * 32})
+        assert b"not-a-real-one" in open(image, "rb").read() and os.stat(image).st_mode & 0o777 == 0o600, oct(os.stat(image).st_mode)
+print("settings image of tools/setup.py: for its owner only")

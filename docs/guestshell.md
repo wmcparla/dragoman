@@ -80,25 +80,36 @@ since UniFi would otherwise show the switch as provisioning for ever; the log sa
 ## Changing the switch
 
 Set from UniFi: a port's untagged and tagged VLANs, its name (the description) and whether it is on. VLANs that UniFi has and the
-switch lacks are made. Everything else in the config is left alone, and so are the VLANs of a port that is routed, in a
-port-channel, or has a voice VLAN; the log names them.
+switch lacks are made. A port without tagged VLANs in UniFi becomes a fixed access port: without `switchport mode access` in its
+config a Catalyst port is `dynamic auto`, and the device on it could make it a trunk. Everything else in the config is left alone.
+
+The agent also leaves these alone, and the log names them:
+
+- the VLANs of a port that is routed, in a port-channel, or has a voice VLAN
+- **the VLANs of a port with Native VLAN None in UniFi, whatever its tagged VLANs.** UniFi shows the config as applied all the same, while
+  the port keeps the VLANs it had (`NOT DONE` in the log). To take a port off a network, give it another native VLAN or disable it.
+- the dynamic mode of the uplink and of the ports in `protect`
 
 **Use a switch you can do without, have a console cable at hand, and save its config first.** Then:
 
 1. `mode = dry-run`, with `uplink` set, and restart the agent. **Adopt the switch now**: with `apply` an adoption is refused, because
    whoever adopts it could then change it. UniFi does not show it as connected until both sides match.
 2. The log lists what differs, and the commands. Change UniFi until the log says "the switch has it", port by port.
+   A port that is still dynamic has to be changed on the switch: type `switchport mode access` on it, or let the first config do it
+   with `first_push = apply`.
 3. `mode = apply`, restart, and change one port that does not matter.
 
 What keeps a change from doing harm:
 
 - **The first config is held until it matches the switch.** After an adoption UniFi sends its own defaults, which would put every port
-  on every VLAN. The same goes after Forget, after a change of `ports`, and when coming from `show`.
+  on every VLAN. The same goes after Forget (which also undoes a change that still waits for its confirmation), after a change of `ports`, and when coming from `show`.
 - **The uplink is never turned off and keeps its untagged VLAN.** Such a config is refused whole, as is one that would change a port in
   `protect`. If the management port `GigabitEthernet0/0` is plugged into this same switch, put that port in `protect`.
 - **Every change is read back.** If the switch did not take all of it, all of it is undone.
-- **It must survive the controller's next answer**, within `rollback` seconds, or it is undone. The agent is on the switch, so it can do
-  that with the network down. If it is stopped in between, it undoes the change at its next start.
+- **The controller must still answer after it**, within `rollback` seconds, or it is undone. An empty "nothing new" answer does not
+  count, as anybody on the way could play back an old one; until a change is confirmed the controller sends the config with every answer. The agent is on the switch, so it can do
+  that with the network down. If it is stopped in between, it undoes the change at its next start. A description
+  comes back in plain ASCII: a letter such as `ü` is left out, and the log has the old text.
 - **Only then is it saved.** Until then a reload brings back the old config. Saving writes the whole running config, also what
   somebody else changed and did not save. A config that was undone is not tried again until UniFi sends another, or the agent restarts.
 
@@ -109,7 +120,8 @@ does not see it. Not there yet: spanning tree, PoE, link aggregation, port speed
 ## What it shows
 
 Ports (link, speed, duplex, disabled, media, traffic, errors, drops), clients by port and VLAN, LLDP neighbours that name
-themselves by MAC, the uplink, uptime and the host name. Not read, and so left out: spanning tree, PoE, temperature, CPU and
+themselves by MAC, the uplink, uptime and the host name. While a neighbour sends text that looks like another neighbour, none is
+shown, as the real ones cannot be told; the log says so. Not read, and so left out: spanning tree, PoE, temperature, CPU and
 memory, module details, clients behind a port-channel. A stack is shown as one switch with all its ports, not as a UniFi stack.
 
 ## Proven, and not

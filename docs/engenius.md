@@ -2,7 +2,7 @@
 
 Read-only backend (`DEVICE_BACKEND=engenius`, `agent/engenius.py`) that polls an EnGenius Private Cloud (EPC) controller's `/api/v1` REST API and shows one AP in UniFi through `agent/accesspoint.py`.
 
-> **Warning:** Use `https://` for `EPC_URL`. Plain `http://` sends your EPC email, password, and bearer token in clear text. Redirects are refused (`webread.NoRedirect`) so credentials are never forwarded to another host.
+> **Warning:** Use `https://` for `EPC_URL`. Plain `http://` sends your EPC email, password, and bearer token in clear text: the agent warns about it when it starts, and does not start with `EPC_TLS_PIN=1`, as there is no certificate to pin. Redirects are refused (`webread.NoRedirect`) so credentials are never forwarded to another host.
 
 ## What it shows
 
@@ -33,7 +33,7 @@ EPC 1.8.8 does not report every field UniFi expects, so the following are derive
 | `EPC_AP_ID` | no | — | Target AP ID |
 | `EPC_AP_NAME` | no | — | Target AP name |
 | `EPC_TIMEZONE` | no | `UTC` | Timezone header for `/api/v1/user/auth` |
-| `EPC_TLS_PIN` | no | `0` | Set `1` to pin a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs |
+| `EPC_TLS_PIN` | no | `0` | Set `1` to pin a self-signed TLS certificate on first use (`pin.py`) instead of validating against system CAs; needs `https://` |
 | `EPC_REPIN` | no | `0` | Set `1` once to replace the pinned TLS certificate (when `EPC_TLS_PIN=1`), then unset it |
 | `EPC_ACTIVE_WINDOW` | no | `300` | Max age in seconds behind AP `last_seen` for a client to be reported as connected |
 | `EPC_UPLINK_MAC` | no | — | Optional upstream switch MAC reported in `lldp_table` for UniFi topology placement |

@@ -106,9 +106,9 @@ class AclTest(unittest.TestCase):
 
 
 class BackendTest(unittest.TestCase):
-    def backend(self, host, running):
+    def backend(self, host, running, **more):
         env = {"CISCO_HOST": host, "CISCO_USER": "u", "CISCO_PW": "p", "CISCO_PORTS": "Te2/1/1-2",
-               "CISCO_UPLINK": "2", "CISCO_APPLY": "0"}
+               "CISCO_UPLINK": "2", "CISCO_APPLY": "0", **more}
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         with mock.patch.dict(os.environ, env):
@@ -119,6 +119,16 @@ class BackendTest(unittest.TestCase):
             return [running, VLANS, ""] if cmds[0] == "show running-config" else [""] * len(cmds)
         b._show = show
         return b
+
+    def test_no_uplink_in_band_is_a_warning_when_changes_are_on(self):
+        for running, host, more, warned in ((INBAND, "198.18.13.5", {"CISCO_UPLINK": "", "CISCO_APPLY": "1"}, True), (INBAND, "198.18.13.5", {"CISCO_APPLY": "1"}, False),
+                                            (INBAND, "198.18.13.5", {"CISCO_UPLINK": ""}, False), (OOB, "192.0.2.12", {"CISCO_UPLINK": "", "CISCO_APPLY": "1"}, False)):
+            with self.subTest(host=host, **more):
+                b = self.backend(host, running, **more)
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    b._observe(running)
+                    b._observe(running)
+                self.assertEqual(sum("CISCO_UPLINK is not set" in l for l in logs.output), int(warned))
 
     def dry_run(self, b, name):
         with self.assertLogs("dragoman.cisco", logging.INFO) as logs:
@@ -144,6 +154,165 @@ class BackendTest(unittest.TestCase):
         self.assertIn("managed out of band (GigabitEthernet0/0, vrf Mgmt-vrf)", text)
         self.assertIn("  ip routing", text)
         self.assertIn("  interface Vlan3913", text)
+
+
+UP = "TenGigabitEthernet2/1/2"
+SITE = "\n".join(["switch.vlan.1.id=1", "switch.vlan.1.mode=untagged", "switch.vlan.2.id=3913", "switch.vlan.2.mode=tagged",
+                  "switch.vlan.3.id=30", "switch.vlan.3.mode=tagged", "switch.stp.status=enabled"])
+TRUNK = ["switchport mode trunk", "switchport nonegotiate", "switchport trunk allowed vlan 1,30,3913"]
+# What UniFi may set on port 2, and a word of the reason.
+CUTS = {"switch.port.2.status=disabled": "disabled", "switch.port.2.stp.bpdu_guard=enabled": "BPDU guard",
+        "switch.port.2.stp.port_mode=disabled": "leave spanning tree", "switch.port.2.isolation=enabled": "isolation",
+        "switch.port.2.port-security=enabled\nswitch.port.2.port-security.mac.1=02:00:00:00:00:07": "port security",
+        "switch.port.2.stormctrl.status=enabled\nswitch.port.2.stormctrl.bcast=0": "storm control",
+        "switch.port.2.egress_rate_limit_kbps=64": "egress limit", "switch.port.2.pvid=30": "untagged VLAN from 1 to 30",
+        "switch.vlan.2.port.2.mode=exclude": "lose the VLANs [3913]",
+        "switch.port.2.opmode=mirror\nswitch.port.2.mirror_port=1": "mirror port",
+        "switch.port.1.opmode=aggregate\nswitch.port.1.lag=1\nswitch.port.2.opmode=aggregate\nswitch.port.2.lag=1":
+        "link aggregation"}
+HARMLESS = ("switch.port.2.name=to the core", "switch.vlan.3.port.2.mode=exclude", "switch.vlan.4.id=40\nswitch.vlan.4.mode=tagged",
+            "switch.port.1.status=disabled", "switch.port.1.stp.bpdu_guard=enabled")
+
+
+def in_band(*lines, svi="Vlan3913", more=""):
+    """A switch managed through an SVI over its second port, a trunk with `lines` on it."""
+    return (f"interface {svi}\n ip address 198.18.13.5 255.255.255.0\ninterface {PORTS[0]}\n" + "".join(f" {l}\n" for l in TRUNK)
+            + f"interface {UP}\n" + "".join(f" {l}\n" for l in (*TRUNK, *lines)) + more)
+
+
+def refused(cfg, running, record=None, host="198.18.13.5"):
+    desired, _ = cisco.render(cisco.parse_cfg(f"{SITE}\n{cfg}"), PORTS, uplink=2)
+    return cisco_mgmt.refusals(desired, running, record or {}, cisco_mgmt.find(running, host), [(2, UP)])
+
+
+class UplinkTest(unittest.TestCase):
+    def test_what_could_cut_the_agent_off_is_refused(self):
+        for cfg, word in CUTS.items():
+            for host in ("198.18.13.5", "203.0.113.9"):    # behind NAT: in band as well
+                no = refused(cfg, in_band(), host=host)
+                self.assertEqual(len(no), 1, (cfg, no))
+                self.assertTrue(no[0].startswith("port 2 is the uplink and would ") and word in no[0], no)
+
+    def test_a_forced_speed_is_refused(self):
+        ports = cisco.expand_ports("Gi1/0/1-2")
+        running = in_band().replace(PORTS[0], ports[0]).replace(UP, ports[1])
+        for speed, words in (("10", 1), ("1000", 0)):
+            desired, _ = cisco.render(cisco.parse_cfg(f"{SITE}\nswitch.port.2.autoneg=disabled\nswitch.port.2.speed={speed}\n"
+                                                      "switch.port.2.duplex=enabled"), ports, uplink=2)
+            now = running + " speed 1000\n duplex full\n"
+            no = cisco_mgmt.refusals(desired, now, {}, cisco_mgmt.find(now, "198.18.13.5"), [(2, ports[1])])
+            self.assertEqual(len(no), words, no)
+
+    def test_other_changes_are_not(self):
+        for cfg in HARMLESS:
+            self.assertEqual(refused(cfg, in_band()), [], cfg)
+        for cfg in CUTS:                                    # nothing in band
+            self.assertEqual(refused(cfg, OOB + in_band(), host="192.0.2.12"), [])
+
+    def test_what_the_switch_runs_or_ran_is_not(self):
+        shown = {"switch.port.2.status=disabled": ["shutdown"],
+                 "switch.port.2.stp.bpdu_guard=enabled": ["spanning-tree bpduguard enable"],
+                 "switch.port.2.stp.port_mode=disabled": ["spanning-tree bpdufilter enable"],
+                 "switch.port.2.isolation=enabled": ["switchport protected"],
+                 "switch.port.2.port-security=enabled\nswitch.port.2.port-security.mac.1=02:00:00:00:00:07":
+                 # one address in each of the trunk's three VLANs
+                 ["switchport port-security mac-address 0200.0000.0007", "switchport port-security mac-address 0200.0000.0007 vlan 30",
+                  "switchport port-security mac-address 0200.0000.0007 vlan 3913", "switchport port-security maximum 3",
+                  "switchport port-security aging time 5", "switchport port-security"],
+                 "switch.port.2.stormctrl.status=enabled\nswitch.port.2.stormctrl.bcast=2000": ["storm-control broadcast level pps 2k"],
+                 "switch.port.2.egress_rate_limit_kbps=64": ["service-policy output unifi-egress-port2"],
+                 "switch.port.2.pvid=30": ["switchport trunk native vlan 30"],
+                 "switch.vlan.2.port.2.mode=exclude": ["switchport trunk allowed vlan 1,30"]}
+        policy = "policy-map unifi-egress-port2\n class class-default\n  shape average 64000\n"
+        for cfg, lines in shown.items():
+            self.assertEqual(refused(cfg, in_band(*lines, more=policy)), [], cfg)
+            if "vlan 30" not in lines[0]:
+                self.assertEqual(refused("", in_band(*lines, more=policy)), [], cfg)      # and it may go
+        for cfg in CUTS:                                    # lost in a restart: the agent had set it, and got on
+            record, _ = cisco.render(cisco.parse_cfg(f"{SITE}\n{cfg}"), PORTS, uplink=2)
+            self.assertEqual(refused(cfg, in_band(), record), [], cfg)
+
+    def test_a_lower_limit_is_refused_and_a_removed_one_is_not(self):
+        policy = "policy-map unifi-egress-port2\n class class-default\n  shape average 5000000\n"
+        running = in_band("service-policy output unifi-egress-port2", "storm-control broadcast level 10.00",
+                          "storm-control multicast level 10.00", more=policy)
+        storm = "switch.port.2.stormctrl.status=enabled\nswitch.port.2.stormctrl.type=level\nswitch.port.2.stormctrl.bcast="
+        self.assertEqual(len(refused("switch.port.2.egress_rate_limit_kbps=64\n" + storm + "10", running)), 1)
+        self.assertEqual(len(refused(storm + "1", running)), 1)
+        self.assertEqual(refused(storm + "10", running), [])
+
+    def test_a_port_without_a_mode(self):
+        # As the switch leaves the factory: it settles on access or trunk with its neighbour. VLAN 1 stays untagged.
+        for mode in ([], ["switchport mode dynamic desirable"]):
+            running = f"interface Vlan1\n ip address 198.18.13.5 255.255.255.0\ninterface {UP}\n" + "".join(f" {l}\n" for l in mode)
+            self.assertEqual(refused("", running), [])
+            self.assertEqual(len(refused("switch.port.2.pvid=30", running)), 1)
+
+    def test_the_vlan_of_the_address_on_an_access_port(self):
+        running = in_band().replace("".join(f" {l}\n" for l in TRUNK), " switchport mode access\n switchport access vlan 3913\n")
+        self.assertIn("untagged VLAN from 3913 to 1", refused("", running)[0])
+        self.assertEqual(refused("switch.port.2.pvid=3913", running), [])
+        self.assertEqual(refused("switch.vlan.1.mode=exclude", running), [])      # no untagged VLAN: the port is left as it is
+
+
+class UplinkBackendTest(unittest.TestCase):
+    backend = BackendTest.backend
+
+    def live(self, running, record=None, **env):
+        """An applying backend on `running`, and what it types."""
+        with mock.patch.dict(os.environ, env):
+            b = self.backend("198.18.13.5", running)
+        b.apply_enabled, sent = True, []
+
+        async def push(cmds, late=(), trust=()):
+            sent.extend(cmds)
+            return [], set(), None
+        b._push = push
+        if record is not None:
+            b._write_record(record)
+        return b, sent
+
+    def test_nothing_is_sent_and_the_log_says_why(self):
+        b, sent = self.live(in_band())
+        cfg = f"{SITE}\nswitch.port.1.name=door\nswitch.port.2.stp.bpdu_guard=enabled"
+        for ask in (lambda: b.apply(cfg), lambda: b.apply(cfg), lambda: b.verify() or False):
+            with self.assertLogs("dragoman.cisco", logging.INFO) as logs:
+                self.assertIs(ask(), False)
+            self.assertIn("NOT SENT to 198.18.13.5: port 2 is the uplink and would get BPDU guard", "\n".join(logs.output))
+        self.assertEqual(sent, [])
+        self.assertTrue(b.apply(f"{SITE}\nswitch.port.1.name=door"))         # corrected in UniFi
+        self.assertIn(" description door", sent)
+
+    def test_a_restart_that_loses_the_setting_does_not_stop_the_config(self):
+        cfg = f"{SITE}\nswitch.port.2.stp.bpdu_guard=enabled"
+        b, sent = self.live(in_band(), cisco.render(cisco.parse_cfg(cfg), PORTS, uplink=2)[0])
+        self.assertTrue(b.apply(cfg))
+        self.assertIn(" spanning-tree bpduguard enable", sent)
+
+    def test_the_other_ports_of_the_uplinks_aggregation(self):
+        lag = "".join(f"switch.port.{i}.opmode=aggregate\nswitch.port.{i}.lag=1\n" for i in (1, 2))
+        running = in_band("channel-group 1 mode active", more="interface Port-channel1\n switchport mode trunk\n").replace(
+            f"interface {PORTS[0]}\n", f"interface {PORTS[0]}\n channel-group 1 mode active\n")
+        b, sent = self.live(running)
+        with self.assertLogs("dragoman.cisco", logging.INFO) as logs:
+            self.assertFalse(b.apply(f"{SITE}\n{lag}switch.port.1.status=disabled"))
+        self.assertIn("port 1 is in the uplink's aggregation and would be disabled", "\n".join(logs.output))
+        self.assertEqual(sent, [])
+        self.assertTrue(b.apply(f"{SITE}\n{lag}"))
+
+    def test_without_an_uplink_nothing_is_guarded(self):
+        b, sent = self.live(in_band())
+        b.uplink = None
+        self.assertTrue(b.apply(f"{SITE}\nswitch.port.2.status=disabled"))
+        self.assertIn(" shutdown", sent)
+
+    def test_a_dry_run_says_it_and_still_lists_the_commands(self):
+        b = self.backend("198.18.13.5", in_band())
+        with self.assertLogs("dragoman.cisco", logging.INFO) as logs:
+            self.assertTrue(b.apply(f"{SITE}\nswitch.port.2.status=disabled"))
+        text = "\n".join(logs.output)
+        self.assertIn("dry run: would not be sent to 198.18.13.5: port 2 is the uplink and would be disabled", text)
+        self.assertIn("   shutdown", text)
 
 
 if __name__ == "__main__":

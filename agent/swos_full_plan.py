@@ -120,15 +120,15 @@ def refusals(want, live, raw, uplink, protect=frozenset(), own=frozenset(), gone
     return out
 
 
-def _moved(want, live):
-    """The ports whose VLANs change."""
-    return [i for i, p in want.ports.items() if (p.native, p.tagged) != (live.ports[i].native, live.ports[i].tagged)]
+def moved(want, live):
+    """The ports whose VLANs change, or are to be written again: read_config() left `odd` on such a port."""
+    return [i for i, p in want.ports.items() if (p.native, p.tagged) != (live.ports[i].native, live.ports[i].tagged) or live.ports[i].odd]
 
 
 def _members(want, live, raw):
     """{VLAN: mask of its members} with `want`."""
     out = {v["vid"]: v["mbr"] for v in raw.vlan}
-    for idx in _moved(want, live):
+    for idx in moved(want, live):
         p, one = want.ports[idx], 1 << idx - 1
         wanted = p.tagged | ({p.native} if p.native else set())
         for v in set(out) | wanted:
@@ -166,7 +166,7 @@ def _pages(want, live, raw):
     """{page: value} that make the switch run `want`, for the pages that hold one value per port."""
     fwd, link = ({k: list(v) if isinstance(v, list) else v for k, v in _posted(page, fields).items()}
                  for page, fields in ((raw.fwd, FWD), (raw.link, LINK)))
-    for idx in _moved(want, live):
+    for idx in moved(want, live):
         i, p, have = idx - 1, want.ports[idx], live.ports[idx]
         if p.native != have.native:
             fwd["vlni"][i] = ONLY_TAGGED if p.native is None else ANY

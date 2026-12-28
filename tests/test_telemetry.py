@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 from tests.util import fixture
@@ -160,6 +161,23 @@ class BackendTest(unittest.TestCase):
         b.table()
         self.assertFalse(b.offline())
         self.assertIsNone(b.problem())
+
+    def test_a_switch_without_restconf_is_told_from_one_that_stopped_answering(self):
+        """Classic IOS answers 404 from the start (issue #146): the log names the snmp backend, once, and no TLS pin."""
+        gone = mock.Mock(get=mock.Mock(side_effect=urllib.error.HTTPError("https://x", 404, "Not Found", None, None)))
+        for answered in (False, True):
+            b = self.backend(rc_for())
+            if answered:
+                b.table()
+            b.rc = b.tel.rc = gone
+            with self.subTest(answered=answered), self.assertLogs("dragoman", "INFO") as logs:
+                b.table()
+                b.table()
+                b._stale_since -= cisco.STALE_MAX
+                b.table()
+            text = "\n".join(logs.output)
+            self.assertEqual(text.count("DEVICE_BACKEND=snmp"), 0 if answered else 1)
+            self.assertEqual("CISCO_REPIN" in text, answered)
 
     def test_an_unplugged_uplink_cuts_the_switch_off(self):
         # Seen live: the 24T's uplink was unplugged, but the agent still reached it out of band and kept informing,

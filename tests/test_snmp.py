@@ -10,6 +10,7 @@ from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
 import dragoman
+import polled
 import portcfg
 import snmp
 from snmp import D1D, D1Q, IF, IFX, LLDP
@@ -28,14 +29,14 @@ def key(oid):
 
 
 class Agent(threading.Thread):
-    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}; `vlans` is {VLAN: such tables}, answered
+    """Answers GetBulk over UDP from {OID: int, bytes, or an OID as str}, except for requests below an OID in `silent`; `vlans` is {VLAN: such tables}, answered
     under "community@VLAN" as classic IOS does. Any other community gets no answer."""
 
-    def __init__(self, mib, community="public", spoil=None, vlans=None):
+    def __init__(self, mib, community="public", spoil=None, vlans=None, silent=()):
         super().__init__(daemon=True)
         views = {community: mib, **{f"{community}@{v}": m for v, m in (vlans or {}).items()}}
         self.views = {c: sorted((key(k), k, v) for k, v in m.items()) for c, m in views.items()}
-        self.spoil, self.asked = spoil, []
+        self.spoil, self.asked, self.silent, self.oids = spoil, [], silent, []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
@@ -54,7 +55,10 @@ class Agent(threading.Thread):
                 continue
             number, _, bulk, binds = snmp.items(pdu[1])
             _, bind = next(snmp.items(binds[1]))
-            after = key(snmp.text_oid(next(snmp.items(bind))[1]))
+            self.oids.append(snmp.text_oid(next(snmp.items(bind))[1]))
+            if any(self.oids[-1].startswith(o) for o in self.silent):
+                continue
+            after = key(self.oids[-1])
             found = [(o, v) for k, o, v in self.views[self.asked[-1]] if k > after][:snmp.value(*bulk)]
             out = b"".join(snmp.tlv(0x30, snmp.ber_oid(o) + (
                 snmp.tlv(4, v) if isinstance(v, bytes) else snmp.ber_oid(v) if isinstance(v, str) else
@@ -331,7 +335,7 @@ class SnmpTest(unittest.TestCase):
         b = self.backend(classic(1, 4), vlans={4: fdb(1, 102, 32)})
         self.assertIn(2, self.clients(b))
         walk = b.client.walk
-        b.client.walk = lambda oid: {} if oid.startswith(snmp.VTP_VLANS) else walk(oid)
+        b.client.walk = lambda oid, **kw: {} if oid.startswith(snmp.VTP_VLANS) else walk(oid, **kw)
         self.assertEqual(self.clients(b), {1: [(16, 1)]})
 
     def poe(self, tables, **env):
@@ -397,8 +401,8 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(snmp.pick(ifs, "1,14002"), ["1", "14002"])
 
     def test_wrong_community_and_nonsense(self):
-        for kw, error in (({"community": "other"}, ConnectionError), ({"spoil": lambda a: [b"\x30\x05ab"]}, snmp.SnmpError),
-                          ({"spoil": lambda a: [a[:-9]]}, snmp.SnmpError)):
+        for kw, error in (({"community": "other"}, ConnectionError), ({"spoil": lambda a: [b"\x30\x05ab"]}, ConnectionError),
+                          ({"spoil": lambda a: [a[:-9]]}, ConnectionError)):
             b = self.backend(mib(), **kw)
             with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaises(error):
                 b.client.walk(snmp.UPTIME)
@@ -408,6 +412,12 @@ class SnmpTest(unittest.TestCase):
             0xA2, snmp.ber_int(0) + snmp.ber_int(0) + snmp.ber_int(0) + snmp.tlv(0x30, b"")))
         self.assertEqual(self.backend(mib(), spoil=lambda a: [other, a]).client.walk(snmp.UPTIME), {"0": 12345})
 
+    def test_junk_before_the_answer_is_skipped(self):
+        """Anybody can send it with the switch's address as its source, without seeing the traffic."""
+        for junk in (b"", b"\x30\x05", b"\x30\x00", b"\xff" * 40, snmp.tlv(0x30, b"\x02\x01"), snmp.tlv(4, b"x" * 30)):
+            with self.subTest(junk):
+                self.assertEqual(self.backend(mib(), spoil=lambda a: [junk, a]).client.walk(snmp.UPTIME), {"0": 12345})
+
     def test_a_walk_that_goes_round_in_circles_ends(self):
         b = self.backend(mib())
         with mock.patch.object(b.client, "_ask", return_value=[(f"{snmp.UPTIME}.0", 1)]):
@@ -416,6 +426,145 @@ class SnmpTest(unittest.TestCase):
             n = iter(range(1, 99))
             with mock.patch.object(b.client, "_ask", side_effect=lambda *_: [(f"{IF}.2.{next(n)}", 1)]):
                 b.client.walk(f"{IF}.2")
+
+    def test_a_mac_table_over_the_limit_is_cut(self):
+        """A device that makes up addresses fills it. The ports, VLANs and neighbours are still read, and other tables keep the limit."""
+        flood = {f"{D1D}.7.1.2.2.1.{column}.7.2.0.0.0.1.{n}": v for column, v in ((2, 1), (3, 3)) for n in range(200)}
+        b = self.backend(mib() | flood)
+        with mock.patch.object(snmp, "MAX_ROWS", 100), self.assertLogs("dragoman.snmp") as logs:
+            for _ in range(2):
+                self.clients(b)
+                self.assertIsNone(b.problem())
+                self.assertEqual([r["name"] for r in b.table()], ["1/0/1", "1/0/2", "1/0/3"])
+                self.assertIn(b.table()[0]["mac_table_count"], range(99, 100 + snmp.BULK))      # one of them is not learned
+                self.assertEqual(len(b.lldp()), 1)
+            self.assertEqual(b.read_config().vlans, {1, 20, 30})
+        self.assertEqual(len([m for m in logs.output if "more than 100 entries" in m]), 1)
+        b = self.backend(mib() | {f"{D1D}.2.15.1.5.{n}": 1 for n in range(200)})
+        with mock.patch.object(snmp, "MAX_ROWS", 100), self.assertRaises(snmp.SnmpError):
+            b.read_state()
+
+    def test_a_mac_table_over_the_limit_in_one_vlan(self):
+        """Classic IOS: the plain table and that of VLAN 4 are cut, each logged once, and VLAN 3's is whole."""
+        b = self.backend(classic(1, 3, 4) | fdb(1, 101, *range(100)), vlans={3: fdb(1, 102, 200), 4: fdb(1, 103, *range(100))})
+        with mock.patch.object(snmp, "MAX_ROWS", 50), self.assertLogs("dragoman.snmp") as logs:
+            for _ in range(2):
+                found = self.clients(b)
+                self.assertEqual(found[2], [(200, 3)])
+                for port in (1, 3):
+                    self.assertIn(len(found[port]), range(51, 51 + snmp.BULK))
+        said = [m for m in logs.output if "more than 50 entries" in m]
+        self.assertEqual((len(said), len([m for m in said if "VLAN 4" in m])), (2, 1))
+
+    def slow(self, tables, seconds, **agent):
+        """A switch that takes so long for every packet."""
+        return self.backend(tables, spoil=lambda a: time.sleep(seconds) or [a], **agent)
+
+    def test_a_read_ends_in_time(self):
+        """A row at a time, each well inside TIMEOUT: one table without an end, or many that take too long together."""
+        endless = self.backend(mib())
+        rows = iter(range(1, 1 << 30))
+        endless.client._ask = lambda *_: time.sleep(0.01) or [(f"{IF}.2.{next(rows)}", b"x")]
+        for b in (endless, self.slow(mib(), 0.03)):
+            for read in (b.read_state, b.read_config):
+                with mock.patch.object(snmp, "READ_TIME", 0.2):
+                    start = time.monotonic()
+                    with self.assertRaisesRegex(TimeoutError, "longer than 0.2 s"):
+                        read()
+                    self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(len(b.read_state()[0]), 3)         # the next read has its own time
+
+    def test_a_mac_table_that_takes_too_long_is_cut(self):
+        """Somebody fills the table of a slow switch: the ports, VLANs and neighbours are still read."""
+        flood = {f"{D1D}.7.1.2.2.1.{column}.7.2.0.0.0.1.{n}": v for column, v in ((2, 1), (3, 3)) for n in range(5000)}
+        b = self.slow(mib() | flood, 0.01)
+        with mock.patch.object(snmp, "READ_TIME", 3), self.assertLogs("dragoman.snmp") as logs:
+            for _ in range(2):
+                b._read_t = 0
+                b.tick()
+                self.assertFalse(b.table_stale)
+                self.assertEqual(len(b.table()), 3)
+                self.assertTrue(0 < b.table()[0]["mac_table_count"] < 5000)
+                self.assertEqual(len(b.lldp()), 1)
+        self.assertEqual(len([m for m in logs.output if "not read in time" in m]), 1)
+
+    def test_a_large_slow_switch_has_time_enough(self):
+        """52 ports with PoE and a neighbour each, 500 VLANs and 2000 clients, and half a second for every packet."""
+        m = {k: v for k, v in mib().items() if k.startswith((snmp.UPTIME, f"{D1D}.2.7"))} | {f"{snmp.MAIN_PSE}.2.1": 370}
+        columns = [*snmp.PORT_COLUMNS.values(), *(c for both in snmp.COUNTERS.values() for c in both), f"{D1D}.1.4.1.2", f"{D1D}.2.15.1.3",
+                   f"{D1D}.2.15.1.5", f"{D1Q}.5.1.1", snmp.LAG_OF]
+        for n in range(1, 53):
+            m |= {f"{c}.{n}": n for c in columns} | {f"{IF}.3.{n}": 6, f"{IFX}.1.{n}": b"%d" % n, f"{LLDP}.3.7.1.3.{n}": b"%d" % n}
+            m |= {f"{snmp.PSE}.{c}.1.{n}": 1 for c in (3, 6, 10)}
+            m |= {f"{LLDP}.4.1.1.{c}.0.{n}.1": v for c, v in ((4, 4), (5, bytes(6)), (7, b"x"), (8, b"x"), (12, b"\0"))}
+        for v in range(1, 501):
+            m |= {f"{D1Q}.{c}.{v}": bytes(8) for c in ("3.1.2", "3.1.4")}
+        for n in range(2000):
+            m |= {f"{D1D}.7.1.2.2.1.{c}.1.2.0.0.0.{n >> 8}.{n & 255}": v for c, v in ((2, 1), (3, 3))}
+        with mock.patch.dict(os.environ, {"SNMP_POE": "1"}), tempfile.TemporaryDirectory() as tmp:
+            a = Agent(m)
+            self.addCleanup(a.sock.close)
+            os.environ.update(SNMP_HOST="127.0.0.1", SNMP_PORT=str(a.port), SNMP_COMMUNITY="public")
+            b = snmp.SnmpBackend(tmp)
+        clock, ask = [0], b.client._ask
+
+        def half_a_second(*args):
+            clock[0] += 0.5
+            return ask(*args)
+        b.client._ask = half_a_second
+        with mock.patch.object(snmp.time, "monotonic", lambda: clock[0]):
+            rows, _, neighbours, _ = b.read_state()
+            self.assertEqual((len(rows), sum(r["mac_table_count"] for r in rows), len(neighbours), len(b.poe_ports())), (52, 2000, 52, 52))
+            self.assertEqual(len(b.read_config().vlans), 500)
+
+    def test_a_switch_that_ignores_requests_for_tables_it_does_not_have(self):
+        """Issue #195, a TP-Link: with only a plain MAC table, Cisco's tables were asked for, and no answer failed the whole read."""
+        plain = {k: v for k, v in mib().items() if not k.startswith(f"{D1D}.7.")} | fdb(1, 101, 16)
+        for maker, why in (({f"{snmp.OBJECT}.0": "1.3.6.1.4.1.11863.5.1"}, "does not report its VLANs"), ({}, "no SNMP answer")):
+            with self.subTest(maker=maker):     # it says who made it, or not
+                b = self.backend(plain | maker, silent=("1.3.6.1.4.1.", "1.2.840."))
+                self.assertEqual(self.clients(b), {1: [(16, 1)]})
+                self.assertEqual((len(b.table()), b.offline()), (3, False))
+                with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaisesRegex(polled.ERRORS, why):
+                    b.read_config()
+
+    def test_a_vlan_interface_is_no_port(self):
+        """Issue #195: a TP-Link T1500G-8T reports "Vlan-interface1" as Ethernet, before its ports."""
+        ifs = {"type": {"1": 6, "2": 6, "49153": 6, "49154": 6}, "descr": {"2": b"VLAN 20"},
+               "name": {"1": b"Vlan-interface1", "49153": b"gigabitEthernet 1/0/1", "49154": b"Fa0/1"}}
+        self.assertEqual(snmp.pick(ifs, "auto"), ["49153", "49154"])
+        self.assertEqual(snmp.pick(ifs, "1,49153"), ["1", "49153"])      # named, so wanted
+
+    def test_no_vlan_table_is_a_note_and_not_an_error(self):
+        b = self.backend({k: v for k, v in mib().items() if not k.startswith(f"{D1D}.7.")} | {f"{snmp.OBJECT}.0": "1.3.6.1.4.1.11863.5.1"})
+        with self.assertLogs("dragoman") as logs:
+            b.apply(cfg())
+            b._reconcile()
+        said = [x for x in logs.output if "does not report its VLANs" in x]
+        self.assertEqual(len(said), 1)
+        self.assertIn("note about", said[0])
+
+    def test_only_a_cisco_is_asked_for_ciscos_tables(self):
+        for oid, asked in (("1.3.6.1.4.1.11863.5.1", False), ("1.3.6.1.4.1.9.1.1208", True)):
+            with self.subTest(oid=oid):
+                a = Agent(classic() | {f"{snmp.OBJECT}.0": oid})
+                self.addCleanup(a.sock.close)
+                b = self.backend(mib())
+                b.client.address, b.poe = ("127.0.0.1", a.port), True
+                b.tick()
+                self.assertEqual(len(b.table()), 3)
+                self.assertEqual(any(o.startswith(snmp.CISCO) for o in a.oids), asked)
+
+    def test_a_table_that_stops_answering_is_a_failed_read(self):
+        """Else a lost packet would take an aggregation apart in the controller."""
+        b = self.backend(mib())
+        with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=1):
+            b._extra(snmp.LAG_OF)
+            with mock.patch.object(b.client, "walk", side_effect=ConnectionError("no SNMP answer")) as walk:
+                self.assertRaises(ConnectionError, b._extra, snmp.LAG_OF)
+                self.assertEqual((b._extra(snmp.GROUP), b._extra(snmp.GROUP), walk.call_count), ({}, {}, 2))    # asked once
+            with mock.patch.object(b.client, "walk", side_effect=ConnectionRefusedError()):
+                self.assertRaises(ConnectionRefusedError, b._extra, snmp.PARTNER)
 
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())

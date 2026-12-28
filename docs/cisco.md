@@ -165,12 +165,21 @@ running config before its first push and again with every later read (logged onc
     default route only works once the operator carries VLAN 4040 on the uplink. The claim goes when the agent
     finds this, with a warning, and the controller stops offering routing for the device;
   - `UNIFI-ACL` starts with `permit tcp any host <address> eq 22` and `eq 443` for the management address (unknown:
-    every global-table address of the switch), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF.
+    every global-table address of the switch), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF;
+  - with `CISCO_UPLINK` set, a config is **not sent** when it could cut the agent off at that port (or at a port UniFi
+    aggregates with it): the port disabled, another untagged VLAN, the loss of the VLAN the switch has its address in,
+    BPDU guard, spanning tree off, port isolation, port security, storm control, an egress limit, a forced speed, a
+    mirror port, another link aggregation. As with the other backends nothing of that config is sent, the log says why
+    (`translator: NOT SENT to ...`, again at each try and drift check), and the controller keeps the switch in
+    Provisioning until the setting is changed in UniFi. What the switch already runs is not refused, nor what the
+    applied record says the agent set there earlier, so to have such a setting, type it on the switch. A setting that
+    goes is never refused. Without `CISCO_UPLINK` the agent does not know which port to guard, and warns about it in the log when changes are on.
 - **Whatever the setup**, an SVI the switch has and the applied record does not say the agent made (a management
   SVI, anything typed by hand) is never rewritten or removed: a network UniFi routes on that VLAN is logged and not
   routed by the agent. The same for `ip routing` set before the agent wanted it: the agent never writes or removes
   it. Delete such an SVI by hand to let UniFi route its VLAN. A state directory that starts empty (a new volume)
-  therefore treats the agent's own earlier SVIs as hand-made.
+  therefore treats the agent's own earlier SVIs as hand-made. Isolate Network does not work for a network on such
+  an SVI, which is logged as a warning; it does keep other networks from it (Layer 3, below).
 
 Until the running config has been read once (the switch did not answer at start), the agent renders as if in
 band and unknown: no routing, the ACL keeping `CISCO_HOST` open; nothing is pushed until it can read the switch
@@ -577,7 +586,7 @@ switch static route. Nothing is rendered while `switch.routing_enabled` is false
 | each `switch.routing_interface.N` (the routed networks and the controller's transit, VLAN 4040) | `vlan <id>` (even if no port carries it), `interface Vlan<id>` with `description <name>`, `ip address <ip> <mask>`, `no shutdown` |
 | `opmode=dhcp_relay`, `dhcp_relay.K.ip` | `ip helper-address <ip>` per server on the SVI |
 | `opmode=dhcp_server`, `dhcp_server.*` | `ip dhcp pool UNIFI-<vlan>` with `network`, `default-router`, `dns-server`, `lease <d> [<h> [<m>]]` (none for one day, IOS's default; a gateway that is not an IPv4 address becomes the SVI's own address, and a lease time that is not whole seconds up to a year leaves the default, each logged); `ip dhcp excluded-address` for the rest of the subnet (IOS leases from all of it otherwise) and for the SVI's own address if it lies in the range |
-| `purpose=guest` (Isolate Network) | `ip access-list extended UNIFI-ISOLATE-<vlan>`: `deny` to and from each other network routed on the switch, then `permit ip any any`; applied `in` and `out` on the network's SVI |
+| `purpose=guest` (Isolate Network) | `ip access-list extended UNIFI-ISOLATE-<vlan>`: `deny` to and from each other network routed on the switch, on whichever interface, then `permit ip any any`; applied `in` and `out` on the network's SVI |
 | `route.K` with `gateway=<ip>` / `gateway=Null0` / `interface=<id>` | `ip route <prefix> <mask> <ip>` / `... Null0` / `... Vlan<id of that network>`; the transit's route 1 is the switch's default route |
 
 Decisions:
@@ -597,6 +606,15 @@ Decisions:
   catches traffic routed into the network). The transit is left open: the gateway is the network's way out and,
   for networks the gateway routes, decides itself (disunified's reading, NOTICE). DHCP relay answers come from the
   switch itself and are not filtered by the outbound list.
+  - The networks on interfaces the agent did not make count too (another SVI, VLAN 1's, a routed port), with the
+    addresses the running config shows, secondary ones included, whatever UniFi has for that VLAN. Not one in a VRF
+    or shut down: the switch does not route there. An interface made or changed later is in the list from the next
+    push or drift check. For an address by DHCP the running config names no network: UniFi's for that VLAN is taken,
+    and without one a warning says what the isolated networks are not kept from.
+  - The gateway may be in one of those, so the DHCP relay servers (UDP 67, and port 53) and DNS servers (port 53)
+    UniFi gives the isolated network stay reachable there. A DNS server elsewhere that a relayed DHCP server hands
+    out is not known to the agent and is blocked there.
+  - A network behind a router in another network (a static route) is not in the list.
 - **Not done:** route distances (the controller does not push them), OSPF, BGP, routed ports and VRRP (not claimed:
   OSPF and BGP need their own bits and a routing daemon config the agent would have to translate, routed ports
   `no switchport` on a mapped port, VRRP a second switch), `switch.netconf.public.*` (unused).
@@ -836,6 +854,9 @@ error with the next command. Behaviour proven on the 3850-12XS (16.12.07):
   (found on a 3850-24T).
 - A prompt that leaves configuration mode, no answer within 15 s, or a closed session stops the push. Nothing is
   recorded and the next config or drift check sends it again.
+- Those 15 s (60 for a `show`, 120 for `write memory`) are for a silence. A whole answer may take four times as long, at
+  most 240 s, so a switch that sends a character now and then does not hold the agent for good. The longest `show
+  running-config` measured took under 3 s together with the other reads of a drift check. An answer over 8 MiB is given up.
 
 ## Identity pinning
 
@@ -908,7 +929,9 @@ before authentication: "Host key is not trusted"); `CISCO_REPIN=1` re-pinned bot
   not drift; a hand-made `shutdown` is, since the agent writes `no shutdown` on every port UniFi has enabled.
 - **No loops.** If a block shows the same difference again right after a clean re-push, IOS writes that line
   differently from the agent, or keeps refusing it. The block is logged once and left alone until its desired
-  lines change.
+  lines change. If IOS refused a line that keeps something out (802.1X, port security, isolation, BPDU guard, a disabled
+  port, a port's access list), the block is not sent again either, but the config does not count as applied:
+  the log says so, the controller keeps the switch in Provisioning, and the port table shows the port as it is, open.
 
 Proven on the 3850-12XS with the agent code run from a scratch copy against the switch and its controller
 config: with no drift, a check took 0.9 s. A hand change (one port made an access port in VLAN 30 with a

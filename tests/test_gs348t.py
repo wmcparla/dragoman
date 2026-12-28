@@ -188,6 +188,19 @@ class T(unittest.TestCase):
         self.assertIs(b.apply(cfg()), True)
         self.assertEqual(b.read_config().ports[5], portcfg.Port(tagged=frozenset({20})))  # and back
 
+    def test_junk_does_not_break_off_a_change(self):
+        """A packet from somebody who forges the switch's address, before each answer to a write."""
+        b = self.make()
+        send = self.sw.sock.sendto
+        self.sw.sock = mock.Mock(wraps=self.sw.sock, sendto=lambda data, peer: (send(b"\x30\x05", peer), send(data, peer)))
+        self.assertIs(b.apply(cfg({5: {"access": 20}})), True)
+        self.assertEqual(b.read_config().ports[5].native, 20)
+
+    def test_a_write_the_switch_refuses_is_an_error(self):
+        b = self.make(bad=lambda o, n: "error")
+        with self.assertRaisesRegex(snmp.SnmpError, "SNMP error 5"):
+            b.writer.set([(f"{IF}.7.5", snmp.ber_int(1))])
+
     def test_never_without_a_vlan(self):
         """Port 5 is in some VLAN, and port 48 in VLAN 1 untagged, after every single write."""
         b = self.make()

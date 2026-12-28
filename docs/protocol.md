@@ -186,12 +186,15 @@ simulated switch, adopted over inform):
   answer sealed with the public default key (anyone on the path between the agent and the controller can make one)
   is ignored as unreadable, whatever it asks (`setdefault`, a config, a reboot). So is one whose flags do not say
   encrypted with AES-GCM: the flags are the sender's word, and an answer that calls itself unencrypted needs no key
-  at all. An answer to the default key that arrives after an adoption over SSH is ignored too.
+  at all. An answer to the default key is ignored too once the device is adopted over SSH, also when the agent was
+  already working on it.
 - **No answer twice.** Every answer but a noop carries the controller's clock, `server_time_in_utc` in milliseconds
   (all 240 the lab agents logged on 10.6.109 and 11.2.51). On an adopted key the agent takes only one newer than the
-  last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json`, never more than
-  five minutes ahead of the agent's own clock, and starts again with each adoption. A controller whose clock is set
-  back is ignored (logged) until it passes the mark.
+  last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json` and starts again
+  with each adoption. A controller whose clock is set back is ignored (logged) until it passes the mark. One that was
+  more than five minutes ahead is heard again at once when its clock is right by the agent's own, but only if the host
+  sets that from a time server (`timedatectl` says "System clock synchronized: yes"): otherwise the agent cannot
+  tell it from a recording.
 - **An answer has 30 seconds**, however slowly it arrives, and one that is not HTTP is logged like a failed inform.
 - **Forget.** Forgetting an adopted device in the controller, four trials: in three the next inform got `setdefault`
   once, and a device told to ignore it got HTTP 400 with an empty body on every later inform; in the first (the
@@ -624,6 +627,10 @@ The agent does the same (`agent/devauth.py`): once a `system_cfg` with a `users.
 enabled accounts with a real crypt hash and a login shell are accepted (the hash is verified with passlib), and
 `sshd.auth.passwd=disabled` refuses passwords. `setdefault` brings the factory login back. A `system_cfg` with no
 `users.` lines leaves the factory login in place.
+
+A session opened with the site's login ends when that login does: after a `setdefault`, or once a `system_cfg` has another
+password hash for its user, no such user, or `sshd.auth.passwd=disabled`. At most 8 sessions from one address and 32 in
+all stay open; one more closes the oldest.
 
 Commands are parsed for `set-adopt` / `set-inform` and answered with exit 0; their URL is taken only if it passes
 the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digits). An adopted device takes them

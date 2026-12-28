@@ -1,7 +1,7 @@
 # TP-Link Easy Smart backend
 
-> **A starting point.** It runs on one TL-SG108PE v2 (firmware 1.0.1 Build 20211021), adopted by a UDM Pro SE on Network
-> 11.1, where everything it sets and the undo are proven on an unused port ("Proven, and not"). Start in dry run.
+> **A starting point.** It runs on a TL-SG108PE v2, a TL-SG108PE 5.0 and a TL-SG108E V3, each adopted on Network 11.1. Everything it sets
+> and the undo are proven on the v2, on an unused port; on the other two, another VLAN ("Proven, and not"). Start in dry run.
 
 `DEVICE_BACKEND=tplink` puts a TP-Link Easy Smart switch behind the controller, through its web pages: it has no API, SNMP or
 command line. Other models of the series may have the same pages; when they differ, the agent says so and changes nothing.
@@ -14,8 +14,9 @@ Turn on 802.1Q VLAN on the switch first (that deletes its port-based VLANs, so t
 
 - **The password crosses the network in clear text** at every login, twice a minute or more: the switch offers nothing
   else. Use one that is used nowhere else, and keep the switch on a management network.
-- The switch remembers a login by address, not by cookie. The agent logs out after every visit; still, run nothing else
-  you do not trust at its address. Using the web page yourself while the agent runs may end your login or the agent's.
+- The switch remembers a login by address, or by a cookie as a TL-SG108PE 5.0 does. The agent logs out after every visit;
+  still, run nothing else you do not trust at its address. Using the web page yourself while the agent runs may end your
+  login or the agent's.
 - After a refused login the agent waits ten minutes before it tries again.
 
 With `TPLINK_READ_ONLY=1` the agent only shows the switch. The switch takes changes as ordinary GET requests, so the agent does not
@@ -75,11 +76,23 @@ config matches, so nothing is sent. The switch then goes back at its next restar
 
 ## Proven, and not
 
-On a TL-SG108PE v2, from the controller and on a port with nothing plugged in: another VLAN, one the switch did not have yet
+On a TL-SG108PE v2 (firmware 1.0.1 Build 20211021) with a UDM Pro SE, from the controller and on a port with nothing plugged in: another VLAN, one the switch did not have yet
 (added, and deleted when the port left it), and the port disabled and enabled, saved each time. Also the port table, the
 config of all ports read right, and the first-push hold and its release. The undo ran there too, with one write that
 failed and with one dropped without an error (both forced in the agent): both times the switch's backup file was identical to
 the one before.
+
+A TL-SG108PE 5.0 (firmware 1.0.0 Build 20230218) carries out a change of an 802.1Q VLAN but sends no answer to it, not in 45 seconds
+either. The agent waits ten seconds and then reads the VLAN table in a new visit: when the change is there it goes on, otherwise it writes the
+old settings back. Proven there, from Network 11.1 and on a port with nothing plugged in: another VLAN and back, saved each time, about 25
+seconds each. Not tried there: a new VLAN, a port disabled, the undo.
+
+Once such a switch has left one change unanswered, the agent waits only three seconds for the next ones, until the agent restarts; the VLAN
+table decides as before. A push that changes many VLANs still takes a few seconds for each, and the agent does not report to UniFi meanwhile.
+Proven on the TL-SG108PE 5.0: one port made a trunk with three tagged VLANs (four such changes) and back, 27 and 20 seconds from the first
+write until it was saved.
+
+A TL-SG108E V3 (firmware 1.0.0 Build 20171214) does not answer that change either, and the same was proven there. It remembers a login by address.
 
 Not proven: traffic through a port after its change; an undo when the agent has really lost the switch, and turning the
 switch off and on for it; other models.

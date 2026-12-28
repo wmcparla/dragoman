@@ -21,6 +21,7 @@ The authkey gate and the missed-Forget rule follow unifi-emu (docs/PROTOCOL.md) 
 (internal/informloop/rejectedkey.go), both MIT (NOTICE); the behaviour was checked against our lab controller.
 """
 
+import ctypes
 import ipaddress
 import logging
 import re
@@ -50,7 +51,7 @@ def url_problem(url):
     literal host, a valid port, no credentials, query or fragment, at most 2048 characters."""
     if not isinstance(url, str) or not url or len(url) > MAX_URL:
         return "empty or too long"
-    if any(c.isspace() or ord(c) < 32 for c in url):
+    if any(c.isspace() or not c.isprintable() for c in url):
         return "contains whitespace or control characters"
     try:
         parts = urllib.parse.urlsplit(url)
@@ -72,22 +73,38 @@ def url_problem(url):
     return None
 
 
-CLOCK_LEAD = 300 * 1000   # ms: how far past our own clock an answer's time can move the replay mark
+CLOCK_LEAD = 300 * 1000   # ms: how far a controller's clock may be from ours to be taken for right
 
 
-def replayed(state, reply, now=None):
+def clock_synced():
+    """Whether the kernel's clock has been set from a time server. A host without a clock of its own (a Raspberry Pi)
+    shows some time in the past until then."""
+    timex = ctypes.create_string_buffer(1024)   # struct timex, about 200 bytes; modes 0: only read
+    try:
+        return ctypes.CDLL(None).adjtimex(timex) in range(5)   # 5: not synchronised, -1: not allowed
+    except (AttributeError, OSError, TypeError):   # no Linux
+        return False
+
+
+def replayed(state, reply, now=None, synced=clock_synced):
     """Whether an answer on an adopted key is one the agent has had before (or older): its server_time_in_utc is not
-    past the newest one taken. Otherwise its time is kept as state["last_answer"] (saved by the caller), at most
-    CLOCK_LEAD ahead of our clock, so a controller whose clock was once far in the future is not ignored after it is
-    set right. A controller that never sent a time is not checked; once one has, an answer without it is refused."""
+    past the newest one taken. Otherwise its time is kept as state["last_answer"] (saved by the caller). A controller
+    that never sent a time is not checked; once one has, an answer without it is refused.
+
+    A controller whose clock was once far in the future would never be heard again. An older answer is therefore taken
+    when the mark is ahead of our clock and the answer is not, but only while that clock is known to be right: with
+    our own clock behind, every recorded answer would look like that."""
     last = state.get("last_answer")
     try:
         sent = int(reply["server_time_in_utc"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return last is not None
     if last is not None and sent <= last:
-        return True
-    state["last_answer"] = min(sent, int((time.time() if now is None else now) * 1000) + CLOCK_LEAD)
+        now = int((time.time() if now is None else now) * 1000)
+        if last <= now + CLOCK_LEAD or abs(sent - now) > CLOCK_LEAD or not synced():
+            return True
+        log.info("the controller's clock went back: taken as set right")
+    state["last_answer"] = sent
     return False
 
 

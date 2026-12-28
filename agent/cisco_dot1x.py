@@ -77,8 +77,9 @@ _FAMILIES = (
 _SECRETS = set()
 # A `key` command as typed (`key 0 s3cret`) or as IOS shows it (`key s3cret`, `key 7 0822455D0A16`), where the
 # agent logs a command: at the start of a line, after ": " (drift, held pushes), after "<- " (IOS errors) or a quote
-# (a session error). Prose such as "new key received" is left alone.
-_KEY_RE = re.compile(r"(^|: |<- |['\"])([ \t]*)key(?: [0-7])? +[^\n'\"]+", re.M)
+# (a session error). Prose such as "new key received" is left alone. It runs to the end of the line, as a secret may hold
+# a quote; only a session error (cisco_session.shown), which has no secret, keeps the words after its command.
+_KEY_RE = re.compile(r"(^|: |<- |['\"])([ \t]*)key(?: [0-7])? +(?!<secret>'\))[^\n]+", re.M)
 
 
 def remember(secret):

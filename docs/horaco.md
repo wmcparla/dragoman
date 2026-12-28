@@ -74,7 +74,8 @@ the log. The uplink can be in the list too, which also keeps its tagged VLANs.
 4. Take `HORACO_READ_ONLY` out: a dry run. Change the VLAN of **a port that does not matter, with nothing plugged in**, in UniFi. Read
    the `would send` lines in the log. If it says `HOLDING`, they show what making the switch match UniFi would take. A port that is
    untagged in more VLANs than its own (`also untagged in VLAN`) never matches, because UniFi has no such setting: take it out of the
-   others on the switch's own page, or the first config stays held and UniFi shows Provisioning.
+   others on the switch's own page, or the first config stays held, and with `HORACO_APPLY=1` UniFi shows
+   Provisioning.
 5. Set `HORACO_PROTECT` to every port but that one, the uplink included, then `HORACO_APPLY=1`.
 6. Look at the switch's own pages after the change. The agent saves only what read back right; until its log says `saved on`, turning
    the switch off and on undoes the change.

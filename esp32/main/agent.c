@@ -192,6 +192,19 @@ static int setparam(agent_t *a, const cJSON *r)
     return 2;
 }
 
+static bool version_ok(const char *v)  // three or four numbers with dots between them
+{
+    int numbers = 0;
+    if (strlen(v) >= sizeof ((agent_t *)0)->version) return false;
+    for (;; v++) {
+        if (!isdigit((unsigned char)*v)) return false;
+        while (isdigit((unsigned char)*v)) v++;
+        numbers++;
+        if (!*v) return numbers == 3 || numbers == 4;
+        if (*v != '.') return false;
+    }
+}
+
 static int act(agent_t *a, const cJSON *r)
 {
     const char *kind = text(r, "_type");
@@ -229,7 +242,19 @@ static int act(agent_t *a, const cJSON *r)
         a->restart = true;
         return 1;
     }
-    ESP_LOGI(TAG, "%s ignored", kind); // an upgrade: there is nothing here it could mean
+    if (!strcmp(kind, "upgrade")) {    // nothing is downloaded: UniFi's firmware is not for this board. Told the version it wants, UniFi stops offering it.
+        const char *v = text(r, "version");
+        if (!v || !version_ok(v)) {
+            ESP_LOGW(TAG, "upgrade ignored: no version");
+        } else if (strcmp(v, a->version)) {
+            strcpy(a->version, v);
+            a->renew = true;
+            ESP_LOGI(TAG, "upgrade: %s is reported from now on, nothing is installed", v);
+            return 1;
+        }
+        return WAIT;
+    }
+    ESP_LOGI(TAG, "%s ignored", kind);
     return WAIT;
 }
 

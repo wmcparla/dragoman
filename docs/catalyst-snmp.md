@@ -12,8 +12,8 @@ with classic IOS, the X, S and C models included: VLANs per port, port on or off
 2. Save the switch's config and keep a copy of it: `write memory`, then `copy running-config flash:before-dragoman.cfg`.
 3. Set `CATALYST_CONTROL=1` and `SNMP_UPLINK`, the port toward the router. Nothing is changed yet: the agent logs what it would change.
 4. Make UniFi agree with the switch. With `CONTROLLER_URL` and a login (`docs/seed.md`) the agent does that; without it, set every port in
-   UniFi by hand. Until they agree, the first config is held, and **UniFi shows the switch as
-   "Getting Ready"**, also in a dry run. The log says what differs (`first push:`). Only want to see the switch? Set `CATALYST_CONTROL=0`.
+   UniFi by hand. Until they agree, the first config is held, and with
+   `CATALYST_APPLY=1` **UniFi shows the switch as "Getting Ready"**. The log says what differs (`first push:`), also in a dry run.
 5. Add a read-write community that only the agent's host may use, here 192.0.2.5:
 
        access-list 90 permit host 192.0.2.5

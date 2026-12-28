@@ -786,12 +786,14 @@ class EdgeSwitchBackend(CliWriteBackend):
             fitted[i] = p
         return want._replace(ports=fitted, priority=want.priority if whole and whole.priority is not None else None)
 
-    def _unseen(self, now, goal):
-        """The switch can take a setting and not show it (issue #83), so isolation and storm control count as sent."""
-        def sent(s, g):
+    def _unseen(self, now, goal, to):
+        """The switch can take a setting and not show it (issue #83), so isolation and storm control count as sent. Not where they are to
+        be put back: after a restart of the switch they are really gone."""
+        def sent(s, g, b):
             shown = {x.split()[0] for x in s.storm}
-            return s._replace(protected=s.protected or g.protected, storm=s.storm | {x for x in g.storm if x.split()[0] not in shown})
-        return {p: sent(s, goal[p]) if p in goal else s for p, s in now.items()}
+            return s._replace(protected=s.protected or g.protected and not b.protected,
+                              storm=s.storm | {x for x in g.storm - b.storm if x.split()[0] not in shown})
+        return {p: sent(s, goal[p], to[p]) if p in goal else s for p, s in now.items()}
 
     def _steps(self, now, to, make=(), drop=()):
         return plan.steps(now, to, make, drop, self._ids)

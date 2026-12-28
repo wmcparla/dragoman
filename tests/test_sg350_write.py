@@ -219,6 +219,37 @@ class Writing(unittest.TestCase):
         b.apply(config(CHANGE))
         self.assertEqual((self.sw.run, self.sw.saves), (before, 0))
 
+    def test_a_change_cut_off_after_one_that_was_not_saved(self):
+        b = self.ready(SG350_SAVE="0")
+        nets = [*NETS, (40, "exclude")]
+        self.assertTrue(b.apply(config({5: {"pvid": 40, "@1": "exclude", "@4": "untagged"}}, nets)))
+        before = copy.deepcopy(self.sw.run)
+        self.sw.strike["shutdown"] = "drop"
+        self.assertIsNone(b.apply(config({5: {"pvid": 20, "@1": "exclude", "@2": "untagged"}, 6: {"status": "disabled"}}, nets)))
+        self.sw.strike.clear()
+        self.sw.restart()                                      # which takes VLAN 40 away, as nothing was saved
+        b = self.backend(SG350_SAVE="0")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(b.unsettled(), False)
+        self.assertIn(40, self.sw.run["vlans"])
+        self.assertEqual(self.sw.run["ports"], before["ports"])
+        self.assertIn("lost VLANs [40]", "\n".join(logs.output))
+        self.assertIn("vlan 20, vlan 30 changed meanwhile", "\n".join(logs.output))
+        self.assertTrue(b.apply(config({7: {"status": "disabled"}}, nets)))
+
+    def test_an_undo_after_a_restart_names_what_else_is_gone(self):
+        b = self.ready(SG350_SAVE="0")
+        self.assertTrue(b.apply(config({8: {"status": "disabled"}}, NETS)))
+        self.sw.strike["shutdown"] = "drop"
+        self.assertIsNone(b.apply(config({8: {"status": "disabled"}, 5: {"pvid": 20, "@1": "exclude", "@2": "untagged"}, 6: {"status": "disabled"}}, NETS)))
+        self.sw.strike.clear()
+        self.sw.restart()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertIs(self.backend(SG350_SAVE="0").unsettled(), False)
+        said = "\n".join(logs.output)
+        self.assertIn("gi8", said[said.index("the change is undone"):])
+        self.assertNotIn("runs its settings from before", said)
+
     def test_saving(self):
         b = self.ready(SG350_SAVE="0")
         self.assertTrue(b.apply(config(CHANGE)))

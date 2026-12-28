@@ -1,5 +1,6 @@
 # Weekly update pull requests: the pinned actions in ci.yml, the agent image's base, the image's Python packages
-# (agent/requirements.in, compiled with hashes into agent/requirements.txt) and the test requirements.
+# (agent/requirements.in, compiled with hashes into agent/requirements.txt), the test requirements and the on-switch agent's Go modules.
+# Not watched: the ESP-IDF image in ci.yml.
 # The base image stays on Python 3.13 (what CI tests): only its patch releases and digest are proposed.
 version: 2
 updates:
@@ -20,5 +21,9 @@ updates:
       interval: weekly
   - package-ecosystem: pip
     directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /switch
     schedule:
       interval: weekly

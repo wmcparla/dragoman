@@ -260,6 +260,7 @@ class GS348TBackend(SnmpBackend):
     def adopt_guard(self, login, url=None):
         return self.first.refusal(login, url, "GS348T_APPLY") if self.apply_enabled else None
 
+    @snmp.in_time
     def read_config(self):
         self._live = None
         self._stranger = "the switch has not said what it is"   # until it has, each time: another may answer at its address

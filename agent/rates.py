@@ -3,8 +3,9 @@
 Real switches send them on every port in some firmware (captured informs from a USW-XG-16 and an ECS Aggregation on
 Network 10.6.106; not every model or release has them). They are the change in the port's byte counters since the
 previous inform, divided by the time between the two readings: 0.0 on the first reading, for a port whose counters
-went backwards (cleared, or the switch restarted) and for a port without counters. They only match a real switch: the
-lab controller (10.6.109) ignores them and shows its own, the change in the counters between two informs. An inform that
+went backwards (cleared, or the switch restarted) and for a port without counters, as a backend may report one
+that has no link. They only match a real switch: the lab controller (10.6.109) ignores them and shows its own, the change
+in the counters between two informs. An inform that
 repeats an old reading therefore shows as 0 there, and the next one as too much: a backend that reads its switch less
 often than it informs shows wrong rates, whatever `stale` does here.
 
@@ -36,6 +37,9 @@ class Rates:
                     rate = ((rx - prev[1]) / dt, (tx - prev[2]) / dt)
                 self.last[idx] = (now, rx, tx)
                 self.rates[idx] = rate
+            elif not stale and not row.get("up", True):   # a backend may leave out the counters of a port without a link
+                self.last.pop(idx, None)
+                self.rates.pop(idx, None)
             rx_r, tx_r = self.rates.get(idx, (0.0, 0.0))
             row = dict(row)
             row.update({"rx_bytes-r": round(rx_r, 3), "tx_bytes-r": round(tx_r, 3), "bytes-r": round(rx_r + tx_r, 3)})
