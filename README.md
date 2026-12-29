@@ -38,18 +38,16 @@ your UniFi gear.
 | **Older Cisco Catalysts**, classic IOS: 2960, 3560, 3750 | **Working** | Option: starting point | A 3560V2 and three 2960-X; changes on one 2960-X | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 | **EnGenius** access points (Private Cloud) | **Working** | No | Four access points: EWS356-FIT, EWS276-FIT | [engenius](docs/engenius.md) |
 | **TP-Link Omada, Netgear**, others with SNMP | Starting point | No; [GS348T](docs/gs348t.md) as an option | Two Netgear GS348T, a TP-Link T1500G-8T | [snmp](docs/snmp.md) |
-| **Netgear** ProSAFE Plus: GS108PEv2, GS116Ev2, JGS516PE *(next release)* | Starting point | Starting point | A GS108PEv2 and a GS116Ev2, VLANs changed on both | [netgear-nsdp](docs/netgear-nsdp.md) |
-| **Zyxel** GS1200 *(next release)* | Starting point | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |
-| **Netgear** GS308Ev4 *(next release)* | Starting point | No | A GS308Ev4 on V1.0.1.3 | [netgear_web](docs/netgear_web.md) |
-| **Cisco SG200-08P and SG200-08** *(next release)* | Starting point | No | An SG200-08P | [sg200](docs/sg200.md) |
-| **Cisco Mobility Express** access points *(next release)* | Starting point | Radios: starting point | Two access points on one Mobility Express: AIR-AP2802I, AIR-CAP3702I; radios changed on the 3702I | [mobilityexpress](docs/mobilityexpress.md) |
-| **Linux bridge** with physical Ethernet ports and LLDP *(next release)* | Starting point | No | A Firewalla Gold SE firewall in transparent bridge mode | [linuxbridge](docs/linuxbridge.md) |
+| **Netgear** ProSAFE Plus: GS108PEv2, GS116Ev2, JGS516PE | Starting point | Starting point | A GS108PEv2 and a GS116Ev2, VLANs changed on both | [netgear-nsdp](docs/netgear-nsdp.md) |
+| **Zyxel** GS1200 | Starting point | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |
+| **Netgear** GS308Ev4 | Starting point | No | A GS308Ev4 on V1.0.1.3 | [netgear_web](docs/netgear_web.md) |
+| **Cisco SG200-08P and SG200-08** | Starting point | No | An SG200-08P | [sg200](docs/sg200.md) |
+| **Cisco Mobility Express** access points | Starting point | Radios: starting point | Two access points on one Mobility Express: AIR-AP2802I, AIR-CAP3702I; radios changed on the 3702I | [mobilityexpress](docs/mobilityexpress.md) |
+| **Linux bridge** with physical Ethernet ports and LLDP | Starting point | No | A Firewalla Gold SE firewall in transparent bridge mode | [linuxbridge](docs/linuxbridge.md) |
 | **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **Cisco SG350**, 350 and 550 series | Starting point | Starting point | No report yet; simulated only | [sg350](docs/sg350.md) |
 | **Juniper** EX and QFX (ELS) | Starting point | Starting point | No report yet; a virtual switch only | [junos](docs/junos.md) |
 | **OpenWrt**, other switches | Starting point | Starting point | No report yet; a virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
-
-*Next release*: in the code on `main`, not in the 0.24.1 image yet.
 
 "No report yet" does not mean that nobody has tried it: others run dragoman without telling us. If yours works, or doesn't,
 [tell us](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md). Not listed? See [Help wanted](#help-wanted).
