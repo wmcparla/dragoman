@@ -76,11 +76,13 @@ def neighbours(entries, live, own):
 
 
 def physical(idx, name, link, macs):
-    up, enabled, speed = link["up"], link["enabled"], number(link["speed"])
+    up, enabled, speed = link["up"], link["enabled"], link.get("speed")
+    if type(speed) is not int or speed < 0 or (up and not speed):
+        raise ValueError(f"{name}: unknown speed")
     if type(up) is not bool or type(enabled) is not bool or up != bool(speed) or (up and not enabled):
-        raise ValueError("inconsistent link state in the bridge snapshot")
-    if up and link["duplex"] not in ("full", "half"):
-        raise ValueError("unknown duplex on a live port")
+        raise ValueError(f"{name}: inconsistent link state in the bridge snapshot")
+    if up and link.get("duplex") not in ("full", "half"):
+        raise ValueError(f"{name}: unknown duplex on a live port")
     counters = {f"{side}_{key}": number(link["stats"][side][key])
                 for side in ("rx", "tx") for key in ("bytes", "packets", "errors", "dropped")}
     return polled.row(idx, name, up, speed, sfp=False, full_duplex=link["duplex"] == "full", enable=enabled,

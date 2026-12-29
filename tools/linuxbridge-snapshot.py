@@ -64,14 +64,22 @@ def learned(entries, mapping, local):
         yield {"port": port, "mac": entry["mac"], "vlan": tag}
 
 
+def link_value(path, convert=str):
+    # Let the agent reject the reading with the port name. It discards the collector's stderr.
+    try:
+        return convert(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def physical(link):
     path = NET / link["ifname"]
     if link["link_type"] != "ether" or not (path / "device").exists() or link["linkinfo"].get("info_kind"):
         raise ValueError("expected physical Ethernet ports on the base bridge")
     up = "LOWER_UP" in link["flags"] and "UP" in link["flags"]
     return {"enabled": "UP" in link["flags"], "up": up, "stats": link["stats64"],
-            "speed": int((path / "speed").read_text()) if up else 0,
-            "duplex": (path / "duplex").read_text().strip() if up else "unknown"}
+            "speed": link_value(path / "speed", int) if up else 0,
+            "duplex": link_value(path / "duplex") if up else "unknown"}
 
 
 def lldp_command(path, sudo):

@@ -226,6 +226,29 @@ class BridgeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "LLDP chassis"):
             self.collect()
 
+    def test_unknown_link_details_name_the_port_and_keep_the_last_reading(self):
+        self.publish()
+        original = self.unit.table()
+        for field, value in (("speed", "-1"), ("speed", "0"), ("speed", None),
+                             ("duplex", "unknown"), ("duplex", None)):
+            with self.subTest(field=field, value=value):
+                path = self.root / "wan" / field
+                previous = path.read_text()
+                if value is None:
+                    path.unlink()
+                else:
+                    path.write_text(value)
+                try:
+                    with self.assertLogs("dragoman.switch", "INFO") as logged:
+                        self.publish()
+                    self.assertIn(f"wan: unknown {field}", logged.output[0])
+                    self.assertIs(self.unit.table(), original)
+                    self.assertTrue(self.unit.table_stale)
+                finally:
+                    path.write_text(previous)
+        self.publish()
+        self.assertFalse(self.unit.table_stale)
+
     def test_failed_read_keeps_the_last_whole_sample(self):
         self.publish()
         original = self.unit.table()

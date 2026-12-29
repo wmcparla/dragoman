@@ -13,8 +13,8 @@ restart the bridge and does not seed the controller. Network placed the bridge b
   so a renamed interface works too.
 - No bonds, virtual switch ports, VLAN-aware bridges, router mode or firewall management. Only the base bridge's
   physical interfaces contribute link state and traffic counters.
-- Every live port must report its speed and duplex in sysfs. One that does not, as with some virtual network cards,
-  keeps the whole reading out, and the agent's log does not name the port.
+- Every live port must report its speed and duplex in sysfs. If either is unknown, the agent logs the port name
+  and rejects the whole reading.
 - Every port is reported as copper, an SFP port too. A link faster than 2.5 Gb/s keeps its real speed but has the
   port type of a gigabit port. How UniFi draws these has not been tested.
 
