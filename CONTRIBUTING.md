@@ -107,7 +107,7 @@ at the top. These exist and need somebody with the hardware:
 - **Netgear GS308Ev4** (`docs/netgear_web.md`) is shown only, and has run on one switch: a report from newer firmware, the Advanced 802.1Q
   mode and changing VLANs are what it needs next.
 - **Horaco** and the same switches under other brands (`docs/horaco.md`): showing and changing VLANs have run on one
-  HC-SWTGW218AS. Reports from other models come next, and a port switched off. PoE is missing.
+  HC-SWTGW218AS, showing on a GoodTop GT-ST018M too. Reports from other models come next, and VLAN changes on firmware V200.x. PoE is missing.
 - **Juniper EX and QFX** has run on a virtual Juniper only (`docs/junos.md`): a report of what it reads from a physical switch
   comes first.
 - **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing has run on one ICX7250, changing on a simulated switch only. A report of a

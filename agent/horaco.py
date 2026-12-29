@@ -203,7 +203,7 @@ def macs_of(page):
     out = {}
     for r in page.rows:
         if len(r) >= len(head) and re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", r[mac]) and \
-                r[kind].lower() == "dynamic":
+                r[kind].lower() == "dynamic" and r[port] != "CPU":      # the switch's own address (GT-ST018M)
             for p in members(r[port]):
                 out.setdefault(p, []).append({"mac": r[mac].lower(), "vlan": int(r[vlan]), "static": False, "age": 0})
     return out

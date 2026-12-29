@@ -79,6 +79,18 @@ class Parsing(unittest.TestCase):
         self.assertEqual(horaco.more_macs(text("v200-macs"), 1), {"pageidx": 2, "cmd": "goto"})
         self.assertIsNone(horaco.more_macs(text("v200-macs"), 5))
 
+    def test_the_switchs_own_mac_address(self):
+        """A GT-ST018M on V200.1.8 lists its own address on port "CPU" (issue #230). Any other unknown port is still an error."""
+        head = next(r for r in page("v200-macs").rows if "MAC Address" in r)
+        cells = {"MAC Address": "02:00:00:00:00:29", "VLAN ID": "1", "Type": "dynamic"}
+        for port, fine in (("CPU", True), ("Slot", False)):
+            row = "<tr>" + "".join(f"<td>{dict(cells, Port=port).get(h, '1')}</td>" for h in head) + "</tr>"
+            got = horaco.Page(text("v200-macs").replace("</body>", f"<table>{row}</table></body>"))
+            if fine:
+                self.assertEqual(horaco.macs_of(got), horaco.macs_of(page("v200-macs")))
+            else:
+                self.assertRaises(ValueError, horaco.macs_of, got)
+
     def test_a_hostile_page(self):
         # Reported by @NurstarK from an AI scan of the source: a range filled the memory, a page of "/<" held the agent for hours.
         for call in (lambda: horaco.members("1-99999999999"), lambda: horaco.members("65"),
