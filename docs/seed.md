@@ -89,6 +89,7 @@ were written and read back there on 2026-12-21 and are stored as sent):
 | `description` | `name` (no description: the key is removed, so the controller's default name applies) |
 | access port in VLAN N | `forward: native`, `native_networkconf_id` (the network with VLAN N), `tagged_vlan_mgmt: block_all` |
 | trunk allowing all VLANs, or every network | `forward: all` (native VLAN 1) or `customize`, `tagged_vlan_mgmt: auto` |
+| trunk without a native VLAN, from a backend that claims `vlan-tagging` | as the trunks above and below, `forward: customize` with `native_networkconf_id: ""` |
 | trunk allowing some networks | `forward: customize`, `tagged_vlan_mgmt: custom`, `excluded_networkconf_ids` the others |
 | `shutdown` | the web UI's disabled combination: `forward: disabled`, `port_security_enabled: true`, empty MAC list, `native_networkconf_id: ""`, `tagged_vlan_mgmt: block_all` (from disunified; docs/protocol.md "Disabling a port") |
 | `spanning-tree portfast` (access) / `portfast trunk` (trunk) | `stp_edge_state: enabled`; without: `disabled` |
@@ -125,6 +126,8 @@ adopted device's defaults (`docs/cisco.md`, "Multicast and blocked clients").
 Not seeded, so the push stays held until the operator decides (the notes say why, per port):
 
 - a VLAN that is not a network in the controller (native or tagged): create the network, the next check seeds it;
+- a trunk without a native VLAN, from a backend that does not claim `vlan-tagging`: the controller answers
+  `api.err.VlanManagementOptionsUnsupportedByDevice`, and would refuse the other ports of that write with it;
 - site-wide settings: jumbo frames (`system mtu`), DHCP snooping, IGMP snooping, the spanning-tree mode, 802.1X
   and its RADIUS servers (a port's 802.1X lines are held for the same reason: they only work with the site's
   802.1X on). They belong to every switch of the site; one adoption does not get to change them. IGMP snooping

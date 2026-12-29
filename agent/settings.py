@@ -187,12 +187,13 @@ SPEC = [
     Setting("STATE_DIR", "/state", "all", None,
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
-    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "zyxel", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200", "netgear_nsdp",
+    Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200", "netgear_nsdp",
                                              "mobilityexpress", "linuxbridge"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), "
-            "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), `horaco` (a Horaco or the same switch under another brand, "
+            "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), "
+            "`netgear_web` (a Netgear GS308Ev4, read-only, `docs/netgear_web.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
             "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, "
@@ -433,6 +434,16 @@ SPEC = [
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole.",
             empty_ok=True),
     Setting("NETGEAR_NSDP_APPLY", "0", "netgear_nsdp", flag, "`1` applies the translated config; `0` only logs what differs."),
+    # Netgear GS308Ev4 backend
+    Setting("NETGEAR_WEB_HOST", None, "netgear_web", host, "The switch's management address.", required=True),
+    Setting("NETGEAR_WEB_PORT", "80", "netgear_web", integer(1, 65535), "The port of its web page (HTTP only)."),
+    Setting("NETGEAR_WEB_PW", None, "netgear_web", None,
+            "Its password. A hash of it is sent, over plain HTTP; keep it in an env file.", secret=True, required=True),
+    Setting("NETGEAR_WEB_UPLINK", None, "netgear_web", integer(1, 48),
+            "Port number of the uplink. The switch shows nothing the agent could tell it from.", required=True),
+    Setting("NETGEAR_WEB_SHOW_VLANS", "0", "netgear_web", flag,
+            "`1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN "
+            "changed there is only logged."),
     # Horaco backend
     Setting("HORACO_HOST", None, "horaco", host, "The switch's management address.", required=True),
     Setting("HORACO_PORT", "80", "horaco", integer(1, 65535), "The port of its web page (HTTP only)."),
@@ -450,6 +461,9 @@ SPEC = [
             "would send."),
     Setting("HORACO_READ_ONLY", "0", "horaco", flag,
             "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
+    Setting("HORACO_SHOW_VLANS", "0", "horaco", flag,
+            "`1` with `HORACO_READ_ONLY=1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. "
+            "A VLAN changed there is only logged."),
     Setting("HORACO_STP", "0", "horaco", flag,
             "`1` lets the controller set spanning tree: on or off, the bridge priority and edge ports. The switch passes nothing on for "
             "half a minute when it starts (`docs/horaco.md`, \"Spanning tree\")."),
@@ -677,7 +691,7 @@ SPEC = [
 
 BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
-          "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "zyxel": "zyxel", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
+          "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "zyxel": "zyxel", "netgear_web": "netgear_web", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
           "sg200": "sg200", "netgear_nsdp": "netgear_nsdp", "snmp": "snmp", "engenius": "engenius",
           "mobilityexpress": "mobilityexpress", "linuxbridge": "linuxbridge", "image": "health check"}
 
@@ -839,7 +853,7 @@ def validate(env):
                 errors.append(f"{name}: expected an address of the neighbouring switch")
         if not env.get("SG200_UPLINK_MAC") and (env.get("SG200_UPLINK_SOURCE") or env.get("SG200_UPLINK_VLAN")):
             errors.append("SG200_UPLINK_SOURCE and SG200_UPLINK_VLAN need SG200_UPLINK_MAC and SG200_UPLINK_PORT")
-    if backend in ("routeros", "swos", "swos_full", "tplink", "zyxel", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp", "netgear_nsdp", "mobilityexpress", "linuxbridge"):
+    if backend in ("routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp", "netgear_nsdp", "mobilityexpress", "linuxbridge"):
         can = OPTIONAL.get(backend, frozenset())
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:

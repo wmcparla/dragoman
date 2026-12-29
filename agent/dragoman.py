@@ -857,6 +857,9 @@ def main():
     elif kind == "zyxel":
         from zyxel import ZyxelBackend
         ports = ZyxelBackend(STATE_DIR, mac=MAC)
+    elif kind == "netgear_web":
+        from netgear_web import NetgearWebBackend
+        ports = NetgearWebBackend(STATE_DIR, mac=MAC)
     elif kind == "netgear_nsdp":
         from netgear_nsdp import NetgearNsdpBackend
         ports = NetgearNsdpBackend(STATE_DIR, mac=MAC)

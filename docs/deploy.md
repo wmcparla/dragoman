@@ -12,7 +12,7 @@ repository's GitHub container registry for every `v*` tag (`.github/workflows/ci
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
 folder: `mikrotik.env`, `mikrotik-swos.env`, `mikrotik-swos-full.env`, `tplink.env`, `zyxel.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
-`icx.env`, `edgeswitch.env`, `sg350.env`, `snmp.env`, `netgear_nsdp.env` or `mobilityexpress.env`. With `sg200.env`, [make and mount its login file](sg200.md) instead of putting a password in an env file.
+`icx.env`, `edgeswitch.env`, `sg350.env`, `snmp.env`, `netgear_nsdp.env`, `netgear_web.env` or `mobilityexpress.env`. With `sg200.env`, [make and mount its login file](sg200.md) instead of putting a password in an env file.
 
 ## The image
 
@@ -92,7 +92,7 @@ Wherever the agent listens on 22 itself, the container needs
 the host's own.
 
 A real-hardware backend also needs a route to the switch's management address (`CISCO_HOST`: HTTPS for RESTCONF and
-SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `ZYXEL_HOST`, `HORACO_HOST` and `RTLP_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
+SSH for the CLI; `ROUTEROS_HOST`: HTTPS; `SWOS_HOST`, `TPLINK_HOST`, `ZYXEL_HOST`, `NETGEAR_WEB_HOST`, `HORACO_HOST` and `RTLP_HOST`: HTTP; `JUNOS_HOST`, `FASTIRON_HOST` and `EDGESWITCH_HOST`: SSH;
 `SNMP_HOST`: UDP 161) and, with `CONTROLLER_URL`, HTTPS to the controller's API. Manage a Catalyst out of band, through
 its management port (GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it): nothing the agent writes is
 on that path. Managed in band (through an SVI), the agent does not offer routing on it and keeps SSH and HTTPS to
@@ -106,7 +106,7 @@ to the settings file. Never put them in `compose.yaml`, the image or a build arg
 
 | Setting | What |
 |---|---|
-| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `ZYXEL_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
+| `CISCO_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `ZYXEL_PW`, `NETGEAR_WEB_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW` | the switch's login |
 | `FASTIRON_ENABLE_PW`, `EDGESWITCH_ENABLE_PW` | an ICX's or an EdgeSwitch's `enable` password, if it asks for one |
 | `SNMP_COMMUNITY` | the switch's read-only SNMP community |
 | `CONTROLLER_API_KEY` or `CONTROLLER_PASS` | the controller's API key or admin password (only with `CONTROLLER_URL`) |
@@ -138,7 +138,7 @@ the two differ or when the code reads a variable that is not in it.
 |---|---|---|---|
 | `INFORM_URL` | `http://controller:8080/inform` | all | The controller's inform URL, `http://<controller>:8080/inform`. |
 | `STATE_DIR` | `/state` | all | Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000). |
-| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, `docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, `docs/sg350.md`), `linuxbridge` (a Linux bridge, read-only, `docs/linuxbridge.md`), `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`), `netgear_nsdp` (a Netgear ProSAFE Plus over NSDP, `docs/netgear-nsdp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, read-only, `docs/mobilityexpress.md`). |
+| `DEVICE_BACKEND` | `sim` | all | `sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), `swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), `tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `zyxel` (a Zyxel GS1200, `docs/zyxel.md`), `netgear_web` (a Netgear GS308Ev4, read-only, `docs/netgear_web.md`), `horaco` (a Horaco or the same switch under another brand, `docs/horaco.md`), `rtlplayground` (an RTL8372 or RTL8373 switch on RTLPlayground, `docs/rtlplayground.md`), `junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), `edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, `docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, `docs/sg350.md`), `linuxbridge` (a Linux bridge, read-only, `docs/linuxbridge.md`), `snmp` (TP-Link Omada, Netgear and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`), `netgear_nsdp` (a Netgear ProSAFE Plus over NSDP, `docs/netgear-nsdp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, read-only, `docs/mobilityexpress.md`). |
 | `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
@@ -242,6 +242,11 @@ the two differ or when the code reads a variable that is not in it.
 | `NETGEAR_NSDP_UPLINK_PORT_ID` | unset | netgear_nsdp | Optional: the upstream device's port id for the synthetic LLDP neighbour (for a UniFi switch, e.g. `Port 2`). Required when NETGEAR_NSDP_UPLINK_CHASSIS_MAC is set. |
 | `NETGEAR_NSDP_PROTECT` | unset | netgear_nsdp | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole. |
 | `NETGEAR_NSDP_APPLY` | `0` | netgear_nsdp | `1` applies the translated config; `0` only logs what differs. |
+| `NETGEAR_WEB_HOST` | required | netgear_web | The switch's management address. |
+| `NETGEAR_WEB_PORT` | `80` | netgear_web | The port of its web page (HTTP only). |
+| `NETGEAR_WEB_PW` | required | netgear_web | Its password. A hash of it is sent, over plain HTTP; keep it in an env file. |
+| `NETGEAR_WEB_UPLINK` | required | netgear_web | Port number of the uplink. The switch shows nothing the agent could tell it from. |
+| `NETGEAR_WEB_SHOW_VLANS` | `0` | netgear_web | `1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN changed there is only logged. |
 | `HORACO_HOST` | required | horaco | The switch's management address. |
 | `HORACO_PORT` | `80` | horaco | The port of its web page (HTTP only). |
 | `HORACO_USER` | required | horaco | Its login, usually `admin`. |
@@ -250,6 +255,7 @@ the two differ or when the code reads a variable that is not in it.
 | `HORACO_PROTECT` | unset | horaco | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/horaco.md`, "Where the agent may run"). |
 | `HORACO_APPLY` | `0` | horaco | `1` applies the translated config, on the switches it was tested on (`docs/horaco.md`); `0` only logs what it would send. |
 | `HORACO_READ_ONLY` | `0` | horaco | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
+| `HORACO_SHOW_VLANS` | `0` | horaco | `1` with `HORACO_READ_ONLY=1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN changed there is only logged. |
 | `HORACO_STP` | `0` | horaco | `1` lets the controller set spanning tree: on or off, the bridge priority and edge ports. The switch passes nothing on for half a minute when it starts (`docs/horaco.md`, "Spanning tree"). |
 | `HORACO_ALLOW_REBOOT` | `0` | horaco | `1` lets the controller's Restart restart the switch. |
 | `RTLP_HOST` | required | rtlplayground | The switch's management address. |

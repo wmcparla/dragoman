@@ -619,8 +619,13 @@ class HoracoBackend(PolledBackend):
         self._more, self._bundled, self._static = None, {}, {}      # whether it is one of more.SWITCHES
         self._offers = os.path.join(state_dir, "horaco-offers.json")
         self.allow_reboot = os.environ.get("HORACO_ALLOW_REBOOT", "0") == "1" and not self.read_only
+        # What a switch that is only read claims. The controller refuses every change to the record of a switch that has trunks there and
+        # claims no VLANs, its name included.
+        self._shown = frozenset({"device-ssh"} | ({"vlan-access", "vlan-tagging"} if os.environ.get("HORACO_SHOW_VLANS") == "1" else set()))
         if self.read_only:
-            self.features = frozenset({"device-ssh"})
+            self.features = self._shown
+            if "vlan-access" in self._shown:
+                self.limits["max_vlan_count"] = MAX_VLANS
         else:
             self.limits.update(more.LIMITS, max_vlan_count=MAX_VLANS)
             if os.environ.get("HORACO_STP", "0") != "1":
@@ -645,7 +650,7 @@ class HoracoBackend(PolledBackend):
         if self.apply_enabled:
             log.info("horaco: READ-ONLY in spite of HORACO_APPLY=1: writing is not tested on a %s with firmware %s and %d ports "
                      "(%s, \"Which switches it writes to\")", *what, self.docs)
-            self.read_only, self.apply_enabled, self.features = True, False, frozenset({"device-ssh"})
+            self.read_only, self.apply_enabled, self.features = True, False, self._shown
         else:
             log.info("horaco: a dry run only: writing is not tested on a %s with firmware %s and %d ports", *what)
 

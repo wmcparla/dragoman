@@ -25,6 +25,7 @@ import cisco_seed
 import controller_api
 import dragoman
 import lifecycle
+import portcfg
 import seed
 
 PORTS = cisco.expand_ports("Te2/0/1-12")
@@ -158,6 +159,27 @@ class OverrideTest(unittest.TestCase):
         self.assertIsNone(fields)
         self.assertIn("77", why)
         self.assertIsNone(seed.override(seed.port_state(native=77), NETS)[0])
+
+    def test_trunk_without_a_native_vlan(self):
+        nets = {1: "n1", 30: "n30", 40: "n40"}
+        for tagged, mgmt, excluded in ((seed.ALL, "auto", None), (frozenset({1, 30, 40}), "auto", None),
+                                       (frozenset({30, 40}), "custom", ["n1"])):
+            with self.subTest(tagged):
+                fields, why = seed.override(seed.port_state(native=None, tagged=tagged, tag_only=True), nets)
+                self.assertIsNone(why)
+                self.assertEqual((fields["forward"], fields["native_networkconf_id"], fields["tagged_vlan_mgmt"],
+                                  fields.get("excluded_networkconf_ids")), ("customize", "", mgmt, excluded))
+        # Every network excluded is how the controller stores a port that is off.
+        fields, why = seed.override(seed.port_state(native=None, tag_only=True), nets)
+        self.assertEqual((fields, why), (None, "it carries no VLAN"))
+
+    def test_trunk_without_a_native_vlan_needs_the_claim(self):
+        # The controller refuses it otherwise, and the other ports of the same write with it.
+        port = portcfg.Port(native=None, tagged=seed.ALL)
+        fields, why = seed.override(portcfg.seed_state(port, {"device-ssh"}), NETS)
+        self.assertIsNone(fields)
+        self.assertIn("no native VLAN", why)
+        self.assertIsNotNone(seed.override(portcfg.seed_state(port, {"vlan-tagging"}), NETS)[0])
 
     def test_merge_keeps_foreign_keys_and_drops_owned_ones_the_seed_does_not_set(self):
         old = [{"port_idx": 3, "poe_mode": "off", "excluded_networkconf_ids": ["n40"], "portconf_id": "p1"},

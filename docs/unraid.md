@@ -18,7 +18,7 @@ without it Unraid cannot create the container.**
 
    ```sh
    mkdir -p /mnt/user/appdata/dragoman && cd /mnt/user/appdata/dragoman
-   V=$(curl -fsS https://api.github.com/repos/wmcparla/dragoman/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
+   V=$(curl -fsS https://api.github.com/repos/wmcparla/dragoman/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
    curl -fsS -o switch.env "https://raw.githubusercontent.com/wmcparla/dragoman/$V/examples/mikrotik.env"
    chmod 600 switch.env
    nano switch.env
@@ -50,17 +50,25 @@ Add the container again with another name, and give it its own file and folder:
 - **State folder**: `/mnt/user/appdata/dragoman-2/state`
 - another `DEVICE_MAC` in the new file
 
-## Custom networks (br0)
+## Networks
 
-The template uses the bridge network, where the controller adopts the switch without reaching the container. On `br0` the
-container has its own address and the controller logs in to it on port 22, so set **SSH port in the container** to `22` and
-add `--sysctl=net.ipv4.ip_unprivileged_port_start=0` to Extra Parameters. Nobody has tried this on Unraid yet.
+Leave the template on the bridge network. It works with a controller elsewhere on your network and with one in a container
+on the same Unraid server. The controller may log in to the container on port 22 to adopt it; that is inside the
+container, so nothing is published and Unraid's own SSH is not involved.
+
+- **`br0`** (the container has its own address): needs no other settings, but nobody has tried it on Unraid yet.
+- **Host**: does not work, Docker refuses the `--sysctl` in Extra Parameters there.
+
+**Installed before 2026-12-29?** If UniFi says the adoption failed, and your controller is a container on the same server: choose **Edit**, add
+`--sysctl=net.ipv4.ip_unprivileged_port_start=0` to Extra Parameters (Advanced View), set **SSH port in the container** to
+`22`, press **Apply**, then remove the switch in UniFi and adopt it again.
 
 ## What was tested
 
-On Unraid 7.4.1 with v0.24.1 (2026-12-28): the code behind the Docker page's Add and Edit, the settings file, the state folder's permissions, a missing file and
-a misspelt setting. With the same container settings on a Debian host, UniFi Network 10.6.109 adopted a simulated switch, which stayed adopted after
-the container was recreated. Not tested: a real switch from an Unraid server.
+On Unraid 7.4.1 with v0.24.1 (2026-12-29), with the code behind the Apps page's search and install and the Docker page's Add and Edit,
+not by clicking in a browser: this template, the settings file, a missing password, and UniFi Network 10.6.109 in a container on
+the same server. It adopted a simulated switch, both at the controller's own address and at a port published on the server. A port
+name set in UniFi arrived, the adoption survived a restart and an Edit, and Forget worked. Not tested: a real switch from an Unraid server.
 
 ## If it does not start
 

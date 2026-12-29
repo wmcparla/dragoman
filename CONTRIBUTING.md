@@ -104,6 +104,8 @@ at the top. These exist and need somebody with the hardware:
 - **MikroTik SwOS Lite** (`docs/swos.md`), **full SwOS** (`docs/swos_full.md`) and **TP-Link Easy Smart** (`docs/tplink.md`) have each
   run on one switch: reports from other models are what they need next.
 - **Zyxel GS1200** (`docs/zyxel.md`) has run on one GS1200-8: reports from a GS1200-5 and from other firmware are what it needs next.
+- **Netgear GS308Ev4** (`docs/netgear_web.md`) is shown only, and has run on one switch: a report from newer firmware, the Advanced 802.1Q
+  mode and changing VLANs are what it needs next.
 - **Horaco** and the same switches under other brands (`docs/horaco.md`): showing has run on one HC-SWTGW218AS, changing on the
   vendors' firmware in an emulator only. A dry run on a physical one comes first, then writing on a port that does not matter, and
   reports from other models. PoE is missing.

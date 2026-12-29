@@ -39,6 +39,12 @@ class Unraid(unittest.TestCase):
         with open(os.path.join(tests.util.ROOT, "docs", "unraid.md")) as fh:
             self.assertIn(os.path.dirname(env), fh.read())
 
+    def test_the_controller_can_adopt_over_ssh(self):
+        """A controller in a container on the same server logs in on port 22, so the agent has to listen there."""
+        ssh = self.config.get("DEVICE_SSH_PORT")
+        self.assertEqual(ssh.get("Default") if ssh is not None else settings.BY_NAME["DEVICE_SSH_PORT"].default, "22")
+        self.assertIn("--sysctl=net.ipv4.ip_unprivileged_port_start=0", self.template.findtext("ExtraParams"))
+
     def test_links_into_this_repository_exist(self):
         profile = parse("ca_profile.xml")
         self.assertTrue(profile.findtext("Profile").strip())

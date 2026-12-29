@@ -34,8 +34,13 @@ controller does not draw the last port and refuses the settings the agent writes
 | Setting | What the agent does |
 |---|---|
 | `HORACO_READ_ONLY=1` | shows the switch. The controller is offered no VLANs; its config is compared and the differences are logged |
+| the same with `HORACO_SHOW_VLANS=1` | still only shows it, but the controller can hold the VLANs of each port. One changed there looks applied and is only logged |
 | neither (the default) | a dry run: the controller is offered VLANs, and the log has every form the agent would send |
 | `HORACO_APPLY=1` | changes the switch, if it is one of those below |
+
+**If UniFi answers "An error occurred while changing your settings"** with `HORACO_READ_ONLY=1`, even to a new name for the switch, set
+`HORACO_SHOW_VLANS=1`. Once a port's record has tagged VLANs, from a dry run say, the controller checks it again at every change and refuses
+the change (`api.err.VlanManagementOptionsUnsupportedByDevice`) for a switch that claims no VLANs.
 
 - **The password crosses the network in clear text** at a login, and the cookie the switch knows a login by is the MD5 of user name
   and password, sent with every page. Use a password that is used nowhere else, and keep the switch on a management network.

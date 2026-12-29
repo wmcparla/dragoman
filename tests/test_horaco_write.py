@@ -633,6 +633,26 @@ class Refusing(Case):
                 self.assertIn("UniFi has no setting for what ports [4] do", log)
                 self.assertEqual("set these in the controller" in log, hint, log)
 
+    def test_a_switch_that_is_only_shown_may_claim_its_vlans(self):
+        for on, caps in (("0", 0), ("1", 6)):
+            for kind in KINDS:
+                with self.subTest(on=on, kind=kind):
+                    s, b = self.start(kind, HORACO_READ_ONLY="1", HORACO_APPLY="0", HORACO_SHOW_VLANS=on)
+                    b.tick()
+                    self.assertEqual(b.capabilities()["switch_caps"]["vlan_caps"], caps)
+                    self.assertIs(self.apply(self.same(p3=(10, ()))), True)       # a VLAN changed in the controller
+                    self.assertIn("NOT SENDING (read-only)" if b.first.held else "native 1, wanted 10", self.log)
+                    self.assertNotIn("would send", self.log)
+                    b.command({"cmd": "restart"})
+                    self.assertEqual((s.forms, s.saves, b.read_only, b.apply_enabled), ([], 0, True, False))
+                    self.assertEqual(b.features - {"vlan-access", "vlan-tagging"}, {"device-ssh"})
+
+    def test_an_untested_switch_may_claim_its_vlans_too(self):
+        s, b = self.start(HORACO_SHOW_VLANS="1")
+        s.model = ("ZX-SWTGW218AS", "V9")
+        self.assertIs(self.apply(self.same(p3=(10, ()))), True)
+        self.assertEqual((s.forms, b.features, b.read_only), ([], {"device-ssh", "vlan-access", "vlan-tagging"}, True))
+
     def test_a_tag_only_port_keeps_its_pvid(self):
         """Its PVID means nothing, but a switch may be managed in that VLAN (issue #93)."""
         for pvid, after in ((10, 10), (20, 1)):               # 20: not one of the VLANs it is to carry

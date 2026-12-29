@@ -7,7 +7,7 @@
 
 `DEVICE_BACKEND=snmp` reads any managed switch that answers SNMPv2c with the standard MIBs: TP-Link Omada and JetStream,
 Netgear smart and fully managed models, and most others. Switches without SNMP do not work, Netgear's Plus series
-(GS105E, GS108E and the like) and TP-Link's Easy Smart series among them
+(GS105E, GS108E and the like; for a GS308Ev4 see `docs/netgear_web.md`) and TP-Link's Easy Smart series among them
 (the latter has a backend of its own, `docs/tplink.md`).
 
 ## Setting up the switch
