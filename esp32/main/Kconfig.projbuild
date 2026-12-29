@@ -20,4 +20,10 @@ menu "dragoman"
         default 13
         help
             The board's current peaks when it sends. Low power keeps the peaks small for a supply shared with the switch.
+    config DRAGOMAN_WATCH
+        bool "Say on TCP port 3233 what spanning tree sees (for tests)"
+        default n
+        help
+            A line each second to whoever connects: for each port its part in the tree and how many spanning tree packets came in. It has no key; leave it off
+            outside a test.
 endmenu

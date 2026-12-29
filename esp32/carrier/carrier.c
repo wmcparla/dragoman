@@ -1,5 +1,5 @@
 // Runs in the switch chip's own 8051. Carries spanning tree packets between the ports and a mailbox of registers that the ESP32 reads and writes over its two
-// wires. It decides nothing.
+// wires. It decides nothing about the tree; only whose packet goes first when more come than the ESP32 can fetch.
 #include <stdint.h>
 
 __sfr __at(0xA0) R_GO;                 // 1 read, 3 write
@@ -18,7 +18,8 @@ __sfr __at(0xB7) D_UNITS;              // starts it; 0 when done
 __sfr __at(0xA8) IE_;
 
 #define CPU_PORT 10
-enum { BEAT, COUNTS, IN_SEQ, IN_ACK, IN, OUT_SEQ = IN + 18, OUT_ACK, OUT_PORTS, OUT_FLAGS, OUT = OUT_FLAGS + 4, SEEN = OUT + 18, WORDS = SEEN + 8 };
+enum { BEAT, COUNTS, IN_SEQ, IN_ACK, IN, OUT_SEQ = IN + 18, OUT_ACK, OUT_PORTS, OUT_FLAGS, OUT = OUT_FLAGS + 4, CAME = OUT + 18, WORDS = CAME + 8 };   // CAME: spanning tree packets since the start, by port
+#define MARK 0xA700                    // in BEAT. To be changed with this program, here and in tree.c: the ESP32 then replaces an older one that is still running
 
 static uint16_t rd(uint16_t a)
 {
@@ -44,10 +45,13 @@ static uint16_t box(uint8_t i) { return ((uint16_t)(i / 7) << 5) + 3 + i % 7; }
 static uint16_t get(uint8_t i) { return rd(box(i)); }
 static void put(uint8_t i, uint16_t v) { wr(box(i), v); }
 
-static __xdata __at(0x1000) uint8_t head[8];
 static __xdata __at(0x1008) uint8_t in[160];
 static __xdata __at(0x1100) uint8_t out[8 + 72];      // 8 bytes for the network port, then the frame
 static uint8_t sent, taken, frames, busy;
+// The packet that goes into the mailbox next. One for each port would be simpler, but nobody has measured how much memory there is beyond what is used here.
+#define NOBODY 0xFF
+static uint8_t next[36], from, waited[8];   // waited: packets of other ports handed over since this port's last one
+static uint16_t came[8];
 static uint16_t last;
 
 static void copy(uint16_t x, uint16_t n, uint8_t units)
@@ -78,25 +82,36 @@ static void nic_init(void)
 
 static void receive(void)
 {
-    uint16_t p, n;
-    uint8_t i;
+    uint16_t p;
+    uint8_t i, port;
     if (!rd(0x1A04) && !rd(0x1A05)) return;
     p = (rd(0x1A51) << 8 | rd(0x1A50)) << 3;
-    copy((uint16_t)head, p, 1);
-    n = (uint16_t)head[6] << 8 | head[7];
     frames++;
     p += 8;
     if (p >= 0x1800) p -= 0x1800;
     copy((uint16_t)in, p, 9);          // 72 bytes: more than a packet of spanning tree has
     wr(0x1A0C, 1);
-    for (i = 0; i < 4; i++) put(SEEN + i, (uint16_t)head[2 * i] << 8 | head[2 * i + 1]);
-    for (i = 0; i < 4; i++) put(SEEN + 4 + i, (uint16_t)in[12 + 2 * i] << 8 | in[13 + 2 * i]);
     // 01-80-C2-00-00-00, the chip's own tag with the port, a length, 42-42-03
     if (in[0] != 0x01 || in[1] != 0x80 || in[2] != 0xC2 || in[5] || in[12] != 0x88 || in[13] != 0x99 || in[22] != 0x42 || in[23] != 0x42) return;
-    if ((uint8_t)get(IN_ACK) != taken) return;        // the last one was not read yet; another comes in two seconds
-    for (i = 0; i < 18; i++) put(IN + i, (uint16_t)in[25 + 2 * i] << 8 | in[26 + 2 * i]);
+    port = in[19] & 0x0F;
+    if (port > 7) return;
+    came[port]++;
+    // The place goes to the port that has waited longest, so one that sends all the time cannot keep the others out. Of one port the newest packet counts.
+    if (from != NOBODY && from != port && waited[port] <= waited[from]) return;
+    for (i = 0; i < 36; i++) next[i] = in[25 + i];
+    from = port;
+}
+
+static void hand_over(void)
+{
+    uint8_t i;
+    if (from == NOBODY || (uint8_t)get(IN_ACK) != taken) return;   // the last one was not read yet
+    for (i = 0; i < 18; i++) put(IN + i, (uint16_t)next[2 * i] << 8 | next[2 * i + 1]);
+    for (i = 0; i < 8; i++) if (waited[i] < 255) waited[i]++;
+    waited[from] = 0;
     taken++;
-    put(IN_SEQ, (uint16_t)(in[19] & 0x0F) << 8 | taken);
+    put(IN_SEQ, (uint16_t)from << 8 | taken);
+    from = NOBODY;
 }
 
 static void send(uint8_t port)
@@ -145,14 +160,18 @@ void main(void)
     uint16_t beat = 0;
     IE_ = 0;
     sent = taken = frames = busy = 0;
+    from = NOBODY;
+    for (i = 0; i < 8; i++) waited[i] = 0, came[i] = 0;
     for (i = 0; i < WORDS; i++) put(i, 0);
     nic_init();
     for (;;) {
         receive();
+        hand_over();
         transmit();
         if (!(uint8_t)++beat) {
-            put(BEAT, beat >> 8 | 0xA500);
+            put(BEAT, beat >> 8 | MARK);
             put(COUNTS, (uint16_t)frames << 8 | sent);
+            for (i = 0; i < 8; i++) put(CAME + i, came[i]);   // not with every packet: the ESP32 reads until two readings agree
         }
     }
 }

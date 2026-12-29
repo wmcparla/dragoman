@@ -101,7 +101,8 @@ The first load goes over USB. After that the board takes new firmware over Wi-Fi
   updates out, which is one more reason to let only your own machine reach the port.
 - **New firmware is on trial** until it has read the switch and the controller has answered, sealed with the board's key. If it crashes before that, or five minutes pass, the board goes back to the
   firmware before. So does a board that is not adopted, unless it is adopted within those five minutes: until then the controller answers `404`, which has no seal.
-- The settings, the adoption and the config stay. The switch goes on by itself while the board restarts; with spanning tree on, the ports are shut for some seconds as after every start of the board.
+- The settings, the adoption and the config stay. The switch goes on by itself while the board restarts; with spanning tree on, the ports are shut for some seconds as after every start of the board,
+  and some ten seconds longer if the new firmware brings another program for the switch chip ("Spanning tree", below).
 - **From a version without this** (one `factory` partition): one more load over USB, with `idf.py flash`. It leaves the settings and the adoption as they are; `setup.py` adds the key.
 
 ## What it does
@@ -131,14 +132,19 @@ Its messages are sealed but not compressed (flags `0x09`), about 7 KB with a few
 ## Spanning tree
 
 The ESP32 cannot send a packet through the switch: it has two control wires. But the chip has a processor of its own, an 8051 with a network port, which the TL-SG108 leaves switched
-off. The ESP32 loads a program of 1600 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
+off. The ESP32 loads a program of 1604 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
 a mailbox of registers, and decides nothing. The decisions are made on the ESP32 (`main/stp.c`, IEEE 802.1D-2004). U9 is not written: without power the program is gone and is loaded again.
 
 - When spanning tree comes on, after a power cut too, all ports in it are shut until the program is loaded and the tree stands: some ten seconds, and for a device
   without spanning tree three more. **Before that, from the moment the switch has power until the board has started and put its config back, every port is open.**
 - If the board stops, the ports stay as they are.
 - A port that hears its own packets, because of a loop behind it in a switch without spanning tree, is kept shut while it does. UniFi shows that as a loop. The standard has no answer to it.
-- BPDU guard shuts a port to all traffic when a spanning tree packet comes in, until its link goes down or its setting changes.
+- BPDU guard shuts a port to all traffic when a spanning tree packet comes in, until its link goes down or its setting changes. The chip still passes the port's spanning tree packets to its
+  processor, and from there to the board, which drops them: which register would stop them for one port alone is not known.
+- **A device that sends many spanning tree packets does not crowd out those of the other switches**, with BPDU guard on its port or without: the board can fetch about three a second, and the port
+  that has waited longest goes first. There is an end to it, which has not been measured: every packet takes the chip's processor some time, and when more come than it can look at, its buffer
+  fills up and packets of all ports are lost. BPDU guard does not help against that.
+- A device without BPDU guard on its port that claims to be a switch with an open port and a worse way to the root has its own port shut while it goes on, as the standard has it.
 - **The other switch may have BPDU guard on the port that leads to this one, and will then shut it**, because a switch that speaks spanning tree has appeared there. Switch it off for that port
   first. If UniFi manages the other switch and its automatic edge detection is on, that takes two settings on the port: BPDU guard off and edge off. With edge on auto, UniFi takes the ESP32 for
   a device at the end of the line and turns both back on in the config it sends, though the port's own setting still says off.
@@ -189,6 +195,14 @@ of 1000 bytes were sent in at front port 1 and counted at the others:
 spanning tree came on. UniFi shows the right root and port 8 as the root port. After a Restart from UniFi the port forwarded again within 25 seconds. Packets were sent and received on a port
 that is shut. In made-up networks of 7 switches with cables coming and going, 400 of them, there was no loop but the one kind above. With a cable from port 4 to port 6 this switch kept 4
 open and shut 6 as a backup port, and traffic to the network stayed at a few packets a second.
+
+The program in the chip has changed since then and has **not run on a switch yet**: whose packet goes first. That a newer program replaces one that still runs was seen on the switch, twice.
+In `test/tree_test.c`, a simulation with the time each transfer over the two wires takes, a port sends 2, 50, 200 and 1000 spanning tree packets a second for two minutes, with BPDU guard and
+without. The way to the root stays open, the port is heard, and BPDU guard shuts it. Before, the way was shut for 10 seconds at 2 a second and for nearly all of the time at 50.
+
+To see it on a switch: build with "Say on TCP port 3233 what spanning tree sees" (`idf.py menuconfig`, "dragoman") and connect with `nc <the board's address> 3233`. A line each second says for each
+port its part in the tree, how many spanning tree packets the chip's program saw (`came`, starts again at 65,536) and how many of them the board looked at (`heard`).
+`taken` counts frames of any kind, to 255. The port has no key: only for tests.
 
 **802.1X**, set in UniFi, with the packet generator as the devices and a small RADIUS server on the board itself, 34 steps, 50 broadcasts each: none of a device's came out before it was let
 in, all 50 after, in the network the server named and in no other. Refused, belonging elsewhere, on a closed port, after 50 ms without a link: none. Without a server, and right after a

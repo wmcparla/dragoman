@@ -21,6 +21,7 @@
 #include "packet.h"
 #include "sdkconfig.h"
 #include "update.h"
+#include "watch.h"
 #include "wifi.h"
 
 static const char *TAG = "main";
@@ -287,6 +288,7 @@ void app_main(void)
     tree_start(d.mac);
     door_start(d.mac, d.hostname);
     update_start(settings.update_key);
+    watch_start();
     bool found = false, blinking = false;
     int refused = 0;                   // times in a row that the switch answered and did not do as told
     for (;;) {
