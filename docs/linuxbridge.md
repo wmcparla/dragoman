@@ -34,8 +34,9 @@ exact commands without a password, with the actual absolute path of `lldpcli` on
     /usr/bin/timeout 4 /usr/sbin/lldpcli -f json0 show interfaces
     /usr/bin/timeout 4 /usr/sbin/lldpcli -f json0 show neighbors
 
-`timeout` is part of the rule because the reader may not end a process that runs as root. Without it, reads of an
-`lldpd` that hangs would pile up on the bridge host.
+`timeout` runs as root so it can end a stalled LLDP query after four seconds. The collector gives each command
+five seconds to reply. If `sudo` stalls before it starts the timer, the collector stops waiting. The reader may
+lack permission to stop `sudo` itself, so check the host for stuck processes if these failures repeat.
 
 Keep the executable and its parent directories outside the reader's control. [Include the arguments in the
 sudoers rules](https://man7.org/linux/man-pages/man5/sudoers.5.html) so the reader cannot use `lldpcli` to
@@ -103,13 +104,16 @@ last good reading for up to ten minutes, then stops informing until a read succe
 
 ## What was tested
 
-The collector read a Firewalla Gold SE in bridge mode (image 2.0311, Linux 5.10.110). Its bundled `lldpcli` needed
-privileged access for the two reads. That run did not have `timeout` in front of them yet. It reported a common
-chassis ID and both LLDP neighbours. Four physical ports served a base bridge and eight VLAN bridges. The two live
-links ran at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro already saw that chassis on both neighbouring devices
-before any adoption.
+The collector ran in memory on a Firewalla Gold SE in bridge mode (image 2.0311, Linux 5.10.110). Both queries to
+its bundled `lldpcli` worked with `sudo -n -- /usr/bin/timeout 4` under an existing account. Four physical ports
+served a base bridge and eight VLAN bridges. The agent parsed a common chassis ID, both LLDP neighbours and live
+links at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro already saw that chassis on both neighbouring devices.
 
-In an isolated lab, a forced SSH command returned a [scrubbed reading](../tests/fixtures/linuxbridge-gold-se.json).
+A separate Ubuntu container gave an unprivileged reader the two exact sudo rules above. A simulated `lldpcli`
+that slept for 20 seconds stopped after four. The untimed command was refused and the next timed query worked.
+
+In an earlier isolated lab, before the collector used `timeout`, a forced SSH command returned a
+[scrubbed reading](../tests/fixtures/linuxbridge-gold-se.json).
 Self-hosted Network 10.6.109 adopted the agent as a USW Flex XG (`USFXG`). Port Manager showed four ports.
 Two were down, port 4 was the 1 Gb/s uplink and port 1 ran at 2.5 Gb/s. The agent kept its adoption across a restart.
 When a simulated port was administratively down, asking Network to enable it left it down.

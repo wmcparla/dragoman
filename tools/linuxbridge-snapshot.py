@@ -16,7 +16,22 @@ ROOT_LIMIT = "4"    # seconds; less than read() waits
 
 
 def read(*argv):
-    return json.loads(subprocess.check_output(argv, timeout=5))
+    # sudo itself may stall before it starts timeout. Popen's context manager would then wait
+    # without a limit for a process we may not signal. Keep its pipes separate from SSH.
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with proc.stdout, proc.stderr:
+        try:
+            data, error = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=1)
+            except PermissionError:
+                pass
+            raise
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, argv, stderr=error)
+    return json.loads(data)
 
 
 def members(links, bridge):
@@ -83,7 +98,7 @@ def physical(link):
 
 
 def lldp_command(path, sudo):
-    """With sudo, root ends a read that hangs: this account may not signal it, and would wait for it without a limit."""
+    """Run the timer as root so it can stop a privileged LLDP query."""
     return ["sudo", "-n", "--", "/usr/bin/timeout", ROOT_LIMIT, path] if sudo else [path]
 
 
@@ -128,4 +143,6 @@ if __name__ == "__main__":
     try:
         print(json.dumps(snapshot(args.bridge, lldp_command(args.lldpcli, args.sudo_lldp))))
     except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            sys.stderr.buffer.write(exc.stderr)
         sys.exit(f"Cannot read the Linux bridge: {exc}")

@@ -113,14 +113,16 @@ class BridgeTest(unittest.TestCase):
             return linuxbridge.LinuxBridgeBackend(str(self.root), self.env["DEVICE_MAC"])
 
     def collect(self, cli=("lldpcli",)):
-        def command(argv, timeout):
+        def command(argv, **kwargs):
             answers = {("ip", "-j", "-d", "-s", "link", "show"): self.links, ("bridge", "-j", "fdb", "show"): self.fdb,
                        (*cli, "-f", "json0", "show", "interfaces"): {"lldp": [{"interface": self.interfaces}]},
                        (*cli, "-f", "json0", "show", "neighbors"): {"lldp": [{"interface": self.neighbors}]}}
-            return json.dumps(answers[argv]).encode()
+            proc = mock.Mock(returncode=0, stdout=io.BytesIO(), stderr=io.BytesIO())
+            proc.communicate.return_value = json.dumps(answers[argv]).encode(), b""
+            return proc
 
         with mock.patch.multiple(collector, NET=self.root, UPTIME=self.root / "uptime"), \
-                mock.patch.object(collector.subprocess, "check_output", command):
+                mock.patch.object(collector.subprocess, "Popen", command):
             return collector.snapshot("br0", cli)
 
     def publish(self, sample=None):
@@ -299,6 +301,20 @@ class BridgeTest(unittest.TestCase):
             sudo, _, _, *command = (*collector.lldp_command("/usr/sbin/lldpcli", True), "-f", "json0", "show", table)
             self.assertEqual((sudo, command[0]), ("sudo", "/usr/bin/timeout"))
             self.assertIn("\n    " + " ".join(command) + "\n", guide)
+
+    def test_sudo_can_stall_before_starting_timeout(self):
+        cli = collector.lldp_command("/usr/sbin/lldpcli", True)
+        with mock.patch.object(collector.subprocess, "Popen") as start:
+            proc = start.return_value
+            proc.__enter__.return_value = proc
+            proc.stdout, proc.stderr = io.BytesIO(), io.BytesIO()
+            proc.communicate.side_effect = collector.subprocess.TimeoutExpired("sudo", 5)
+            proc.kill.side_effect = PermissionError
+            with self.assertRaises(collector.subprocess.TimeoutExpired):
+                collector.lldp(cli, "interfaces")
+        proc.communicate.assert_called_once_with(timeout=5)
+        proc.wait.assert_not_called()
+        self.assertTrue(proc.stdout.closed and proc.stderr.closed)
 
     @unittest.skipUnless(os.path.exists("/usr/bin/timeout"), "needs coreutils")
     def test_a_hung_lldp_read_is_ended_below_sudo(self):
