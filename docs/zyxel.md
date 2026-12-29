@@ -1,6 +1,6 @@
 # Zyxel GS1200 backend
 
-> **A starting point.** Showing runs on a real GS1200-8 on firmware V2.00(ABME.2)C0, adopted on UniFi Network 11.1.65 (a UDR7). On the same
+> **Showing works. Changing is a starting point.** It runs on a real GS1200-8 on firmware V2.00(ABME.2)C0, adopted on UniFi Network 11.1.65 (a UDR7). On the same
 > switch an unused port was moved to a new VLAN and back, and two tagged VLANs were
 > put on all ports from the controller. The undo has run
 > against an emulated switch only. Start in dry run.

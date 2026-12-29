@@ -1,6 +1,6 @@
 # Netgear GS308Ev4 backend
 
-> **A starting point, read-only.** It has run on one real GS308Ev4 on firmware V1.0.1.3. It never changes the switch.
+> **Showing works; read-only.** It has run on one real GS308Ev4 on firmware V1.0.1.3. It never changes the switch.
 
 `DEVICE_BACKEND=netgear_web` shows a Netgear GS308Ev4 in the controller, through its web page: it has no SNMP, API or command line.
 Use `examples/netgear_web.env`, with `NETGEAR_WEB_PW` in the secrets file. Name the port that leads to your router in

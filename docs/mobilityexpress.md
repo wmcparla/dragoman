@@ -1,6 +1,6 @@
 # Cisco Mobility Express backend
 
-> **A starting point.** It shows the access points of a Cisco Mobility Express in the UniFi controller. With
+> **Showing works. Changing the radios is a starting point.** It shows the access points of a Cisco Mobility Express in the UniFi controller. With
 > `MOBILITYEXPRESS_APPLY=1` it also sets their radios' channel, width and power; that is off by default. It has run on one Mobility
 > Express with two access points.
 

@@ -1,6 +1,6 @@
 # Netgear ProSAFE Plus NSDP backend
 
-> **A starting point.** It speaks Netgear's NSDP over UDP to ProSAFE Plus models: **GS108PEv2**
+> **Showing works on a GS108PEv2 and a GS116Ev2. Changing is a starting point.** It speaks Netgear's NSDP over UDP to ProSAFE Plus models: **GS108PEv2**
 > (8 ports, 32 VLANs, XOR v1 password), **GS116Ev2** (16 ports, 100 VLANs, auth v2), and **JGS516PE**
 > (expected to be firmware-identical to GS116Ev2, but untested on that model). Start in dry run
 > (`NETGEAR_NSDP_APPLY=0`) and read the log before letting it change anything.
