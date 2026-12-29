@@ -1,6 +1,6 @@
 # RTLPlayground backend (RTL8372 / RTL8373)
 
-> **Starting point: reading has run on two real switches; `RTLP_APPLY=1` has not yet been tested on real hardware.**
+> **Showing works on two real switches. Changing is a starting point: we have no report of a change to a real one yet.**
 > PoE support requires [RTLPlayground/firmware#1116](https://github.com/RTLPlayground/firmware/pull/1116), which is still open.
 > Start with `RTLP_APPLY=0` (the default dry run) first.
 

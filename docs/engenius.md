@@ -1,5 +1,7 @@
 # EnGenius Private Cloud (EPC) access points
 
+> **Showing works** on four real access points (#156). It changes nothing on them.
+
 Read-only backend (`DEVICE_BACKEND=engenius`, `agent/engenius.py`) that polls an EnGenius Private Cloud (EPC) controller's `/api/v1` REST API and shows one AP in UniFi through `agent/accesspoint.py`.
 
 > **Warning:** Use `https://` for `EPC_URL`. Plain `http://` sends your EPC email, password, and bearer token in clear text: the agent warns about it when it starts, and does not start with `EPC_TLS_PIN=1`, as there is no certificate to pin. Redirects are refused (`webread.NoRedirect`) so credentials are never forwarded to another host.
@@ -22,6 +24,8 @@ EPC 1.8.8 does not report every field UniFi expects, so the following are derive
 - **BSSIDs:** EPC does not report per-VAP BSSIDs on `/devices/aps`, so deterministic locally-administered unicast BSSIDs are hashed from `(ap_mac, radio, ssid)` to avoid collisions between APs.
 
 ## Settings
+
+`examples/engenius.env` is a whole example.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|

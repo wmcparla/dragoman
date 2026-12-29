@@ -22,6 +22,8 @@ port can cut off its own access.
 
 ## Running it
 
+`examples/juniper.env` is a whole example:
+
     DEVICE_BACKEND=junos
     DEVICE_MODEL=US24PRO2
     DEVICE_MODEL_DISPLAY=USW-Pro-24

@@ -40,8 +40,8 @@ needs no switch and no controller (`docs/testing.md`). To try the agent against 
 - **What you ran it on.** For anything that touches a switch or a controller, the pull request says which switch
   and firmware, which controller and version, and what you saw. The backend's doc records it the same way. If you
   could not test something on hardware, say so: it can still be merged, marked as not proven.
-- **The README's tables.** A new backend gets a row in "Does it work with my switch?", and one that changes the switch a
-  column in "Features". `tests/test_readme.py` compares both with the code.
+- **The tables.** A new backend gets a row in the README's "Does it work with my switch?", marked *(next release)* until it is
+  in one, and one that changes the switch a column in `docs/features.md`. `tests/test_readme.py` compares both with the code.
 - **Honest claims.** A backend claims a feature to the controller (`features` in its class) only when the switch
   really does it, including undoing it when the setting goes back to default. Claiming something so that a
   control appears in the UI, when it does nothing on the switch, will not be merged.

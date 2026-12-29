@@ -24,6 +24,8 @@ that needs more than its port can give may do the same on other switches.
 
 ## Running it
 
+`examples/snmp.env` is a whole example:
+
     DEVICE_BACKEND=snmp
     DEVICE_MODEL=US24PRO2
     DEVICE_MODEL_DISPLAY=USW-Pro-24
@@ -150,9 +152,9 @@ reported by @AKASGamingYT in issue #139: the port map (48 ports and 4 SFP as `US
 spanning tree, uptime, the uplink found by itself, and the LLDP neighbours while LLDP was on. This IOS does not have the standard VLAN tables, so VLANs were
 not compared; Cisco's own tables are read since, not yet on this switch. The controller offered an update to 7.6.11.17272 until `DEVICE_VERSION` was set to that version.
 
-On a Cisco Catalyst WS-C2960X-48FPS-L (IOS 15.2(7)E14), reported by u/Traviscat on Reddit (issue #146): the port map, link, speed and the
-clients in VLAN 1. Reading the other VLANs, the ports' VLANs and reporting the switch's own MAC were
-added after that report, and have run on a simulated switch with lab controllers only (Network 10.6.109 and 11.1.65).
+On a Cisco Catalyst WS-C2960X-48FPS-L (IOS 15.2(7)E14), reported by u/Traviscat on Reddit (issue #146): the port map, link, speed, the
+clients in every VLAN, access points behind it in the right place in the topology, and a two-port LACP uplink shown as one (issue #169). The switch's own management address
+can still be listed as a client. On a WS-C2960X-48FPD-L (15.2(7)E10), reported by @FostWare in the same issue: the ports' VLANs.
 
 On two Netgear GS348T (software 1.0.0.16 and 1.0.0.43), with UniFi Network 11.1.65 on a Cloud Gateway Fiber: port states,
 speeds, traffic, clients, the LLDP neighbours in the topology, and the VLANs, read back after a change (issue #109). They ran
@@ -167,5 +169,4 @@ On a RouterOS 7.25.3 CHR: ports, traffic, clients with their VLAN, spanning tree
 Network 10.6.109 lab controller. On a vQFX with Junos 19.4R1: interfaces, traffic and uptime. A wrong community is
 reported as such.
 
-Not proven: other TP-Link, Netgear and Cisco models and firmware, and link aggregation: a simulated
-switch's was shown right by Network 10.6.109 and 11.1.65, also with one link down.
+Not proven: other TP-Link, Netgear and Cisco models and firmware, and link aggregation on anything but that 2960-X.

@@ -1,8 +1,7 @@
 # MikroTik full SwOS backend
 
-> **A starting point.** It has read one CRS328-24P-4S+ on SwOS 2.20 right, all 28 ports,
-> and a UniFi Cloud Gateway Fiber has adopted it. **Changing it has only been tried on that
-> switch.**
+> **Showing and changing work on a CRS328-24P-4S+** with SwOS 2.20 that carries its owner's home network (#171), adopted by a UniFi
+> Cloud Gateway Fiber. It is the only switch we have a report of. Start in dry run.
 
 `DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
 uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before

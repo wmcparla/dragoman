@@ -1,7 +1,7 @@
 # Ubiquiti EdgeSwitch backend
 
-> **A starting point.** On a real switch, an ES-16-XG on firmware 1.12.2 (issue #83), it has shown the switch and set most of what the agent can set. **The other
-> changes have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
+> **Showing and changing work on a real ES-16-XG** with firmware 1.12.2 (issue #83), the only one we have a report of: most of what the agent can set was
+> set there. **Spanning tree, link aggregation, access and trunk mode, PoE and taking a change back have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
 > first, and use a switch whose loss would not hurt.
 
 `DEVICE_BACKEND=edgeswitch` logs in to an EdgeSwitch over SSH, reads it with `show` commands, and shows it in the UniFi

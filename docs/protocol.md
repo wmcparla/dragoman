@@ -483,7 +483,7 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 
 A port not in `poe_ports()` reports `port_poe: false` and `poe_caps: 0`, so the controller offers no PoE controls
 and no power cycle for it; `total_max_power` is `poe_budget()` (0 without PoE). Which backends have PoE on a switch is
-in the README's feature table. The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
+in `docs/features.md`. The simulated one has PoE on its copper ports (`DEVICE_POE_PORTS`, `DEVICE_POE_CAPS`, `DEVICE_POE_BUDGET`): made-up
 powered devices on half its connected ports, a steady draw each, power given to the lowest port numbers first
 while the budget lasts, and a port whose device has no power (PoE off, a power cycle, over budget) reports its
 link down.

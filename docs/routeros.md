@@ -33,6 +33,8 @@ Take a backup first: `/system/backup/save name=before-dragoman`, and copy it off
 
 ## Running it
 
+`examples/mikrotik.env` is a whole example:
+
     DEVICE_BACKEND=routeros
     DEVICE_MODEL=US24PRO2
     DEVICE_MODEL_DISPLAY=USW-Pro-24

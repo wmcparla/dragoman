@@ -1,12 +1,14 @@
 # MikroTik SwOS Lite backend
 
-> **A starting point.** It runs on one CSS610-8G-2S+ with SwOS Lite 2.21, adopted by a UDM Pro SE on Network 11.1, where
+> **Showing works. Changing is a starting point.** It runs on one CSS610-8G-2S+ with SwOS Lite 2.21, adopted by a UDM Pro SE on Network 11.1, where
 > everything it sets and the undo are proven on an unused port ("Proven, and not"). Start in dry run.
 
 `DEVICE_BACKEND=swos` puts a MikroTik on SwOS Lite behind the controller, over the API its own web page uses. Full SwOS
 (CSS3xx, CRS3xx) names its settings differently: this backend says so and changes nothing; for one of those see `docs/swos_full.md`. For RouterOS see `docs/routeros.md`.
 
 ## Running it
+
+`examples/mikrotik-swos.env` is a whole example:
 
     DEVICE_BACKEND=swos
     DEVICE_MODEL=USLP8P
