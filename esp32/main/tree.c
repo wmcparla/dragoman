@@ -165,6 +165,7 @@ static void show(bool on)
         for (int p = 0; p < SW_PORTS; p++) {
             const stp_port_t *q = &stp.port[p];
             t.state[p] = stp_state(&stp, p), t.role[p] = q->role, t.edge[p] = q->oper_edge, t.shut[p] = q->tripped ? 2 : q->own_while ? 1 : 0, t.cost[p] = q->cost;
+            t.its_port[p] = stp_neighbour(&stp, p, t.beyond[p]);
         }
         memcpy(t.root, stp.root.v, 8);
     }

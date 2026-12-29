@@ -48,3 +48,4 @@ void stp_link(stp_t *s, int port, bool up, int speed, bool full_duplex);
 void stp_receive(stp_t *s, int port, const uint8_t *bpdu, int len);
 void stp_second(stp_t *s);
 stp_state_t stp_state(const stp_t *s, int port);
+int stp_neighbour(const stp_t *s, int port, uint8_t mac[6]);   // the bridge whose word holds on the port, and which of its ports: 0, none heard

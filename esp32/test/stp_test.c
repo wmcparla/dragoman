@@ -149,6 +149,23 @@ static bool settled_now(void)          // one tree, over all that is connected, 
     return true;
 }
 
+static void neighbours(void)           // in a settled network, who a port says is at the other end of its cable
+{
+    for (int i = 0; i < cables; i++) {
+        const cable_t *c = &cable[i];
+        uint8_t mac[6];
+        int heard = 0, n;
+        if (c->a == c->b) continue;
+        if (!c->in) {
+            assert(!stp_neighbour(&br[c->a], c->pa, mac) && !stp_neighbour(&br[c->b], c->pb, mac));
+            continue;
+        }
+        if ((n = stp_neighbour(&br[c->a], c->pa, mac))) heard++, assert(n == c->pb + 1 && !memcmp(mac, br[c->b].id + 2, 6));
+        if ((n = stp_neighbour(&br[c->b], c->pb, mac))) heard++, assert(n == c->pa + 1 && !memcmp(mac, br[c->a].id + 2, 6));
+        assert(heard);                 // one end speaks and the other listens; for a moment before old news runs out, both may
+    }
+}
+
 static bool settled(void) { return !news() && settled_now(); }
 
 static void network(void)
@@ -204,6 +221,7 @@ static void random_networks(int count, int loss)
                 sum += now - start, events++;
                 pass_time(1000 + rand() % 8000);
                 assert(settled());
+                neighbours();
             } else {
                 pass_time(rand() % 5000);
             }
@@ -262,11 +280,13 @@ static void by_hand(void)
     packet(b, 0, 0, 0, 0x1000, 0);
     int before = count[3];
     for (int i = 0; i < 40; i++) stp_receive(&s, 3, b, 35), stp_second(&s);
+    uint8_t who[6];
+    assert(stp_neighbour(&s, 3, who) == 3 && !memcmp(who, (uint8_t[]){2, 9, 9, 9, 9, 9}, 6) && !stp_neighbour(&s, 2, who));
     assert(s.root_port == 3 && stp_state(&s, 3) == STP_FORWARDING && !s.port[3].send_rstp && count[3] > before && last[3][3] == 0x80);
     assert(last[2][3] == 2 && last[2][5] == 0x10 && last[2][27] == 1);   // and passed on to the others in the new one
     // it falls silent: after its time this switch is the root again
     seconds(&s, 7);
-    assert(s.root_port == -1);
+    assert(s.root_port == -1 && !stp_neighbour(&s, 3, who));
     // the port hears itself: a loop behind it, in a switch without spanning tree
     stp_link(&s, 4, true, 1000, true);
     seconds(&s, 4);

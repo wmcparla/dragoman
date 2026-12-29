@@ -148,8 +148,8 @@ static void common(json_t *j, const char *mac, const device_t *d)
     js_bool(j, "ever_crash", false);
     js_bool(j, "tm_ready", true);
     js_bool(j, "selfrun_beacon", true);
-    static const char *const none[] = {"ssh_session_table", "dhcp_server_table", "last_error_conns", "lldp_table"};
-    for (int i = 0; i < 4; i++) {
+    static const char *const none[] = {"ssh_session_table", "dhcp_server_table", "last_error_conns"};
+    for (int i = 0; i < 3; i++) {
         js_open(j, none[i], '[');
         js_close(j, ']');
     }
@@ -267,7 +267,26 @@ bool payload(json_t *j, const agent_t *a, const device_t *d, const sw_state_t *s
     js_bool(j, "full_duplex", true);
     js_int(j, "num_port", SW_PORTS);
     js_int(j, "speed", sw->port[d->uplink - 1].speed);
+    int up_port = t->on && sw->port[d->uplink - 1].up ? t->its_port[d->uplink - 1] : 0;
+    if (up_port) js_int(j, "uplink_remote_port", up_port);
     js_close(j, '}');
+    js_close(j, ']');
+    // Without this the controller goes by where it sees the board's own address, which is behind its access point. LLDP is not heard here; spanning tree says the same.
+    js_open(j, "lldp_table", '[');
+    if (up_port) {
+        char at[18];
+        mac_text(at, t->beyond[d->uplink - 1]);
+        js_open(j, NULL, '{');
+        js_str(j, "chassis_id", at);
+        js_bool(j, "is_wired", true);
+        js_int(j, "local_port_idx", d->uplink);
+        snprintf(s, sizeof s, "Port %d", d->uplink);
+        js_str(j, "local_port_name", s);
+        snprintf(s, sizeof s, "Port %d", up_port);
+        js_str(j, "port_id", s);
+        js_str(j, "port_descr", s);
+        js_close(j, '}');
+    }
     js_close(j, ']');
     js_open(j, "port_table", '[');
     for (int n = 0; n < SW_PORTS; n++) port_row(j, n, a, d, sw, m, t, open);

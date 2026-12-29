@@ -570,7 +570,9 @@ int main(int argc, char **argv)
         }
         json_t j;
         js_init(&j, out + PKT_HEADER, 24 * 1024);
-        static tree_t tree = {.on = true, .state = {2, 2, 0, 1, 2, 2, 2, 2}, .role = {2, 2, 3, 2, 2, 2, 2, 1}, .cost = {20000, 200000, 20000, 20000, 20000, 20000, 20000, 20000}, .root = {0x10, 0, 2, 9, 9, 9, 9, 9}};
+        static tree_t tree = {.on = true, .state = {2, 2, 0, 1, 2, 2, 2, 2}, .role = {2, 2, 3, 2, 2, 2, 2, 1}, .cost = {20000, 200000, 20000, 20000, 20000, 20000, 20000, 20000}, .root = {0x10, 0, 2, 9, 9, 9, 9, 9},
+                              .beyond = {[7] = {2, 9, 9, 9, 9, 8}}, .its_port = {[7] = 24}};
+        if (big) tree.its_port[7] = 0; // none heard
         assert(payload(&j, &a, &d, &sw, &mem, &tree, 0xFF));
         printf("status %zu bytes, %d addresses\n", j.len, sw.macs);
         n = pkt_seal((uint8_t *)out, sizeof out, j.len, mac, K);

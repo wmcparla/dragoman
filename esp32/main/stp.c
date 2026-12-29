@@ -553,3 +553,11 @@ stp_state_t stp_state(const stp_t *s, int port)
     if (!enabled(p) || p->own_while) return STP_DISCARDING;
     return p->forward ? STP_FORWARDING : p->learn ? STP_LEARNING : STP_DISCARDING;
 }
+
+int stp_neighbour(const stp_t *s, int port, uint8_t mac[6])
+{
+    const stp_port_t *p = &s->port[port];
+    if (p->info_is != INFO_RECEIVED || !memcmp(p->prio.v + 14, s->id + 2, 6)) return 0;
+    memcpy(mac, p->prio.v + 14, 6);
+    return (p->prio.v[20] & 15) << 8 | p->prio.v[21];   // the upper four bits are its priority
+}

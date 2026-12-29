@@ -21,6 +21,8 @@ for name, macs in (("small", 3), ("big", 128)):
     assert sum(r["mac_table_count"] for r in rows) == macs == sum(len(r["mac_table"]) for r in rows), name
     assert m["uptime_str"] == "1d1h1m1s" and m["switch_caps"]["feature_caps"] == 0 and m["state"] == 2
     assert (m["root_switch"], rows[2]["stp_state"], rows[7]["stp_role"], rows[1]["stp_pathcost"]) == ("02:09:09:09:09:09", "disabled", "root", 200000)
+    there = [{"chassis_id": "02:09:09:09:09:08", "is_wired": True, "local_port_idx": 8, "local_port_name": "Port 8", "port_id": "Port 24", "port_descr": "Port 24"}]
+    assert (m["lldp_table"], m["if_table"][0].get("uplink_remote_port")) == ((there, 24) if name == "small" else ([], None)), name
     print(name, "read by dragoman:", len(body), "bytes,", macs, "addresses")
 c = identity.common("02:11:22:33:44:ff", "192.0.2.98", 1798243200, 90061)
 for k in ("anon_id", "hash_id", "service_mac", "connect_request_port", "uptime_str"):

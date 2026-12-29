@@ -114,6 +114,9 @@ The first load goes over USB. After that the board takes new firmware over Wi-Fi
   pushed config as taken without applying it.
 - When UniFi asks for a firmware update, nothing is downloaded or installed: the board reports the version it was asked for from then on and starts again once, so UniFi
   stops offering it. The version is kept over restarts and a Forget. It says nothing about the firmware on the board.
+- **With spanning tree on, it tells UniFi which switch and port its uplink goes to**, from that switch's spanning tree packets: the board cannot hear LLDP. Without it, or behind a switch that
+  sends none, UniFi goes by where it sees the board's own address, and draws the switch behind the board's access point. The devices on it can then seem to connect and disconnect all day. A
+  device in between that only passes the packets on, such as a UDM Pro, is not seen. The port is the number spanning tree has for it, which not every make counts as its front ports.
 
 With `--apply`:
 
