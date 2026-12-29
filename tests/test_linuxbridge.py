@@ -49,6 +49,10 @@ def tagged(name, parent, vid=20):
                 linkinfo=dict(info_kind="vlan", info_data={"id": vid, "protocol": "802.1Q"}))
 
 
+def master(name, kind):
+    return dict(ifname=name, linkinfo=dict(info_kind=kind))
+
+
 def fdb(name, mac=CLIENT, br="br0", state=""):
     return dict(ifname=name, mac=mac, master=br, state=state, flags=[])
 
@@ -203,16 +207,70 @@ class BridgeTest(unittest.TestCase):
         self.publish()
         self.assertEqual(len(self.unit.lldp()), 2)
 
-    def test_not_an_inline_bridge(self):
-        for extra in (tagged("other", "unrelated"), tagged("mixed", "wan", 30), nic("virtual")):
+    def test_a_member_that_does_not_fit_is_named(self):
+        links = self.links
+        elsewhere = tagged("moved", "lan")
+        del elsewhere["link"]  # its lower link is in another network namespace
+        service = tagged("outer", "wan")
+        service["linkinfo"]["info_data"]["protocol"] = "802.1ad"
+        for extra, message in ((tagged("other", "unrelated"), "tagged includes an unrelated port, other"),
+                               (dict(nic("virtual"), master="tagged", link="wan"),
+                                "tagged includes an unrelated port, virtual"),
+                               (elsewhere, "tagged includes an unrelated port, moved"),
+                               (tagged("mixed", "wan", 30),
+                                "in VLAN bridge tagged, not .*'red': '802.1Q 20'.*'mixed': '802.1Q 30'"),
+                               (service, "in VLAN bridge tagged, not .*'outer': '802.1ad 20'"),
+                               (nic("virtual"), "expected physical Ethernet ports on the base bridge, not virtual")):
             with self.subTest(extra=extra):
-                self.links.append(extra)
-                with self.assertRaises(ValueError):
+                self.links = [*links, extra]
+                with self.assertRaisesRegex(ValueError, message):
                     self.collect()
-                self.links.pop()
-        self.links[0]["linkinfo"]["info_data"]["vlan_filtering"] = 1
-        with self.assertRaises(ValueError):
-            self.collect()
+
+    def test_vlan_interfaces_in_a_vrf_are_left_out(self):
+        whole, links, entries = self.collect(), [*self.links, master("blue", "vrf")], self.fdb
+        for names in (["lan"], ["wan"], ["lan", "spare", "wan"]):
+            with self.subTest(ports=names):
+                self.links, self.fdb = list(links), list(entries)
+                for vid, name in enumerate(names, 30):
+                    self.links.append(dict(tagged("routed-" + name, name, vid), master="blue"))
+                    self.fdb.append(dict(ifname="routed-" + name, mac="01:00:5e:00:00:01",
+                                         state="permanent", flags=["self"]))
+                self.assertEqual(self.collect(), whole)
+
+    def test_a_tag_in_a_vrf_on_one_port_is_still_read_where_it_is_bridged(self):
+        whole = self.collect()
+        self.links[6]["master"] = "blue"  # wan.20, while red stays bridged with the same tag
+        self.links.append(master("blue", "vrf"))
+        self.assertIn({"port": "lan", "mac": CLIENT, "vlan": 20}, whole["fdb"])
+        self.assertEqual(self.collect(), whole)
+
+    def test_a_vlan_interface_over_a_port_outside_the_bridge_is_left_out(self):
+        whole = self.collect()
+        self.links += [master("other", "bond"), dict(tagged("far.30", "unrelated", 30), master="other")]
+        self.assertEqual(self.collect(), whole)
+
+    def test_an_unsuitable_master_is_named_with_its_vlan_interface(self):
+        rest, aware = self.links, bridge("other")
+        aware["linkinfo"]["info_data"]["vlan_filtering"] = 1
+        for links, kind in (([master("other", "bond")], "bond"), ([master("other", "team")], "team"),
+                            ([master("other", "openvswitch")], "openvswitch"), ([aware], "bridge"),
+                            ([master("other", "bridge")], "bridge"), ([dict(ifname="other")], "unknown kind"),
+                            ([], "unknown kind")):
+            with self.subTest(links=links):
+                self.links = [*rest, *links, dict(tagged("lan.30", "lan", 30), master="other")]
+                with self.assertRaisesRegex(ValueError, rf"^lan\.30 in other \({kind}\): expected a bridge with vlan"):
+                    self.collect()
+
+    def test_a_base_bridge_that_does_not_fit_is_named(self):
+        rest, aware = self.links[1:], bridge("br0")
+        aware["linkinfo"]["info_data"]["vlan_filtering"] = 1
+        for links, kind in (([aware], "bridge"), ([master("br0", "bond")], "bond"),
+                            ([dict(ifname="br0", linkinfo=dict(info_slave_kind="bridge"))], "unknown kind"),
+                            ([], "unknown kind")):
+            with self.subTest(links=links):
+                self.links = [*links, *rest]
+                with self.assertRaisesRegex(ValueError, rf"^br0 \({kind}\): expected a bridge with vlan_filtering off"):
+                    self.collect()
 
     def test_missing_wrong_or_malformed_readings_cannot_start_informing(self):
         self.unit.tick()

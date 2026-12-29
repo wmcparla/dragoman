@@ -18,7 +18,9 @@ API. The backend cannot configure or restart the bridge and does not seed the co
   `lldpd`. Each mapped port must report the same MAC as the local LLDP chassis ID. The ID may have subtype `local`.
 - Optionally, more bridges whose members are 802.1Q interfaces over those physical ports, one tag per bridge.
   All these bridges must have `vlan_filtering` off. The collector follows each VLAN interface's lower link and tag,
-  so a renamed interface works too.
+  so a renamed interface works too. It leaves out a VLAN interface that has no master or whose master is a VRF. On
+  that port the host takes the tag before the bridge sees it. One in a bond, a team or a virtual switch fails the
+  whole reading.
 - No bonds, virtual switch ports, VLAN-aware bridges, router mode or firewall management. Only the base bridge's
   physical interfaces contribute link state and traffic counters.
 - Every live port must report its speed and duplex in sysfs. If either is unknown, the agent logs the port name
@@ -51,7 +53,12 @@ reader, replacing `br0` with the base bridge.
     /usr/bin/python3 -I /usr/local/libexec/linuxbridge-snapshot.py br0
 
 The output is one JSON document. Keep it private. It contains learned addresses, neighbours and the local
-chassis MAC. The account needs the two LLDP reads below. If the socket requires extra privileges, use
+chassis MAC.
+
+The agent's log does not show the collector's error. If the collector fails, run it by hand like this to see why,
+for example which interface does not fit.
+
+The account needs the two LLDP reads below. If the socket requires extra privileges, use
 `--sudo-lldp --lldpcli /usr/sbin/lldpcli` on the collector command and allow the reader to run only these
 exact commands without a password, with the actual absolute path of `lldpcli` on your host.
 

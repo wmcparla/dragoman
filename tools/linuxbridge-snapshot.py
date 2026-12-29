@@ -34,11 +34,16 @@ def read(*argv):
     return json.loads(data)
 
 
-def members(links, bridge):
+def linkinfo(links, name):
+    return links.get(name, {}).get("linkinfo", {})
+
+
+def members(links, bridge, owner=""):
     """The ports of one plain bridge, or of a bridge over VLAN interfaces for the same tag."""
-    info = links[bridge]["linkinfo"]
-    if info["info_kind"] != "bridge" or info["info_data"]["vlan_filtering"] != 0:
-        raise ValueError("expected a bridge with vlan_filtering off")
+    info = linkinfo(links, bridge)
+    kind = info.get("info_kind", "unknown kind")
+    if kind != "bridge" or info.get("info_data", {}).get("vlan_filtering") != 0:
+        raise ValueError(f"{owner}{bridge} ({kind}): expected a bridge with vlan_filtering off")
     return [name for name, link in links.items() if link.get("master") == bridge]
 
 
@@ -50,18 +55,20 @@ def vlan(link):
 def port_map(links, bridge, ports):
     """(bridge, member) -> (physical port, tag). Follow the lower link even when a VLAN interface was renamed."""
     mapping = {(bridge, name): (name, None) for name in ports}
-    tagged = {link["master"] for link in links.values()
-              if vlan(link) and link.get("link") in ports and link.get("master")}
-    for br in tagged:
-        tags = set()
-        for name in members(links, br):
+    # The host takes a VLAN interface's tag on its port before the base bridge sees it. In a VRF it is routed.
+    tagged = {link["master"]: name for name, link in links.items()
+              if vlan(link) and link.get("link") in ports and link.get("master")
+              and linkinfo(links, link["master"]).get("info_kind") != "vrf"}
+    for br, owned in tagged.items():
+        tags = {}
+        for name in members(links, br, f"{owned} in "):
             link = links[name]
-            if not vlan(link) or link["link"] not in ports:
-                raise ValueError("VLAN bridge includes an unrelated port")
+            if not vlan(link) or link.get("link") not in ports:
+                raise ValueError(f"VLAN bridge {br} includes an unrelated port, {name}")
             data = link["linkinfo"]["info_data"]
-            tags.add(data["id"])
-            if data["protocol"] != "802.1Q" or len(tags) != 1 or not 1 <= data["id"] <= 4094:
-                raise ValueError("expected one 802.1Q tag per VLAN bridge")
+            tags[name] = f"{data['protocol']} {data['id']}"
+            if data["protocol"] != "802.1Q" or len(set(tags.values())) != 1 or not 1 <= data["id"] <= 4094:
+                raise ValueError(f"expected one 802.1Q tag in VLAN bridge {br}, not {tags}")
             mapping[br, name] = link["link"], data["id"]
     return mapping
 
@@ -90,7 +97,7 @@ def link_value(path, convert=str):
 def physical(link):
     path = NET / link["ifname"]
     if link["link_type"] != "ether" or not (path / "device").exists() or link["linkinfo"].get("info_kind"):
-        raise ValueError("expected physical Ethernet ports on the base bridge")
+        raise ValueError(f"expected physical Ethernet ports on the base bridge, not {link['ifname']}")
     up = "LOWER_UP" in link["flags"] and "UP" in link["flags"]
     return {"enabled": "UP" in link["flags"], "up": up, "stats": link["stats64"],
             "speed": link_value(path / "speed", int) if up else 0,
