@@ -18,8 +18,7 @@ One container manages one switch. It starts in dry run: it logs what it would ch
 Unofficial community project, not affiliated with or endorsed by Ubiquiti. A UniFi Network update can break it without notice. The code was written with AI (Claude); the project page says how it was tested.</Overview>
   <Category>Network:Management</Category>
   <Icon>https://raw.githubusercontent.com/wmcparla/dragoman/main/unraid/dragoman.png</Icon>
-  <ExtraParams>--env-file=/mnt/user/appdata/dragoman/switch.env --user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --restart=on-failure:5</ExtraParams>
+  <ExtraParams>--env-file=/mnt/user/appdata/dragoman/switch.env --user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --sysctl=net.ipv4.ip_unprivileged_port_start=0 --restart=on-failure:5</ExtraParams>
   <Config Name="Controller inform URL" Target="INFORM_URL" Default="" Mode="" Description="Your UniFi controller, by IP address, for example http://192.168.1.1:8080/inform" Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="State folder" Target="/state" Default="/mnt/user/appdata/dragoman/state" Mode="rw" Description="Holds the adoption: keep it across updates, and back it up as a secret. Each switch needs its own folder." Type="Path" Display="always" Required="true" Mask="false"/>
-  <Config Name="SSH port in the container" Target="DEVICE_SSH_PORT" Default="2222" Mode="" Description="Leave at 2222 on the bridge network. See the Read Me before using a custom network such as br0." Type="Variable" Display="advanced" Required="true" Mask="false"/>
 </Container>
