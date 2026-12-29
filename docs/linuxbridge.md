@@ -1,8 +1,9 @@
 # Linux bridges
 
 **Read-only, a starting point.** The container reports the physical ports of a transparent Linux bridge as one
-switch. The gateway keeps routing. Each read runs one command over SSH. The backend cannot apply a configuration or
-restart the bridge and does not seed the controller. Network placed the bridge between two simulated switches in a lab.
+switch. UniFi Network showed a [Firewalla Gold SE](#firewalla-gold-se) in bridge mode between a UDM Pro
+and a USW Pro Aggregation. The gateway keeps routing. Each read runs one command over SSH. The backend cannot
+apply a configuration or restart the bridge and does not seed the controller.
 
 ## What fits
 
@@ -70,11 +71,11 @@ by uid 1000 with mode `0400` or `0600`. Keep the key outside the checkout.
 3. List every physical member in `LINUXBRIDGE_PORTS`, in the order you want in UniFi. In the example `eth0` is
    fourth, so `LINUXBRIDGE_UPLINK=4`. Check the cabling. On an inline bridge the port with the most learned
    addresses often leads away from the gateway.
-4. Set `LINUXBRIDGE_NATIVE_VLAN` only when you know the untagged VLAN and every tagged VLAN that crosses the bridge
-   has a VLAN interface on each port. A tagged VLAN without one still passes, and the base bridge learns its addresses
-   without the tag: the agent would show those clients on the native VLAN. Without the setting the base bridge's
-   addresses are omitted. Tagged addresses come from the VLAN bridges. The agent leaves out local, permanent,
-   multicast and uplink entries, and reports a MAC learned on two VLANs on both.
+4. By default the agent reports clients learned on VLAN interfaces and omits those learned on the base bridge.
+   Set `LINUXBRIDGE_NATIVE_VLAN` only when you know the untagged VLAN and every tagged VLAN that crosses the bridge
+   has a VLAN interface on each port. A tagged VLAN without one still passes, but the base bridge learns its
+   addresses without the tag. The agent would show those clients on the native VLAN. It leaves out local,
+   permanent, multicast and uplink entries, and reports a MAC learned on two VLANs on both.
 
 Build with `docker build -t dragoman:test agent/` from the repository root and use a
 [disposable controller](testing.md#lab-controller). In this example the agent, controller and SSH server
@@ -104,10 +105,32 @@ last good reading for up to ten minutes, then stops informing until a read succe
 
 ## What was tested
 
-The collector ran in memory on a Firewalla Gold SE in bridge mode (image 2.0311, Linux 5.10.110). Both queries to
-its bundled `lldpcli` worked with `sudo -n -- /usr/bin/timeout 4` under an existing account. Four physical ports
-served a base bridge and eight VLAN bridges. The agent parsed a common chassis ID, both LLDP neighbours and live
-links at 1 and 2.5 Gb/s. Network 11.1.65 on a UDM Pro already saw that chassis on both neighbouring devices.
+### Firewalla Gold SE
+
+Network 11.1.65 on a UDM Pro adopted the agent as a USW Flex XG (`USFXG`). Both neighbours already reported
+the Gold SE's chassis MAC over LLDP. With **Labels → Wired** on, the map showed both port pairs.
+
+| Link | Map label | Speed on the Gold SE |
+|---|---|---|
+| UDM Pro port 2 to bridge port 4 | GbE | 1 Gb/s |
+| Bridge port 1 to USW Pro Aggregation port 1 | 10 GbE | 2.5 Gb/s |
+
+The second label matched the aggregation switch's SFP+ port. The device panel showed the bridge's copper
+port at 2.5 Gb/s. Traffic counters advanced at both ends of both links. Bridge ports 2 and 3 were down.
+
+The agent used its own `DEVICE_MAC` and the bridge's chassis MAC as `service_mac`. After about five minutes
+the bridge's management client disappeared from Network's active client list. Its saved record kept the
+fixed IP. While the agent was adopted, the UDM Pro acknowledged one natural DHCP renewal for that same
+address. The Gold SE and the UDM Pro agreed on the new lease expiry. The client reappeared after Network
+forgot the agent.
+
+The collector ran in memory on the Gold SE (image 2.0311, Linux 5.10.110) under an existing account.
+Four physical ports served a base bridge and eight VLAN bridges. Both queries to its bundled `lldpcli`
+worked with `sudo -n -- /usr/bin/timeout 4`. A temporary SSH server supplied fresh readings to the agent
+after removing all learned addresses. This left client placement from the forwarding table untested on
+the UDM Pro. No collector, forced key or sudoers rule was installed on the Gold SE.
+
+### Isolated tests
 
 A separate Ubuntu container gave an unprivileged reader the two exact sudo rules above. A simulated `lldpcli`
 that slept for 20 seconds stopped after four. The untimed command was refused and the next timed query worked.
@@ -118,14 +141,8 @@ Self-hosted Network 10.6.109 adopted the agent as a USW Flex XG (`USFXG`). Port 
 Two were down, port 4 was the 1 Gb/s uplink and port 1 ran at 2.5 Gb/s. The agent kept its adoption across a restart.
 When a simulated port was administratively down, asking Network to enable it left it down.
 
-Two simulated neighbours used the bridge's chassis MAC and gave MAC addresses as LLDP port IDs. With LLDP reports
-from both ends, the map showed the US 8's port 2 connected to the bridge's port 4 and the bridge's port 1
-connected to the USW Pro Aggregation's port 1. Turn on **Labels → Wired** to see the ports and speeds.
+Two simulated neighbours reported the bridge's chassis MAC and gave MAC addresses as LLDP port IDs. With
+reports from both ends, the map labelled both port pairs correctly. A separate client for the chassis MAC
+disappeared from the map after about five minutes. Its record kept the fixed IP. The lab had no DHCP server.
 
-The lab had a client with a fixed IP for the chassis MAC before adoption. With **Client Devices** on,
-the map also showed that client separately for about five minutes. It then went offline and disappeared
-from the map. The client record kept its fixed IP and the bridge stayed online.
-
-The lab had no DHCP server. The forced key was not installed on the Gold SE. Adoption on a UDM Pro,
-placement between the real neighbours and DHCP renewal remain untested.
 See [#205](https://github.com/wmcparla/dragoman/issues/205).
