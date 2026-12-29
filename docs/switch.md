@@ -550,6 +550,10 @@ way fails. Spanning tree does the switching; `option backup_uplink` names the po
 - The agent looks once a second whether both ports forward. That is a loop, and means that something between them does not
   pass spanning tree's frames on. After 3 s it shuts the backup port, reports it as `error_disabled` with reason 1, and opens
   it when the main uplink is gone or on Re-enable. It stays shut when the agent stops, and the next start opens it.
+- It also tries the port again by itself, as a gateway that restarts stops passing those frames for a while: 5 minutes after
+  shutting it, then after 10, 20 and 40 more. If both ports forward again the try ends within about a second. If they do not
+  for 60 s the port stays open, and only then does the controller hear that it is no longer shut. After four tries it stays
+  shut; the count starts over after an hour without a loop, or on Re-enable.
 
 **Before plugging it in**, give the port the same networks as the uplink and spanning tree edge off, with spanning tree on in
 the controller, and check that the path passes spanning tree's frames. A gateway in it may not take part itself: a UDM Pro
