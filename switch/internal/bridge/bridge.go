@@ -129,6 +129,35 @@ func (Netlink) Permanent(netdev, mac string, vlans []int) (bool, error) {
 	return false, nil
 }
 
+// Where is the port that has the address in the VLAN, in the bridge of the port netdev, "" for none. An entry AddStatic made does not stay for
+// sure: when the host is heard on a port that learns, the bridge moves the entry there. It asks for that address only, as Permanent does.
+func (Netlink) Where(netdev, mac string, vlan int) (string, error) {
+	index, hw, err := station(netdev, mac)
+	if err != nil {
+		return "", err
+	}
+	on := 0
+	err = neigh(syscall.RTM_GETNEIGH, syscall.NLM_F_ACK, 0, index, hw, vlan, func(m syscall.NetlinkMessage) {
+		if m.Header.Type == syscall.RTM_NEWNEIGH && len(m.Data) >= ndmsgLen {
+			on = int(binary.NativeEndian.Uint32(m.Data[4:8]))
+		}
+	})
+	if err == syscall.ENOENT || err == nil && on == 0 {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if on == index {
+		return netdev, nil
+	}
+	ifc, err := net.InterfaceByIndex(on)
+	if err != nil {
+		return "", err
+	}
+	return ifc.Name, nil
+}
+
 // permanent is whether the entry of an address and VLAN, on whatever port it is, is a permanent one; ENOENT if there is none.
 func permanent(index int, hw net.HardwareAddr, vlan int) (own bool, err error) {
 	err = neigh(syscall.RTM_GETNEIGH, syscall.NLM_F_ACK, 0, index, hw, vlan, func(m syscall.NetlinkMessage) {

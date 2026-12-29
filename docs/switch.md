@@ -522,7 +522,9 @@ host and nobody else heard, by its counter. Otherwise, half way through the time
 back. 60 s is the shortest used.
 
 **An address in use on another port:** a host that authenticates by 802.1X moves here; one known by its address alone is refused until the
-other is gone. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
+other is gone: until its link goes down or, with a small switch between it and the host, until its idle timeout, and then up to a minute more. Without an idle
+timeout that is never. A host let in on one port and then heard on a port 802.1X does not control takes its entry in the bridge along; the agent
+looks every 10 s, ends its session on the first port and lets it authenticate there again. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
 instead of to everybody. An address port security allows on another port is refused.
 
 **The switch's own addresses are no host's**, whatever the RADIUS server says, and get no fallback VLAN either: a host that had one would get what is
@@ -1052,6 +1054,8 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
   VLAN both ways; the idle timeout with one and two hosts; a session renewed by the server's Session-Timeout; the server away and back.
 - The agent stopped, killed and started; netifd started without the agent: controlled ports had no VLAN. A host that was
   not in got no answer to a stream of pings during two network reloads, one of which rebuilt its port.
+- Hosts that move (2026-12-29, `go test`, with a RADIUS server made for the tests), every link staying up as with a small switch behind each port: with a password there and back
+  at once; by its address only after the idle timeout; back from a port without 802.1X within the 10 s of the check.
 - Attacks, none of which let anybody in. The reserved-address frames, the borrowed address and the RADIUS answers each had a control that did get in: LLDP, EAPOL and LACP frames from an unauthenticated host (with learning on
   they let it in), 4000 malformed EAPOL frames, forged EAPOL-Start, EAP Success from a host, a flood of
   addresses, another host's address and the switch's own (`mac`; the bridge's, a port's and a VLAN device's on 2026-12-28), and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
@@ -1084,6 +1088,7 @@ port that is full, and full speed (the sending host was the limit).
   stand-in that sends the same lines.
 - 802.1X with a password on a switch chip: the prompts were seen to come from a locked port and its frames to reach the agent, but no
   host logged in there. Nor against a controller, a UniFi gateway as the RADIUS server, or a Windows or macOS host.
+- An 802.1X host that moves to a port without 802.1X while its old port keeps the link, on a switch chip: whether the chip moves its entry as the bridge does.
 - A multicast router port on a switch.
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut

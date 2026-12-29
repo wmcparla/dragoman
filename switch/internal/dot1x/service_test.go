@@ -78,6 +78,7 @@ func (w *world) DelStatic(dev, mac string, vlan int) error {
 	}
 	return nil
 }
+func (w *world) Where(_, mac string, vlan int) (string, error) { return w.fdb[key(mac, vlan)], nil }
 func (w *world) AddVLAN(dev string, v bridge.VLAN) error {
 	w.ports[dev].VLANs[v.ID] = v.Native
 	return nil

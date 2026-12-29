@@ -128,6 +128,12 @@ func TestAPermanentEntryStays(t *testing.T) {
 		if err := k.AddStatic(dev, host, 1); err != nil || !has(host+" dev "+dev+" vlan 1") {
 			t.Errorf("%s: %v\n%s", dev, err, run("bridge fdb show br switch"))
 		}
+		if on, err := k.Where("lan1", host, 1); err != nil || on != dev {
+			t.Errorf("on %s: %q %v", dev, on, err)
+		}
+	}
+	if on, err := k.Where("lan2", host, 7); err != nil || on != "" {
+		t.Errorf("in a VLAN it is not in: %q %v", on, err)
 	}
 	for range 2 {
 		if err := k.DelStatic("lan2", host, 1); err != nil || has(host) {

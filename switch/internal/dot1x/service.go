@@ -38,8 +38,9 @@ const (
 	helloEvery  = 30 * time.Second
 	gateDelay   = 1500 * time.Millisecond
 	minSession  = 30 * time.Second
-	fallbackTry = 5 * time.Minute // a host in the fallback VLAN is asked about by its address again
-	ownEvery    = time.Minute     // the switch's own addresses are read again without a link change
+	fallbackTry = 5 * time.Minute  // a host in the fallback VLAN is asked about by its address again
+	ownEvery    = time.Minute      // the switch's own addresses are read again without a link change
+	checkEvery  = 10 * time.Second // the hosts' entries are looked for in the bridge
 	ownLog      = 10 * time.Minute
 )
 
@@ -50,6 +51,7 @@ type Bridge interface {
 	SetFlood(netdev string, on bool) error
 	AddStatic(netdev, mac string, vlan int) error
 	DelStatic(netdev, mac string, vlan int) error
+	Where(netdev, mac string, vlan int) (string, error)
 	AddVLAN(netdev string, v bridge.VLAN) error
 	DelVLAN(netdev string, id int) error
 	Link(netdev string) bridge.Link
@@ -108,6 +110,7 @@ type port struct {
 	locked  bool      // as last set here
 	told    time.Time // when the log last heard of a host that was not let in
 	entries map[entry]bool
+	checked time.Time // when they were last looked for in the bridge
 	hello   time.Time
 	helloID byte
 	tokens  float64 // of new authentications
@@ -285,6 +288,7 @@ func (s *Service) step(look bool) {
 		p := s.ports[dev]
 		if look || fresh {
 			s.timers(p)
+			s.check(p)
 		}
 		s.listen(p)
 		s.apply(p, states)
@@ -294,6 +298,41 @@ func (s *Service) step(look bool) {
 	s.open = open
 	s.mu.Unlock()
 	s.letGo(release)
+}
+
+// strayed is the port the bridge has a host's address on instead of p, "" for none. An entry on p does not stay for sure: when its host is heard
+// on a port 802.1X leaves alone, the bridge moves it there, and p takes nothing from the host any more. What is not on p is forgotten here, so
+// that apply sets it again if the host is still in.
+func (s *Service) strayed(p *port, m mac) (to string) {
+	for e := range p.entries {
+		if e.mac != m {
+			continue
+		}
+		on, err := s.Bridge.Where(p.dev, m.String(), e.vlan)
+		if err != nil || on == p.dev {
+			continue
+		}
+		delete(p.entries, e)
+		to = cmp.Or(on, to)
+	}
+	return to
+}
+
+// check ends the sessions of hosts that went to another port while this one kept its link.
+func (s *Service) check(p *port) {
+	if s.now().Sub(p.checked) < checkEvery {
+		return
+	}
+	p.checked = s.now()
+	macs := map[mac]bool{}
+	for e := range p.entries {
+		macs[e.mac] = true
+	}
+	for m := range macs {
+		if to := s.strayed(p, m); to != "" && p.hosts[m] != nil {
+			s.end(p, p.hosts[m], "it is on "+to+" now")
+		}
+	}
 }
 
 // readOwn reads the switch's own addresses, and takes out the hosts that have one of them now. A host that got the bridge's would take
@@ -1011,6 +1050,9 @@ func (s *Service) admit(p *port, h *host, a answer) string {
 	}
 	now := s.now()
 	was := h.in
+	if was {
+		s.strayed(p, h.mac) // it may be back from another port
+	}
 	h.in, h.fallback, h.must, h.probing, h.vlan = true, false, false, false, vlan
 	h.failures, h.hold, h.seen, h.until, h.renew = 0, time.Time{}, now, time.Time{}, a.Reauthenticate
 	if a.SessionTimeout > 0 {
