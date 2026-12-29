@@ -33,7 +33,7 @@ your UniFi gear.
 | **MikroTik**, SwOS Lite | **Working** | Starting point | A CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **TP-Link** Easy Smart | **Working** | Starting point | Two TL-SG108PE and a TL-SG108E; changes on an unused port | [tplink](docs/tplink.md) |
 | **Brocade, Ruckus** ICX | **Working** | Starting point | An ICX7250; changes simulated only | [fastiron](docs/fastiron.md) |
-| **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | Starting point | An HC-SWTGW218AS; changes in an emulator only | [horaco](docs/horaco.md) |
+| **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | Starting point | An HC-SWTGW218AS; changes on an unused port | [horaco](docs/horaco.md) |
 | **RTLPlayground** (RTL8372, RTL8373) | **Working** | Starting point | Two POE-2G040210GSM; changes simulated only | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** ProSAFE Plus: GS108PEv2, GS116Ev2, JGS516PE | **Working** | Starting point | A GS108PEv2 and a GS116Ev2, VLANs changed on both; no report from a JGS516PE yet | [netgear-nsdp](docs/netgear-nsdp.md) |
 | **Zyxel** GS1200 | **Working** | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |

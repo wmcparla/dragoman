@@ -1,9 +1,9 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Showing works on a real switch**, an HC-SWTGW218AS on firmware V1.9.1 (issue #93). **Changing is a starting point: we have no report of writing to a
-> physical switch yet.**
+> **Showing works on a real switch**, an HC-SWTGW218AS on firmware V1.9.1 (issue #93). **Changing is a starting point: on a
+> physical switch, one unused port's VLAN only.**
 > Reading and writing ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
-> set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a dry run on it is what it needs next.
+> set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a change on a port in use, or a trunk, is what it needs next.
 
 `DEVICE_BACKEND=horaco` puts one of the small web-managed 2.5G switches behind the UniFi controller, through its web pages: most have
 no API, SNMP or command line. Horaco, Sodola, keepLINK, Hasivo, AMPCOM and others sell them with much the same pages. There are two
@@ -228,7 +228,12 @@ controller, then ports moved to other VLANs, tagged and untagged, one disabled a
 On a physical switch, an HC-SWTGW218AS on V1.9.1 with 8 + 1 ports (issue #93; dragoman 0.16.0, read-only, UniFi Network 10.6.111):
 adopted, and the link speeds of all nine ports (100M, 1G and 2.5G, and 10G on the SFP+ port), the uplink and the clients per port and
 VLAN were read. A dry run on it with 0.20.0 logged the VLAN forms for all nine ports, and its owner found them right but for one, a
-PVID. With 0.21.0 the dry run leaves that PVID alone, and shows the forms while the first config is held. Nothing was changed on it.
+PVID. With 0.21.0 the dry run leaves that PVID alone, and shows the forms while the first config is held.
+
+The first change on it, by its owner with 0.24.0 (2026-12-29): all nine ports were also untagged in VLANs other than their own, so the first config
+could not match until they were taken out of those, one VLAN at a time, by a script with this backend's forms. Then, with `HORACO_APPLY=1` and
+every other port in `HORACO_PROTECT`, a port without a link was moved from one VLAN to another in UniFi: three forms, read back, and saved 14
+seconds after the config came. The other eight ports were unchanged.
 
 What is under "More on V1.9.1" ran on the ZX-SWTGW218AS V1.9.1 firmware with HC-SWTGW218AS stored as its model name (2026-12-25): all of it set
 at once, read back, saved, the power cut, read again and taken back, after which every settings page was as before. The connection was
@@ -243,7 +248,8 @@ What the pages mean was first read from [terraform-provider-hrui](https://github
 
 Not proven:
 
-- **any change to a physical switch**: the restart that undoes it, how long each form takes, a page that differs in a detail;
+- on a physical switch, any change but one unused port's untagged VLAN: a port with a link, trunks, a port switched off, a power cut before or after
+  the save, and what is under "More on V1.9.1";
 - firmware V200.x on a physical switch, reading included;
 - that traffic is separated: the emulator shows the switch's settings, and no frames were sent through its ports to check them;
 - a 5G link, a 10G link on a copper port, counters above 32 bits, other controller versions;

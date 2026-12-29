@@ -106,9 +106,8 @@ at the top. These exist and need somebody with the hardware:
 - **Zyxel GS1200** (`docs/zyxel.md`) has run on one GS1200-8: reports from a GS1200-5 and from other firmware are what it needs next.
 - **Netgear GS308Ev4** (`docs/netgear_web.md`) is shown only, and has run on one switch: a report from newer firmware, the Advanced 802.1Q
   mode and changing VLANs are what it needs next.
-- **Horaco** and the same switches under other brands (`docs/horaco.md`): showing has run on one HC-SWTGW218AS, changing on the
-  vendors' firmware in an emulator only. A dry run on a physical one comes first, then writing on a port that does not matter, and
-  reports from other models. PoE is missing.
+- **Horaco** and the same switches under other brands (`docs/horaco.md`): showing has run on one HC-SWTGW218AS, changing on
+  one unused port of it. A port in use, a trunk and a port switched off come next, and reports from other models. PoE is missing.
 - **Juniper EX and QFX** has run on a virtual Juniper only (`docs/junos.md`): a report of what it reads from a physical switch
   comes first.
 - **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing has run on one ICX7250, changing on a simulated switch only. A report of a
