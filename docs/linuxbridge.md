@@ -69,6 +69,11 @@ exact commands without a password, with the actual absolute path of `lldpcli` on
 five seconds to reply. If `sudo` stalls before it starts the timer, the collector stops waiting. The reader may
 lack permission to stop `sudo` itself, so check the host for stuck processes if these failures repeat.
 
+The agent reads the bridge before every inform, about every 15 to 35 seconds as the controller asks, over a new
+SSH login each time. With `--sudo-lldp` a complete reading also makes two `sudo` calls. A host that logs these, as
+most do, finds its login log filling up. On Debian 13 that is the system journal, and `/var/log/auth.log` where
+`rsyslog` runs.
+
 Keep the executable and its parent directories outside the reader's control. [Include the arguments in the
 sudoers rules](https://man7.org/linux/man-pages/man5/sudoers.5.html) so the reader cannot use `lldpcli` to
 make changes. Do not run the whole collector as root or grant unrestricted access to the control socket.
@@ -170,6 +175,10 @@ supplied fresh readings to the agent after removing all learned addresses. This 
 the forwarding table untested on the UDM Pro. No collector, forced key or sudoers rule was installed on
 the Gold SE.
 
+The collector has since learned to leave out VLAN interfaces in a VRF. The versions before and after that change ran
+in memory on the same Gold SE (Python 3.10), without the agent or a controller. From the same command output they made
+the same reading, learned addresses included. The Gold SE has no VRF.
+
 ### Simulation and lab tests
 
 In adoption replay with the [two-port example](#a-two-port-bridge), the agent reported two simulated
@@ -178,6 +187,12 @@ client on port 2, VLAN 20. The port count and physical traffic counters stayed t
 
 A separate Ubuntu container gave an unprivileged reader the two exact sudo rules above. A simulated `lldpcli`
 that slept for 20 seconds stopped after four. The untimed command was refused and the next timed query worked.
+
+A Debian 13 virtual machine (Linux 6.12.122) bridged two emulated Intel network cards, which pass the collector's
+check for physical ports. The LLDP neighbours were simulated. Frames with the tag of a VLAN interface in a VRF reached
+that interface when it was up, and never the bridge from that port. The collector read the rest. With the interface on
+one port only, the base bridge learned senders on the other port without the tag. A VLAN interface in a bond, a team,
+an Open vSwitch datapath or a VLAN-aware bridge failed the reading, and the error named the interface and its master.
 
 In an earlier isolated lab, before the collector used `timeout`, a forced SSH command returned a
 [scrubbed reading from the Gold SE](../tests/fixtures/linuxbridge-gold-se.json).

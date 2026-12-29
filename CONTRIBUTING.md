@@ -123,6 +123,9 @@ at the top. These exist and need somebody with the hardware:
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`), so far on two Netgear GS348T. That model can be
   changed too, as an option (`docs/gs348t.md`). Reports from other models come first. Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.
+- **Linux bridge** (`docs/linuxbridge.md`) is shown only, and has run on one Firewalla Gold SE, with the learned addresses left out.
+  Reports from other Linux hosts come first, above all from a plain two-port bridge: where does Network place the bridge and its
+  clients? Then come ideas for how VLAN-aware bridges, bonds and virtual ports should look in UniFi.
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
 - **Unmanaged switches with an ESP32** (`docs/esp32.md`) is an experiment on one TL-SG108. The chip's ID and a copy of its settings memory from other cheap switches
