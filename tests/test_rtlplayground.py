@@ -565,6 +565,36 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
             self.assertIs(b.apply(self.MOVED), False)
         self.assertIn("VLAN 1: members 1 2 3 4 5 6 -> 1 3 4 5 6", "\n".join(said.output))
 
+    def test_a_protected_port_or_the_uplink_keeps_its_other_untagged_vlan(self):
+        # Port 4 has PVID 20 and is untagged in VLAN 1 too, which moving port 2 writes. Or in VLAN 30, which it deletes.
+        for name in ("RTLP_PROTECT", "RTLP_UPLINK", None):
+            for other in (1, 30):
+                with self.subTest(name, other=other), tempfile.TemporaryDirectory() as state, \
+                        mock.patch.dict(os.environ, {name: "4"} if name else {}):
+                    self.state.cmds.clear()
+                    self.state.vlans = {
+                        1: {"untagged_members": [1, 2, 3, 5, 6] + [4] * (other == 1), "tagged_members": [], "name": "", "pvid": [1, 2, 3, 5, 6]},
+                        20: {"untagged_members": [4], "tagged_members": [6], "name": "", "pvid": [4]}}
+                    if other == 30:
+                        self.state.vlans[30] = {"untagged_members": [4], "tagged_members": [], "name": "", "pvid": []}
+                    b = rtlplayground.RtlPlaygroundBackend(state, mac="02:00:00:00:00:01")
+                    cfg = self.MOVED.replace("switch.port.4.pvid=1", "switch.port.4.pvid=20")
+                    traffic = [dict(t, link="1000M") for t in SAMPLE_TRAFFIC]
+                    with mock.patch.object(b.client, "traffic", return_value=traffic), \
+                            self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+                        self.assertIs(b.apply(cfg), name is None)
+                    if name:
+                        self.assertEqual(self.state.cmds, [])
+                        self.assertIn(f"port 4 ({name}) would leave VLAN {other} (untagged)", "\n".join(said.output))
+                    else:
+                        self.assertIn("vlan 1 1 3 5 6" if other == 1 else "vlan 30 d", self.state.cmds)
+
+    def test_the_uplink_may_still_get_a_tagged_vlan(self):
+        with mock.patch.dict(os.environ, RTLP_UPLINK="6"):
+            b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        self.assertTrue(b.apply(self.MOVED))
+        self.assertIn("vlan 40 2 6t", self.state.cmds)
+
     def test_a_port_in_two_untagged_vlans_is_left_alone_at_rest(self):
         self.state.vlans[20]["untagged_members"] = [2]
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")

@@ -187,6 +187,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             protect=self.protect,
             mgmt_vlan=self._mgmt_vlan,
             sfp_ports=self._sfp_ports,
+            members=self._members,
         )
 
     def _reconcile(self, drift=False):

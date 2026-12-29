@@ -66,7 +66,8 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
   turn the switch off and on, which brings its saved settings back
 - Refuses removing all ports from VLAN 1 or `mgmt_vlan`
 - A port that was an untagged member of two VLANs before is not reported and no reason for a change, as UniFi knows one untagged VLAN
-  per port. A change to one of these VLANs leaves the port only in the VLAN of its PVID
+  per port. A change to one of these VLANs leaves the port only in the VLAN of its PVID. For the uplink or a port in `RTLP_PROTECT`,
+  the whole config is refused instead: make the port's PVID and its untagged VLAN the same on the switch first
 - Refuses an enabled port without an untagged VLAN: on this switch a port always has a PVID. A port disabled in UniFi keeps its VLANs
 - PoE counts for the first push: while it differs from UniFi, the config is held (`docs/seed.md`)
 - Not translated (dropped with a note in `fit()`): edge ports, BPDU guard, per-port STP disable, LAG, loop protection, port isolation, empty VLANs
