@@ -1,5 +1,5 @@
 // Runs in the switch chip's own 8051. Carries spanning tree packets between the ports and a mailbox of registers that the ESP32 reads and writes over its two
-// wires. It decides nothing.
+// wires. It decides nothing. It also sends the LLDP frames that the ESP32 writes.
 #include <stdint.h>
 
 __sfr __at(0xA0) R_GO;                 // 1 read, 3 write
@@ -19,6 +19,8 @@ __sfr __at(0xA8) IE_;
 
 #define CPU_PORT 10
 enum { BEAT, COUNTS, IN_SEQ, IN_ACK, IN, OUT_SEQ = IN + 18, OUT_ACK, OUT_PORTS, OUT_FLAGS, OUT = OUT_FLAGS + 4, SEEN = OUT + 18, WORDS = SEEN + 8 };
+#define MARK 0xA6                      // in the upper half of BEAT: which program this is, for tree.c. An earlier one had 0xA5.
+#define LLDP 0x80                      // in the upper half of OUT_PORTS: what is in OUT is the inside of an LLDP frame
 
 static uint16_t rd(uint16_t a)
 {
@@ -47,7 +49,7 @@ static void put(uint8_t i, uint16_t v) { wr(box(i), v); }
 static __xdata __at(0x1000) uint8_t head[8];
 static __xdata __at(0x1008) uint8_t in[160];
 static __xdata __at(0x1100) uint8_t out[8 + 72];      // 8 bytes for the network port, then the frame
-static uint8_t sent, taken, frames, busy;
+static uint8_t sent, taken, frames, busy, lldp;
 static uint16_t last;
 
 static void copy(uint16_t x, uint16_t n, uint8_t units)
@@ -105,9 +107,11 @@ static void send(uint8_t port)
     uint8_t i;
     out[8 + 18] = 0;
     out[8 + 19] = 1 << port;
-    p = get(OUT_FLAGS + (port >> 1));
-    out[8 + 25 + 4] = port & 1 ? p : p >> 8;          // the flags, and the port's own number, are all that differs between ports
-    out[8 + 25 + 26] = port + 1;
+    if (!lldp) {
+        p = get(OUT_FLAGS + (port >> 1));
+        out[8 + 25 + 4] = port & 1 ? p : p >> 8;      // the flags, and the port's own number, are all that differs between ports
+        out[8 + 25 + 26] = port + 1;
+    }
     for (i = 0; busy && i < 255 && rd(0x1A56) == last; i++) {}
     p = (rd(0x1A53) << 8 | rd(0x1A52)) << 3;
     out[0] = sent++;
@@ -124,17 +128,28 @@ static void transmit(void)
 {
     static __code const uint8_t start[] = {0x01, 0x80, 0xC2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x99, 0x04, 0x00, 0x00, 0x20, 0, 0, 0, 39, 0x42, 0x42, 0x03};
     uint16_t want = get(OUT_SEQ), v;
-    uint8_t i, ports;
+    uint8_t i, ports, at;
     if (want == get(OUT_ACK)) return;
+    v = get(OUT_PORTS);
+    ports = v;
+    lldp = v >> 8 & LLDP;
+    at = 8 + 25;
     for (i = 0; i < 80; i++) out[i] = 0;
     for (i = 0; i < sizeof start; i++) out[8 + i] = start[i];
+    if (lldp) {
+        out[8 + 5] = 0x0E;
+        out[8 + 20] = 0x88;
+        out[8 + 21] = 0xCC;
+        at = 8 + 22;
+    }
     for (i = 0; i < 18; i++) {
         v = get(OUT + i);
-        out[8 + 25 + 2 * i] = v >> 8;
-        out[8 + 26 + 2 * i] = v;
+        out[at + 2 * i] = v >> 8;
+        out[at + 1 + 2 * i] = v;
     }
-    for (i = 0; i < 6; i++) out[8 + 6 + i] = out[8 + 25 + 19 + i];   // from this bridge's own address, in its ID
-    ports = get(OUT_PORTS);
+    for (i = 0; i < 6; i++) out[8 + 6 + i] = out[at + (lldp ? 3 : 19) + i];   // from this bridge's own address, in its ID
+    // LLDP comes from the address after that one, as from a UniFi switch. The own one is the board's on Wi-Fi: the switch at the other end would look for it here.
+    if (lldp) for (i = 8 + 11; !++out[i] && i > 8 + 6; i--) {}
     for (i = 0; i < 8; i++) if (ports >> i & 1) send(i);
     put(OUT_ACK, want);
 }
@@ -144,14 +159,14 @@ void main(void)
     uint8_t i;
     uint16_t beat = 0;
     IE_ = 0;
-    sent = taken = frames = busy = 0;
+    sent = taken = frames = busy = lldp = 0;
     for (i = 0; i < WORDS; i++) put(i, 0);
     nic_init();
     for (;;) {
         receive();
         transmit();
         if (!(uint8_t)++beat) {
-            put(BEAT, beat >> 8 | 0xA500);
+            put(BEAT, (uint16_t)(beat >> 8) | MARK << 8);
             put(COUNTS, (uint16_t)frames << 8 | sent);
         }
     }

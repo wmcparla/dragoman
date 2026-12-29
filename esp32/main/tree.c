@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lldp.h"
 #include "stp.h"
 
 bool bus_read(uint16_t reg, uint16_t *value);
@@ -23,7 +24,8 @@ enum {
 };
 // The mailbox, as in carrier.c
 enum { BEAT, COUNTS, IN_SEQ, IN_ACK, IN, OUT_SEQ = IN + 18, OUT_ACK, OUT_PORTS, OUT_FLAGS, OUT = OUT_FLAGS + 4 };
-enum { STEP_MS = 100, SILENT_MS = 3000 };
+enum { MARK = 0xA6, LLDP = 0x8000 };   // the program that is loaded here; one that the firmware before left running has another mark and is replaced
+enum { STEP_MS = 100, SILENT_MS = 3000, LLDP_MS = 30000 };
 
 static SemaphoreHandle_t lock;         // over want, wanted and shown
 static struct { bool stp; uint16_t priority; struct { bool on, guard; uint8_t edge; } port[SW_PORTS]; } want, have;
@@ -79,11 +81,11 @@ static bool load(void)
 static bool alive(void)
 {
     uint16_t a = rd(box(BEAT));
-    if (a >> 8 != 0xA5) return false;
+    if (a >> 8 != MARK) return false;
     for (int i = 0; i < 20; i++) {
         vTaskDelay(pdMS_TO_TICKS(50));
         uint16_t b = rd(box(BEAT));
-        if (b >> 8 != 0xA5) return false;
+        if (b >> 8 != MARK) return false;
         if (a != b) return true;
     }
     return false;
@@ -126,6 +128,18 @@ static void post(void)                 // one send for all ports whose packets d
         due &= ~ports;
         for (int i = 0; i < 20 && rd(box(OUT_ACK)) != n; i++) vTaskDelay(pdMS_TO_TICKS(5));
     }
+}
+
+// UniFi believes the switch at the other end most, and that one knows us by LLDP only.
+static void announce(int port)
+{
+    uint8_t b[LLDP_SIZE];
+    lldp_inside(b, mac, port + 1);
+    for (int i = 0; i < LLDP_SIZE / 2; i++) wr(box(OUT + i), b[2 * i] << 8 | b[2 * i + 1]);
+    wr(box(OUT_PORTS), LLDP | 1 << port);
+    uint16_t n = rd(box(OUT_ACK)) + 1;
+    wr(box(OUT_SEQ), n);
+    for (int i = 0; i < 20 && rd(box(OUT_ACK)) != n; i++) vTaskDelay(pdMS_TO_TICKS(5));
 }
 
 static void fetch(uint8_t *seen)
@@ -177,9 +191,9 @@ static void show(bool on)
 static void run(void *arg)
 {
     bool on = false;
-    uint8_t seen = 0;
+    uint8_t seen = 0, linked = 0, tell = 0;   // tell: ports whose LLDP frame is to go
     uint16_t set = 0xFFFF, beat = 0;
-    int64_t second = 0, beat_at = 0;
+    int64_t second = 0, beat_at = 0, told = 0;
     for (;; vTaskDelay(pdMS_TO_TICKS(on ? STEP_MS : 500))) {
         xSemaphoreTake(lock, portMAX_DELAY);
         have = want;
@@ -214,6 +228,7 @@ static void run(void *arg)
             wr(box(IN_ACK), seen = rd(box(IN_SEQ)));
             if (failed) continue;
             on = true;
+            linked = tell = 0;
             beat_at = second = now = esp_timer_get_time() / 1000;
             ESP_LOGI(TAG, "on, priority %u", have.priority);
         }
@@ -221,8 +236,12 @@ static void run(void *arg)
         bus_lock();
         for (int p = 0; p < SW_PORTS && !failed; p++) {
             uint16_t s = rd(R_LINK + p);
-            if (!failed) stp_link(&stp, p, s & 0x10, (const int[]){10, 100, 1000, 0}[s & 3], s & 4);
+            if (failed) break;
+            stp_link(&stp, p, s & 0x10, (const int[]){10, 100, 1000, 0}[s & 3], s & 4);
+            if (s & 0x10 && !(linked >> p & 1)) tell |= 1 << p;
+            linked = (linked & ~(1 << p)) | (s >> 4 & 1) << p;
         }
+        if (now - told >= LLDP_MS) told = now, tell = linked;
         if (!failed) fetch(&seen);
         bus_unlock();
         while (now - second >= 1000) {
@@ -244,9 +263,14 @@ static void run(void *arg)
         for (int p = 0; p < SW_PORTS; p++) if (stp.port[p].flush) forget |= 1 << p, stp.port[p].flush = false;
         if (forget) wr(R_FORGET, forget);
         post();
+        tell &= linked;
+        if (tell && !due && !failed) { // one a turn, and never before spanning tree
+            announce(__builtin_ctz(tell));
+            if (!failed) tell &= tell - 1;
+        }
         uint16_t b = rd(box(BEAT));
         bus_unlock();
-        if (b != beat && b >> 8 == 0xA5) beat = b, beat_at = now;
+        if (b != beat && b >> 8 == MARK) beat = b, beat_at = now;
         if (now - beat_at > SILENT_MS) {
             ESP_LOGW(TAG, "the program in the switch chip is gone; starting again");
             on = false;

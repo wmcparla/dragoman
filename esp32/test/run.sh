@@ -22,6 +22,9 @@ K=$IDF_PATH/components H=$IDF_PATH/components/esp_http_client
 gcc -std=gnu17 -D_GNU_SOURCE -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all \
   -Istub -I"$H/include" -I"$H/lib/include" -I"$K/http_parser" -I"$K/tcp_transport/include" -I"$K/esp-tls" -I"$K/esp_common/include" -I"$M/include" \
   post_test.c ../main/post.c "$H/esp_http_client.c" "$H"/lib/http_{header,utils}.c "$K/http_parser/http_parser.c" -o "$OUT/post"
+gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable -Wno-pointer-to-int-cast -fsanitize=address,undefined -fno-sanitize-recover=all \
+  lldp_test.c ../main/lldp.c -o "$OUT/lldp"
+"$OUT/lldp"
 "$OUT/access"
 for others in 0 20 40; do for restarted in 0 1; do for faults in 0 2; do "$OUT/door" $others $restarted $faults; done; done; done
 "$OUT/stp"

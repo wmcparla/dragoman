@@ -114,9 +114,10 @@ The first load goes over USB. After that the board takes new firmware over Wi-Fi
   pushed config as taken without applying it.
 - When UniFi asks for a firmware update, nothing is downloaded or installed: the board reports the version it was asked for from then on and starts again once, so UniFi
   stops offering it. The version is kept over restarts and a Forget. It says nothing about the firmware on the board.
-- **With spanning tree on, it tells UniFi which switch and port its uplink goes to**, from that switch's spanning tree packets: the board cannot hear LLDP. Without it, or behind a switch that
-  sends none, UniFi goes by where it sees the board's own address, and draws the switch behind the board's access point. The devices on it can then seem to connect and disconnect all day. A
-  device in between that only passes the packets on, such as a UDM Pro, is not seen. The port is the number spanning tree has for it, which not every make counts as its front ports.
+- **With spanning tree on, UniFi is told where its uplink goes**, from both ends. The switch sends LLDP on every port with a link, every 30 seconds, so the switch at the other end can report it:
+  UniFi believes that most. And the board reports the address and port that the other switch's spanning tree packets name; it cannot hear LLDP. The port is the number spanning tree has for it,
+  which not every make counts as its front ports.
+- Without that, UniFi goes by where it sees the board's own address, and draws the switch behind the board's access point. The devices on it can then seem to connect and disconnect all day.
 
 With `--apply`:
 
@@ -134,8 +135,8 @@ Its messages are sealed but not compressed (flags `0x09`), about 7 KB with a few
 ## Spanning tree
 
 The ESP32 cannot send a packet through the switch: it has two control wires. But the chip has a processor of its own, an 8051 with a network port, which the TL-SG108 leaves switched
-off. The ESP32 loads a program of 1600 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
-a mailbox of registers, and decides nothing. The decisions are made on the ESP32 (`main/stp.c`, IEEE 802.1D-2004). U9 is not written: without power the program is gone and is loaded again.
+off. The ESP32 loads a program of 1700 bytes into it over the same two wires (`carrier/carrier.c`, by `main/tree.c`) and starts it. It passes spanning tree packets between the ports and
+a mailbox of registers, sends the LLDP frames it finds there, and decides nothing. The decisions are made on the ESP32 (`main/stp.c`, IEEE 802.1D-2004). U9 is not written: without power the program is gone and is loaded again.
 
 - When spanning tree comes on, after a power cut too, all ports in it are shut until the program is loaded and the tree stands: some ten seconds, and for a device
   without spanning tree three more. **Before that, from the moment the switch has power until the board has started and put its config back, every port is open.**
