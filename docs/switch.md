@@ -535,7 +535,12 @@ says so, once in 10 minutes per port. A permanent entry is never replaced or rem
 other, also while the switch has a macvlan with it.
 
 Reported per port: `dot1x_mode` (`unknown`, `force_auth`, `force_unauth`, `auto`, `mac_based`) and `dot1x_status`
-(`disabled`, `authorized`, `unauthorized`), the words of `docs/cisco.md`. The secret is in `state.json` with the rest of the config (mode 0600) and in no log line.
+(`disabled`, `authorized`, `unauthorized`), the words of `docs/cisco.md`. A host that is in has
+its user name as `1x_identity` in its `mac_table` entries: the one in the server's answer (User-Name), because the host's own may be an anonymous
+outer identity, else the host's. FreeRADIUS sends the host's own name back and, set up to, the real one as a second User-Name: the one that is not the host's counts, and
+of two others neither. A name must be one line of printable UTF-8; if the server's is not, none is reported and the log says so without
+the name. For a host known by its address a name is reported only if the server gives one that is not the address. **UniFi Network 10.6.109 and 11.1.65 do not
+show it** (`docs/protocol.md`, "MAC table times"). The secret is in `state.json` with the rest of the config (mode 0600) and in no log line.
 
 Known limits: 802.1X without MACsec ties a session to an address, so somebody on the same port (behind the same hub) can use
 an authenticated host's address, or log it off with a forged EAPOL-Logoff. No accounting, no change of authorization (RFC 5176), no VLAN names.
@@ -1063,6 +1068,8 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
 - EAP-TTLS and EAP-MD5 with the right password, a wrong one, a second host behind the same hub, logoff, a cable pulled; the port
   opened to all in `auto`; a known and an unknown address; the assigned VLAN, one that does not exist, its removal; the fallback
   VLAN both ways; the idle timeout with one and two hosts; a session renewed by the server's Session-Timeout; the server away and back.
+- User names (2026-12-29, FreeRADIUS 3.2.7 and wpa_supplicant 2.10, EAP-TTLS with PAP and the outer identity `anonymous@example.org`): with
+  `User-Name := &User-Name` in the inner server's `outer.session-state` (in its example config, commented out), the inner name is reported; without it the outer one.
 - The agent stopped, killed and started; netifd started without the agent: controlled ports had no VLAN. A host that was
   not in got no answer to a stream of pings during two network reloads, one of which rebuilt its port.
 - Hosts that move (2026-12-29, `go test`, with a RADIUS server made for the tests), every link staying up as with a small switch behind each port: with a password there and back

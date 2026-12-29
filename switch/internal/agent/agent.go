@@ -127,6 +127,7 @@ type BackupGuard interface {
 type Authenticator interface {
 	Set(d openwrt.Dot1X, release []string)
 	Authorized(netdev string) bool
+	Users(netdev string) map[string]string // by address
 }
 
 // MEDSender takes what each port tells phones (lldp.Service).

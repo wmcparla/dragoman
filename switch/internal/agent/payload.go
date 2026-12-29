@@ -400,7 +400,7 @@ func (a *Agent) readModules() {
 
 // macTables is each port's MAC table. "uptime" is how long the agent has seen the address on that port and VLAN
 // (since its own start at most), "age" the time since the address's last frame when the kernel knows it. An entry
-// without a VLAN is put on the port's native one.
+// without a VLAN is put on the port's native one. "1x_identity" is the user name of a host 802.1X let in, as a UniFi switch sends it.
 func (a *Agent) macTables(fdb []telemetry.FDBEntry, pvids map[string]int, now time.Time) map[string][]map[string]any {
 	seen := make(map[string]time.Time, len(fdb))
 	out := map[string][]map[string]any{}
@@ -420,8 +420,13 @@ func (a *Agent) macTables(fdb []telemetry.FDBEntry, pvids map[string]int, now ti
 		seen[key] = first
 		up := int(now.Sub(first).Seconds())
 		up = max(up, e.Age)
-		out[e.Netdev] = append(out[e.Netdev], map[string]any{"mac": e.MAC, "vlan": vlan, "static": e.Static,
-			"age": e.Age, "uptime": up})
+		entry := map[string]any{"mac": e.MAC, "vlan": vlan, "static": e.Static, "age": e.Age, "uptime": up}
+		if a.features.Dot1X && a.Dot1X != nil {
+			if user := a.Dot1X.Users(e.Netdev)[e.MAC]; user != "" {
+				entry["1x_identity"] = user
+			}
+		}
+		out[e.Netdev] = append(out[e.Netdev], entry)
 	}
 	a.learned = seen
 	return out

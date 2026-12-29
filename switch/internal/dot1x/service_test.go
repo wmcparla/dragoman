@@ -657,3 +657,102 @@ func TestWithoutFloodControl(t *testing.T) {
 		t.Errorf("said %d times", n)
 	}
 }
+
+func TestTheNameThatIsReported(t *testing.T) {
+	var names atomic.Pointer[[]string] // in the server's answer; nil: none
+	srv := server(t, func(req []byte) [][]byte {
+		if field(req, attrUserName) == "stranger" {
+			return [][]byte{reply(req, accessReject, secret)}
+		}
+		var attrs []attribute
+		if all := names.Load(); all != nil {
+			for _, n := range *all {
+				attrs = append(attrs, attribute{attrUserName, []byte(n)})
+			}
+		}
+		return [][]byte{reply(req, accessAccept, secret, attrs...)}
+	})
+	w := start(t, dot1x(srv, map[string]string{"lan1": openwrt.Dot1XMultiHost, "lan2": openwrt.Dot1XMACBased, "lan3": openwrt.Dot1XAuto}))
+	answer := func(n ...string) {
+		names.Store(&n)
+		w.pass(2 * time.Second) // new authentications are counted
+	}
+	want := func(what, dev string, m mac, name string) {
+		t.Helper()
+		if got, ok := w.Users(dev)[m.String()]; got != name || ok != (name != "") {
+			t.Errorf("%s: %q, not %q", what, got, name)
+		}
+	}
+	in := func(what, dev string, m mac) {
+		t.Helper()
+		if h := w.Service.ports[dev].hosts[m]; h == nil || !h.in {
+			t.Fatalf("%s: not in", what)
+		}
+	}
+	w.login("lan1", a, "anonymous@example.org")
+	want("the server names nobody", "lan1", a, "anonymous@example.org")
+	answer("alice@example.org")
+	w.login("lan1", a, "anonymous@example.org")
+	want("the server's name", "lan1", a, "alice@example.org")
+	answer("bob@example.org")
+	w.login("lan1", b, "anonymous@example.org")
+	want("another host", "lan1", b, "bob@example.org")
+	want("the first beside it", "lan1", a, "alice@example.org")
+
+	// Authenticating again: the name stays until the server has answered, and through a refusal that does not end the session.
+	w.eap("lan1", a, eapolStart, nil)
+	want("while it is asked", "lan1", a, "alice@example.org")
+	answer("carol@example.org")
+	w.login("lan1", a, "anonymous@example.org")
+	want("somebody else at the same host", "lan1", a, "carol@example.org")
+	for _, both := range [][]string{{"anonymous@example.org", "alice"}, {"alice", "anonymous@example.org"}, {"alice", "alice"}} { // FreeRADIUS sends the first
+		answer(both...)
+		w.login("lan1", a, "anonymous@example.org")
+		want("the host's own name beside the other", "lan1", a, "alice")
+	}
+	answer("anonymous@example.org", "alice", "bob")
+	w.login("lan1", a, "anonymous@example.org")
+	want("two others", "lan1", a, "")
+	answer("dave\nlan1: root let in")
+	w.login("lan1", a, "anonymous@example.org")
+	in("a name that cannot be used", "lan1", a)
+	want("a name that cannot be used", "lan1", a, "")
+	if !strings.Contains(w.logs.String(), "lan1: the server's user name for "+a.String()+" cannot be used") {
+		t.Error("nothing said about the name")
+	}
+	answer("")
+	w.login("lan1", a, "anonymous@example.org")
+	want("an empty one", "lan1", a, "anonymous@example.org")
+	w.login("lan1", a, "\x1b[2J")
+	in("a host's own name that cannot be used", "lan1", a)
+	want("a host's own name that cannot be used", "lan1", a, "")
+
+	// By address: the address is no name, whatever way the server writes it.
+	c := mac{2, 0, 0, 0, 0xab, 0xc}
+	for _, n := range []string{"", c.plain(), c.String(), c.dashed()} {
+		answer(n)
+		w.data("lan2", c)
+		in("by address", "lan2", c)
+		want("by address", "lan2", c, "")
+		w.end(w.Service.ports["lan2"], w.Service.ports["lan2"].hosts[c], "test")
+		w.pass(time.Second)
+	}
+	answer("label printer")
+	w.data("lan2", c)
+	want("the server knows whose address it is", "lan2", c, "label printer")
+
+	// It goes with the session, and to the port the host moves to.
+	answer("carol@example.org")
+	w.login("lan3", a, "anonymous@example.org")
+	want("moved", "lan3", a, "carol@example.org")
+	want("the port it left", "lan1", a, "")
+	w.eap("lan3", a, eapolLogoff, nil)
+	want("logged off", "lan3", a, "")
+	w.login("lan3", a, "stranger")
+	want("refused", "lan3", a, "")
+	for _, n := range []string{"alice", "bob", "carol", "dave", "anonymous", "printer", "\x1b"} {
+		if strings.Contains(w.logs.String(), n) {
+			t.Errorf("%q is in the log", n)
+		}
+	}
+}

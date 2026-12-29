@@ -63,6 +63,12 @@ the inform's time minus that entry's `uptime`. In the lab three simulated client
 seven minutes and two agent restarts. disunified found that an `uptime` of 0 moves `latest_assoc_time` on every
 inform and makes each controller restart look like every client reconnecting.
 
+An entry can also carry `ip`, `hostname` and `1x_identity`, the user name of an 802.1X client: disunified's captures of a USW ECS Aggregation
+(firmware 4.0.1.995) have all three on every entry, `1x_identity` always empty; their ports have no 802.1X fields. No capture shows it filled. In the lab
+(2026-12-29, 10.6.109 and 11.1.65, a simulated switch with 802.1X on for the site and the ports) `ip` and `hostname` reached the client's record and a
+filled `1x_identity` did not: it was in no field of `stat/sta`, `rest/user` or `stat/alluser`. A capture of an inform from a UniFi switch with 8.0.11
+or later and a signed-in 802.1X client would show whether it is this field.
+
 The agent keeps a learn time per (MAC, VLAN, port) for backends that have none (`agent/mactimes.py`): first
 sight, kept in `STATE_DIR/mac-learned.json` (mode 0600, rewritten only when the set of addresses changes) so a
 restart continues the times; an address that leaves the table, or moves port, starts again. `age` is 0 unless the

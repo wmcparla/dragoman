@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -88,6 +89,7 @@ type Service struct {
 	release []string
 	set     bool
 	open    map[string]bool
+	users   map[string]map[string]string // by netdev and address; made anew, never changed
 
 	ctx    context.Context
 	cfg    openwrt.Dot1X
@@ -143,8 +145,9 @@ type host struct {
 	last     []byte // that request
 	sent     int
 	next     time.Time // when it is sent again, or given up
-	user     string
-	radius   []byte // State
+	user     string    // the outer identity, or the address for MAC authentication
+	name     string    // who the server let in, for the controller; "": not known
+	radius   []byte    // State
 	server   int
 	rounds   int
 	eap      bool // it spoke 802.1X: its address alone does not let it in any more
@@ -195,6 +198,13 @@ func (s *Service) Authorized(netdev string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.open[netdev]
+}
+
+// Users is the user names of the hosts that are in on a port, by address. The caller must not change it.
+func (s *Service) Users(netdev string) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.users[netdev]
 }
 
 // Run works until ctx ends, and then closes the controlled ports: nobody would notice when a host leaves.
@@ -283,7 +293,7 @@ func (s *Service) step(look bool) {
 	if (look || fresh) && s.now().Sub(s.ownAt) >= ownEvery {
 		s.readOwn()
 	}
-	open := map[string]bool{}
+	open, users := map[string]bool{}, map[string]map[string]string{}
 	for _, dev := range slices.Sorted(maps.Keys(s.ports)) {
 		p := s.ports[dev]
 		if look || fresh {
@@ -292,10 +302,10 @@ func (s *Service) step(look bool) {
 		}
 		s.listen(p)
 		s.apply(p, states)
-		open[dev] = p.authorized()
+		open[dev], users[dev] = p.authorized(), p.users()
 	}
 	s.mu.Lock()
-	s.open = open
+	s.open, s.users = open, users
 	s.mu.Unlock()
 	s.letGo(release)
 }
@@ -488,6 +498,16 @@ func (p *port) authorized() bool {
 		}
 	}
 	return p.Mode == openwrt.Dot1XForceAuthorized
+}
+
+func (p *port) users() map[string]string {
+	out := map[string]string{}
+	for m, h := range p.hosts {
+		if h.in && h.name != "" {
+			out[m.String()] = h.name
+		}
+	}
+	return out
 }
 
 // placed is the VLAN the port is in instead of its own ones, and whether anybody at all is let in. A port has one native VLAN, so
@@ -1053,6 +1073,7 @@ func (s *Service) admit(p *port, h *host, a answer) string {
 			s.end(p, o, "another host on the port was let in")
 		}
 	}
+	h.name = s.nameOf(p, h, a)
 	now := s.now()
 	was := h.in
 	if was {
@@ -1075,6 +1096,29 @@ func (s *Service) admit(p *port, h *host, a answer) string {
 		s.Log.Printf("802.1X: %s: %s let in %s%s", p.dev, h.mac, how, where)
 	}
 	return ""
+}
+
+// nameOf is the user name to report for a host the server lets in: the one in its answer, as the host's own may be an anonymous outer
+// identity, else the host's. FreeRADIUS answers with the host's own name and adds the other as a second User-Name, so the one that is not the
+// host's counts. An address is no user name. The log never has a name.
+func (s *Service) nameOf(p *port, h *host, a answer) string {
+	name, others := h.user, 0
+	for _, n := range a.Users {
+		if n != h.user && n != name {
+			name = n
+			others++
+		}
+	}
+	name = userName(name)
+	if others > 1 || others == 1 && name == "" {
+		s.once("name "+p.dev, "%s: the server's user name for %s cannot be used; none reported", p.dev, h.mac)
+		return ""
+	}
+	s.once("name "+p.dev, "")
+	if !h.eap && strings.EqualFold(strings.NewReplacer(":", "", "-", "", ".", "").Replace(name), h.mac.plain()) {
+		return ""
+	}
+	return name
 }
 
 // failed ends a conversation without an Access-Accept. final says that the server, or the switch, refuses the host; otherwise a
@@ -1142,7 +1186,7 @@ func (s *Service) end(p *port, h *host, why string) {
 		s.Log.Printf("802.1X: %s: %s is out: %s", p.dev, h.mac, why)
 	}
 	s.fresh(h)
-	h.in, h.fallback, h.must, h.probing, h.vlan, h.until, h.renew, h.eap = false, false, false, false, 0, time.Time{}, false, false
+	h.in, h.fallback, h.must, h.probing, h.vlan, h.until, h.renew, h.eap, h.name = false, false, false, false, 0, time.Time{}, false, false, ""
 }
 
 func (s *Service) endAll(p *port, why string) {

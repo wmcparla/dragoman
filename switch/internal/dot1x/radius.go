@@ -13,7 +13,10 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
@@ -74,9 +77,19 @@ type answer struct {
 	Reauthenticate bool          // Termination-Action RADIUS-Request
 	VLAN           int           // 0: none
 	BadVLAN        bool          // it names a VLAN in a way that cannot be read
+	Users          []string      // every User-Name that is not empty, as sent
 }
 
 var errAnswer = errors.New("not a valid answer")
+
+// userName is a name from a host or a server as it can be reported, "" if it cannot: one line of printable UTF-8, as long as an attribute can
+// be. unicode.IsPrint leaves out control characters and the invisible ones that turn or hide text.
+func userName(s string) string {
+	if len(s) > 253 || !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
 
 // encode is the Access-Request, and its Request Authenticator. Message-Authenticator is the first attribute, where a
 // forged answer cannot use what follows it (Blast-RADIUS, CVE-2024-3596).
@@ -187,6 +200,10 @@ func decode(b []byte, id byte, auth [16]byte, secret string) (answer, error) {
 				return a, errAnswer
 			}
 			mark = v
+		case attrUserName:
+			if len(v) > 0 { // an empty one says nothing
+				a.Users = append(a.Users, string(v))
+			}
 		case attrEAPMessage:
 			a.EAP = append(a.EAP, v...)
 		case attrState:

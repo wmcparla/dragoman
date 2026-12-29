@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
+	"github.com/wmcparla/dragoman/switch/internal/telemetry"
 )
 
 type fakeAuth struct {
@@ -13,10 +14,12 @@ type fakeAuth struct {
 	release []string
 	sets    int
 	in      map[string]bool
+	users   map[string]map[string]string
 }
 
 func (f *fakeAuth) Set(d openwrt.Dot1X, release []string) { f.last, f.release = d, release; f.sets++ }
 func (f *fakeAuth) Authorized(dev string) bool            { return f.in[dev] }
+func (f *fakeAuth) Users(dev string) map[string]string    { return f.users[dev] }
 
 var dot1xOn = []string{"switch.dot1x.status=enabled", "switch.dot1x.dynvlan=enabled", "switch.radius.auth.1.ip=192.0.2.9",
 	"switch.radius.auth.1.port=1812", "switch.radius.auth.1.secret=swordfish-not-real", "switch.radius.auth.2.ip=nowhere",
@@ -87,5 +90,34 @@ func TestDot1XInADryRunAndWithoutTheFeature(t *testing.T) {
 	r.cycle(t)
 	if strings.Contains(r.host.committed, ".auth=") || !strings.Contains(r.logs.String(), "802.1X not available on this switch: every port is open") {
 		t.Errorf("%s", r.logs.String())
+	}
+}
+
+func TestTheUserNameOfAClient(t *testing.T) {
+	r := newRig(t, true, true)
+	const host = "02:00:00:00:02:01"
+	auth := &fakeAuth{users: map[string]map[string]string{"lan5": {host: "alice@example.org"}}}
+	r.a.Dot1X = auth
+	r.a.features.Dot1X = true
+	fdb := []telemetry.FDBEntry{{MAC: host, Netdev: "lan5", VLAN: 1}, {MAC: host, Netdev: "lan5", VLAN: 20}, {MAC: host, Netdev: "lan9", VLAN: 1},
+		{MAC: "02:00:00:00:02:02", Netdev: "lan5", VLAN: 1}}
+	names := func() (out []any) {
+		tables := r.a.macTables(fdb, nil, r.now)
+		for _, e := range append(tables["lan5"], tables["lan9"]...) {
+			v, ok := e["1x_identity"]
+			if !ok {
+				v = "-"
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	// On its own port only: whoever has its address elsewhere did not sign in.
+	if got := names(); !slices.Equal(got, []any{"alice@example.org", "alice@example.org", "-", "-"}) {
+		t.Errorf("%v", got)
+	}
+	r.a.features.Dot1X = false
+	if got := names(); !slices.Equal(got, []any{"-", "-", "-", "-"}) {
+		t.Errorf("without 802.1X: %v", got)
 	}
 }
