@@ -14,7 +14,7 @@ your UniFi gear.
 > or code ([`NOTICE`](NOTICE)).
 
 [Does it work with my switch?](#does-it-work-with-my-switch) · [Before you run it](#before-you-run-it) ·
-[Quick start](#quick-start) · [Features](#features) · [Help wanted](#help-wanted)
+[Quick start](#quick-start) · [Unraid](docs/unraid.md) · [Features](#features) · [Help wanted](#help-wanted)
 
 ## Does it work with my switch?
 
@@ -72,6 +72,8 @@ It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some swi
 There are two versions. The **container** runs on any Docker host and manages a switch over the network. The **on-switch
 agent** runs on an OpenWrt switch itself.
 
+**On Unraid**, install the container from Community Applications: follow [the Unraid guide](docs/unraid.md), as it needs a settings file first.
+
 ### Container: every switch except OpenWrt
 
 One container manages one switch. **First follow your switch's [guide](#does-it-work-with-my-switch)** to prepare the switch
@@ -106,8 +108,6 @@ and take a backup. This example is for MikroTik RouterOS.
    show-only switches have no such setting.
 
 [`docs/deploy.md`](docs/deploy.md) has every setting, networking, health checks and upgrades.
-
-On Unraid, use the template instead of Docker Compose: [`docs/unraid.md`](docs/unraid.md).
 
 ### On the switch: OpenWrt
 
