@@ -24,6 +24,9 @@ Whoever adopts dragoman runs the switch, as far as the backend can change it. Wh
   Horaco and RTLPlayground switches take their password in clear text, and SNMPv2c sends its community the same way: keep those on a
   management network. A Cisco SG200 belongs there too: its login crosses plain HTTP in a form that anyone who reads it can send
   again, for full access, and nothing proves which switch answers. Its login file (`docs/sg200.md`) is as secret as the password.
+- **Linux bridges** use a dedicated SSH key restricted to one collector command on the host. Use `restrict` to disable
+  terminals and forwarding, and give the reader only the two LLDP queries it needs (`docs/linuxbridge.md`). The
+  container pins the host key on first use. Keep the private key and snapshots containing client addresses private.
 
 `docs/protocol.md` ("Adoption", "Lifecycle", "Device SSH") has the details.
 

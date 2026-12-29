@@ -1,0 +1,85 @@
+{
+  "fdb": [
+    {
+      "mac": "02:00:00:00:00:03",
+      "port": "eth0",
+      "vlan": null
+    },
+    {
+      "mac": "02:00:00:00:00:05",
+      "port": "eth0",
+      "vlan": 20
+    },
+    {
+      "mac": "02:00:00:00:00:06",
+      "port": "eth3",
+      "vlan": null
+    },
+    {
+      "mac": "02:00:00:00:00:07",
+      "port": "eth3",
+      "vlan": 21
+    }
+  ],
+  "neighbors": [
+    {
+      "chassis": "02:00:00:00:00:02",
+      "descr": "eth1",
+      "id": "02:00:00:00:00:03",
+      "port": "eth0"
+    },
+    {
+      "chassis": "02:00:00:00:00:04",
+      "descr": "SFP_ 1",
+      "id": "Port 1",
+      "port": "eth3"
+    }
+  ],
+  "ports": {
+    "eth0": {
+      "chassis": "02:00:00:00:00:01",
+      "duplex": "full",
+      "enabled": true,
+      "speed": 1000,
+      "stats": {
+        "rx": { "bytes": 1000, "dropped": 0, "errors": 0, "multicast": 0, "over_errors": 0, "packets": 8 },
+        "tx": { "bytes": 1001, "carrier_errors": 0, "collisions": 0, "dropped": 0, "errors": 0, "packets": 9 }
+      },
+      "up": true
+    },
+    "eth1": {
+      "chassis": "02:00:00:00:00:01",
+      "duplex": "unknown",
+      "enabled": true,
+      "speed": 0,
+      "stats": {
+        "rx": { "bytes": 0, "dropped": 0, "errors": 0, "multicast": 0, "over_errors": 0, "packets": 0 },
+        "tx": { "bytes": 0, "carrier_errors": 0, "collisions": 0, "dropped": 0, "errors": 0, "packets": 0 }
+      },
+      "up": false
+    },
+    "eth2": {
+      "chassis": "02:00:00:00:00:01",
+      "duplex": "unknown",
+      "enabled": true,
+      "speed": 0,
+      "stats": {
+        "rx": { "bytes": 0, "dropped": 0, "errors": 0, "multicast": 0, "over_errors": 0, "packets": 0 },
+        "tx": { "bytes": 0, "carrier_errors": 0, "collisions": 0, "dropped": 0, "errors": 0, "packets": 0 }
+      },
+      "up": false
+    },
+    "eth3": {
+      "chassis": "02:00:00:00:00:01",
+      "duplex": "full",
+      "enabled": true,
+      "speed": 2500,
+      "stats": {
+        "rx": { "bytes": 4000, "dropped": 0, "errors": 0, "multicast": 0, "over_errors": 0, "packets": 11 },
+        "tx": { "bytes": 4001, "carrier_errors": 0, "collisions": 0, "dropped": 0, "errors": 0, "packets": 12 }
+      },
+      "up": true
+    }
+  },
+  "uptime": 7200
+}

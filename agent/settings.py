@@ -21,7 +21,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG200_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "CISCO_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "SG200_", "SG350_", "SNMP_", "GS348T_", "CATALYST_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -126,6 +126,13 @@ def routeros_ports(v):
     portcfg.expand_ports(v, bare=True)
 
 
+def linuxbridge_ports(v):
+    ports = v.split(",")
+    if (len(set(ports)) != len(ports) or len(ports) < 2 or
+            any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}", p) for p in ports)):
+        raise ValueError("list at least two distinct interface names, e.g. eth0,eth1")
+
+
 def port_numbers(v):
     portcfg.port_numbers(v)
 
@@ -181,7 +188,7 @@ SPEC = [
             "Where the agent keeps its key, the controller's config texts, its message log, the heartbeat and the "
             "switch's pinned identity. Mount a volume here; it must be writable by the container's user (uid 1000)."),
     Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg350", "snmp", "engenius", "sg200", "netgear_nsdp",
-                                             "mobilityexpress"),
+                                             "mobilityexpress", "linuxbridge"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
             "`swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), "
@@ -191,7 +198,7 @@ SPEC = [
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, `docs/fastiron.md`), "
             "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `sg200` (an eight-port Cisco SG200, read-only, "
             "`docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, "
-            "`docs/sg350.md`), `snmp` (TP-Link Omada, Netgear "
+            "`docs/sg350.md`), `linuxbridge` (a Linux bridge, read-only, `docs/linuxbridge.md`), `snmp` (TP-Link Omada, Netgear "
             "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`), `netgear_nsdp` (a Netgear "
             "ProSAFE Plus over NSDP, `docs/netgear-nsdp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, "
             "read-only, `docs/mobilityexpress.md`)."),
@@ -522,6 +529,24 @@ SPEC = [
     Setting("FASTIRON_REPIN", "0", "fastiron", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
+    # Linux bridge backend
+    Setting("LINUXBRIDGE_HOST", None, "linuxbridge", host, "The bridge host's address or name.", required=True),
+    Setting("LINUXBRIDGE_PORT", "22", "linuxbridge", integer(1, 65535), "Its SSH port."),
+    Setting("LINUXBRIDGE_USER", None, "linuxbridge", None, "The account with a forced snapshot command.", required=True),
+    Setting("LINUXBRIDGE_KEY_FILE", "/run/secrets/linuxbridge", "linuxbridge", None,
+            "Dedicated SSH private key. Mount it read-only, mode `0400` or `0600` (`docs/linuxbridge.md`)."),
+    Setting("LINUXBRIDGE_REPIN", "0", "linuxbridge", flag,
+            "`1` replaces the pinned SSH host key once on the next connection. Unset it afterwards."),
+    Setting("LINUXBRIDGE_CHASSIS", None, "linuxbridge", mac,
+            "The bridge's own LLDP chassis MAC, checked at every read. Must differ from `DEVICE_MAC`.", required=True),
+    Setting("LINUXBRIDGE_PORTS", None, "linuxbridge", linuxbridge_ports,
+            "All physical bridge members in UniFi port order, e.g. `eth0,eth1`.", required=True),
+    Setting("LINUXBRIDGE_UPLINK", None, "linuxbridge", integer(1),
+            "Uplink port number, counting from 1 in `LINUXBRIDGE_PORTS`. Its clients are omitted.", required=True),
+    Setting("LINUXBRIDGE_NATIVE_VLAN", None, "linuxbridge", integer(1, 4094),
+            "VLAN to report for every address learned on the base bridge, also from a tagged VLAN that has no VLAN interface "
+            "there (`docs/linuxbridge.md`). Omit to show only addresses learned on VLAN interfaces."),
+
     # Cisco eight-port SG200 backend
     Setting("SG200_HOST", None, "sg200", ipv4, "The switch's management IPv4 address. HTTP on a trusted network only.", required=True),
     Setting("SG200_PORT", "80", "sg200", integer(1, 65535), "Its HTTP port."),
@@ -668,7 +693,7 @@ BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
           "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "zyxel": "zyxel", "netgear_web": "netgear_web", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "sg350": "sg350",
           "sg200": "sg200", "netgear_nsdp": "netgear_nsdp", "snmp": "snmp", "engenius": "engenius",
-          "mobilityexpress": "mobilityexpress", "image": "health check"}
+          "mobilityexpress": "mobilityexpress", "linuxbridge": "linuxbridge", "image": "health check"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -813,6 +838,11 @@ def validate(env):
                               "the agent off)")
             if env.get(f"{name}_READ_ONLY") == "1":
                 errors.append(f"{name}_APPLY=1: not possible with {name}_READ_ONLY=1")
+    if backend == "linuxbridge":
+        if env["LINUXBRIDGE_CHASSIS"].lower() in ("00:00:00:00:00:00", env["DEVICE_MAC"].lower()):
+            errors.append("LINUXBRIDGE_CHASSIS: expected a nonzero MAC distinct from DEVICE_MAC")
+        if int(env["LINUXBRIDGE_UPLINK"]) > len(env["LINUXBRIDGE_PORTS"].split(",")):
+            errors.append("LINUXBRIDGE_UPLINK: not a port in LINUXBRIDGE_PORTS")
     if backend == "sg200":
         if env["SG200_CHASSIS"].lower() == env["DEVICE_MAC"].lower():
             errors.append("SG200_CHASSIS: give the agent a DEVICE_MAC different from the switch's own MAC")
@@ -823,7 +853,7 @@ def validate(env):
                 errors.append(f"{name}: expected an address of the neighbouring switch")
         if not env.get("SG200_UPLINK_MAC") and (env.get("SG200_UPLINK_SOURCE") or env.get("SG200_UPLINK_VLAN")):
             errors.append("SG200_UPLINK_SOURCE and SG200_UPLINK_VLAN need SG200_UPLINK_MAC and SG200_UPLINK_PORT")
-    if backend in ("routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp", "netgear_nsdp", "mobilityexpress"):
+    if backend in ("routeros", "swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "junos", "fastiron", "edgeswitch", "sg200", "sg350", "snmp", "netgear_nsdp", "mobilityexpress", "linuxbridge"):
         can = OPTIONAL.get(backend, frozenset())
         off = sorted({f for f in env.get("DEVICE_FEATURES_OFF", "").split(",") if f} - can)
         if off:
@@ -896,6 +926,12 @@ def check_or_exit(env=None, out=sys.stderr):
         problem = check_state_dir(env.get("STATE_DIR", BY_NAME["STATE_DIR"].default))
         if problem:
             errors.append(problem)
+        if env.get("DEVICE_BACKEND") == "linuxbridge":
+            import linuxbridge
+            try:
+                linuxbridge.private_key(env.get("LINUXBRIDGE_KEY_FILE", BY_NAME["LINUXBRIDGE_KEY_FILE"].default))
+            except ValueError as exc:
+                errors.append(str(exc))
         if env.get("DEVICE_BACKEND") == "sg200":
             import sg200_web
             try:

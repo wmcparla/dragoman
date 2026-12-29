@@ -43,6 +43,7 @@ your UniFi gear.
 | **Netgear** GS308Ev4 *(next release)* | Starting point | No | A GS308Ev4 on V1.0.1.3 | [netgear_web](docs/netgear_web.md) |
 | **Cisco SG200-08P and SG200-08** *(next release)* | Starting point | No | An SG200-08P | [sg200](docs/sg200.md) |
 | **Cisco Mobility Express** access points *(next release)* | Starting point | No | Two access points on one Mobility Express: AIR-AP2802I, AIR-CAP3702I | [mobilityexpress](docs/mobilityexpress.md) |
+| **Linux bridge** with physical Ethernet ports and LLDP *(next release)* | Starting point | No | A Firewalla Gold SE firewall in transparent bridge mode | [linuxbridge](docs/linuxbridge.md) |
 | **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **Cisco SG350**, 350 and 550 series | Starting point | Starting point | No report yet; simulated only | [sg350](docs/sg350.md) |
 | **Juniper** EX and QFX (ELS) | Starting point | Starting point | No report yet; a virtual switch only | [junos](docs/junos.md) |
