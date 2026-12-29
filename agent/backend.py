@@ -174,6 +174,9 @@ class Backend(abc.ABC):
     # inform carries this one as `service_mac`: without it the controller draws a second, unknown switch (docs/protocol.md, "Informs").
     chassis = None
 
+    # Parent port number for the topology link, if known (Network 10.6.109 and 11.1.65, docs/protocol.md).
+    uplink_remote_port = None
+
     def inform(self, body):
         """The finished inform, for a device that is no switch (accesspoint.AccessPoint) to put its own tables in."""
         return body

@@ -437,6 +437,7 @@ def payload(state, ports, ip):
         "if_table": [{"name": "eth0", "mac": MAC, "ip": ip, "netmask": "255.255.255.0", "up": True,
                       "full_duplex": True, "num_port": len(table),
                       "speed": next((p["speed"] for p in table if p.get("is_uplink") and p.get("speed")), 1000),
+                      **({"uplink_remote_port": ports.uplink_remote_port} if ports.uplink_remote_port is not None else {}),
                       **identity.counters()}],
         **({"sys_stats": stats} if stats else {}), "system-stats": percent,
         **caps,

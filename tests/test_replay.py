@@ -20,6 +20,10 @@ class AdoptionReplayTest(unittest.TestCase):
         self.assertEqual(first["cfgversion"], "?")
         self.assertEqual(first["ip"], replay.DEVICE_IP)
 
+    def test_a_switch_without_a_known_parent_port_leaves_it_out(self):
+        for report in self.r.informs:
+            self.assertNotIn("uplink_remote_port", report["if_table"][0])
+
     def test_after_set_adopt_every_inform_uses_the_new_key(self):
         self.assertEqual(self.r.keys[2:], [KEY] * 4)
         self.assertFalse(self.r.informs[2]["default"])

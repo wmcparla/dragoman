@@ -41,8 +41,10 @@ What the controller uses from them, as far as tested:
   10G, 1048576 autonegotiation.
 - The uplink speed shown in the device list is the speed of the port flagged `is_uplink`.
 - Clients are placed on the deepest switch whose port MAC table holds their MAC.
-- Topology links come from `lldp_table`: an entry whose `chassis_id` is a known device's MAC places this device
-  under that one, on `port_id`.
+- A switch's `lldp_table` can place it under the parent matching `chassis_id` while the link still lacks the
+  parent's port number. On [Network 10.6.109 and 11.1.65](https://github.com/wmcparla/dragoman/issues/207#issuecomment-8170510900),
+  sending the integer `uplink_remote_port` on the child's `eth0` row in `if_table` changed `0 → 6` to `19 → 6`.
+  The parent's own LLDP entry for the child takes precedence.
 - An LLDP neighbour is also recognised by a device's `service_mac` (a UniFi switch sends its LLDP frames from that address, its
   MAC plus one). In the lab (10.6.109 and 11.1.65) a switch whose neighbour knew it by a MAC other than `mac` was drawn twice, as
   itself and as an unknown switch, without the neighbour's port. With that MAC as `service_mac` it was drawn once, on the right port.
@@ -471,6 +473,7 @@ implements `tick()`, `table()` and `apply(system_cfg)`, and overrides what its h
 | `tick()` | housekeeping between informs (drift checks, retries) |
 | `table()` | the port table: link, speed, counters, MAC table, STP state per port (PoE fields are added by the agent) |
 | `system()`, `lldp()`, `environment()` | uptime, CPU and memory; LLDP neighbours; temperature, fan and other top-level fields |
+| `uplink_remote_port` | the port number on the parent switch, or `None` to leave it out of `if_table` |
 | `inform(body)` | the finished inform, for a device that is no switch (`accesspoint.AccessPoint`) to put its own tables in |
 | `keep(system_cfg)` | what to save of the config, to apply at the next start; all of it unless overridden |
 | `apply(system_cfg)` | configure the switch; True, False (refused lines) or None (broke off); the cfgversion is reported only after True. A PoE backend applies the `poe` lines with `apply_poe()` |

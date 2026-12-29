@@ -32,6 +32,7 @@ SOURCE = "02:00:00:00:00:ef"
 CLIENT = "02:00:00:00:01:23"
 ENV = dict(DEVICE_BACKEND="sg200", DEVICE_MAC="74:83:c2:00:00:37", SG200_HOST="127.0.0.1", SG200_USER="dragoman",
            SG200_CHASSIS=CHASSIS.upper(), SG200_UPLINK="6", SG200_POE="1")
+CABLE_MAP = dict(SG200_UPLINK_MAC=PEER, SG200_UPLINK_PORT="19", SG200_UPLINK_SOURCE=SOURCE, SG200_UPLINK_VLAN="4")
 FORM = dict(uname="dragoman", pwd2="Example+Only/012=", language_selector="en-US", err_flag="0",
             err_msg="", passpage="nikola_main2.html", failpage="nikola_login.html", submit_flag="0")
 PUBLIC = b"sample login page"
@@ -179,16 +180,45 @@ class SwitchTest(unittest.TestCase):
                 self.assertNotIn(web.POWER, self.paths())
 
     def test_cable_map_needs_the_right_source_port_and_vlan(self):
-        args = dict(SG200_UPLINK_MAC=PEER, SG200_UPLINK_PORT="19", SG200_UPLINK_SOURCE=SOURCE, SG200_UPLINK_VLAN="4")
-        unit = self.make(**args)
+        unit = self.make(**CABLE_MAP)
         peer = [{"chassis_id": PEER.upper(), "is_wired": True, "local_port_idx": 6, "local_port_name": "Port 6",
                  "port_id": "Port 19", "port_descr": ""}]
         self.assertEqual(unit.read_state()[2], peer)
         for wrong in (dict(SG200_UPLINK_SOURCE=PEER), dict(SG200_UPLINK_VLAN="3"), dict(SG200_UPLINK="2")):
             with self.subTest(wrong=wrong):
-                self.assertEqual(self.make(**(args | wrong)).read_state()[2], [])
+                other = self.make(**(CABLE_MAP | wrong))
+                self.assertEqual(other.read_state()[2], [])
+                self.assertIsNone(other.uplink_remote_port)
         self.switch.pages[web.PORTS] = self.switch.pages[web.PORTS].replace(b'VALUE="Up"', b'VALUE="Down"')
         self.assertEqual(unit.read_state()[2], [])
+        self.assertIsNone(unit.uplink_remote_port)
+
+    def test_remote_port_follows_the_cable_map_in_the_inform(self):
+        unit = self.make(**CABLE_MAP)
+        state = {"adopted": True, "inform_url": "http://192.0.2.1:8080/inform"}
+
+        def report(now, stale=False):
+            unit._read(now)
+            self.assertEqual(unit.table_stale, stale)
+            body = dragoman.payload(state, unit, "192.0.2.2")
+            interface, = body["if_table"]
+            self.assertEqual(interface["name"], body["uplink"])
+            return body["lldp_table"], interface
+
+        peers, interface = report(100)
+        self.assertEqual(peers[0]["local_port_idx"], 6)
+        self.assertEqual(interface["uplink_remote_port"], 19)
+
+        # The source address ages out. Keep the old pair until a complete read succeeds.
+        table = self.switch.pages[web.ADDRESSES]
+        self.switch.pages[web.ADDRESSES] = table.replace(SOURCE.encode(), CLIENT.encode())
+        with mock.patch.dict(self.switch.status, {web.COUNTERS: 500}):
+            old_peers, old_interface = report(200, stale=True)
+            self.assertEqual(old_peers, peers)
+            self.assertEqual(old_interface["uplink_remote_port"], 19)
+        peers, interface = report(300)
+        self.assertEqual(peers, [])
+        self.assertNotIn("uplink_remote_port", interface)
 
     def test_chassis_firmware_and_model_are_checked_first(self):
         summary = self.switch.pages[web.SUMMARY]
@@ -405,22 +435,33 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(self.switch.requests, calls)
         self.assertFalse(os.path.exists(self.unit.record))
 
-    def test_controller_adoption_with_the_observer(self):
-        self.unit.tick()
-        self.assertFalse(self.unit.offline())
+    def adoption(self, unit):
+        unit.tick()
+        self.assertFalse(unit.offline())
         calls = list(self.switch.requests)
-        with mock.patch.object(replay, "Backend", return_value=self.unit), \
+        with mock.patch.object(replay, "Backend", return_value=unit), \
                 mock.patch.multiple(dragoman, MODEL="USL8LP", MODEL_DISPLAY="USW-Lite-8-PoE", SYSID=60714):
             result = replay.replay("adoption.jsonl", self)
         self.assertTrue(result.state["adopted"])
         self.assertNotEqual(result.informs[-1]["cfgversion"], "?")
-        for report in result.informs:
+        self.assertEqual(self.switch.requests, calls)
+        return result.informs
+
+    def test_controller_adoption_with_the_observer(self):
+        for report in self.adoption(self.unit):
             self.assertEqual(report["service_mac"], CHASSIS)
+            self.assertNotIn("uplink_remote_port", report["if_table"][0])
             self.assertEqual(report["model"], "USL8LP")
             self.assertEqual(len(report["port_table"]), 8)
             self.assertEqual(report["poe_power_used"], "4.25")
             self.assertEqual(report["total_max_power"], 32)
-        self.assertEqual(self.switch.requests, calls)
+
+    def test_adoption_with_a_cable_map(self):
+        unit = self.make(**CABLE_MAP)
+        for report in self.adoption(unit):
+            peer, = report["lldp_table"]
+            self.assertEqual((peer["local_port_idx"], peer["port_id"]), (6, "Port 19"))
+            self.assertEqual(report["if_table"][0]["uplink_remote_port"], 19)
 
 
 class ParsingTest(unittest.TestCase):

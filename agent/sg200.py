@@ -240,6 +240,7 @@ class SG200Backend(polled.PolledBackend):
         peers = self.neighbor(rows[self.uplink-1]["up"], table[model.ports[self.uplink-1]])
         # Keep all readings from the last good sample together, including the PoE hooks.
         self.chassis, self._power, self._budget = self.expected, power, budget
+        self.uplink_remote_port = self.remote if peers else None
         return rows, {"uptime": uptime}, peers, {}
 
     def power(self, page, model):
