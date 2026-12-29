@@ -60,10 +60,13 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
   does not power-cycle it
 - Does not power-cycle any port while the first config is held (`docs/seed.md`)
 - Sends nothing when `RTLP_UPLINK` or `RTLP_PROTECT` names a port the switch does not have, or `RTLP_UPLINK` one without a link
-- Reads the whole config back for up to 20 s after a change. If a command failed or something differs, it puts the old
-  settings back (a VLAN it had deleted comes back without its name). If the change cut the agent off, it cannot:
+- Reads the whole config back for up to 20 s after a change, and compares the members of every VLAN it wrote with what it sent. If
+  a command failed or something differs, it puts the old settings back, with the members those VLANs had, also when VLAN 1 had none
+  (a VLAN it had deleted comes back without its name). If the change cut the agent off, it cannot:
   turn the switch off and on, which brings its saved settings back
 - Refuses removing all ports from VLAN 1 or `mgmt_vlan`
+- A port that was an untagged member of two VLANs before is not reported and no reason for a change, as UniFi knows one untagged VLAN
+  per port. A change to one of these VLANs leaves the port only in the VLAN of its PVID
 - Refuses an enabled port without an untagged VLAN: on this switch a port always has a PVID. A port disabled in UniFi keeps its VLANs
 - PoE counts for the first push: while it differs from UniFi, the config is held (`docs/seed.md`)
 - Not translated (dropped with a note in `fit()`): edge ports, BPDU guard, per-port STP disable, LAG, loop protection, port isolation, empty VLANs

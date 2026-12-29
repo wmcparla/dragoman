@@ -285,6 +285,25 @@ def _format_vlan_members(vid, cfg):
     return tokens
 
 
+def vlan_members(vlans_by_id):
+    """{VLAN: member tokens} as the switch has them. A Config names a port's untagged VLAN by its PVID, so it does not show a port
+    that is an untagged member of another VLAN too, or none of the VLAN of its PVID."""
+    out = {}
+    for vid, detail in vlans_by_id.items():
+        members = [(int(p), "") for p in detail.get("untagged_members") or []] + [(int(p), "t") for p in detail.get("tagged_members") or []]
+        out[vid] = tuple(f"{p}{t}" for p, t in sorted(members))
+    return out
+
+
+def written_vlans(commands):
+    """{VLAN: the member tokens it has after `commands`, None when they delete it}."""
+    out = {}
+    for words in (c.split() for c in commands):
+        if words[0] == "vlan":
+            out[int(words[1])] = None if words[2:] == ["d"] else tuple(words[2:])
+    return out
+
+
 def _used_vlans(cfg):
     vids = set()
     for p in cfg.ports.values():
@@ -302,9 +321,9 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
     Refuses the entire config when any protected port would change (using portcfg.protected()), when uplink has no link (`up` are
     the ports with one), when it would be disabled or lose its PoE, native VLAN or management VLAN, or when VLAN 1 / mgmt_vlan would have to be emptied.
 
-    `undo` is given when `want` is what the switch ran before: the VLANs that the change wrote. What is refused then only names what
-    stays, and everything else is put back. Those VLANs are written again whatever `live` says of them: it has a port in the VLAN of
-    its PVID, also when the port is no member there.
+    `undo` is given when `want` is what the switch ran before: {VLAN that the change wrote: its member tokens before, None when there
+    was no such VLAN}. Those VLANs are written again whatever `live` says of them, and no others. What is refused then only names
+    what stays, and everything else is put back.
     """
     refusals = portcfg.protected(want, live, set(protect or ()), "RTLP_PROTECT")
     sfp = set(sfp_ports or ())
@@ -330,7 +349,7 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
 
     # Refuse emptying VLAN 1 or the active management VLAN while ports are still members on the switch.
     for vid in sorted(keep_vids):
-        if vid in live_vids and _format_vlan_members(vid, live) and not _format_vlan_members(vid, want):
+        if undo is None and vid in live_vids and _format_vlan_members(vid, live) and not _format_vlan_members(vid, want):
             refusals.append(f"refusing to remove all ports from VLAN {vid}")
 
     # The PVID cannot be taken away, so a port without an untagged VLAN would never read back as wanted.
@@ -344,12 +363,15 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
     commands = []
 
     # 1. VLANs: create/update desired VLANs before deleting removed ones so ports never lose membership.
-    for vid in sorted(want_vids):
-        want_tokens = _format_vlan_members(vid, want)
-        live_tokens = _format_vlan_members(vid, live)
-        if vid not in live_vids or want_tokens != live_tokens or vid in (undo or ()):
-            if want_tokens:
-                commands.append(f"vlan {vid} " + " ".join(want_tokens))
+    if undo is None:
+        writes = {vid: _format_vlan_members(vid, want) for vid in want_vids}
+        writes = {vid: tokens for vid, tokens in writes.items() if vid not in live_vids or tokens != _format_vlan_members(vid, live)}
+        gone = live_vids - want_vids - keep_vids
+    else:
+        writes = {vid: tokens for vid, tokens in undo.items() if tokens is not None}
+        gone = live_vids & {vid for vid, tokens in undo.items() if tokens is None}
+    for vid, tokens in sorted(writes.items()):
+        commands.append(" ".join(("vlan", str(vid), *tokens)))   # without a port, the firmware leaves the CPU port in it
 
     # 2. PVIDs
     for idx in sorted(want.ports):
@@ -382,10 +404,9 @@ def plan_commands(want, live, *, uplink=None, up=frozenset(), protect=frozenset(
         if have and None not in (p.poe, have.poe) and p.poe != have.poe:
             commands.append(f"poe port {idx} {'on' if p.poe else 'off'}")
 
-    # 5. Delete removed VLANs (VLAN 1 and mgmt_vlan are guarded above)
-    for vid in sorted(live_vids - want_vids):
-        if vid not in keep_vids:
-            commands.append(f"vlan {vid} d")
+    # 5. Delete removed VLANs (never VLAN 1 or mgmt_vlan, unless the change made them)
+    for vid in sorted(gone):
+        commands.append(f"vlan {vid} d")
 
     return commands, refusals
 
