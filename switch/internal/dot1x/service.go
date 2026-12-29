@@ -393,7 +393,7 @@ func (s *Service) letGo(release []string) {
 }
 
 func (s *Service) configure(d openwrt.Dot1X) {
-	reset := !slices.Equal(d.Servers, s.cfg.Servers) || !maps.Equal(d.Secured, s.cfg.Secured) || d.Assigned != s.cfg.Assigned || d.Fallback != s.cfg.Fallback
+	reset := !slices.Equal(d.Servers, s.cfg.Servers) || d.Assigned != s.cfg.Assigned || d.Fallback != s.cfg.Fallback
 	s.cfg = d
 	if s.server >= len(d.Servers) {
 		s.server = 0
@@ -408,6 +408,11 @@ func (s *Service) configure(d openwrt.Dot1X) {
 		// The hosts were let in under the rules from before.
 		if reset || n.Mode != p.Mode || !slices.Equal(n.Allow, p.Allow) || (n.Allow == nil) != (p.Allow == nil) {
 			s.endAll(p, "its settings changed")
+		}
+		for m, h := range p.hosts { // port security elsewhere is no other host's business
+			if on := d.Secured[m.String()]; on != "" && on != dev {
+				s.end(p, h, "port security allows its address on "+on+" only")
+			}
 		}
 		p.Dot1XPort = n
 	}

@@ -525,7 +525,8 @@ back. 60 s is the shortest used.
 other is gone: until its link goes down or, with a small switch between it and the host, until its idle timeout, and then up to a minute more. Without an idle
 timeout that is never. A host let in on one port and then heard on a port 802.1X does not control takes its entry in the bridge along; the agent
 looks every 10 s, ends its session on the first port and lets it authenticate there again. With port security on the port, only listed addresses may authenticate, and in `auto` it opens to the list
-instead of to everybody. An address port security allows on another port is refused.
+instead of to everybody. An address port security allows on another port is refused, and let out if it is in.
+A change to port security elsewhere, or to another port, ends no session; one to the servers, the assigned or fallback VLAN or the port's own mode or list does.
 
 **The switch's own addresses are no host's**, whatever the RADIUS server says, and get no fallback VLAN either: a host that had one would get what is
 sent to the switch. They are `mac`, the addresses of the bridge, of its ports and of the VLAN devices on it, and any other that has a permanent entry in
@@ -1028,6 +1029,16 @@ config, against UniFi Network 10.6.109, 2026-12-23. It has no switch chip, so th
   - Two cables to a plain bridge without spanning tree, aggregation removed and made: the two ports, looked at every 5 ms, never forwarded at
     the same time outside the bond.
   - An aggregation added on lower ports got the next free number and left the first one alone.
+- Restarts (2026-12-29, kernel 6.18.71, netifd 2026.12.23, controller 10.6.109): an aggregation of two ports with a Linux bond at the other end, and a DHCP client on a port in MAC
+  Address mode whose server puts it in VLAN 30.
+
+  | What | Traffic through the aggregation, both links bundled | The client's DHCP lease in VLAN 30 |
+  |---|---|---|
+  | Agent restarted, or killed; network reloaded | at the first look, 2 s after | 2.2 to 3.3 s after |
+  | Network restarted | 8.3 s after | 8.3 s after |
+  | Rebooted; power cut | 17.8 s after the kernel's start | 20.9 s after the kernel's start |
+
+  Each link then carried traffic alone after the reboot, the power cut and the network restart. Another port's VLAN and port security changed in UniFi did not end the client's session.
 - Routing, with firewall4 and dnsmasq added, configs from a stand-in for the controller, and hosts in network namespaces on the bridge:
   - reached: two routed networks each other, a network behind a next hop, and what is behind the transit, both ways; a management host a routed
     network by way of the gateway;
@@ -1056,6 +1067,8 @@ Linux 6.12 with a real bridge, OpenWrt's own netifd (58202c3d) and ubus, wpa_sup
   not in got no answer to a stream of pings during two network reloads, one of which rebuilt its port.
 - Hosts that move (2026-12-29, `go test`, with a RADIUS server made for the tests), every link staying up as with a small switch behind each port: with a password there and back
   at once; by its address only after the idle timeout; back from a port without 802.1X within the 10 s of the check.
+- A host with a password and one known by its address, both in an assigned VLAN (2026-12-29, `go test`): no session ended by a change of another port's mode, VLANs, 802.1X or port
+  security, the switch's VLANs, or the port's own VLANs and idle timeout; both were back in that VLAN after the agent was stopped, killed or started with the ports made anew.
 - Attacks, none of which let anybody in. The reserved-address frames, the borrowed address and the RADIUS answers each had a control that did get in: LLDP, EAPOL and LACP frames from an unauthenticated host (with learning on
   they let it in), 4000 malformed EAPOL frames, forged EAPOL-Start, EAP Success from a host, a flood of
   addresses, another host's address and the switch's own (`mac`; the bridge's, a port's and a VLAN device's on 2026-12-28), and RADIUS answers with a wrong secret, without a Message-Authenticator, with a
