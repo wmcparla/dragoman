@@ -29,11 +29,11 @@ your UniFi gear.
 | **OpenWrt**, Realtek RTL9302D | **Working** | **Working** | One switch, in daily use | [switch](docs/switch.md) |
 | **MikroTik**, full SwOS (CRS3xx, CSS3xx) | **Working** | **Working** | A CRS328-24P-4S+ running a home network | [swos_full](docs/swos_full.md) |
 | **Ubiquiti EdgeSwitch** | **Working** | **Working** | An ES-16-XG | [edgeswitch](docs/edgeswitch.md) |
+| **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | **Working** | An HC-SWTGW218AS, VLANs changed on it; other settings and models simulated only | [horaco](docs/horaco.md) |
 | **MikroTik**, RouterOS 7 | **Working** | Starting point | CRS304, CRS305, CRS309, CRS326; one VLAN change, on an RB951G | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | **Working** | Starting point | A CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **TP-Link** Easy Smart | **Working** | Starting point | Two TL-SG108PE and a TL-SG108E; changes on an unused port | [tplink](docs/tplink.md) |
 | **Brocade, Ruckus** ICX | **Working** | Starting point | An ICX7250; changes simulated only | [fastiron](docs/fastiron.md) |
-| **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | Starting point | An HC-SWTGW218AS; changes on an unused port | [horaco](docs/horaco.md) |
 | **RTLPlayground** (RTL8372, RTL8373) | **Working** | Starting point | Two POE-2G040210GSM; changes simulated only | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** ProSAFE Plus: GS108PEv2, GS116Ev2, JGS516PE | **Working** | Starting point | A GS108PEv2 and a GS116Ev2, VLANs changed on both; no report from a JGS516PE yet | [netgear-nsdp](docs/netgear-nsdp.md) |
 | **Zyxel** GS1200 | **Working** | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |

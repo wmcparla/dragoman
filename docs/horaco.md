@@ -1,9 +1,9 @@
 # Horaco backend (web-managed 2.5G switches with an RTL8372 or RTL8373)
 
-> **Showing works on a real switch**, an HC-SWTGW218AS on firmware V1.9.1 (issue #93). **Changing is a starting point: on a
-> physical switch, one unused port's VLAN only.**
+> **Showing works, and so does changing VLANs, on a real HC-SWTGW218AS** with firmware V1.9.1 (issue #93), the only one we have a
+> report of. **Everything else it sets, and every other model and firmware, has run on simulated switches only.**
 > Reading and writing ran against six of the vendors' own firmwares in an emulator ("Proven, and not"). It changes nothing until you
-> set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a change on a port in use, or a trunk, is what it needs next.
+> set `HORACO_APPLY=1`. Read "Trying it safely" before you do. If you own one of these switches, a report from another model or firmware is what it needs next.
 
 `DEVICE_BACKEND=horaco` puts one of the small web-managed 2.5G switches behind the UniFi controller, through its web pages: most have
 no API, SNMP or command line. Horaco, Sodola, keepLINK, Hasivo, AMPCOM and others sell them with much the same pages. There are two
@@ -235,6 +235,10 @@ could not match until they were taken out of those, one VLAN at a time, by a scr
 every other port in `HORACO_PROTECT`, a port without a link was moved from one VLAN to another in UniFi: three forms, read back, and saved 14
 seconds after the config came. The other eight ports were unchanged.
 
+Later that day, with only ports 7 to 9 in `HORACO_PROTECT`, a VLAN was tagged in UniFi on a port in use, with a UPS on it at 100M, and taken
+off again: one form each time, read back, and saved 10 seconds after the config came. Only that port changed, and at the end it was as before. The
+UPS answered every ping while the VLAN was tagged; it was not pinged during the changes themselves.
+
 What is under "More on V1.9.1" ran on the ZX-SWTGW218AS V1.9.1 firmware with HC-SWTGW218AS stored as its model name (2026-12-25): all of it set
 at once, read back, saved, the power cut, read again and taken back, after which every settings page was as before. The connection was
 broken at every form of such a change (22 and the save, eight ways) and of one with spanning tree (5 and the save, four ways): 208 cases.
@@ -248,10 +252,10 @@ What the pages mean was first read from [terraform-provider-hrui](https://github
 
 Not proven:
 
-- on a physical switch, any change but one unused port's untagged VLAN: a port with a link, trunks, a port switched off, a power cut before or after
-  the save, and what is under "More on V1.9.1";
+- on a physical switch: a new untagged VLAN on a port with a link, a port switched off, a power cut before or after the save, and what is
+  under "More on V1.9.1";
 - firmware V200.x on a physical switch, reading included;
-- that traffic is separated: the emulator shows the switch's settings, and no frames were sent through its ports to check them;
+- that traffic is separated, or passes in a tagged VLAN: the settings were read back, and no frames were sent through the ports to check them;
 - a 5G link, a 10G link on a copper port, counters above 32 bits, other controller versions;
 - an aggregation whose other end answers with LACP: the emulator has no other end, so the form for bundled ports ran on a static one;
 - that any limit, copy, isolation or spanning tree does to traffic what its page says.
