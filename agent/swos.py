@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import secrets
+import time
 import urllib.request
 
 import polled
@@ -260,12 +261,16 @@ def operations(want, raw, sfp):
     return ops
 
 
+def written(raw):
+    """{page: value} of everything operations() can change, as `raw` has it."""
+    return {"fwd.b": raw.fwd, "vlan.b": vlan_page(raw.members, raw.igmp), "link.b": {k: raw.link[k] for k in LINK_FIELDS},
+            "rstp.b": {"i01": raw.rstp["i01"]}}
+
+
 def restore(want, raw, sfp):
     """[(page, value)] that put back everything operations() can change, whatever part of it was done."""
     members = target(want, raw, sfp)[0]
-    return [("vlan.b", vlan_page(merged(raw.members, members), raw.igmp)), ("fwd.b", raw.fwd),
-            ("vlan.b", vlan_page(raw.members, raw.igmp)), ("link.b", {k: raw.link[k] for k in LINK_FIELDS}),
-            ("rstp.b", {"i01": raw.rstp["i01"]})]
+    return [("vlan.b", vlan_page(merged(raw.members, members), raw.igmp)), *written(raw).items()]
 
 
 # --- the port table ------------------------------------------------------------------------------------------------
@@ -393,6 +398,18 @@ class SwosBackend(PolledBackend):
         log.info("translator: NOT CONFIRMED on %s (%s); writing the old settings back", self.host, left)
         return self._undo(want, live, raw)
 
+    def _unlike(self, live, pages):
+        """differs(), and then the pages that do not read back as in `pages`, {page: value}. read_config() shows VLAN Receive only
+        as far as UniFi has a word for it, and a switch may answer a write it did not take with 200."""
+        end = time.monotonic() + CONFIRM
+        while not (left := self.differs(live, max(end - time.monotonic(), 0.01))):
+            now = written(self._raw)
+            left = ", ".join(f"{page} reads back differently" for page, value in pages.items() if now[page] != value)
+            if not left or time.monotonic() >= end:
+                break
+            time.sleep(2)
+        return left
+
     def _undo(self, want, live, raw):
         """False once the switch runs its settings from before the push again, None when that is not known."""
         for page, value in restore(want, raw, self.sfp):
@@ -400,7 +417,7 @@ class SwosBackend(PolledBackend):
                 self.api("POST", page, value)
             except polled.ERRORS as exc:
                 log.info("translator: %s did not take %s back (%s)", self.host, page, exc)
-        left = self.differs(live, CONFIRM)
+        left = self._unlike(live, written(raw))
         if left:
             log.info("WARNING: the old settings of %s are not confirmed (%s): check its web page", self.host, left)
             return None

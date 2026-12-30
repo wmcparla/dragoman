@@ -68,7 +68,8 @@ SwOS has no transaction and does not undo a change by itself. Instead:
   for it is refused whole, with the reason in the log. So is every config while that port has no link, as the number is then wrong. The agent must reach the switch through that untagged VLAN;
 - a port in `SWOS_PROTECT` is never changed at all, in the same way;
 - ports are added to VLANs first, then moved, then taken out of the old VLANs;
-- the settings are read back, and when they differ after 30 seconds the old ones are written back.
+- the settings are read back, and when they differ after 30 seconds the old ones are written back. The pages are then compared
+  with the ones read before the change, value by value: when one differs, the log says that the old settings are not confirmed.
 
 If the agent stops in the middle of this, the switch keeps what was written so far.
 

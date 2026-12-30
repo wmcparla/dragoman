@@ -321,6 +321,25 @@ class SwosTest(unittest.TestCase):
         self.assertIs(self.apply({**same(), 3: access(4)}), False)
         self.assertEqual(self.switch.pages["vlan.b"], [{"i01": e["i01"], "i02": e["i02"], "i03": e["i03"]} for e in old])
 
+    def test_an_undo_that_leaves_vlan_receive_changed_is_not_confirmed(self):
+        self.start()
+        real, calls = self.b.api, []
+
+        def lossy(method, page, value=None):
+            if method == "POST":
+                calls.append(page)
+                if len(calls) in (1, 4):      # vlan.b of the change and fwd.b of the undo: answered, not kept
+                    return None
+            return real(method, page, value)
+        self.b.api = lossy
+        with self.assertLogs("dragoman.swos", "INFO") as logs:
+            self.assertIsNone(self.apply({**same(), 5: {**access(2), "@3": "tagged", "@4": "tagged"}}))
+        self.assertEqual((calls[0], calls[3]), ("vlan.b", "fwd.b"))
+        self.assertEqual(self.switch.pages["vlan.b"], swos.decode(PAGES["vlan.b"]))     # the VLANs are back, so UniFi's view is too
+        self.assertEqual(self.switch.pages["fwd.b"]["i17"][4], swos.ANY)                # only untagged before
+        self.assertIn("fwd.b reads back differently", "\n".join(logs.output))
+        self.assertNotIn("from before the change again", "\n".join(logs.output))
+
     def test_settings(self):
         env = {"DEVICE_BACKEND": "swos", "DEVICE_MAC": "02:00:00:00:00:01", "SWOS_HOST": "192.0.2.1", "SWOS_USER": "admin",
                "SWOS_PW": "x", "STATE_DIR": tempfile.gettempdir()}
