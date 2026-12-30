@@ -631,25 +631,39 @@ class SnmpTest(unittest.TestCase):
             with mock.patch.object(b.client, "walk", side_effect=ConnectionError("no SNMP answer")) as walk:
                 self.assertRaises(ConnectionError, b._extra, snmp.LAG_OF)
                 self.assertEqual((b._extra(snmp.GROUP), b._extra(snmp.GROUP), walk.call_count), ({}, {}, 2))    # asked once
-            with mock.patch.object(b.client, "walk", side_effect=ConnectionRefusedError()):
-                self.assertRaises(ConnectionRefusedError, b._extra, snmp.PARTNER)
 
-    def test_connection_refused_resets_socket_and_is_reraised(self):
-        """_extra() distinguishes ConnectionRefusedError from a silent drop, so _ask() must not wrap it."""
-        for where in ("send", "recv"):
-            with self.subTest(where=where):
-                b = self.backend(mib())
-                sock = mock.Mock()
-                if where == "send":
-                    sock.send.side_effect = ConnectionRefusedError()
-                else:
-                    sock.recv.side_effect = ConnectionRefusedError()
-                b.client._sock = sock
-                with self.assertRaises(ConnectionRefusedError):
-                    b.client._ask(snmp.UPTIME)
-                sock.close.assert_called_once()
-                self.assertIsNone(b.client._sock)
-                self.assertEqual(sock.send.call_count, 1)
+    def test_one_socket_that_is_not_connected(self):
+        """Every read leaves from the same port. A connected socket would take an ICMP error from any sender, at any time between two reads."""
+        b = self.backend(mib())
+        b.read_state()
+        sock = b.client._sock
+        port = sock.getsockname()[1]
+        b.read_state()
+        self.assertEqual((b.client._sock, sock.getsockname()[1]), (sock, port))
+        self.assertRaises(OSError, sock.getpeername)
+
+    def test_a_port_where_nothing_listens_is_no_answer(self):
+        """The kernel's "port unreachable" is not heard, so it is the same as a switch that is off: tried again, then no answer."""
+        b = self.backend(mib())
+        closed = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        closed.bind(("127.0.0.1", 0))
+        b.client.address = closed.getsockname()
+        closed.close()
+        with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), mock.patch.object(snmp.socket, "socket", wraps=socket.socket) as made:
+            with self.assertRaisesRegex(ConnectionError, "no SNMP answer"):
+                b.client.walk(snmp.UPTIME)
+        self.assertEqual(made.call_count, 2)        # a new socket after each try without an answer
+
+    def test_an_answer_from_another_address_is_not_taken(self):
+        other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(other.close)
+
+        def elsewhere(answer):
+            other.sendto(answer, ("127.0.0.1", b.client._sock.getsockname()[1]))
+            return []
+        b = self.backend(mib(), spoil=elsewhere)
+        with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaises(ConnectionError):
+            b.client.walk(snmp.UPTIME)
 
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())

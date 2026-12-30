@@ -184,14 +184,16 @@ def response(data, number):
 class Client:
     def __init__(self, host, port, community):
         self.address, self.community = (host, port), community
-        self._sock = None
+        self._sock = self._peer = None         # the socket, and the switch's address as its answers have it
         self.end, self.late = None, False      # when the read under way has to be over; whether a table was cut for that
 
     def _socket(self):
+        """One socket for all reads, so the requests keep their source port (a NAT in between drops fewer of them). It is not connected:
+        a connected one takes an ICMP "port unreachable" from any sender for the switch's word, and anybody who knows the two addresses can
+        send those, without seeing the traffic. So a port where nothing listens is no answer, like a switch that is off."""
         if self._sock is None:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.connect(self.address)   # answers from any other address are dropped by the kernel
-            self._sock = sock
+            self._peer = (socket.gethostbyname(self.address[0]), self.address[1])
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         return self._sock
 
     def _reset_socket(self):
@@ -204,20 +206,17 @@ class Client:
         for _ in range(TRIES):
             sock = self._socket()
             try:
-                sock.send(request(self.community, number, [oid], BULK))
+                sock.sendto(request(self.community, number, [oid], BULK), self._peer)
                 end = time.monotonic() + TIMEOUT
                 while (left := end - time.monotonic()) > 0:
                     sock.settimeout(left)
                     try:
-                        got = response(sock.recv(65535), number)
+                        data, sender = sock.recvfrom(65535)
                     except TimeoutError:
                         self._reset_socket()
                         break
-                    if got is not None:
+                    if sender == self._peer and (got := response(data, number)) is not None:
                         return got
-            except ConnectionRefusedError:
-                self._reset_socket()
-                raise
             except OSError:
                 self._reset_socket()
         raise ConnectionError("no SNMP answer (address, community, or the switch's SNMP access list)")
@@ -380,8 +379,8 @@ class SnmpBackend(PolledBackend):
             return {}
         try:
             found = self.client.walk(column)
-        except ConnectionError as exc:
-            if column in self._answered or isinstance(exc, ConnectionRefusedError):     # refused: nothing listens there at all
+        except ConnectionError:
+            if column in self._answered:
                 raise
             if column not in self._silent:
                 log.info("snmp: %s does not answer for the table %s; going on without it", self.host, column)
