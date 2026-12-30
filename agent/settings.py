@@ -524,9 +524,9 @@ SPEC = [
     Setting("RTLP_READ_ONLY", "0", "rtlplayground", flag,
             "`1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged."),
     Setting("RTLP_LLDP", None, "rtlplayground", rtlp_lldp,
-            "Optional LLDP neighbours the firmware's API does not list, for the topology map: comma-separated "
-            "`port=chassis_mac[/remote_port]` (e.g. `7=74:83:c2:12:34:56/46`). Reported in `lldp_table` while that "
-            "port has a link.", empty_ok=True),
+            "Optional LLDP neighbours for firmware whose `/lldp.json` has no `neighbors` list: comma-separated "
+            "`port=chassis_mac[/remote_port]` (e.g. `7=74:83:c2:12:34:56/46`). Ignored when the switch reports its own "
+            "neighbours.", empty_ok=True),
     # Juniper backend
     Setting("JUNOS_HOST", None, "junos", host, "The switch's management address.", required=True),
     Setting("JUNOS_PORT", "22", "junos", integer(1, 65535), "The SSH port that answers NETCONF (22, or 830)."),

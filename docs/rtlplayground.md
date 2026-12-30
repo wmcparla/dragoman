@@ -27,7 +27,7 @@ on a management network).
 | `RTLP_POE` | `1` | `1` reads and controls PoE via `/poe.json` and `poe port` |
 | `RTLP_APPLY` | `0` | `1` sends commands via `POST /cmd`; `0` logs a dry run |
 | `RTLP_READ_ONLY` | `0` | `1` hides VLAN/PoE capabilities and never changes the switch |
-| `RTLP_LLDP` | unset | Optional LLDP neighbours the API does not list: `port=mac[/port]`, comma-separated (`7=74:83:c2:12:34:56/46`) |
+| `RTLP_LLDP` | unset | Optional synthetic LLDP neighbours for firmware whose `/lldp.json` has no `neighbors` list: `port=mac[/port]`, comma-separated (`7=74:83:c2:12:34:56/46`). Ignored when the switch reports its own neighbours |
 
 ## Where the agent may run
 
@@ -46,24 +46,29 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
 - `/l2.json`: MAC table entries per port/VLAN using unprefixed hex `idx` pagination
 - `/vlanlist.json` + `/vlan.json?vid=N`: VLANs and active management VLAN (`mgmt`)
 - `/poe.json`: per-port admin state, delivery state, class, voltage (`v2 / 2`), current (mA), and computed wattage
+- `/lldp.json`: `neighbors` on firmware with LLDP reception (port, `chassis`, `portId`, `portDesc`, `sysName`, `mgmtAddr`, `caps`, `ttl`); read errors are logged and the rest of the switch is still read
 
 ## Neighbours for the topology
 
-RTLPlayground sends LLDP and keeps it link-local per port, but its JSON API and CLI do not list the neighbours:
-`/lldp.json` is only the switch's own LLDP on/off and each port's permission, and `lldp` on the CLI takes only `on|off`.
-The agent reports the switch's own MAC, which is in its LLDP frames, as its `service_mac`, so the controller does not draw a second,
-unknown switch and that MAC does not have to be changed to `DEVICE_MAC` (not yet seen on a real one).
-A switch behind a UniFi device is placed from that device's own LLDP. To show a device the switch is the parent of, name
-it in `RTLP_LLDP`:
+Firmware with LLDP reception lists its neighbours in `/lldp.json` under `neighbors` (`port`, `chassis`, `portId`,
+`portDesc` in RTLPlayground/firmware#593, `sysName`, `mgmtAddr`, `caps`, `ttl`). For each neighbour on a port with a link,
+the agent reports `chassis_id`, `local_port_idx`, `port_id` (the neighbour's LLDP port ID) and `port_descr` in
+`lldp_table`. When the chassis ID is a MAC and the port's `mac_table` does not list it yet, the address is added there too,
+so the controller can place a device whose `DEVICE_MAC` differs from its wire address (issue #234). If `/lldp.json` cannot
+be read, the agent logs it and carries on without its neighbours.
+
+Firmware whose `/lldp.json` has no `neighbors` list (older RTLPlayground builds) can be given synthetic neighbours in
+`RTLP_LLDP`:
 
     RTLP_LLDP=7=74:83:c2:12:34:56/46
 
 Comma-separated `port=chassis_mac[/remote_port]` entries. While that port has a link, the entry goes into `lldp_table`
 (with `port_id` `Port 46` when the remote port is given), and the address is added to the port's `mac_table` when the
-switch's FDB does not list it. The second part is for a device dragoman poses with a `DEVICE_MAC` that differs from its
-wire address: the parent's FDB never holds that address, so the controller would not know which port it is on and would
-show the port's last client instead (issue #234). Only list devices dragoman poses; the upstream UniFi switch is already
-placed from its own LLDP.
+switch's FDB does not list it. `RTLP_LLDP` is ignored as soon as the switch reports a `neighbors` list.
+
+The agent also reports the switch's own MAC, which is in its LLDP frames, as its `service_mac`, so the controller does not
+draw a second, unknown switch and that MAC does not have to be changed to `DEVICE_MAC`. Seen on a GoodTop GT-ST018M
+(issue #234).
 
 ## What it writes (`RTLP_APPLY=1`)
 

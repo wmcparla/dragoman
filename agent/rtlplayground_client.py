@@ -534,6 +534,9 @@ class Client:
     def poe(self):
         return self.get_json("/poe.json")
 
+    def lldp(self):
+        return self.get_json("/lldp.json")
+
     def l2_all(self):
         entries = []
         seen = set()

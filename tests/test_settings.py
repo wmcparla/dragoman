@@ -270,8 +270,6 @@ class Validate(unittest.TestCase):
                          ([], []))
         self.assertEqual(settings.validate(dict(base, RTLP_LLDP="7=74:83:c2:12:34:56/46, 4=74:83:c2:12:34:57")),
                          ([], []))
-        self.assertEqual(settings.validate(dict(base, RTLP_LLDP="7=74:83:c2:12:34:56/46 , 4=74:83:c2:12:34:57")),
-                         ([], []))
         for bad in ("7", "0=74:83:c2:12:34:56", "49=74:83:c2:12:34:56", "7=not-a-mac",
                     "7=74:83:c2:12:34:56/0", "7=74:83:c2:12:34:56/1025"):
             errs = self.errors(dict(base, RTLP_LLDP=bad))

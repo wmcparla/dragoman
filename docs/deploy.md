@@ -294,7 +294,7 @@ the two differ or when the code reads a variable that is not in it.
 | `RTLP_POE` | `1` | rtlplayground | `1` reads and controls PoE via `/poe.json` and `poe port`; `0` ignores PoE. |
 | `RTLP_APPLY` | `0` | rtlplayground | `1` applies the translated config via `POST /cmd`; `0` only logs what it would send. |
 | `RTLP_READ_ONLY` | `0` | rtlplayground | `1` only shows the switch: the controller is offered no VLANs, and its config is compared and logged. |
-| `RTLP_LLDP` | unset | rtlplayground | Optional LLDP neighbours the firmware's API does not list, for the topology map: comma-separated `port=chassis_mac[/remote_port]` (e.g. `7=74:83:c2:12:34:56/46`). Reported in `lldp_table` while that port has a link. |
+| `RTLP_LLDP` | unset | rtlplayground | Optional LLDP neighbours for firmware whose `/lldp.json` has no `neighbors` list: comma-separated `port=chassis_mac[/remote_port]` (e.g. `7=74:83:c2:12:34:56/46`). Ignored when the switch reports its own neighbours. |
 | `JUNOS_HOST` | required | junos | The switch's management address. |
 | `JUNOS_PORT` | `22` | junos | The SSH port that answers NETCONF (22, or 830). |
 | `JUNOS_USER` | required | junos | Its login (`docs/junos.md` has the class it needs). |

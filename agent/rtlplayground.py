@@ -90,6 +90,13 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._poe_budget = budget
         return poe_json
 
+    def _read_lldp(self):
+        try:
+            return self.client.lldp()
+        except client_mod.HttpError as exc:
+            log.info("rtlplayground: /lldp.json unavailable (%s); carrying on without its neighbours", exc)
+            return None
+
     def _asked_poe(self, notes):
         """{port: power on or off} as the controller's config has it. A port it says nothing about is left out."""
         kv = client_mod.parse_system_cfg_kv(self._cfg)
@@ -113,10 +120,49 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         system = client_mod.parse_system_info(info)
         if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", system.get("mac", "")):
             self.chassis = system["mac"]       # the firmware sends its management MAC as the LLDP chassis ID
-        return rows, system, self._lldp_rows(rows), client_mod.parse_environment(info)
+        return rows, system, self._lldp_rows(rows, self._read_lldp()), client_mod.parse_environment(info)
 
-    def _lldp_rows(self, rows):
-        """RTLP_LLDP's neighbours on ports with a link: RTLPlayground sends LLDP but its API lists no neighbours."""
+    def _lldp_rows(self, rows, lldp):
+        """The switch's neighbours: its /lldp.json list when present, else RTLP_LLDP for older firmware."""
+        if isinstance(lldp, dict) and isinstance(lldp.get("neighbors"), list):
+            return self._lldp_json_rows(rows, lldp["neighbors"])
+        return self._lldp_setting_rows(rows)
+
+    def _lldp_json_rows(self, rows, neighbours):
+        by_idx = {r["port_idx"]: r for r in rows}
+        out = []
+        for n in neighbours:
+            if not isinstance(n, dict):
+                continue
+            try:
+                port = int(n.get("port"))
+            except (TypeError, ValueError):
+                continue
+            row = by_idx.get(port)
+            if not row or not row.get("up"):
+                continue
+            # #589/#593 name the fields chassis, portId, portDesc; accept the earlier names too.
+            chassis = str(n.get("chassis") or n.get("chassis_id") or "").strip()
+            if not chassis:
+                continue
+            mac_chassis = bool(re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", chassis))
+            if mac_chassis:
+                chassis = chassis.upper()
+            out.append({"chassis_id": chassis, "is_wired": True, "local_port_idx": port,
+                        "local_port_name": f"Port {port}",
+                        "port_id": str(n.get("portId") or n.get("port_id") or ""),
+                        "port_descr": str(n.get("portDesc") or n.get("port_description") or "")})
+            if mac_chassis:
+                # A posed device (its DEVICE_MAC differs from its wire MAC) is not in the switch's FDB; the
+                # controller finds a device on a port by its MAC in that port's mac_table, so add the LLDP chassis.
+                table = row.setdefault("mac_table", [])
+                if not any(str(e.get("mac", "")).lower() == chassis.lower() for e in table):
+                    table.append({"mac": chassis.lower(), "vlan": self._mgmt_vlan})
+                    row["mac_table_count"] = len(table)
+        return out
+
+    def _lldp_setting_rows(self, rows):
+        """RTLP_LLDP's neighbours for firmware whose /lldp.json has no neighbours list."""
         if not self.lldp_neighbors:
             return []
         by_idx = {r["port_idx"]: r for r in rows}
@@ -128,8 +174,6 @@ class RtlPlaygroundBackend(polled.PolledBackend):
             out.append({"chassis_id": chassis, "is_wired": True, "local_port_idx": port,
                         "local_port_name": f"Port {port}", "port_id": f"Port {remote}" if remote else "",
                         "port_descr": ""})
-            # The controller finds a device on a port by its identity MAC in the port's MAC table. A device
-            # dragoman poses (its DEVICE_MAC differs from the wire) is not in the switch's own FDB, so add it.
             table = row.setdefault("mac_table", [])
             if not any(str(e.get("mac", "")).lower() == chassis.lower() for e in table):
                 table.append({"mac": chassis.lower(), "vlan": self._mgmt_vlan})

@@ -76,6 +76,21 @@ SAMPLE_L2_PAGE2 = [
     {"vlan": "014", "mac": "aa:bb:cc:dd:ee:02", "type": "l", "port": 6, "lag": 0, "idx": "0020"},
 ]
 
+# /lldp.json as firmware with LLDP reception reports it (RTLPlayground/firmware#589 + #593):
+# port 6 has a link, port 4 does not.
+SAMPLE_LLDP = {
+    "on": True,
+    "portStatus": [],
+    "neighbors": [
+        {"port": 6, "chassis": "04:da:d2:5e:ad:80", "portId": "Fa0/46",
+         "sysName": "Switch.localdomain", "portDesc": "FastEthernet0/46",
+         "mgmtAddr": "192.168.68.114", "caps": 4, "ttl": 100},
+        {"port": 4, "chassis": "28:70:4e:59:65:f5", "portId": "28:70:4e:59:65:f5",
+         "sysName": "FrontAPU7Pro", "portDesc": "eth0",
+         "mgmtAddr": "192.168.68.132", "caps": 12, "ttl": 90},
+    ],
+}
+
 
 class _MockState:
     def __init__(self):
@@ -89,6 +104,7 @@ class _MockState:
             20: {"untagged_members": [], "tagged_members": [6], "name": "cam", "pvid": []},
         }
         self.poe = json.loads(json.dumps(SAMPLE_POE))
+        self.lldp = {"on": True, "portStatus": []}
         self.require_auth = True
         self.deaf_to = None     # a command it answers OK and does not carry out, once
         self.cut_on = None      # a command after which it closes every connection without an answer
@@ -139,6 +155,12 @@ def _make_handler(state):
                 self._send_json(SAMPLE_TRAFFIC)
             elif parsed.path == "/poe.json":
                 self._send_json(state.poe)
+            elif parsed.path == "/lldp.json":
+                if state.lldp is None:
+                    self.send_response(404)
+                    self.end_headers()
+                else:
+                    self._send_json(state.lldp)
             elif parsed.path == "/vlanlist.json":
                 self._send_json({
                     "mgmt": state.mgmt_vlan,
@@ -719,23 +741,63 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertEqual(b.poe_budget(), 0)
         self.assertEqual(b.poe_status(), {})
 
-    def test_lldp_neighbours_from_the_setting(self):
-        os.environ["RTLP_LLDP"] = "6=02:00:00:00:00:29/46, 4=02:00:00:00:00:2a"
+    def test_lldp_neighbours_from_the_switch(self):
+        self.state.lldp = json.loads(json.dumps(SAMPLE_LLDP))
+        with mock.patch.dict(os.environ, {"RTLP_LLDP": "6=02:00:00:00:00:29/46"}):
+            b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+            b.tick()
+        # The switch's own list wins over RTLP_LLDP.
+        self.assertEqual(b.lldp(), [{"chassis_id": "04:DA:D2:5E:AD:80", "is_wired": True, "local_port_idx": 6,
+                                     "local_port_name": "Port 6", "port_id": "Fa0/46",
+                                     "port_descr": "FastEthernet0/46"}])
+        rows = {r["port_idx"]: r for r in b.table()}
+        self.assertEqual([m["mac"] for m in rows[6]["mac_table"]], ["aa:bb:cc:dd:ee:02", "04:da:d2:5e:ad:80"])
+        self.assertEqual(rows[6]["mac_table_count"], len(rows[6]["mac_table"]))
+        self.assertEqual(rows[4]["mac_table"], [])      # port 4 has no link: no entry, no MAC
+        # A neighbour already in the FDB is not added twice.
+        self.state.lldp["neighbors"][0]["chassis"] = "aa:bb:cc:dd:ee:02"
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         b.tick()
+        rows = {r["port_idx"]: r for r in b.table()}
+        self.assertEqual([m["mac"] for m in rows[6]["mac_table"]], ["aa:bb:cc:dd:ee:02"])
+
+    def test_lldp_neighbours_from_the_setting(self):
+        # Firmware without LLDP reception: /lldp.json has no neighbors key.
+        self.state.lldp = {"on": True, "portStatus": [{"port": 6, "name": "", "permitted": True}]}
+        with mock.patch.dict(os.environ, {"RTLP_LLDP": "6=02:00:00:00:00:29/46, 4=02:00:00:00:00:2a"}):
+            b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+            b.tick()
         self.assertEqual(b.lldp(), [{"chassis_id": "02:00:00:00:00:29", "is_wired": True, "local_port_idx": 6,
                                      "local_port_name": "Port 6", "port_id": "Port 46", "port_descr": ""}])
         rows = {r["port_idx"]: r for r in b.table()}
         self.assertIn("02:00:00:00:00:29", [m["mac"] for m in rows[6]["mac_table"]])
         self.assertEqual(rows[6]["mac_table_count"], len(rows[6]["mac_table"]))
-        self.assertEqual(rows[4]["mac_table"], [])      # port 4 has no link: no entry, no MAC
-        # A neighbour already in the FDB is not added twice.
-        os.environ["RTLP_LLDP"] = "6=aa:bb:cc:dd:ee:02"
+        self.assertEqual(rows[4]["mac_table"], [])
+        self.state.lldp = {"on": True, "portStatus": []}
+        with mock.patch.dict(os.environ, {"RTLP_LLDP": ""}):
+            b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+            b.tick()
+            self.assertEqual(b.lldp(), [])
+
+    def test_lldp_json_failure_does_not_break_reading(self):
+        self.state.lldp = None      # /lldp.json answers 404
+        with mock.patch.dict(os.environ, {"RTLP_LLDP": "6=02:00:00:00:00:29/46"}):
+            b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+            with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+                b.tick()
+        self.assertIn("/lldp.json unavailable", "\n".join(said.output))
+        self.assertEqual(len(b.table()), 6)     # ports still read
+        self.assertEqual([n["chassis_id"] for n in b.lldp()], ["02:00:00:00:00:29"])
+
+    def test_lldp_neighbour_aliases_and_resilience(self):
+        self.state.lldp = {"on": True, "neighbors": [
+            {"port": 6, "chassis_id": "04:da:d2:5e:ad:80", "port_id": "Fa0/46", "port_description": "FastEthernet0/46"},
+            {"port": "bad"}, {"port": 6, "chassis": ""}, "not a dict",
+        ]}
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         b.tick()
-        rows = {r["port_idx"]: r for r in b.table()}
-        self.assertEqual([m["mac"] for m in rows[6]["mac_table"]], ["aa:bb:cc:dd:ee:02"])
-        self.assertEqual((b.lldp()[0]["chassis_id"], b.lldp()[0]["port_id"]), ("AA:BB:CC:DD:EE:02", ""))
+        self.assertEqual([(n["chassis_id"], n["port_id"], n["port_descr"]) for n in b.lldp()],
+                         [("04:DA:D2:5E:AD:80", "Fa0/46", "FastEthernet0/46")])
 
     def test_wrong_password_backs_off(self):
         c = client_mod.Client("127.0.0.1", port=self.port, password="wrong")
