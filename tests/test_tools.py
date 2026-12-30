@@ -61,6 +61,9 @@ class CaptureJunos(unittest.TestCase):
                     <name>ge-0/0/0</name>
                     <description>keyboard room</description>
                     <unknown-option>$9$value-under-another-name</unknown-option>
+                    <split-option>
+                        $9$value-on-a-line-of-its-own
+                    </split-option>
                 </interface>
             </interfaces>
     </configuration>
@@ -94,9 +97,9 @@ esac
             self.assertNotIn(secret, saved)
         # Only the values went: the elements and everything else are as the switch sent them.
         removed = [line for line in self.INTERFACES.split("\n") if "$9$" in line or "plain-pap" in line]
-        self.assertEqual(len(removed), 4)
+        self.assertEqual(len(removed), 5)
         self.assertEqual([a for a, b in zip(self.INTERFACES.split("\n"), saved.split("\n")) if a != b], removed)
-        self.assertEqual(saved.count(">removed<"), 4)
+        self.assertEqual(saved.count("removed"), 5)
         self.assertIn("<authentication-key>removed</authentication-key>", saved)
         with open(os.path.join(out, "lacp.xml")) as fh:   # what is not configuration is saved as it came
             self.assertIn("<lacp-actor-key>7</lacp-actor-key>", fh.read())

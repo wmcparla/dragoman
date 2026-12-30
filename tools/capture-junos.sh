@@ -16,9 +16,9 @@ trap 'ssh "${opts[@]}" -O exit "$target" 2>/dev/null || true; rm -rf "$control"'
 ssh "${opts[@]}" -o ControlMaster=yes -o ControlPersist=300 -fN "$target"   # one login for every command
 
 failed=0
-no_keys() {   # an element named as a key, secret or password, or with an encrypted or hashed value, keeps only its name
+no_keys() {   # replaces the value of an element named as a key, secret or password, and any encrypted or hashed value
     sed -E -e 's#<([a-z0-9-]*(key|secret|password)[a-z0-9-]*)( [^>]*)?>[^<]*</\1>#<\1\3>removed</\1>#g' \
-        -e 's#>[[:space:]]*\$[0-9]\$[^<]*<#>removed<#g'
+        -e 's#\$[0-9]\$[^<"[:space:]]*#removed#g'
 }
 save() {   # NAME COMMAND [FILTER]
     if ssh -n "${opts[@]}" "$target" "$2" | "${3:-cat}" > "$out/$1" && grep -q '<rpc-reply' "$out/$1" \
