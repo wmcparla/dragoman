@@ -181,11 +181,11 @@ class Raw:
         """The agent's bond a port is in, or None."""
         return next((b for b, e in self.bonds.items() if name in names(e.get("slaves"))), None)
 
-    def members(self, kind, skip_disabled=True):
-        """{VLAN id: interfaces} of the static VLAN table, `kind` "tagged" or "untagged"."""
+    def members(self, kind):
+        """{VLAN id: interfaces} of the static VLAN table, `kind` "tagged" or "untagged". A disabled entry has none."""
         out = {}
         for v in self.vlans:
-            if not (skip_disabled and yes(v.get("disabled"))):
+            if not yes(v.get("disabled")):
                 for vid in vlan_ids(v["vlan-ids"]):
                     out.setdefault(vid, set()).update(names(v.get(kind)))
         return out
@@ -265,7 +265,7 @@ def operations(want, live, raw, ports):
     for name in added:
         p = next(want.ports[i] for i, c in carrier.items() if c == name)
         ops.append(("PUT", "/interface/bridge/port", {"bridge": bridge, "interface": name, **bridge_port(p)}))
-    now = {k: raw.members(k, skip_disabled=False) for k in ("tagged", "untagged")}
+    now = {k: raw.members(k) for k in ("tagged", "untagged")}
     target = {}
     for vid in set(now["tagged"]) | set(now["untagged"]) | {v for p in want.ports.values() for v in p.tagged} \
             | raw.routed:
@@ -275,15 +275,17 @@ def operations(want, live, raw, ports):
             tag.add(bridge)
         target[vid] = (tag, plain)
     for v in raw.vlans:
+        if yes(v.get("disabled")):
+            continue   # switched off by hand: it stays off, and a VLAN UniFi wants gets an entry of its own
         vids = vlan_ids(v["vlan-ids"])
         have = (names(v.get("tagged")), names(v.get("untagged")))
-        if all(target.get(x) == have for x in vids) and not yes(v.get("disabled")):
+        if all(target.get(x) == have for x in vids):
             for x in vids:
                 target.pop(x)
         elif len(vids) == 1 and next(iter(vids)) in target and any(target[next(iter(vids))]):
             tag, plain = target.pop(next(iter(vids)))
             ops.append(("PATCH", f"/interface/bridge/vlan/{v['.id']}",
-                        {"tagged": ",".join(sorted(tag)), "untagged": ",".join(sorted(plain)), "disabled": "no"}))
+                        {"tagged": ",".join(sorted(tag)), "untagged": ",".join(sorted(plain))}))
         else:   # one entry for several VLANs (written again one by one below), or a VLAN with no port left
             ops.append(("DELETE", f"/interface/bridge/vlan/{v['.id']}", None))
     for vid, (tag, plain) in sorted(target.items()):

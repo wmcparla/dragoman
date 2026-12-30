@@ -238,6 +238,20 @@ class RouterOSTest(unittest.TestCase):
         self.assertEqual(now["70"][0], "bridge")    # the switch's own VLAN interface keeps working
         self.assertEqual(now["50"][0], "x")
 
+    def test_an_entry_switched_off_by_hand_stays_off(self):
+        off = {".id": "*1", "bridge": "bridge", "vlan-ids": "30", "tagged": "bridge,sfp9", "untagged": "", "disabled": "true"}
+        self.sw.menus["/interface/bridge/vlan"].append(dict(off))
+        self.assertIs(self.b.apply(cfg()), True)
+        table = self.sw.menus["/interface/bridge/vlan"]
+        self.assertEqual(table[0], off)
+        # The VLAN UniFi wants has an entry of its own, without the bridge and the port that were switched off.
+        self.assertEqual([(v["tagged"], v["comment"]) for v in table[1:] if v["vlan-ids"] == "30"],
+                         [("ether1,ether2,ether3", "dragoman")])
+        n = len(self.writes())
+        self.assertIs(self.b.apply(cfg({2: {"name": "printer"}})), True)
+        self.assertEqual([c[1] for c in self.writes()[n:]], ["/interface/*2"])
+        self.assertEqual(table[0], off)
+
     def test_turning_vlan_filtering_on_is_never_harmless(self):
         self.sw.menus["/interface/bridge"][0]["vlan-filtering"] = "false"
         want = portcfg.parse(cfg(), 3)[0]

@@ -124,7 +124,8 @@ so that the CPU is not busy without a break.
 Setting something back to its default in the controller undoes it on the switch. A mapped port is the controller's: VLANs
 it carried by hand are removed once the first config is through. Everything else stays: ports not mapped, the bridge's
 own membership of a VLAN, and any VLAN with a VLAN interface on the bridge keeps the bridge as a member, so
-management in a VLAN goes on working.
+management in a VLAN goes on working. An entry of the VLAN table that you disabled stays disabled and as it is: a VLAN
+the controller wants on a port gets an entry of its own beside it, without the disabled one's members.
 
 VLAN filtering that is off holds the first push, because turning it on can cut off VLANs nobody told the bridge about.
 Turn it on yourself with the VLAN table filled in, or set `FIRST_PUSH=apply` and let the agent do it.
