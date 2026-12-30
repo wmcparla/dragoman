@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -315,6 +316,15 @@ class CheckOrExit(unittest.TestCase):
             settings.check_or_exit(dict(SIM, STATE_DIR=os.path.join(tmp, "new")), out=out)
             self.assertEqual(os.listdir(os.path.join(tmp, "new")), [])
         self.assertEqual(out.getvalue(), "")
+
+    def test_a_state_dir_it_makes_is_the_owners_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.umask(0o022)
+            try:
+                self.assertIsNone(settings.check_state_dir(os.path.join(tmp, "new", "state")))
+            finally:
+                os.umask(old)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(tmp, "new", "state")).st_mode), 0o700)
 
     @unittest.skipIf(os.getuid() == 0, "root writes anywhere")
     def test_an_unwritable_state_dir_stops_the_start(self):

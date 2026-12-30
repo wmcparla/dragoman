@@ -988,9 +988,10 @@ def _close(a, b):
 
 
 def check_state_dir(path):
-    """None when the agent can keep its state in `path`, or why not."""
+    """None when the agent can keep its state in `path`, or why not. A folder made here is the owner's alone: the names and
+    times of the files in it say whether the switch is adopted and when its config came."""
     try:
-        os.makedirs(path, exist_ok=True)
+        os.makedirs(path, mode=0o700, exist_ok=True)
         probe = os.path.join(path, ".write-test")
         with open(probe, "w") as fh:
             fh.write("ok")
