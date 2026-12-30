@@ -82,7 +82,7 @@ DEVICE_HOSTNAME={name}
 DEVICE_SSH_PORT=2222
 INFORM_URL={inform}
 """
-APPLY = """# 0: only log what would change. Before you set 1, read {docs}/{guide}.md
+APPLY = """# 0: only log what would change. `python changes.py` in the container turns it on, with some checks ({docs}/changes.md).
 {apply}=0
 """
 
@@ -387,7 +387,7 @@ def write(out, folder, env, version, guide, extra):
     text += "".join(f"{name}={env[name]}\n" for name in mine if name in env) + "".join(f"{k}={v}\n" for k, v in extra.items())
     apply = envfile.own_name(kind, "APPLY")
     if apply in settings.BY_NAME:
-        text += APPLY.format(docs=DOCS, guide=guide, apply=apply)
+        text += APPLY.format(docs=DOCS, apply=apply)
     found = envfile.parse(text)[0]
     with open(os.path.join(folder, discover.NAME)) as fh:
         errors = settings.validate(json.load(fh)["settings"] | found)[0]
@@ -433,7 +433,8 @@ Done: compose.yaml, and state/ with the settings and the password. Keep state/ p
 """
      dragoman then copies its port settings there. The log says what it wrote, and what it could not.""" if copied else ""}
 
-Nothing on the switch is changed until you turn changes on. How, and whether this switch can: {DOCS}/{guide}.md
+Nothing on the switch is changed until you turn changes on, once it looks right in UniFi{":  docker compose exec dragoman python changes.py" if envfile.own_name(kind, "APPLY") in settings.BY_NAME else "; this kind is only shown"}
+The guide for this switch: {DOCS}/{guide}.md
 To change a setting, edit state/switch.env and run `docker compose restart`. For another switch, run this again in another folder.""")
 
 

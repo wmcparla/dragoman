@@ -31,6 +31,7 @@ CHECK_EVERY = 60       # seconds between comparisons of the switch's config (dri
 REPAIR_EVERY = 600     # seconds between drift repairs
 STALE_MAX = 600        # seconds of failed reads before the agent stops informing
 ERRORS = (OSError, ValueError, TimeoutError)
+PENDING = "pending.json"   # what differs between the controller and the switch, for changes.py
 
 
 class NotCompared(ValueError):
@@ -52,6 +53,7 @@ class PolledBackend(Backend, abc.ABC):
         self.limits = {"max_vlan_count": 1000}
         self.pins = pin.Pins(state_dir, repin=repin, repin_var=repin_var)
         self.record = os.path.join(state_dir, f"{self.label}-applied.json")
+        self._pending_path = os.path.join(state_dir, PENDING)
         self.first = seed.FirstPush(state_dir, os.path.exists(self.record))
         api = controller_api.Controller.from_env()
         self.seeder = seed.Seeder(api, mac) if api and mac else None
@@ -208,6 +210,9 @@ class PolledBackend(Backend, abc.ABC):
         if news:
             for n in notes:
                 log.info("translator: %s", n)
+        # A held config is let through further down when what differs is harmless.
+        held = self.first.held and any(not harmless for *_, harmless in found)
+        self._tell(held, words, [] if held or self.read_only or self.apply_enabled or not found else self.refused(want, live))
         if self.first.held:
             if self.read_only:
                 # `found`, not `shown`: the switch's settings are still written into the controller
@@ -246,6 +251,15 @@ class PolledBackend(Backend, abc.ABC):
                 self.proven[kind] = self.proven.get(kind, 0) + 1
             log.info("translator: applied to %s, read back over a new connection", self.host)
         return result
+
+    def _tell(self, held, words, refused):
+        """Note for changes.py what differs. It has the names of ports, so it is not part of a report (facts.py)."""
+        try:
+            with open(os.open(self._pending_path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+                json.dump({"time": int(time.time()), "held": held, "differs": words, "refused": list(refused)}, fh)
+            os.replace(self._pending_path + ".tmp", self._pending_path)
+        except OSError as exc:
+            log.debug("%s: %s", self._pending_path, exc)
 
     def differs(self, want, seconds):
         """What still differs from `want` after so many seconds, in words; empty once the switch reads back as it."""

@@ -18,7 +18,7 @@ First prepare the switch as [its guide](../README.md#does-it-work-with-my-switch
 5. **whether dragoman may copy the switch's port settings into UniFi**, below
 
 Then it writes `compose.yaml` and the folder `state`, and says how to start. It only reads from the switch, writes nothing until every question is
-answered, and never touches a setup that is already in the folder. Changes are off: the container shows the switch, and logs what it would do.
+answered, and never touches a setup that is already in the folder. Changes are off: the container shows the switch, and logs what it would do. [Turning them on](changes.md) is a command too.
 
 - **The password** is in `state/switch.env`, which only you can read. Keep the `state` folder private, in backups too.
 - **To change a setting,** edit `state/switch.env` and run `docker compose restart`.
