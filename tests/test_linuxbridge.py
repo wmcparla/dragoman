@@ -309,13 +309,62 @@ class BridgeTest(unittest.TestCase):
         self.publish()
         self.assertFalse(self.unit.table_stale)
 
+    def flood(self, name, count):
+        return [fdb(name, "02:01:%02x:%02x:%02x:%02x" % tuple(i >> s & 255 for s in (24, 16, 8, 0))) for i in range(count)]
+
+    def test_a_port_with_too_many_learned_addresses_loses_only_its_client_list(self):
+        self.publish()
+        self.fdb += self.flood("lan", 80000)    # without the limit this is over MAX_BYTES and no reading at all
+        sample = self.collect()
+        self.assertEqual(sample["fdb_cut"], ["lan"])
+        self.assertEqual({entry["port"] for entry in sample["fdb"]}, {"wan", "spare"})
+        self.assertLess(len(json.dumps(sample)), 4096)
+        with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
+            self.publish(sample)
+        self.assertRegex(logged.output[0], "WARNING: linuxbridge: lan has learned more than 1024 addresses")
+        self.assertFalse(self.unit.table_stale)
+        lan, _, wan = self.unit.table()
+        self.assertEqual((lan["mac_table"], lan["up"], lan["rx_bytes"], wan["rx_bytes"]), ([], True, 1234, 1234))
+        self.assertEqual(len(self.unit.lldp()), 2)
+        with self.assertNoLogs("dragoman.linuxbridge", "INFO"):    # said once, not at every reading
+            self.publish(sample)
+        self.fdb = self.fdb[:9]
+        with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
+            self.publish()
+        self.assertIn("the clients on lan are shown again", logged.output[0])
+        self.assertEqual(len(self.unit.table()[0]["mac_table"]), 2)
+
+    def test_the_limit_counts_each_port_with_its_vlan_interfaces_and_spares_the_others(self):
+        with mock.patch.object(collector, "FDB_PORT_MAX", 4):
+            self.fdb += self.flood("wan", 9)
+            sample = self.collect()
+            self.assertEqual(sample["fdb_cut"], ["wan"])
+            self.assertEqual([entry["port"] for entry in sample["fdb"]], ["lan", "lan", "lan", "spare", "lan"])
+            with self.assertNoLogs("dragoman.linuxbridge", "INFO"):    # the uplink shows no clients anyway
+                self.publish(sample)
+            self.assertEqual(len(self.unit.table()[0]["mac_table"]), 2)
+            self.fdb.append(fdb("red", CHILD, "tagged"))    # a fifth on lan, learned on its VLAN interface
+            self.assertEqual(self.collect()["fdb_cut"], ["lan", "wan"])
+
+    def test_the_agent_applies_the_limit_to_a_collector_that_has_none(self):
+        sample = self.collect()
+        del sample["fdb_cut"]
+        sample["fdb"] += [{"port": "lan", "mac": entry["mac"], "vlan": None} for entry in self.flood("lan", 1023)]
+        with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
+            self.publish(sample)
+        self.assertIn("lan has learned more than 1024", logged.output[0])
+        self.assertFalse(self.unit.table_stale)
+        self.assertEqual(self.unit.table()[0]["mac_table"], [])
+        self.assertEqual(len(self.unit.lldp()), 2)
+
     def test_failed_read_keeps_the_last_whole_sample(self):
         self.publish()
         original = self.unit.table()
         bad = self.collect()
         del bad["ports"]["spare"]
         for sample in (bad, dict(self.collect(), fdb={}), dict(self.collect(), neighbors={}),
-                       dict(self.collect(), fdb=[dict(port="missing", mac=CLIENT, vlan=1)])):
+                       dict(self.collect(), fdb=[dict(port="missing", mac=CLIENT, vlan=1)]),
+                       dict(self.collect(), fdb_cut="lan"), dict(self.collect(), fdb_cut=["missing"])):
             self.publish(sample)
             self.assertIs(self.unit.table(), original)
             self.assertTrue(self.unit.table_stale)

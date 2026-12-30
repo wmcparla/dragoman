@@ -15,6 +15,7 @@ import portcfg
 log = logging.getLogger("dragoman.linuxbridge")
 MAX_BYTES = 4 * 1024 * 1024
 TIMEOUT = 30
+FDB_PORT_MAX = 1024    # as in the collector: a port with more learned addresses is shown without clients
 MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
 
@@ -40,12 +41,15 @@ def number(n):
 
 
 def addresses(entries, ports, uplink, native, own):
-    """No clients on the uplink. A MAC learned on two VLANs retains both entries."""
-    found = {name: set() for name in ports}
+    """{port: clients} and the ports with more than FDB_PORT_MAX entries, which get none.
+
+    No clients on the uplink. A MAC learned on two VLANs retains both entries."""
+    found, seen = {name: set() for name in ports}, dict.fromkeys(ports, 0)
     for entry in entries:
         port, mac, tag = entry["port"], entry["mac"], entry["vlan"]
         if port not in found:
             raise ValueError("unknown port in the forwarding table")
+        seen[port] += 1
         if port == uplink or not unicast(mac) or mac.lower() in own:
             continue
         if tag is None:
@@ -55,8 +59,9 @@ def addresses(entries, ports, uplink, native, own):
         if not 1 <= number(tag) <= 4094:
             raise ValueError("invalid VLAN in the bridge snapshot")
         found[port].add((mac.lower(), tag))
-    return {name: [{"mac": mac, "vlan": tag, "static": False} for mac, tag in sorted(macs)]
-            for name, macs in found.items()}
+    over = {name for name, n in seen.items() if n > FDB_PORT_MAX}
+    return {name: [{"mac": mac, "vlan": tag, "static": False} for mac, tag in sorted(macs) if name not in over]
+            for name, macs in found.items()}, over
 
 
 def neighbours(entries, live, own):
@@ -104,6 +109,7 @@ class LinuxBridgeBackend(polled.PolledBackend):
         self.expected = env["LINUXBRIDGE_CHASSIS"].lower()
         self.own = {(mac or "").lower(), self.expected}
         self.native = int(env["LINUXBRIDGE_NATIVE_VLAN"]) if "LINUXBRIDGE_NATIVE_VLAN" in env else None
+        self.cut = set()    # ports shown without clients, because they learned too many addresses
 
     async def _snapshot(self):
         # A dedicated key, no agent or user SSH config. The host forces the collector, whatever command is requested.
@@ -136,12 +142,24 @@ class LinuxBridgeBackend(polled.PolledBackend):
             raise ValueError("bridge members differ from LINUXBRIDGE_PORTS")
         if any(link.get("chassis") != self.expected for link in links.values()):
             raise ValueError("local LLDP identity differs from LINUXBRIDGE_CHASSIS")
-        clients = addresses(sample["fdb"], self.ports, self.ports[self.uplink - 1], self.native, self.own)
+        cut = sample.get("fdb_cut", [])    # ports the collector left out of the table; older collectors do not say
+        if not isinstance(cut, list) or any(name not in self.ports for name in cut):
+            raise ValueError("unknown port among those left out of the forwarding table")
+        uplink = self.ports[self.uplink - 1]
+        clients, over = addresses(sample["fdb"], self.ports, uplink, self.native, self.own)
+        cut = (over | set(cut)) - {uplink}
         rows = [physical(i, name, links[name], clients[name]) for i, name in enumerate(self.ports, 1)]
         live = {row["name"]: row["port_idx"] for row in rows if row["up"]}
         peers = neighbours(sample["neighbors"], live, self.own)
         uptime = number(sample["uptime"])
         self.chassis = self.expected
+        if cut != self.cut:
+            for name in sorted(cut - self.cut):
+                log.info("WARNING: linuxbridge: %s has learned more than %d addresses: its clients are not shown "
+                         "(docs/linuxbridge.md)", name, FDB_PORT_MAX)
+            for name in sorted(self.cut - cut):
+                log.info("linuxbridge: the clients on %s are shown again", name)
+            self.cut = cut
         return rows, {"uptime": uptime}, peers, {}
 
     def read_config(self):
