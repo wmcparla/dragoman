@@ -206,6 +206,20 @@ def look(env, state_dir, chassis=None):
                     likely and likely["port_idx"], b.chassis or chassis)
 
 
+def vlans(env, state_dir):
+    """The VLANs the switch's ports are in, or None when its backend does not tell."""
+    with backend(env, state_dir) as b:
+        if not hasattr(b, "read_config"):
+            return None
+        if hasattr(b, "read_state"):
+            b.read_state()           # some learn their ports there
+        live = b.read_config()
+    out = set()
+    for p in live.ports.values():
+        out |= {p.native} - {None} | ((live.vlans or set()) if p.tagged == portcfg.ALL else set(p.tagged))
+    return out
+
+
 def front_ports(env, state_dir, say):
     """(the list for LISTED, a MAC of the switch's own or None)"""
     if env["DEVICE_BACKEND"] == "junos":

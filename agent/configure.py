@@ -18,6 +18,7 @@ import sys
 import tempfile
 import urllib.parse
 
+import controller_api
 import discover
 import envfile
 import pin
@@ -318,6 +319,66 @@ def informs():
             return url
 
 
+def copying(env, folder):
+    """Offer to let dragoman copy the switch's own port settings into UniFi (seed.py). The settings for it; empty for no."""
+    show(f"""
+A switch that is new in UniFi has every port at its defaults there. Somebody has to put in the names and VLANs it has now, port by port.
+dragoman can do that for you once you have adopted it. For that it needs an administrator's key or login of your controller, which it keeps in
+this folder. In UniFi it changes only this one device. More: {DOCS}/seed.md
+""")
+    if not yes("Let dragoman copy them", "y"):
+        return {}
+    host = urllib.parse.urlsplit(env["INFORM_URL"]).hostname
+    found = controller_api.find(host)
+    if not found:
+        show(f"  No UniFi web interface was found at {host}, so this is left out. {DOCS}/seed.md has the settings for it.")
+        return {}
+    url, console, name, digest = found
+    show(f"  Found {name} at {url}, with certificate sha256 {digest}")
+    show("  From now on only this certificate is accepted.")
+    while True:
+        given = {"CONTROLLER_URL": url, "CONTROLLER_PIN": digest}
+        if console:
+            show('  Make a key in UniFi: Integrations (in some versions under Settings > Control Plane), "Create API Key".')
+            given["CONTROLLER_API_KEY"] = ask("The API key (not shown)", secret, read=getpass.getpass)
+        else:
+            given["CONTROLLER_USER"] = ask("A local administrator's user name", login_name)
+            given["CONTROLLER_PASS"] = ask("The password (not shown)", secret, read=getpass.getpass)
+        try:
+            api = controller_api.Controller.from_env(given)
+            sites = api.sites()
+            if len(sites) > 1:
+                show("\n  Which site is the switch for?\n")
+                for i, (_, words) in enumerate(sites, start=1):
+                    show(f"  {i:>3}  {words}")
+                site = sites[ask("\nIts number", number(len(sites))) - 1][0]
+            else:
+                site = sites[0][0] if sites else "default"
+            if site != "default":
+                given["CONTROLLER_SITE"] = site
+            networks = controller_api.Controller.from_env(given).networks()
+        except (controller_api.APIError, ValueError) as exc:
+            show(f"  That did not work: {exc}")
+            if yes("Try again", "y"):
+                continue
+            return {}
+        show("  It works.")
+        missing = sorted(lacking(env, folder, networks))
+        if missing:
+            one = len(missing) == 1
+            show(f"\n  UniFi has no network for VLAN{'' if one else 's'} {', '.join(map(str, missing))}, which the switch uses. Create {'it' if one else 'them'} in UniFi "
+                 "first (Settings > Networks);\n  a port in such a VLAN is not copied until then.")
+        return given
+
+
+def lacking(env, folder, networks):
+    """The VLANs on the switch's ports that UniFi has no network for."""
+    try:
+        return (discover.vlans(env, folder) or set()) - set(networks)
+    except (OSError, ValueError, KeyError):
+        return set()             # a hint only
+
+
 def write(out, folder, env, version, guide, extra):
     """The settings into `folder`, `folder` to its place, and the compose file last."""
     kind = env["DEVICE_BACKEND"]
@@ -358,6 +419,8 @@ def talk(out, version):
         env["DEVICE_HOSTNAME"] = name_of(env, folder) if kind == "routeros" else kind.replace("_", "-")
         env[own(kind, "UPLINK")] = uplink(env, seen)
         env["INFORM_URL"] = informs()
+        copied = copying(env, folder) if kind != "snmp" else {}          # that one tells UniFi no names or VLANs
+        extra = {**extra, **copied}
         write(out, folder, env, version, guide, extra)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -366,7 +429,9 @@ Done: compose.yaml, and state/ with the settings and the password. Keep state/ p
 
   1. Start it:          docker compose up -d
   2. Read its log:      docker compose logs -f
-  3. Adopt "{env['DEVICE_HOSTNAME']}" in UniFi, and set its ports there as the switch has them now.
+  3. Adopt "{env['DEVICE_HOSTNAME']}" in UniFi{", and set its ports there as the switch has them now" if not copied else ""}.{
+"""
+     dragoman then copies its port settings there. The log says what it wrote, and what it could not.""" if copied else ""}
 
 Nothing on the switch is changed until you turn changes on. How, and whether this switch can: {DOCS}/{guide}.md
 To change a setting, edit state/switch.env and run `docker compose restart`. For another switch, run this again in another folder.""")

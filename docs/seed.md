@@ -61,6 +61,8 @@ With API access to the controller, the agent writes the switch's own settings fo
 record, so the controller's next config describes the switch as it is and passes the hold. Only ports with a
 blocking difference are written, each with every field below; other keys of an override (PoE, 802.1X) are kept.
 
+[The setup command](setup.md#copying-the-port-settings-into-unifi) finds these settings and tries them. By hand:
+
 | Setting | Meaning |
 |---|---|
 | `CONTROLLER_URL` | `https://<controller>[:port]`; unset, nothing is seeded and the operator sets the ports by hand (the hold ends by itself when they match) |

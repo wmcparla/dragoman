@@ -25,7 +25,7 @@ class Case(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.out = tmp.name
 
-    def talk(self, typed, passwords=(SECRET,), certificate=("certificate sha256 ab",), said=None, likely=1, unifi=(True,), uid=None):
+    def talk(self, typed, passwords=(SECRET,), certificate=("certificate sha256 ab",), said=None, likely=1, unifi=(True,), uid=None, copied=None):
         """Run it with these answers typed. Each of `certificate` and `unifi` is what one try gives, an exception included."""
         typed, passwords, out = iter(typed), iter(passwords), io.StringIO()
 
@@ -54,7 +54,7 @@ class Case(unittest.TestCase):
         certificate, unifi, said = list(certificate), list(unifi), list(said or [])
         with mock.patch.object(configure, "fingerprint", pinned), mock.patch.object(discover, "ask", ask), mock.patch.object(discover, "front_ports", lambda env, *a: (spec[env["DEVICE_BACKEND"]], None)), \
                 mock.patch.object(configure, "name_of", lambda *a: "rack-switch"), mock.patch.object(discover, "look", look), \
-                mock.patch.object(configure, "controller", side_effect=unifi), mock.patch.object(configure, "OUT", self.out), \
+                mock.patch.object(configure, "controller", side_effect=unifi), mock.patch.object(configure, "OUT", self.out), mock.patch.object(configure, "copying", lambda *a: copied or {}), \
                 mock.patch("builtins.input", lambda _: self.next(typed)), mock.patch.object(configure.getpass, "getpass", lambda _: self.next(passwords)), \
                 mock.patch.object(configure.logging, "disable"), mock.patch.object(configure.os, "umask"), mock.patch("sys.stdout", out), \
                 mock.patch.dict(os.environ, {"DRAGOMAN_VERSION": "0.26.0"}), \
@@ -192,6 +192,69 @@ class Talking(Case):
     def test_an_enable_password_is_kept(self):
         self.talk(["9", "192.0.2.10", "", "", "192.0.2.1"], passwords=[SECRET, "s3cret-too"])
         self.assertEqual(envfile.parse(self.read("state", "switch.env"))[0]["EDGESWITCH_ENABLE_PW"], "s3cret-too")
+
+
+    def test_the_controllers_settings_are_kept_with_the_others(self):
+        given = {"CONTROLLER_URL": "https://192.0.2.1", "CONTROLLER_PIN": "ab" * 32, "CONTROLLER_API_KEY": "s3cret-key"}
+        code, out = self.talk(GOOD, copied=given)
+        self.assertEqual(code, 0, out)
+        self.assertIn("then copies its port settings", out)
+        self.assertNotIn("set its ports there", out)
+        env = {"STATE_DIR": os.path.join(self.out, "state")}
+        settings.check_or_exit(env, out=io.StringIO())
+        self.assertLessEqual(given.items(), env.items())
+        self.assertNotIn("s3cret", self.read("compose.yaml"))
+
+
+class Copying(unittest.TestCase):
+    CONSOLE = ("https://192.0.2.1", True, "Office\x1b[2J", "ab" * 32)
+    HOSTED = ("https://192.0.2.1:8443", False, "UniFi Network 10.6.109", "cd" * 32)
+
+    def copy(self, typed, passwords=("s3cret-key",), found=CONSOLE, sites=(("default", "Default"),), networks=(1, 20), used=(1, 20)):
+        typed, passwords, out, asked = iter(typed), iter(passwords), io.StringIO(), []
+
+        class Api:
+            def __init__(self, given):
+                asked.append(dict(given))
+
+            def sites(self):
+                if "wrong" in str(asked[-1]):
+                    raise configure.controller_api.APIError("the key or login is refused (HTTP 401)")
+                return list(sites)
+
+            def networks(self):
+                return dict.fromkeys(networks, "id")
+        with mock.patch.object(configure.controller_api, "find", return_value=found), mock.patch.object(configure.controller_api.Controller, "from_env", Api), \
+                mock.patch.object(discover, "vlans", return_value=None if used is None else set(used)), mock.patch("sys.stdout", out), \
+                mock.patch("builtins.input", lambda _: next(typed)), mock.patch.object(configure.getpass, "getpass", lambda _: next(passwords)):
+            got = configure.copying({"INFORM_URL": "http://192.0.2.1:8080/inform"}, "/nowhere")
+        self.assertNotIn("s3cret", out.getvalue())
+        return got, out.getvalue()
+
+    def test_a_console_takes_a_key(self):
+        got, out = self.copy([""])
+        self.assertEqual(got, {"CONTROLLER_URL": "https://192.0.2.1", "CONTROLLER_PIN": "ab" * 32, "CONTROLLER_API_KEY": "s3cret-key"})
+        self.assertIn("ab" * 32, out)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("no network for", out)
+
+    def test_a_self_hosted_one_takes_a_login_and_a_site(self):
+        got, _ = self.copy(["y", "admin", "3", "2"], ("s3cret-pw",), self.HOSTED, (("default", "Home"), ("x1y2", "Cabin")))
+        self.assertEqual((got["CONTROLLER_USER"], got["CONTROLLER_PASS"], got["CONTROLLER_SITE"]), ("admin", "s3cret-pw", "x1y2"))
+        self.assertNotIn("CONTROLLER_API_KEY", got)
+
+    def test_vlans_without_a_network_are_named(self):
+        self.assertIn("no network for VLANs 30, 40,", self.copy([""], used=(1, 30, 40))[1])
+        self.assertIn("no network for VLAN 30,", self.copy([""], used=(1, 30))[1])
+        self.assertNotIn("no network for", self.copy([""], used=None)[1])
+
+    def test_no_or_not_found_or_refused(self):
+        self.assertEqual(self.copy(["n"], [])[0], {})
+        got, out = self.copy([""], [], None)
+        self.assertEqual(got, {})
+        self.assertIn("No UniFi web interface", out)
+        self.assertEqual(self.copy(["", "n"], ["wrong"])[0], {})
+        self.assertEqual(self.copy(["", "y"], ["wrong", "s3cret-key"])[0]["CONTROLLER_API_KEY"], "s3cret-key")
 
 
 class Parts(unittest.TestCase):

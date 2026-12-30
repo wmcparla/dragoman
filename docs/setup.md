@@ -15,6 +15,7 @@ First prepare the switch as [its guide](../README.md#does-it-work-with-my-switch
 2. **its address and login.** The password is not shown as you type
 3. **the port that leads to your router.** It lists the ports with their links and how many devices are behind each, and suggests one
 4. **your controller's address**, and checks that a UniFi controller answers there
+5. **whether dragoman may copy the switch's port settings into UniFi**, below
 
 Then it writes `compose.yaml` and the folder `state`, and says how to start. It only reads from the switch, writes nothing until every question is
 answered, and never touches a setup that is already in the folder. Changes are off: the container shows the switch, and logs what it would do.
@@ -23,6 +24,21 @@ answered, and never touches a setup that is already in the folder. Changes are o
 - **To change a setting,** edit `state/switch.env` and run `docker compose restart`.
 - **A second switch** gets a folder and a container of its own: run it again there.
 - **As root,** the container still runs as an ordinary user (uid 1000).
+
+## Copying the port settings into UniFi
+
+A switch that is new in UniFi has every port at its defaults there. Before UniFi may change the switch, each port needs the name and VLANs it has now. Say yes, and dragoman
+writes them as soon as you have adopted the switch, also while changes are off. It works for ports, their names and VLANs, and what else UniFi has a setting for
+([all of it](seed.md)). In UniFi it changes only this one device.
+
+- **A UniFi console** (UDM, Cloud Gateway, UniFi OS Server) takes an API key: Integrations, "Create API Key". In some versions it is under Settings > Control Plane.
+- **A self-hosted controller** takes the login of a local administrator, without two-factor sign-in.
+- Setup finds the web interface, shows its certificate, tries the key, and asks for the site when there are several.
+- **It names the VLANs UniFi has no network for.** Create those networks in UniFi; the ports in them are copied within a minute.
+- The key or login is an administrator's, and it is kept in `state/switch.env`. When the log says that the controller's config matches the switch, you can delete the
+  `CONTROLLER_` lines there and restart.
+
+A switch read over SNMP is only shown, so there is nothing to copy.
 
 ## Which switches
 

@@ -153,6 +153,19 @@ class Controller:
             return answer.get("data", [])
         raise APIError(f"{method} {path}: not authorised")
 
+    # --- what setup uses (configure.py) ---------------------------------------------------------------
+    def sites(self):
+        """[(short name, the name people see)] of the sites this login can see."""
+        if not self.api_key and not self._logged_in:
+            self._login()
+        try:
+            answer = self._request("GET", f"{self.prefix}/api/self/sites")
+        except urllib.error.HTTPError as exc:
+            raise APIError(f"the key or login is refused (HTTP {exc.code})") from None
+        except (OSError, ValueError) as exc:
+            raise APIError(str(exc)) from None
+        return [(str(s["name"]), str(s.get("desc") or s["name"])) for s in answer.get("data", []) if s.get("name")]
+
     # --- what the agent uses --------------------------------------------------------------------------
     def device(self, mac):
         """The device record for `mac` (stat/device; Network 11 has no GET on rest/device), or None."""
@@ -180,6 +193,30 @@ class Controller:
         if not device_id:
             raise APIError("the device has no record id yet (still pending adoption)")
         self.call("PUT", f"rest/device/{device_id}", fields)
+
+
+WEB = ((443, "/api/system"), (11443, "/api/system"), (8443, "/status"))      # a console, UniFi OS Server, a self-hosted controller
+
+
+def find(host, timeout=5):
+    """(URL, whether it is a UniFi OS console, what it calls itself, its certificate's SHA-256) of the controller at `host`, or
+    None. Nothing secret is sent: a console says its name, and a self-hosted controller its version, to anybody."""
+    for port, path in WEB:
+        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=ssl._create_unverified_context())
+        try:
+            conn.connect()
+            digest = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest()
+            conn.request("GET", path)
+            answer = json.loads(conn.getresponse().read(1 << 20))
+            if path == "/status" and answer["meta"]["rc"] == "ok":
+                return f"https://{host}:{port}", False, f"UniFi Network {answer['meta'].get('server_version', '')}".strip(), digest
+            if path == "/api/system" and "hardware" in answer:
+                return f"https://{host}" + (f":{port}" if port != 443 else ""), True, str(answer.get("name") or "a UniFi console"), digest
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            continue
+        finally:
+            conn.close()
+    return None
 
 
 def _message(exc):
