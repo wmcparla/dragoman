@@ -57,7 +57,7 @@ class Refused(ValueError):
 
 class Rest:
     """The switch's REST API. Each request has a connection of its own, except inside `with rest:`, where they share one:
-    on a small switch's CPU the TLS handshake costs more than most answers."""
+    on a small switch's CPU the TLS handshake costs more than most answers. An answer has webread.ANSWER_TIME to be complete."""
 
     def __init__(self, host, port, user, password, pins):
         self.connect = lambda: pins.https(host, port, TIMEOUT)
@@ -80,9 +80,12 @@ class Rest:
         if conn.sock:
             conn.sock.settimeout(self.timeout)
         try:
-            conn.request(method, "/rest" + path, None if body is None else json.dumps(body).encode(), self.headers)
-            answer = conn.getresponse()
-            status, raw = answer.status, webread.read(answer)
+            if not conn.sock:
+                conn.connect()
+            with webread.within([conn.sock]):   # the timeout counts from the last byte only
+                conn.request(method, "/rest" + path, None if body is None else json.dumps(body).encode(), self.headers)
+                answer = conn.getresponse()
+                status, raw = answer.status, webread.read(answer)
             done = True
         except http.client.HTTPException as exc:
             raise ConnectionError(f"{method} {path}: {type(exc).__name__} {exc}".rstrip()) from None

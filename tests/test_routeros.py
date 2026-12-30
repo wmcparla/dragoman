@@ -787,6 +787,15 @@ class SwitchHandler(http.server.BaseHTTPRequestHandler):
         SwitchHandler.seen.append(self.headers.get("Authorization"))
         if self.path == "/rest/slow":
             time.sleep(0.5)
+        if self.path == "/rest/drip":   # an answer a byte at a time, each well inside the connection's timeout
+            self.send_response(200)
+            self.end_headers()
+            self.close_connection = True
+            with contextlib.suppress(OSError):
+                for _ in range(60):
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+            return
         if self.path == "/rest/drop":
             self.close_connection = True
             return
@@ -853,6 +862,16 @@ class RestTest(unittest.TestCase):
                 self.rest.timeout = 0.1
                 with self.assertRaises(TimeoutError):
                     self.rest("GET", "/slow")
+
+    def test_an_answer_a_byte_at_a_time_does_not_hold_the_agent(self):
+        for shared in (False, True):
+            with self.subTest(shared=shared), self.rest if shared else contextlib.nullcontext(), \
+                    mock.patch.object(routeros.webread, "ANSWER_TIME", 0.3):
+                began = time.monotonic()
+                with self.assertRaises(routeros.webread.AnswerTooSlow):
+                    self.rest("GET", "/drip")
+                self.assertLess(time.monotonic() - began, 5)
+                self.assertEqual(self.rest("GET", "/x"), {"ok": "true"})   # over a new connection
 
     def test_another_certificate_never_gets_the_password(self):
         with self.rest:
