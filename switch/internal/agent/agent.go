@@ -63,7 +63,6 @@ type Agent struct {
 	interval time.Duration     // the controller's inform interval
 	failures int               // informs in a row with no answer, for the back-off
 	guard    exchange.Guard    // refuses played-back answers
-	synced   func() bool       // whether the clock was set from the network
 	logged   map[string]string // the last message of each kind logged once, so repeats stay quiet
 
 	show         openwrt.Show // the switch's network config, read once per inform
@@ -151,7 +150,7 @@ type probation struct {
 // New makes the agent for a switch with the ports of layout that does features. state is what exchange.LoadState returned (nil for a device never adopted).
 func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, host Host, tel telemetry.Reader,
 	nb Neighbours, state *inform.SessionState, logger *log.Logger) (*Agent, error) {
-	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now, synced: exchange.ClockSynced,
+	a := &Agent{cfg: cfg, layout: layout, features: features, host: host, tel: tel, nb: nb, log: logger, now: time.Now,
 		portWait: portWait, interval: defaultInterval, logged: map[string]string{}, learned: map[string]time.Time{},
 		notAll:   map[string]bool{},
 		poeCycle: map[string]time.Time{}, poeTries: map[string]int{}}
@@ -177,8 +176,7 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 	if a.counterBase, err = loadCounterBase(cfg.StateDir, a.bootID()); err != nil {
 		a.log.Printf("counter resets not read (%v): totals are reported from the chip's counters", err)
 	}
-	a.guard = exchange.Guard{Dir: cfg.StateDir, Now: func() time.Time { return a.now() }, Synced: func() bool { return a.synced() },
-		Log: a.log.Printf, Once: a.logOnce}
+	a.guard = exchange.Guard{Dir: cfg.StateDir, Once: a.logOnce}
 	if err = a.guard.Load(); err != nil {
 		return nil, err
 	}

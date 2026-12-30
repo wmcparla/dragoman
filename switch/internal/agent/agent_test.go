@@ -514,7 +514,7 @@ func TestAReplayedAnswerIsIgnored(t *testing.T) {
 	if !r.a.session.Adopted() {
 		t.Fatal("a played-back setdefault was taken")
 	}
-	r.logged(t, `answer ignored: "setdefault" answer not newer than the last one`)
+	r.logged(t, `answer ignored: "setdefault" answer of 2026-12-21 15:14:30 UTC not newer than the last one, of 2026-12-21 15:14:34 UTC`)
 }
 
 // TCShow knows the ports' root qdisc.

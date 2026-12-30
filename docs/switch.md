@@ -864,8 +864,14 @@ Answers are read with the key the inform was sent with and must be AES-GCM (`doc
 answer over 2 MB or one that would decompress past 8 MB is refused. On an adopted key, an answer whose
 `server_time_in_utc` is not newer than the last one taken is ignored as a replay. The mark is
 saved before the answer is acted on, so a recorded Restart does not work again after the restart; a config that comes back
-unchanged with every answer is written once. An answer older than a mark that lies in the future (a controller whose clock
-was wrong) is taken again only if its own time is right by the switch's clock, and that has been set from a time server.
+unchanged with every answer is written once. The mark only rises, whatever the switch's clock shows: that is set by a time
+server, whose answer is not sealed with the key, so a clock set back to the day of a recording does not let it in. A
+controller whose clock was set back is therefore ignored until it passes the mark, and the log names both times
+(`"setparam" answer of 2026-03-01 10:00:00 UTC not newer than the last one, of 2031-03-01 10:00:00 UTC`). If the mark is
+far ahead because the controller's clock was wrong when an answer was taken, either adopt the switch again (Forget in the
+controller, delete `state.json`, restart the service, adopt: answers recorded before are sealed with the old key) or
+delete `answered.json` and restart the service, on a network you trust: until the controller's next answer is taken, a
+recorded one could be played back.
 After an inform that fails, the next waits 10 s, doubling to a minute.
 
 The HTTP exchange is written out in `switch/internal/exchange/transport.go` rather than taken from Go's `net/http`,

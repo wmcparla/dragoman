@@ -112,8 +112,7 @@ func New(ctx context.Context, set Settings, ios Shell, conf Configurer, logger *
 	}
 	a.session = inform.NewSessionWith(desc, set.InformURL, a.now(), inform.SessionOptions{
 		Payload: inform.PayloadFunc(a.fill), Resume: state, OnChange: exchange.SaveState(set.StateDir), DeferCfgVersion: true})
-	a.guard = exchange.Guard{Dir: set.StateDir, Now: func() time.Time { return a.now() }, Synced: exchange.ClockSynced,
-		Log: logger.Printf, Once: a.logOnce}
+	a.guard = exchange.Guard{Dir: set.StateDir, Once: a.logOnce}
 	if err := a.guard.Load(); err != nil {
 		return nil, err
 	}

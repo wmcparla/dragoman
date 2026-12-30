@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"oddparts.dev/unifi-emu/inform"
@@ -27,17 +26,11 @@ type replayMark struct {
 	config [sha256.Size]byte // the last setparam taken, without its time
 }
 
-// clockLead is how far a controller's clock may be from the switch's to be taken for right.
-const clockLead = 5 * time.Minute
-
 // Guard refuses answers that were played back.
 type Guard struct {
-	Dir    string // where the mark is kept
-	Now    func() time.Time
-	Synced func() bool // whether the clock was set from the network
-	Log    func(format string, args ...any)
-	Once   func(kind, format string, args ...any) // logs a message of a kind when it differs from the last; "" clears it
-	mark   replayMark
+	Dir  string                                 // where the mark is kept
+	Once func(kind, format string, args ...any) // logs a message of a kind when it differs from the last; "" clears it
+	mark replayMark
 }
 
 // Load reads the mark an earlier run left.
@@ -70,21 +63,13 @@ func loadMark(dir string) (replayMark, error) {
 	return m, nil
 }
 
-// ClockSynced says whether the kernel's clock has been set from a time server. A switch has no clock of its own: until
-// then it shows some time in the past.
-func ClockSynced() bool {
-	const timeError = 5 // TIME_ERROR: not synchronised
-	var t syscall.Timex
-	state, err := syscall.Adjtimex(&t)
-	return err == nil && state != timeError
-}
-
 // Replayed says why an answer on an adopted key is one the agent has had before, or "": every answer but a noop carries
 // the controller's clock, and only a newer one is taken. The mark is saved before the answer is acted on, or a recorded
 // Restart would work again after each restart it causes.
 //
-// A controller whose clock was once far in the future would never be heard again. An older answer is therefore taken when
-// the mark is ahead of the switch's clock and the answer is not, but only once that clock is known to be right.
+// The mark only rises, whatever the switch's own clock shows: a time server's word is not sealed with the key, so a clock
+// set back to the day of a recording must not let it in. A controller whose clock was ahead is therefore not heard until it
+// passes the mark, or until the mark is deleted or the device adopted again (docs/switch.md, "Inform").
 func (g *Guard) Replayed(plain []byte, key string) string {
 	if key == inform.DefaultKey {
 		return ""
@@ -108,11 +93,7 @@ func (g *Guard) Replayed(plain []byte, key string) string {
 		return ""
 	}
 	if sent <= last.Time {
-		now, lead := g.Now().UnixMilli(), clockLead.Milliseconds()
-		if last.Time <= now+lead || sent > now+lead || sent < now-lead || !g.Synced() {
-			return fmt.Sprintf("%q answer not newer than the last one (played back?)", r.Type)
-		}
-		g.Log("the controller's clock went back to %s: taken as set right", time.UnixMilli(sent).Format(time.DateTime))
+		return fmt.Sprintf("%q answer of %s not newer than the last one, of %s (played back?)", r.Type, utc(sent), utc(last.Time))
 	}
 	next := replayMark{Key: last.Key, Time: sent}
 	// A config the switch refuses comes back with every answer. One that differs only in its time changes nothing, now or
@@ -132,6 +113,11 @@ func (g *Guard) Replayed(plain []byte, key string) string {
 		g.Once("mark", "")
 	}
 	return ""
+}
+
+// utc is a controller's time as a log line shows it.
+func utc(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05 UTC")
 }
 
 // configSum is a setparam without its time.

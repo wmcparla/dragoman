@@ -29,7 +29,7 @@ func (r *rig) restart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.now, a.synced, a.Loops = r.a.now, r.a.synced, r.a.Loops
+	a.now, a.Loops = r.a.now, r.a.Loops
 	r.a = a
 }
 
@@ -152,10 +152,9 @@ func plainAt(at time.Time, rest string) []byte {
 
 func TestReplayMarkOutlivesARestart(t *testing.T) {
 	r := newRig(t, true, true)
-	r.a.synced = func() bool { return false } // a switch has no clock of its own
 	real := r.now
 	reboot := plainAt(real, `"_type":"reboot"`)
-	r.now = real.Add(-30 * 24 * time.Hour)
+	r.now = real.Add(-30 * 24 * time.Hour) // a switch has no clock of its own
 	if why := r.a.guard.Replayed(reboot, siteKey); why != "" {
 		t.Fatal(why)
 	}
@@ -179,21 +178,40 @@ func TestReplayMarkOutlivesARestart(t *testing.T) {
 	}
 }
 
-// A controller whose clock was wrong is heard again once it is right, but only by a switch that knows the time.
-func TestAControllersClockSetRight(t *testing.T) {
+// The mark only rises. A switch whose clock is set back to the day of a recording does not take it again, and a controller
+// whose clock was ahead is heard once the mark file is deleted, not because the switch's clock says it is right now.
+func TestTheSwitchsClockLowersNoMark(t *testing.T) {
 	r := newRig(t, true, true)
-	r.a.synced = func() bool { return false }
-	r.a.guard.Replayed(plainAt(r.now.Add(9000*time.Hour), `"_type":"cmd"`), siteKey)
-	right := plainAt(r.now, `"_type":"cmd"`)
+	day := r.now
+	recorded := plainAt(day, `"_type":"reboot"`)
+	for _, taken := range [][]byte{recorded, plainAt(day.Add(24*time.Hour), `"_type":"cmd"`)} {
+		if why := r.a.guard.Replayed(taken, siteKey); why != "" {
+			t.Fatal(why)
+		}
+	}
+	r.now = day.Add(time.Minute) // set back by a time server, which needs no key
+	why := r.a.guard.Replayed(recorded, siteKey)
+	if want := day.Add(24 * time.Hour).UTC().Format(time.DateTime); !strings.Contains(why, want) {
+		t.Fatalf("played back with the clock set back, or the mark's time is not named: %q", why)
+	}
+	r.restart(t)
+	if r.a.guard.Replayed(recorded, siteKey) == "" {
+		t.Fatal("played back after a restart with the clock set back")
+	}
+
+	r.now = day
+	r.a.guard.Replayed(plainAt(day.Add(9000*time.Hour), `"_type":"cmd"`), siteKey) // the controller's clock is wrong
+	right := plainAt(day.Add(48*time.Hour), `"_type":"cmd"`)
+	r.now = day.Add(48 * time.Hour)
 	if r.a.guard.Replayed(right, siteKey) == "" {
-		t.Fatal("taken without knowing the time")
+		t.Fatal("an answer older than the mark is taken on the word of the switch's clock")
 	}
-	r.a.synced = func() bool { return true }
-	if r.a.guard.Replayed(plainAt(r.now.Add(-time.Hour), `"_type":"cmd"`), siteKey) == "" {
-		t.Fatal("an old one is taken")
+	if err := os.Remove(filepath.Join(r.dir, exchange.MarkFile)); err != nil {
+		t.Fatal(err)
 	}
+	r.restart(t)
 	if why := r.a.guard.Replayed(right, siteKey); why != "" {
-		t.Fatal(why)
+		t.Fatal("refused with the mark file deleted:", why)
 	}
 	if r.a.guard.Replayed(right, siteKey) == "" {
 		t.Fatal("taken twice")
