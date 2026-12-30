@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -34,6 +35,16 @@ class Parsing(unittest.TestCase):
     def test_fields(self):
         got = me.fields(text("show ap config general AP-North"))
         self.assertEqual((got["AP Model"], got["IP NetMask"], got["AP Mode"]), ("AIR-AP2802I-E-K9", "255.255.255.0", "FlexConnect"))
+
+    def test_fields_of_odd_lines(self):
+        self.assertEqual(me.fields("  Name : ..... a.b ..  \n::.. x\nNo dots: here\n.Dot first.. x\nA.. \nA.. again\nB. C...\tz"),
+                         {"Name": "a.b ..", ":": "x", "A": "", "B. C": "\tz"})
+
+    def test_a_long_line_without_dots_costs_no_time(self):
+        line = "A" + " " * 40000 + "x\n"    # the regular expression this replaced took over ten seconds on it
+        start = time.perf_counter()
+        self.assertEqual(me.fields(line * 20 + "Name.... AP-North"), {"Name": "AP-North"})
+        self.assertLess(time.perf_counter() - start, 2)
 
     def test_uptime(self):
         self.assertEqual(me.seconds("136 days, 14 h 18 m 38 s"), 136 * 86400 + 14 * 3600 + 18 * 60 + 38)

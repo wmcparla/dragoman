@@ -113,9 +113,11 @@ def fields(text):
     """{label: value} of the `Label....... value` lines; the first of a repeated label."""
     out = {}
     for line in text.splitlines():
-        m = re.match(r"\s*([^.\s].*?)[ :]*\.{2,} *(.*?)\s*$", line)
-        if m:
-            out.setdefault(m[1], m[2])
+        # Plain string methods: a regular expression here took time with the square of a line without dots.
+        line = line.lstrip()
+        dots = line.find("..", 1)
+        if dots > 0 and line[0] != ".":
+            out.setdefault(line[0] + line[1:dots].rstrip(" :"), line[dots:].lstrip(".").lstrip(" ").rstrip())
     return out
 
 
