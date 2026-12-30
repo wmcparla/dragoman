@@ -1,7 +1,7 @@
 # Contributing
 
 Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. Most backends are starting points
-for somebody with the hardware to finish: the README's table says what each has run on.
+for somebody with the hardware to finish: each guide says what it has run on.
 This page is what a change needs to be merged.
 
 ## Setting up

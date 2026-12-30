@@ -1,6 +1,6 @@
 # Reporting your switch
 
-A report from somebody's own network is how a switch in the [README's table](../README.md#does-it-work-with-my-switch) becomes "Working". One that says
+A report from somebody's own network is how a switch in the [README's table](../README.md#does-it-work-with-my-switch) becomes a "Yes". One that says
 "it just works" helps as much as one with a problem. dragoman writes it for you:
 
 ```sh

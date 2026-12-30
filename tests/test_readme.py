@@ -71,12 +71,14 @@ class Readme(unittest.TestCase):
         backends = [b for b in backends if self.accepted(check, b)]
         self.assertGreaterEqual(len(backends), 8)
         rows = table(section(self.readme, "Does it work with my switch?"))[1]
-        guides = {re.search(r"\(docs/([\w-]+)\.md", row[-1]).group(1).replace("-", "_"): row[2] for row in rows}
+        guides = {}
+        for row in rows:
+            guides.setdefault(re.search(r"\(docs/([\w-]+)\.md", row[-1]).group(1).replace("-", "_"), set()).add(row[2])
         self.assertEqual(set(guides), set(backends) | {"switch"})
         for row in rows:
-            self.assertIn(row[1], ("**Working**", "Starting point"), row[0])
-        # "Option" and "No" are for backends that only show a switch unless a setting of its own is on.
-        changes = {b for b in backends if guides[b] in ("**Working**", "Starting point")}
+            self.assertIn(row[1], ("Yes", "Early"), row[0])
+        # "No" and "Early, ..." are for backends that only show a switch unless a setting of its own is on.
+        changes = {b for b in backends if guides[b] & {"Yes", "Early"}}
         self.assertEqual(changes, {b for b in backends if "vlan-access" in features(b)})
         self.assertEqual(changes, set(COLUMNS.values()))
 
