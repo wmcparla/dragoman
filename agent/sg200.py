@@ -220,6 +220,7 @@ class SG200Backend(polled.PolledBackend):
             return Page(self.web.page(path, port), web.READING[path])
 
         model, uptime = summary(page(web.SUMMARY), self.expected)
+        self._hardware = next(name for name, m in MODELS.items() if m is model), "1.0.8.3"      # the one summary() takes
         ports = list(links(page(web.PORTS), model))
         power, budget = self.power(page, model) if self.show_poe and model.poe else ({}, 0)
         table, others, kinds = learned(page(web.ADDRESSES), model)

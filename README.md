@@ -141,9 +141,9 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 ## Help wanted
 
-**Have a switch? You don't need to write code.** Run dragoman in dry run, or `-probe` on OpenWrt, and send a
-[hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
-didn't. That is how a starting point becomes a working switch. **Most wanted:**
+**Have a switch? You don't need to write code.** Run dragoman, in dry run if you like, then `docker exec -it <container> python report.py`: it
+[writes the report](docs/report.md) and sends nothing by itself. On OpenWrt, or by hand, use the
+[form](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md). That is how a starting point becomes a working switch. **Most wanted:**
 
 - a Cisco SG350, a Catalyst 3650 or a Juniper: we have no report from a real one
 - an older Catalyst or an ICX that you want to change from UniFi: start by only looking, nothing is changed until you turn that on

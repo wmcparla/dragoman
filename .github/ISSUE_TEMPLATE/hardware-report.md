@@ -3,7 +3,8 @@ name: Hardware report
 about: You ran dragoman on a switch (what worked counts as much as what did not)
 ---
 
-<!-- Scrub addresses, MACs, serials and names from anything you paste. -->
+<!-- With the container, `docker exec -it <container> python report.py` writes this for you: docs/report.md.
+Or fill it in by hand. Scrub addresses, MACs, serials and names from anything you paste. -->
 
 Switch model and firmware:
 

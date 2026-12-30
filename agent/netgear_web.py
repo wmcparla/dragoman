@@ -359,7 +359,8 @@ class NetgearWebBackend(PolledBackend):
                 raise ValueError(f"{name} names port {named}: the switch has {len(ports)} ports")
         if not self.ports:
             firmware = next((t for tag, _, t in page.texts() if tag == "span" and re.fullmatch(r"V[0-9.]+", t)), "?")
-            log.info("netgear_web: %s is a %s on firmware %s with %d ports", self.host, page.value("prctName"), firmware, len(ports))
+            self._hardware = page.value("prctName"), firmware
+            log.info("netgear_web: %s is a %s on firmware %s with %d ports", self.host, *self._hardware, len(ports))
         self.ports = [f"port{i}" for i in range(1, len(ports) + 1)]
         return ports
 

@@ -97,7 +97,9 @@ notes)` is for where the switch cannot do everything `portcfg.Port` can say: it 
 5. Drift: if the switch can be changed behind the agent's back, read its configuration back and re-apply the
    controller's (`cisco_drift.py` is the pattern).
 6. Identity: pin whatever the switch presents (TLS certificate, SSH host key) on first use, as `pin.py` does.
-7. Tests in `tests/test_<name>*.py`, fixtures from the real switch with addresses and serials replaced.
-8. `docs/<name>.md`: what is translated to what, proven on which model and firmware, and what is not supported.
-9. The image needs nothing new unless the backend needs a Python package: add it to `agent/requirements.in` and
+7. The hardware report: set `self._hardware` to the model and firmware when the switch gives them, never a serial number or a name.
+   On the shared base, changes are counted for you.
+8. Tests in `tests/test_<name>*.py`, fixtures from the real switch with addresses and serials replaced.
+9. `docs/<name>.md`: what is translated to what, proven on which model and firmware, and what is not supported.
+10. The image needs nothing new unless the backend needs a Python package: add it to `agent/requirements.in` and
    regenerate `agent/requirements.txt` with its hashes (the header of `requirements.in` says how).

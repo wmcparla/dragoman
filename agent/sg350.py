@@ -372,6 +372,7 @@ class SG350Backend(CliWriteBackend):
         grouped, trees = lags(a[LAGS]), tree_ports(a[DETAIL])
         stp, self._mode, priority = bridge(a[DETAIL])
         self._version, self._addressed = version(a[VERSION]), addressed(a[ADDRESSES])
+        self._hardware = "", self._version
         self._up = {i for i, p in enumerate(self.ports, start=1) if p in up and up[p][3]}
         self._now, ports = {plan.SWITCH: plan.Switch(stp, priority)}, {}
         for i, p in enumerate(self.ports, start=1):

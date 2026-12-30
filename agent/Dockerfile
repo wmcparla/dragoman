@@ -29,6 +29,8 @@ CMD ["python", "dragoman.py"]
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG SOURCE=""
+# For the hardware report (report.py).
+ENV DRAGOMAN_VERSION=${VERSION}
 LABEL org.opencontainers.image.title="dragoman" \
       org.opencontainers.image.description="Manage the switches you already own from a UniFi Network controller" \
       org.opencontainers.image.version="${VERSION}" \

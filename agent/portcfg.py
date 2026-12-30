@@ -221,6 +221,30 @@ def diff(want, live):
     return out
 
 
+# What each field is called in a hardware report (facts.py): kinds only, never a name, a number or a VLAN.
+KINDS = {"enabled": "port on or off", "name": "port name", "native": "VLANs of a port", "tagged": "VLANs of a port",
+         "edge": "spanning tree on a port", "guard": "spanning tree on a port", "stp": "spanning tree on a port",
+         "lag": "link aggregation", "loop": "loop protection", "isolated": "port isolation", "storm": "storm control", "poe": "PoE",
+         "speed": "port speed", "egress": "egress limit", "mirror": "port mirroring"}
+
+
+def kinds(want, live, linked):
+    """The kinds of change from `live` to `want`, a port's with whether it had a link (`linked`, port idxs)."""
+    out = set()
+    if live.vlans is not None and want.vlans - live.vlans:
+        out.add("VLAN created")
+    if want.priority not in (None, live.priority) or want.stp and not live.stp or want.tree is False and live.tree:
+        out.add("spanning tree of the switch")
+    if None not in (want.igmp, live.igmp) and want.igmp != live.igmp or None not in (want.snoop, live.snoop) and want.snoop != live.snoop:
+        out.add("IGMP snooping")
+    for idx, w in want.ports.items():
+        have = live.ports.get(idx)
+        for field, words in KINDS.items() if have else ():
+            if getattr(have, field) != getattr(w, field):
+                out.add(f"{words}, {'with' if idx in linked else 'without'} a link")
+    return out
+
+
 def port_numbers(spec):
     """The ports in "1,3-5" as a frozenset of numbers. Raises ValueError for anything else."""
     out = set()

@@ -286,6 +286,7 @@ class SwosFullBackend(PolledBackend):
         try:
             rows = table(link, rstp, stats, hosts, self._read_optics(len(cages(link)[1])))
             self._poe = poe(power) if power else {}
+            self._hardware = text(sys.get("brd") or ""), "SwOS " + (text(sys.get("ver") or "") or "?")
             system, env = {"uptime": sys["upt"] // 100}, {}
             if 0 < sys.get("temp", 0) < 128:
                 env = {"has_temperature": True, "general_temperature": sys["temp"]}

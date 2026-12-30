@@ -40,6 +40,7 @@ class NotCompared(ValueError):
 class PolledBackend(Backend, abc.ABC):
     label = docs = ""
     optional = frozenset()
+    counts_changes = True
     read_every = READ_EVERY
     read_only = False          # the backend cannot change its switch: every config is only compared and logged
 
@@ -235,11 +236,14 @@ class PolledBackend(Backend, abc.ABC):
         if drift and time.time() - self._repair_t < REPAIR_EVERY:
             return True
         self._repair_t = time.time()
+        linked = {r["port_idx"] for r in self._rows if r.get("up")}   # before the push: it may turn a port off
         result = self.push(want, live)
         self._check_t = time.time()
         if result is True:
             self._write_record()
             self._said = None
+            for kind in portcfg.kinds(want, live, linked):
+                self.proven[kind] = self.proven.get(kind, 0) + 1
             log.info("translator: applied to %s, read back over a new connection", self.host)
         return result
 

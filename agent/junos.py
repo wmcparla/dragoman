@@ -421,6 +421,7 @@ class JunosBackend(PolledBackend):
                 info = await s.rpc("<get-software-information/>")
                 self._model = next((text(e, ".") for e in info.iter("product-model")), "unknown")
                 version = next((text(e, ".") for e in info.iter("junos-version")), "unknown")
+                self._hardware = self._model, "Junos " + version
                 log.info("junos: %s is a %s, Junos %s", self.host, self._model, version)
             if OLD.search(self._model):
                 raise ValueError(f"a {self._model} has the older, non-ELS command line; not supported (docs/junos.md)")

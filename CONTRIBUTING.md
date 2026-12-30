@@ -87,7 +87,8 @@ In `agent/`, each module says at its top what it does:
 - **the agent**: `dragoman.py` (main loop, simulated switch), `settings.py` (every setting, checked at start), `envfile.py` (the
   settings file), `inform.py` (packet
   format), `identity.py` (what each UniFi model says of itself), `lifecycle.py`, `oneoff.py` (locate, restart, upgrade), `sshd.py` and
-  `devauth.py` (adoption, device SSH), `seed.py` and `controller_api.py` (the first push), `healthcheck.py`;
+  `devauth.py` (adoption, device SSH), `seed.py` and `controller_api.py` (the first push), `healthcheck.py`,
+  `facts.py` and `report.py` (the hardware report);
 - **what backends build on**: `backend.py` (the interface), `polled.py` and `portcfg.py` (the base all but the Catalyst share),
   `capabilities.py` (what the controller is told the switch can do), `clishell.py` and `cliwrite.py` (a switch with a command line),
   `accesspoint.py`, `webread.py`, `pin.py` (the switch's certificate and host key), `blocklist.py`, `mactimes.py`, `rates.py`, `redact.py`;

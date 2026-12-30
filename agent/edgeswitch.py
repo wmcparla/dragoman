@@ -614,6 +614,8 @@ class EdgeSwitchBackend(CliWriteBackend):
         a = self._get(STATE + (OPTICS_INFO, OPTICS, CPU) + (POE_PORTS, POE_STATUS) * self.poe, STATE[:1])
         found = ports(a[PORTS])
         self._map(found)
+        m = re.search(r"^Software Version\.+ *(\S+)", a["show version"], re.M)
+        self._hardware = machine(a["show version"]), m[1] if m else ""
         if self.poe:
             modes, drawn = poe_modes(a[POE_PORTS]), poe_readings(a[POE_STATUS])
             self._poe = {i: {"poe_mode": {"shutdown": "off", "passive24v": "pasv24"}.get(modes[p], "auto"), **drawn.get(p, {})}

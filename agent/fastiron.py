@@ -336,6 +336,8 @@ class FastIronBackend(CliWriteBackend):
                 trunks[trunk] = p
         self._power(a.get(POE, ""))
         up = uptime(a["show version"])
+        m = re.search(r"^\s*HW: (?:Stackable )?(\S+)", a["show version"], re.M)
+        self._hardware = m[1] if m else "", version(a["show version"])
         return rows(self.ports, found, macs(a["show mac-address"], trunks)), {} if up is None else {"uptime": up}, \
             neighbours(a["show lldp neighbors detail"], self.ports), {}
 

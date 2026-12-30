@@ -261,8 +261,8 @@ class ZyxelBackend(PolledBackend):
             if max(ports, default=0) > count:
                 raise ValueError(f"{name} names port {max(ports)}: the switch has {count} ports")
         if not self.ports:
-            log.info("zyxel: %s is a %s on firmware %s with %d ports", self.host, value(page, "model_name"),
-                     value(page, "sys_fmw_ver"), count)
+            self._hardware = value(page, "model_name"), value(page, "sys_fmw_ver")
+            log.info("zyxel: %s is a %s on firmware %s with %d ports", self.host, *self._hardware, count)
         self.ports = [f"port{i}" for i in range(1, count + 1)]
 
     def read_state(self):

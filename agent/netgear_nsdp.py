@@ -969,7 +969,7 @@ class NetgearNsdpBackend(PolledBackend):
                 scheme = "auth-v2"
             elif profile.auth == "xor-v1" and flags == 0x00000001:
                 scheme = "xor-v1"
-        self._model = model
+        self._model, self._hardware = model, (model, firmware)
         self._profile = profile
         self._auth = scheme
         self._auth_flags = flags or 0

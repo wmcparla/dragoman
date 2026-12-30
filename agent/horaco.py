@@ -639,6 +639,7 @@ class HoracoBackend(PolledBackend):
     def _known(self, about):
         """Writing is for the switches it was tested on. On any other one HORACO_APPLY=1 turns into read-only."""
         what = about.get("Device Model"), about.get("Firmware Version"), len(self.ports)
+        self._hardware = what[:2]
         self._more = what in more.SWITCHES
         if not self._more:
             self.features -= more.FEATURES

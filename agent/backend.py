@@ -174,6 +174,19 @@ class Backend(abc.ABC):
     # inform carries this one as `service_mac`: without it the controller draws a second, unknown switch (docs/protocol.md, "Informs").
     chassis = None
 
+    counts_changes = False     # whether it fills `proven`
+    _hardware = "", ""         # hardware(), once read
+
+    @property
+    def proven(self):
+        """{kind of change: how often} made on the switch and read back as right since facts.py last took them."""
+        return self.__dict__.setdefault("_proven", {})
+
+    def hardware(self):
+        """(model, firmware) as the switch gives them, "" for what it does not say. No serial number or name: this goes into
+        the hardware report (facts.py)."""
+        return self._hardware
+
     # Parent port number for the topology link, if known (Network 10.6.109 and 11.1.65, docs/protocol.md).
     uplink_remote_port = None
 

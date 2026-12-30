@@ -117,11 +117,14 @@ class Withholding(unittest.TestCase):
 
 class DocsMatchCode(unittest.TestCase):
     def test_every_variable_the_code_reads_is_a_setting(self):
-        missing = {n: fn for n, fn in read_names().items() if n not in settings.BY_NAME}   # name: file
+        # DRAGOMAN_VERSION is the image's own (Dockerfile), not for anybody to set.
+        missing = {n: fn for n, fn in read_names().items() if n not in settings.BY_NAME and n != "DRAGOMAN_VERSION"}
         self.assertEqual(missing, {}, "add these to settings.SPEC, then run tools/env-table.py")
 
     def test_every_setting_is_read_by_the_code(self):
         self.assertEqual(sorted(set(settings.BY_NAME) - set(read_names())), [])
+        with open(os.path.join(AGENT, "Dockerfile")) as fh:
+            self.assertIn("ENV DRAGOMAN_VERSION=${VERSION}", fh.read())
 
     def test_names_are_unique_and_fit_the_prefixes(self):
         self.assertEqual(len(settings.BY_NAME), len(settings.SPEC))

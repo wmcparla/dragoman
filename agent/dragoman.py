@@ -39,6 +39,7 @@ if __name__ == "__main__":
 
 from backend import Backend, poe_fields
 import capabilities
+import facts
 import cisco_lagmirror as lagmirror
 import identity
 import inform
@@ -977,7 +978,10 @@ def main():
     log.info("device %s %s at %s, adopted=%s", MODEL, MAC, INFORM_URL, state["adopted"])
     wait, outcome, last_ok, was_cut = 1, "starting", None, None
     unbuilt = Unbuilt()
+    known = facts.Facts(STATE_DIR, os.environ, MODEL)
     while True:
+        if ports.problem():
+            known.trouble()
         beat(outcome, last_ok, ports.problem() or unbuilt.problem)
         # An adoption cuts the wait short, as a real device informs at once.
         pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem() or unbuilt.problem))
@@ -1008,12 +1012,14 @@ def main():
             with lock:
                 snap = dict(state)
             try:
-                body = json.dumps(payload(snap, ports, ip)).encode()
+                told = payload(snap, ports, ip)
+                body = json.dumps(told).encode()
             except Exception as exc:   # a reading no field of the inform can take must not end the agent
                 unbuilt.failed(exc)
                 wait, outcome = 15, "not informing: the inform cannot be built"
                 continue
             unbuilt.built()
+            known.seen(ports, told)
             packet = inform.encode(body, MAC, snap["authkey"], FLAGS)
             url = snap["inform_url"]
             status, raw = post(url, packet)

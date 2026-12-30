@@ -559,6 +559,7 @@ class RouterOSBackend(PolledBackend):
         hosts = rest("GET", "/interface/bridge/host?.proplist=" + HOST)
         rows = table(self.ports, interfaces, links, stp, hosts, bonds, in_bridge)
         r = rest("GET", "/system/resource")
+        self._hardware = r.get("board-name"), "RouterOS " + (r.get("version") or "?")
         system = {"uptime": seconds(r.get("uptime")), "cpu": r.get("cpu-load"), "mem_total": int(r["total-memory"]),
                   "mem_used": int(r["total-memory"]) - int(r["free-memory"])}
         return rows, system, neighbours(self._lldp_entries(rest), self.ports, hosts), \
