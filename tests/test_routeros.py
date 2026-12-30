@@ -80,6 +80,11 @@ class FakeSwitch:
             return [{k: v for k, v in e.items() if k in only.split(",")} for e in self.menus[path]]
         if method == "GET":
             return self.menus[path]
+        if "vlan-ids" in (body or {}) and "bridge/vlan" in path:   # RouterOS 7.17 and later: no second entry for a VLAN
+            taken = {x for e in self.menus["/interface/bridge/vlan"] if e[".id"] != path.rpartition("/")[2]
+                     and not routeros.yes(e.get("disabled")) for x in routeros.vlan_ids(e["vlan-ids"])}
+            if taken & routeros.vlan_ids(body["vlan-ids"]):
+                raise routeros.Refused(f"{method} {path}: HTTP 400 failure: vlan already added")
         if method == "PUT":
             self.n += 1
             self.menus[path].append({".id": f"*N{self.n}", "dynamic": "false", **body})
@@ -185,18 +190,61 @@ class RouterOSTest(unittest.TestCase):
         self.assertEqual(len(self.sw.scripts), 1)   # put back at once
         self.assertIn("Raise ROUTEROS_ROLLBACK", "\n".join(said.output))
 
-    def test_a_lost_answer_does_not_hide_a_lost_vlan(self):
-        """An entry for several VLANs is written again one by one; the one for a port outside ROUTEROS_PORTS is lost."""
-        self.sw.menus["/interface/bridge/vlan"].append(
-            {".id": "*1", "bridge": "bridge", "vlan-ids": "20,99", "tagged": "sfp9", "untagged": ""})
+    def test_a_lost_answer_does_not_hide_a_vlan_that_was_not_written(self):
+        """The bridge's own VLAN, which no mapped port is in: the comparison with the controller's config cannot show it."""
+        self.sw.menus["/interface/vlan"].append({"interface": "bridge", "vlan-id": "70"})
 
         def call(method, path, body=None, real=self.sw.__call__):
-            if method == "PUT" and body.get("vlan-ids") == "99":
+            if method == "PUT" and body.get("vlan-ids") == "70":
                 raise TimeoutError("timed out")
             return real(method, path, body)
         self.b.rest = mock.Mock(side_effect=call, timeout=20)
         self.assertIs(self.b.apply(cfg()), False)
         self.assertFalse([c for c in self.sw.calls if c[0] == "DELETE" and "scheduler" in c[1]])   # left armed
+
+    def several(self, *routed):
+        """One entry made by hand for VLANs 20 and 30, with the bridge, which has a VLAN interface in `routed`."""
+        self.sw.menus["/interface/bridge/vlan"].append(
+            {".id": "*1", "bridge": "bridge", "vlan-ids": "20,30", "tagged": "bridge,ether1,ether2,ether3,sfp9", "untagged": ""})
+        self.sw.menus["/interface/vlan"] += [{"interface": "bridge", "vlan-id": str(v)} for v in routed]
+
+    def divided(self, managed):
+        """Port 2 leaves VLAN 20 of several(); the writes, once it is seen that VLAN `managed` kept its ports throughout."""
+        self.several(managed)
+        without = []
+
+        def call(method, path, body=None, real=self.sw.__call__):
+            out = real(method, path, body)
+            rows = [v for v in self.sw.menus["/interface/bridge/vlan"] if managed in routeros.vlan_ids(v["vlan-ids"])]
+            if not {"bridge", "ether1", "sfp9"} <= {m for v in rows for m in routeros.names(v["tagged"])}:
+                without.append((method, path))
+            return out
+        self.b.rest = mock.Mock(side_effect=call, timeout=20)
+        self.assertIs(self.b.apply(cfg({2: {"@2": "exclude"}})), True)
+        self.assertEqual(without, [])
+        self.assertEqual(self.vlans(), {"20": ("bridge,ether1,ether3,sfp9", ""), "30": ("bridge,ether1,ether2,ether3,sfp9", "")})
+        return [c[1:] for c in self.writes()]
+
+    def test_an_entry_for_several_vlans_keeps_the_one_the_switch_is_reached_in(self):
+        self.assertEqual(self.divided(30)[0], ("/interface/bridge/vlan/*1", {"vlan-ids": "30"}))
+
+    def test_an_entry_for_several_vlans_keeps_the_one_the_switch_is_reached_in_when_that_one_changes(self):
+        self.assertEqual(self.divided(20)[0], ("/interface/bridge/vlan/*1",
+                                               {"vlan-ids": "20", "tagged": "bridge,ether1,ether3,sfp9", "untagged": ""}))
+
+    def test_an_entry_is_not_divided_between_two_vlans_the_switch_is_reached_in(self):
+        self.several(20, 30)
+        with self.assertLogs("dragoman.routeros", "INFO") as said:
+            self.assertIs(self.b.apply(cfg({2: {"@2": "exclude"}})), False)
+        self.assertIn("VLAN 30 would be out of the VLAN table for a moment", said.output[-1])
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.sw.menus["/system/scheduler"], [])
+
+    def test_an_entry_whose_vlans_all_change_alike_is_changed_in_place(self):
+        self.several()
+        self.assertIs(self.b.apply(cfg({2: {"@2": "exclude", "@3": "exclude"}})), True)
+        self.assertEqual([c[:2] for c in self.writes()], [("PATCH", "/interface/bridge/vlan/*1")])
+        self.assertEqual(self.vlans(), {"20,30": ("bridge,ether1,ether3,sfp9", "")})
 
     def test_an_answer_lost_on_the_last_change_is_no_reason_to_undo(self):
         def call(method, path, body=None, real=self.sw.__call__):

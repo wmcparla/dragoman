@@ -274,20 +274,28 @@ def operations(want, live, raw, ports):
         if vid in raw.routed and bridge not in plain:
             tag.add(bridge)
         target[vid] = (tag, plain)
+    own = own_vlans(raw)
     for v in raw.vlans:
         if yes(v.get("disabled")):
             continue   # switched off by hand: it stays off, and a VLAN UniFi wants gets an entry of its own
         vids = vlan_ids(v["vlan-ids"])
-        have = (names(v.get("tagged")), names(v.get("untagged")))
-        if all(target.get(x) == have for x in vids):
-            for x in vids:
-                target.pop(x)
-        elif len(vids) == 1 and next(iter(vids)) in target and any(target[next(iter(vids))]):
-            tag, plain = target.pop(next(iter(vids)))
-            ops.append(("PATCH", f"/interface/bridge/vlan/{v['.id']}",
-                        {"tagged": ",".join(sorted(tag)), "untagged": ",".join(sorted(plain))}))
-        else:   # one entry for several VLANs (written again one by one below), or a VLAN with no port left
+        alike = {}   # {(tagged, untagged): the VLANs of this entry that get them}
+        for x in sorted(vids):
+            if any(target.get(x, ())):
+                alike.setdefault(tuple(map(frozenset, target[x])), set()).add(x)
+        if not alike:   # no VLAN of it has a port left
             ops.append(("DELETE", f"/interface/bridge/vlan/{v['.id']}", None))
+            continue
+        # RouterOS takes no second entry for a VLAN. Where the VLANs of one no longer get the same ports, the largest group
+        # stays in it, one the switch itself may be reached in before any other; the rest leave it and are written below.
+        to = max(alike, key=lambda k: (bool(alike[k] & own), len(alike[k]), -min(alike[k])))
+        body = {} if alike[to] == vids else {"vlan-ids": portcfg.ranges(alike[to])}
+        if to != (names(v.get("tagged")), names(v.get("untagged"))):
+            body.update({"tagged": ",".join(sorted(to[0])), "untagged": ",".join(sorted(to[1]))})
+        if body:
+            ops.append(("PATCH", f"/interface/bridge/vlan/{v['.id']}", body))
+        for x in alike[to]:
+            target.pop(x)
     for vid, (tag, plain) in sorted(target.items()):
         if tag or plain:
             ops.append(("PUT", "/interface/bridge/vlan",
@@ -332,8 +340,9 @@ def refusals(want, live, raw, ports, protect):
     """Why `want` must not be sent, in words; empty when it may be. The rollback does not help where the agent still
     reaches the switch while what is behind a port no longer does: such a port is named in ROUTEROS_PROTECT."""
     out = portcfg.protected(want, live, protect, "ROUTEROS_PROTECT")
+    ops = [] if out else operations(want, live, raw, ports)
     if protect and not out:   # what the comparison with `want` cannot show
-        now, then = vlan_table(raw), vlans_after(raw, operations(want, live, raw, ports))
+        now, then = vlan_table(raw), vlans_after(raw, ops)
         old, new = groups(live, ports), groups(want, ports)
         for i in sorted(protect):
             bond = raw.bond_of(ports[i - 1])
@@ -343,9 +352,31 @@ def refusals(want, live, raw, ports, protect):
                            "or untagged there while it takes only tagged frames, which the controller cannot express")
             if bond and set(old[bond]) != set(new[bond]):
                 out.append(f"port {i} is in ROUTEROS_PROTECT and the ports of its aggregation would change")
+    apart = missing(raw, ops)
+    if apart:
+        out.append(f"VLAN {portcfg.ranges(apart)} would be out of the VLAN table for a moment, and the switch itself may be reached in it: "
+                   "its entry there names several VLANs, which would no longer all have the same ports. Give each of them an entry of its own")
     if protect and not yes(raw.bridge.get("vlan-filtering")):
         out.append(f"VLAN filtering would be turned on, which changes what ports {sorted(protect)} (ROUTEROS_PROTECT) carry: "
                    "turn it on yourself first")
+    return out
+
+
+def own_vlans(raw):
+    """The VLANs the switch itself may be reached in: those with a VLAN interface on the bridge, and the bridge's own pvid."""
+    return raw.routed | {int(raw.bridge.get("pvid") or 1)}
+
+
+def missing(raw, ops):
+    """The VLANs of own_vlans() that are, after one of `ops`, without an interface they have before and after them all.
+    The agent would lose the switch there, and the rest of `ops` with it."""
+    menu, own, out = "/interface/bridge/vlan/", own_vlans(raw), set()
+    kept = [{v: m & b.get(v, set()) for v, m in a.items() if v in own}
+            for a, b in zip(vlan_table(raw), vlans_after(raw, ops))]
+    for n, (method, path, body) in enumerate(ops, start=1):
+        if path.startswith(menu) and (method == "DELETE" or "vlan-ids" in body):
+            for keep, then in zip(kept, vlans_after(raw, ops[:n])):
+                out |= {v for v, m in keep.items() if m - then.get(v, set())}
     return out
 
 
