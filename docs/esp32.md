@@ -1,7 +1,8 @@
 # An unmanaged switch: TP-Link TL-SG108 with an ESP32
 
-> **An experiment.** One TL-SG108 (hardware 4.20) runs this way in a lab with UniFi Network 10.6.109: shown, and with `--apply` changed from UniFi. It means opening the
-> switch and connecting wires to its board. Don't put it on a network you need.
+> **Showing and changing work on a real TL-SG108** (hardware 4.20), the only one we know of. Since 2026-12-28 it carries a PC and a printer on a home network, with
+> UniFi Network 11.2. It means opening the switch and connecting wires to its board, so start with a switch you can do without.
+> A device that floods it with spanning tree packets can still cut it off from the network (#186).
 
 The TL-SG108 has no web page, no address and no login, so there is nothing for the container to talk to. Its switch chip can still do most of what a managed
 one can: an ESP32 on two of its wires reads it, and is itself the UniFi device. No other computer is involved.
@@ -175,7 +176,7 @@ again, as with any switch that learns addresses.
 ## Proven, and not
 
 On a TL-SG108 4.20 with an ESP32-D0WD-V3, against Network 10.6.109: adopted over inform, Connected over Wi-Fi with no other computer, the link and counters of the port in use, Forget and
-a new adoption, still adopted after a restart, Restart from UniFi, and the config put back after a reset of the chip. It has run for six hours at a time, not days.
+a new adoption, still adopted after a restart, Restart from UniFi, and the config put back after a reset of the chip. It has run in daily use on a home network since 2026-12-28, with a PC and a printer on it, each in a network of its own.
 
 **Changes, with one cable plugged in.** The chip has a packet generator, and an empty port can be told that it has a link. So the settings were made in UniFi, and then 121,600 broadcasts a second
 of 1000 bytes were sent in at front port 1 and counted at the others:
@@ -214,7 +215,7 @@ Tried in Espressif's QEMU only: an image that arrives changed, breaks off, crash
 comes one byte every seven seconds is hung up on, and the board goes on without a restart.
 
 Not tried: 802.1X with a real device on the port and with the server on another machine, throughput between real devices, a power cut that takes the board along, whether the lights blink since the chip's own blinking turned out to light them steadily, other hardware
-versions, Network 11, and the ESP32 inside the case on the switch's own power.
+versions, and the ESP32 inside the case on the switch's own power.
 
 ## Registers
 

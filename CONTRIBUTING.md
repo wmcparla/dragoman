@@ -131,8 +131,8 @@ at the top. These exist and need somebody with the hardware:
   clients? Then come ideas for how VLAN-aware bridges, bonds and virtual ports should look in UniFi.
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
-- **Unmanaged switches with an ESP32** (`docs/esp32.md`) is an experiment on one TL-SG108. The chip's ID and a copy of its settings memory from other cheap switches
-  come first, then reports from days of use with real devices.
+- **Unmanaged switches with an ESP32** (`docs/esp32.md`) works on one TL-SG108, in daily use. The chip's ID and a copy of its settings memory from other cheap switches
+  come first, then reports from other TL-SG108s.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,
   and has run on one Realtek RTL9302D only. The output of `dragoman-switch -probe` from any other is the first thing it
   needs; then what each feature really does there.
