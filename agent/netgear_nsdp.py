@@ -870,6 +870,7 @@ class NetgearNsdpBackend(PolledBackend):
         self._fdb_failed_since = None
         self._fdb_stale_cleared = False
         self._fdb_unsupported = False
+        self._fdb_read = False    # a table was read in this run, so the firmware has TLV 0x0015
         self.uplink_chassis_mac = (os.environ.get("NETGEAR_NSDP_UPLINK_CHASSIS_MAC") or "").strip().upper()
         self.uplink_port_id = (os.environ.get("NETGEAR_NSDP_UPLINK_PORT_ID") or "").strip()
         if self.uplink_chassis_mac:
@@ -1059,7 +1060,8 @@ class NetgearNsdpBackend(PolledBackend):
             return self._fdb_stale(empty)
         except polled.ERRORS as exc:
             message = str(exc)
-            if re.match(r"TLV 0x[0-9a-f]{4} not supported", message):   # 0x0300 only: 0x0200 may pass
+            # 0x0300 only: 0x0200 may pass. After a table was read it is a failed read like any other.
+            if re.match(r"TLV 0x[0-9a-f]{4} not supported", message) and not self._fdb_read:
                 if self._fdb_note != "unsupported":
                     log.info("%s: %s: FDB TLV 0x0015 is not available (%s); mac_table stays empty",
                              self.label, self.host, exc)
@@ -1080,6 +1082,7 @@ class NetgearNsdpBackend(PolledBackend):
         self._fdb_note = None
         self._fdb_failed_since = None
         self._fdb_stale_cleared = False
+        self._fdb_read = True
         tables = fdb_port_tables(records, count)
         self._mac_tables = tables
         return tables

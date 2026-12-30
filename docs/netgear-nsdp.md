@@ -84,7 +84,8 @@ redistribute Netgear firmware and requires the user to download the official
 Netgear image locally. The backend queries `0x0015` only on GS116Ev2/JGS516PE;
 on stock firmware the switch answers TLV unsupported (`0x0300`) once per agent
 run, the backend remembers it and does not ask again, leaving `mac_table` empty
-without failing the inform. All pages of one FDB read share 30 seconds; a table
+without failing the inform. Once a table has been read in a run, the same answer
+is a failed read and the backend asks again at the next reading. All pages of one FDB read share 30 seconds; a table
 that takes longer counts as a failed read. If a supported FDB read later fails
 (for example an authentication failure), the last good table is kept for up to
 180 seconds of failed reads and then cleared with a log line. JGS516PE is expected to
@@ -133,7 +134,9 @@ Nothing proves who sent a reply either. A host that can send UDP to the agent wi
 can make a reading fail or show wrong values while it keeps sending. What one such reply can do for good is
 limited: only the answer to a request that carried the password or a token (a write, or a page of the patched FDB
 read) can block writes until the agent restarts, and the agent takes the switch's MAC, which goes into every token,
-once from its identity read.
+once from its identity read. A forged salt has the same effect as a forged refusal, because the switch then refuses
+the token made from it. A forged "not supported" ends the FDB read until the agent restarts only before a first
+table was read.
 
 Run the switch management traffic and the dragoman agent on a **dedicated management VLAN**, and treat that VLAN
 as protection for the agent's own traffic rather than as an NSDP access-control boundary:

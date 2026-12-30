@@ -1633,6 +1633,20 @@ class BackendTest(unittest.TestCase):
         b._send_op(("pvid", 7, 1), 16)
         self.assertEqual((len(self.fake.op3), self.fake.wrong_tokens), (1, 0))
 
+    def test_gs116_not_supported_after_a_table_was_read_is_a_failed_read(self):
+        b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
+        rows = b.read_state()[0]
+        answer = self.fake._tag_value
+        self.fake._tag_value = lambda tag, req_value=b"": (
+            (nsdp.RESULT_TLV, b"") if tag == 0x0015 else answer(tag, req_value))
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("cannot read FDB TLV 0x0015", "\n".join(logs.output))
+        self.fake._tag_value = answer
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("reads work again", "\n".join(logs.output))
+
     def test_gs116_a_later_reply_does_not_change_the_switch_mac(self):
         b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
         b.read_state()
