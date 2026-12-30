@@ -146,6 +146,12 @@ class Agent(unittest.TestCase):
             self.assertFalse(seen["held"])
             self.assertIn("port 2: native 1, wanted 30", seen["differs"])
             self.assertEqual(os.stat(os.path.join(tmp, polled.PENDING)).st_mode & 0o777, 0o600)
+            s.apply_enabled = True
+            s.apply(CFG)                        # taken, and read back: nothing differs any more
+            self.assertEqual(changes.read(os.path.join(tmp, polled.PENDING))["differs"], [])
+            s.works = False
+            s.apply(CFG)
+            self.assertTrue(changes.read(os.path.join(tmp, polled.PENDING))["differs"])
             s.first.adopted()
             s.apply(CFG)
             self.assertTrue(changes.read(os.path.join(tmp, polled.PENDING))["held"])

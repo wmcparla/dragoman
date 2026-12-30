@@ -247,6 +247,7 @@ class PolledBackend(Backend, abc.ABC):
         self._check_t = time.time()
         if result is True:
             self._write_record()
+            self._tell(False, [], [])
             self._said = None
             for kind in portcfg.kinds(want, live, linked):
                 self.proven[kind] = self.proven.get(kind, 0) + 1
