@@ -174,7 +174,8 @@ running config before its first push and again with every later read (logged onc
     mirror port, another link aggregation. As with the other backends nothing of that config is sent, the log says why
     (`translator: NOT SENT to ...`, again at each try and drift check), and the controller keeps the switch in
     Provisioning until the setting is changed in UniFi. What the switch already runs is not refused, nor what the
-    applied record says the agent set there earlier, so to have such a setting, type it on the switch. A setting that
+    applied record says the agent set there earlier (after a config with no untagged VLAN for the port it names no
+    VLANs), so to have such a setting, type it on the switch. A setting that
     goes is never refused. Without `CISCO_UPLINK` the agent does not know which port to guard, and warns about it in the log when changes are on.
 - **Whatever the setup**, an SVI the switch has and the applied record does not say the agent made (a management
   SVI, anything typed by hand) is never rewritten or removed: a network UniFi routes on that VLAN is logged and not

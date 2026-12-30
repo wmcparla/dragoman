@@ -177,7 +177,7 @@ def _risks(want, was, managed):
         out["channel"] = "would change its link aggregation: do that on the switch"
     if want.mode and not was.routed:   # no mode: the port's VLANs are left as they are
         if was.native and not want.native & was.native:
-            out["native"] = f"would change its untagged VLAN from {min(was.native)} to {min(want.native)}"
+            out["vlans"] = f"would change its untagged VLAN from {min(was.native)} to {min(want.native)}"
         elif lost := managed & was.vlans - want.vlans:
             out["vlans"] = f"would lose the VLANs {sorted(lost)}, in which the switch has an address"
     return out
@@ -207,8 +207,10 @@ def refusals(desired, running_text, record, mgmt, uplink_names):
         want = _Port(name, desired[name], new)
         found = _risks(want, _Port(name, sections[f"interface {name}"], now), managed)
         if name in record:
-            before = _risks(want, _Port(name, record[name], old), managed)
-            found = {k: words for k, words in found.items() if k in before}
+            was = _Port(name, record[name], old)
+            before = _risks(want, was, managed)
+            # A record without a mode is of a config with no untagged VLAN for the port: the agent set no VLANs there then.
+            found = {k: words for k, words in found.items() if k in before or (k == "vlans" and not was.mode)}
         who = "is the uplink" if i == uplink_names[0][0] else "is in the uplink's aggregation"
         out += [f"port {i} {who} and {words}" for words in found.values()]
     return out

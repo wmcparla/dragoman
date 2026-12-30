@@ -232,6 +232,21 @@ class UplinkTest(unittest.TestCase):
             record, _ = cisco.render(cisco.parse_cfg(f"{SITE}\n{cfg}"), PORTS, uplink=2)
             self.assertEqual(refused(cfg, in_band(), record), [], cfg)
 
+    def test_a_record_that_does_not_say_the_same_is_no_excuse(self):
+        running = in_band().replace("".join(f" {l}\n" for l in TRUNK), " switchport mode access\n switchport access vlan 3913\n")
+
+        def record(cfg):
+            return cisco.render(cisco.parse_cfg(f"{SITE}\n{cfg}"), PORTS, uplink=2)[0]
+        # UniFi had no untagged VLAN for the port, so the agent left its VLANs as they were: the record names none.
+        none = record("switch.vlan.1.port.2.mode=exclude")
+        self.assertFalse([l for l in none[UP] if "vlan" in l or "mode" in l])
+        self.assertIn("untagged VLAN from 3913 to 1", refused("", running, none)[0])
+        # What such a record does name is still not refused.
+        guard = none | {UP: none[UP] + ["spanning-tree bpduguard enable"]}
+        self.assertEqual(refused("switch.port.2.stp.bpdu_guard=enabled", running, guard), refused("", running, none))
+        # The agent had set VLAN 1 untagged with 3913 tagged; now 3913 goes from the port altogether.
+        self.assertIn("untagged VLAN from 3913 to 1", refused("switch.vlan.2.port.2.mode=exclude", running, record(""))[0])
+
     def test_a_lower_limit_is_refused_and_a_removed_one_is_not(self):
         policy = "policy-map unifi-egress-port2\n class class-default\n  shape average 5000000\n"
         running = in_band("service-policy output unifi-egress-port2", "storm-control broadcast level 10.00",
@@ -288,6 +303,17 @@ class UplinkBackendTest(unittest.TestCase):
         b, sent = self.live(in_band(), cisco.render(cisco.parse_cfg(cfg), PORTS, uplink=2)[0])
         self.assertTrue(b.apply(cfg))
         self.assertIn(" spanning-tree bpduguard enable", sent)
+
+    def test_after_a_config_without_an_untagged_vlan_for_the_uplink(self):
+        running = in_band().replace("".join(f" {l}\n" for l in TRUNK), " switchport mode access\n switchport access vlan 3913\n")
+        b, sent = self.live(running)
+        self.assertTrue(b.apply(f"{SITE}\nswitch.vlan.1.port.2.mode=exclude\nswitch.port.1.name=door"))
+        self.assertIn(" description door", sent)
+        del sent[:]
+        with self.assertLogs("dragoman.cisco", logging.INFO) as logs:
+            self.assertIs(b.apply(f"{SITE}\nswitch.port.1.name=door"), False)
+        self.assertIn("NOT SENT to 198.18.13.5: port 2 is the uplink and would change its untagged VLAN from 3913 to 1", "\n".join(logs.output))
+        self.assertEqual(sent, [])
 
     def test_the_other_ports_of_the_uplinks_aggregation(self):
         lag = "".join(f"switch.port.{i}.opmode=aggregate\nswitch.port.{i}.lag=1\n" for i in (1, 2))
