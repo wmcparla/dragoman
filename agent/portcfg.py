@@ -162,6 +162,20 @@ def as_said(want, live, text, notes):
                                 for i, p in want.ports.items()})
 
 
+def left_alone(want, live, text, spell_out=False):
+    """(`want` with the switch's own settings on every port the system_cfg `text` has no line about, those ports). The controller
+    has lines for every port of the model it shows, and none for a port the model does not have: what parse() makes of that
+    silence, each network's default, is nobody's wish. A text that names no port at all is left as it is, or it would match any
+    switch and end the hold of the first push. `spell_out` gives a trunk with ALL as its VLANs, as parse() does."""
+    named = {int(n) for n in re.findall(r"^\s*switch\.(?:vlan\.[0-9]+\.)?port\.([0-9]+)\.", text, re.M)}
+    silent = [i for i in want.ports if i not in named and i in live.ports] if named else []
+    kept, there = {i: live.ports[i] for i in silent}, live.vlans or frozenset()
+    if spell_out:
+        kept = {i: p._replace(tagged=there - {p.native}) if p.tagged == ALL else p for i, p in kept.items()}
+    carried = {v for p in kept.values() for v in (p.native, *(() if p.tagged == ALL else p.tagged)) if v} if want.vlans else set()
+    return want._replace(ports={**want.ports, **kept}, vlans=want.vlans | carried & there), silent
+
+
 def ranges(vlans):
     """VLAN ids as a switch lists them: "1,10,20-29"."""
     out = []

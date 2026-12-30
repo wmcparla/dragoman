@@ -14,9 +14,10 @@ from portcfg import ALL, Config, Port
 NETS = [(1, "untagged"), (20, "tagged"), (30, "tagged")]
 
 
-def cfg(ports=None, nets=NETS, priority=32768):
-    """A system_cfg: `ports` {idx: {"name": ..., "@2": the mode of the second network on this port}}."""
-    out = ["switch.stp.status=enabled", f"switch.stp.priority={priority}"]
+def cfg(ports=None, nets=NETS, priority=32768, model=54):
+    """A system_cfg: `ports` {idx: {"name": ..., "@2": the mode of the second network on this port}}. Like the controller's, it has
+    a line for every port of the model."""
+    out = ["switch.stp.status=enabled", f"switch.stp.priority={priority}"] + [f"switch.port.{i}.opmode=switch" for i in range(1, model + 1)]
     for n, (vid, mode) in enumerate(nets, 1):
         out += [f"switch.vlan.{n}.id={vid}", f"switch.vlan.{n}.mode={mode}", f"switch.vlan.{n}.status=enabled"]
     for idx, settings in (ports or {}).items():
@@ -39,6 +40,23 @@ class ParseTest(unittest.TestCase):
             with self.subTest(repr(char)):
                 c, _ = portcfg.parse(cfg({1: {"name": f"desk{char}switch.port.2.status=disabled"}}), 2)
                 self.assertTrue(c.ports[2].enabled)
+
+    def test_a_port_the_model_does_not_have_stays_as_it_is(self):
+        text = cfg({1: {"@2": "exclude"}}, model=2)
+        want, _ = portcfg.parse(text, 4)
+        self.assertEqual(want.ports[4], want.ports[2])                # the silence reads as each network's default
+        here = {3: Port(name="lab", native=30, tagged=frozenset({40, 50})), 4: Port(enabled=False, tagged=portcfg.ALL)}
+        live = portcfg.Config({**{i: Port() for i in (1, 2)}, **here}, frozenset({1, 30, 40}))
+        kept, silent = portcfg.left_alone(want, live, text)
+        self.assertEqual((silent, kept.ports), ([3, 4], {**want.ports, **here}))
+        self.assertEqual(kept.vlans, want.vlans | {40})              # not 50, which the switch does not have
+        self.assertEqual({w for w, *_ in portcfg.diff(kept, live)} & {3, 4}, set())
+        self.assertEqual(portcfg.left_alone(want, live, text, spell_out=True)[0].ports[4].tagged, frozenset({30, 40}))
+
+    def test_a_config_that_names_no_port_matches_no_switch(self):
+        text = cfg(model=0)
+        want, _ = portcfg.parse(text, 2)
+        self.assertEqual(portcfg.left_alone(want, portcfg.Config({1: Port(), 2: Port()}, frozenset({1})), text), (want, []))
 
     def test_block_all_and_disabled(self):
         c, _ = portcfg.parse(cfg({1: {"@1": "exclude", "@2": "exclude", "@3": "exclude"}, 2: {"status": "disabled"}}), 2)

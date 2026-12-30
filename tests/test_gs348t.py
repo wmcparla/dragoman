@@ -126,7 +126,7 @@ class Switch(threading.Thread):
 
 def cfg(ports=None, vlans=(1, 20)):
     """All ports untagged in 1 and tagged in the others, but for {port: {key: value}}; key "access" is an access VLAN."""
-    t = ["switch.stp.status=enabled"]
+    t = ["switch.stp.status=enabled"] + [f"switch.port.{n}.opmode=switch" for n in range(1, 53)]    # as the controller: a line for every port
     for k, v in enumerate(vlans, 1):
         t += [
             f"switch.vlan.{k}.id={v}",

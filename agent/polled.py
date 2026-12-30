@@ -200,7 +200,11 @@ class PolledBackend(Backend, abc.ABC):
             self._said = str(exc)
             return None
         want, notes = portcfg.parse(self._cfg, len(self.ports))
-        want = self.fit(portcfg.limit(want, self.features, notes), notes)
+        want, silent = portcfg.left_alone(portcfg.limit(want, self.features, notes), live, self._cfg, spell_out=True)
+        want, _ = portcfg.left_alone(self.fit(want, notes), live, self._cfg)     # again: fit() has defaults of its own
+        if silent:
+            notes.append(f"UniFi has no settings for ports {portcfg.ranges(silent)}, which its model does not have; they stay as "
+                         "they are on the switch")
         found = self.differences(want, live)
         shown = found
         if self.read_only:   # it claims neither VLANs nor spanning tree, so the controller may say nothing about them

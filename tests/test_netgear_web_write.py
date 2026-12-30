@@ -23,7 +23,7 @@ NAMES = {6: "server1", 7: "server2", 8: "Uplink"}
 def cfg(ports=None, names=None, off=(), vlans=VLANS, text=""):
     """The controller's config for {port: VLAN or "ALL"}: what differs from the fixture's pages."""
     ports, names = {**PORTS, **(ports or {})}, {**NAMES, **(names or {})}
-    out = ["switch.stp.status=enabled"]
+    out = ["switch.stp.status=enabled"] + [f"switch.port.{i}.opmode=switch" for i in PORTS]     # as the controller: a line for every port
     for k, v in enumerate(vlans, 1):
         out += [f"switch.vlan.{k}.id={v}", f"switch.vlan.{k}.mode=tagged"]
         out += [f"switch.vlan.{k}.port.{i}.mode={'untagged' if v == p else 'exclude'}" for i, p in ports.items() if p != "ALL"]

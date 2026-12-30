@@ -43,7 +43,8 @@ management on a network you trust.
     fastiron: UniFi ports 1 to 28 are 1/1/1, 1/1/2, ... 1/2/4
 
 Without `FASTIRON_PORTS` it holds every port but the stacking ones. **Map no more ports than the model has.** UniFi takes no settings
-for a port its model does not have, so the first push would wait for them for ever. The other settings are in `docs/deploy.md`.
+for a port its model does not have. Up to 0.26.0 dragoman took that for each network's default and tagged the networks on such a port; now
+it leaves the port as it is and says so in the log. The other settings are in `docs/deploy.md`.
 
 | Setting | What the agent does |
 |---|---|

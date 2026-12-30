@@ -626,6 +626,7 @@ class Refusing(Case):
                 s, b = self.start(HORACO_READ_ONLY="1", HORACO_APPLY="0", FIRST_PUSH="hold")
                 s.run["in"][10][4] = "U"
                 text = "\n".join(x for x in cfg(9, ports).split("\n") if not x.startswith("switch.vlan."))
+                text += "".join(f"\nswitch.port.{i}.opmode=switch" for i in range(1, 10))     # as the controller: every port
                 with self.assertLogs("dragoman", "INFO") as logs:
                     self.assertIs(b.apply(text), True)
                 log = "\n".join(logs.output)

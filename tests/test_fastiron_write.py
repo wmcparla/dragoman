@@ -60,6 +60,22 @@ class Writing(unittest.TestCase):
         self.assertIn(why, "\n".join(logs.output))
         self.assertEqual(self.sw.typed[before:], [])
 
+    def test_ports_the_model_does_not_have(self):
+        """32 ports posing as a model with 26 (#57): the controller has no line about 27 to 32, and they got every network tagged."""
+        nets = [(1, "untagged"), (20, "tagged"), (30, "tagged")]
+        ports = {13: {}, **{i: {"@2": "exclude", "@3": "exclude"} for i in range(1, 27) if i != 13}}
+        self.sw.run["ports"]["1/2/4"].update(name="lab", on=False)
+        for env in ({}, {"FASTIRON_PROTECT": "1-12,14-32"}):
+            with self.subTest(**env):
+                b = self.backend(**env)
+                before = {p: copy.deepcopy(self.port(p)) for p in self.sw.run["ports"] if p.startswith("1/2/")}
+                b.first.release()
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    self.assertTrue(b.apply(config(ports, nets, model=26)))
+                self.assertIn("UniFi has no settings for ports 27-32", "\n".join(logs.output))
+                self.assertEqual({p: self.port(p) for p in before}, before)
+                self.assertEqual(self.port("1/1/13")["tag"], {20, 30})      # the rest is applied
+
     def port(self, name):
         return self.sw.run["ports"][name]
 
