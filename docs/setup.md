@@ -71,6 +71,10 @@ once: tried again and again, some switches lock it.
 
 ## Tested
 
-RouterOS on a virtual MikroTik, up to a switch adopted in UniFi Network 10.6. Horaco on three emulated switches that run the
-vendors' firmware (V1.9, V1.9.1 and V200.1). EdgeSwitch on a simulated one. The others with made-up answers only. None on a real switch yet:
+RouterOS on two real switches with RouterOS 7.17beta4, a CRS305-1G-4S+ and a CRS326-24S+2Q+, by [@eivamu](https://github.com/eivamu)
+([#200](https://github.com/wmcparla/dragoman/issues/200)): the ports, QSFP+ lanes included, were found in the right order. They stopped there; the rest, up to a switch
+adopted in UniFi Network 10.6, has run on a virtual MikroTik only.
+
+Horaco on three emulated switches that run the
+vendors' firmware (V1.9, V1.9.1 and V200.1). EdgeSwitch on a simulated one. The others with made-up answers only. None of these on a real switch yet:
 [tell us](https://github.com/wmcparla/dragoman/issues) how it went, right or wrong.
