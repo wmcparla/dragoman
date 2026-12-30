@@ -162,7 +162,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SWITCH_USER` | unset | most | For its `..._USER`. |
 | `SWITCH_PASSWORD` | unset | most | For its `..._PW`, or `SNMP_COMMUNITY`. |
 | `SWITCH_UPLINK` | unset | most | For its `..._UPLINK`. |
-| `DEVICE_MAC` | required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. |
+| `DEVICE_MAC` | required, but for `routeros` | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. Left out with `routeros`, it is made from the switch's serial number (`docs/routeros.md`, "What it finds itself"). |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
 | `DEVICE_SYSID` | `0` | all | The catalog's `systemIdHexadecimal` for the model, as a decimal number; `0` leaves it out. |
@@ -220,7 +220,7 @@ the two differ or when the code reads a variable that is not in it.
 | `ROUTEROS_PORT` | `443` | routeros | The port of its HTTPS service (`www-ssl`). |
 | `ROUTEROS_USER` | required | routeros | Its login (`docs/routeros.md` has the group it needs). |
 | `ROUTEROS_PW` | required | routeros | Its password. Keep it in an env file. |
-| `ROUTEROS_PORTS` | required | routeros | Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`. |
+| `ROUTEROS_PORTS` | found on the switch | routeros | Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`. Left out: the ports of the bridge, as the switch has them (`docs/routeros.md`, "What it finds itself"). |
 | `ROUTEROS_BRIDGE` | `bridge` | routeros | The bridge those ports are in. |
 | `ROUTEROS_APPLY` | `0` | routeros | `1` applies the translated config; `0` only logs what differs. |
 | `ROUTEROS_READ_ONLY` | `0` | routeros | `1` only shows the switch: nothing is ever sent that could change it, the controller is offered no switch feature, and its config is ignored (`docs/routeros.md`, "Read-only"). |

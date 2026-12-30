@@ -85,7 +85,7 @@ they are what the protocol docs record.
 In `agent/`, each module says at its top what it does:
 
 - **the agent**: `dragoman.py` (main loop, simulated switch), `settings.py` (every setting, checked at start), `envfile.py` (the
-  settings file), `inform.py` (packet
+  settings file), `discover.py` (what it finds out about a MikroTik), `inform.py` (packet
   format), `identity.py` (what each UniFi model says of itself), `lifecycle.py`, `oneoff.py` (locate, restart, upgrade), `sshd.py` and
   `devauth.py` (adoption, device SSH), `seed.py` and `controller_api.py` (the first push), `healthcheck.py`,
   `facts.py` and `report.py` (the hardware report);

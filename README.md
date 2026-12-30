@@ -93,7 +93,9 @@ and take a backup. This example is for MikroTik RouterOS.
 
 2. Edit the files:
    - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
-     unique on your network, and stay the same afterwards.
+     unique on your network, and stay the same afterwards. *(Next release:)* on RouterOS you can delete `DEVICE_MAC`,
+     `ROUTEROS_PORTS` and the three `DEVICE_MODEL`, `DEVICE_MODEL_DISPLAY` and `DEVICE_SYSID` lines instead: the agent
+     [finds them on the switch](docs/routeros.md#what-it-finds-itself).
    - `secrets/switch.env`: a new file with the password, `ROUTEROS_PW=...`. Your guide names the variable.
    - `one-switch.yaml`: your controller's IP address in `INFORM_URL`.
 
@@ -141,8 +143,8 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 ## Help wanted
 
-**Have a switch? You don't need to write code.** Run dragoman, in dry run if you like, then `docker exec -it <container> python report.py`: it
-[writes the report](docs/report.md) and sends nothing by itself. On OpenWrt, or by hand, use the
+**Have a switch? You don't need to write code.** Run dragoman, in dry run if you like, then `docker exec -it <container> python report.py` *(next release)*: it
+[writes the report](docs/report.md) and sends nothing by itself. On OpenWrt, until then, or by hand, use the
 [form](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md). That is how a starting point becomes a working switch. **Most wanted:**
 
 - a Cisco SG350, a Catalyst 3650 or a Juniper: we have no report from a real one

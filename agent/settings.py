@@ -17,6 +17,7 @@ import urllib.parse
 from typing import Callable, NamedTuple, Optional
 
 import capabilities
+import discover
 import envfile
 import portcfg
 
@@ -34,6 +35,7 @@ class Setting(NamedTuple):
     secret: bool = False
     required: bool = False      # required when its backend runs
     empty_ok: bool = False      # the code reads an empty value as unset
+    found: str = ""             # required, but discover.py can find it: what the docs' table says instead
 
 
 # --- value checks ------------------------------------------------------------------------------------------------
@@ -231,7 +233,8 @@ SPEC = [
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
             "serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one "
-            "device to the controller, so there is no default.", required=True),
+            "device to the controller, so there is no default. Left out with `routeros`, it is made from the switch's serial number "
+            "(`docs/routeros.md`, \"What it finds itself\").", required=True, found="required, but for `routeros`"),
     Setting("DEVICE_MODEL", "US24PRO", "all", None,
             "The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board "
             "revision and manufacturer reported (`docs/protocol.md`, \"Hardware identity\")."),
@@ -367,7 +370,8 @@ SPEC = [
             required=True),
     Setting("ROUTEROS_PW", None, "routeros", None, "Its password. Keep it in an env file.", secret=True, required=True),
     Setting("ROUTEROS_PORTS", None, "routeros", routeros_ports,
-            "Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`.", required=True),
+            "Port map, UniFi port 1 first, e.g. `ether1-24,sfp-sfpplus1-2`. Left out: the ports of the bridge, as the switch "
+            "has them (`docs/routeros.md`, \"What it finds itself\").", required=True, found="found on the switch"),
     Setting("ROUTEROS_BRIDGE", "bridge", "routeros", None, "The bridge those ports are in."),
     Setting("ROUTEROS_APPLY", "0", "routeros", flag, "`1` applies the translated config; `0` only logs what differs."),
     Setting("ROUTEROS_READ_ONLY", "0", "routeros", flag,
@@ -973,12 +977,31 @@ def load(env):
     return (errors, [f"{path}: {w}" for w in warnings + notes], f"{count} setting(s) from {path}" if values else None)
 
 
+def find(env, out):
+    """Let discover.py fill in what it can find on the switch, once everything else is right. Returns errors."""
+    stand_in = {"DEVICE_MAC": "74:83:c2:00:00:00", "ROUTEROS_PORTS": "ether1-128"}
+    given = {k: v for k, v in env.items() if v or k not in discover.wanted(env)}
+    errors = validate({**stand_in, **given})[0]
+    state_dir = env.get("STATE_DIR") or BY_NAME["STATE_DIR"].default
+    if not errors:
+        problem = check_state_dir(state_dir)
+        errors = [problem] if problem else []
+    if not errors:
+        try:
+            discover.complete(env, state_dir, lambda text: print(f"settings: {text}", file=out, flush=True))
+        except discover.Stop as exc:
+            errors = [str(exc)]
+    return errors
+
+
 def check_or_exit(env=None, out=sys.stderr):
     """Load and validate the settings; print every problem and exit EX_CONFIG when there is one."""
     env = os.environ if env is None else env
     errors, warnings, note = load(env)
     if note:
         print(f"settings: {note}", file=out)
+    if not errors and discover.wanted(env):
+        errors = find(env, out)
     if not errors:   # what is missing because the file or a general name is wrong would only distract
         errors, more = validate(env)
         warnings += more
@@ -1014,7 +1037,7 @@ def markdown_table():
     """The settings table of docs/deploy.md (tools/env-table.py writes it there)."""
     rows = ["| Variable | Default | Backend | Meaning |", "|---|---|---|---|"]
     for s in SPEC:
-        default = "required" if s.required else f"`{s.default}`" if s.default and " " not in s.default else \
+        default = s.found or "required" if s.required else f"`{s.default}`" if s.default and " " not in s.default else \
             s.default or "unset"
         rows.append(f"| `{s.name}` | {default} | {SCOPES[s.scope]} | {s.doc} |")
     return "\n".join(rows) + "\n"

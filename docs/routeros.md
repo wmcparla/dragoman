@@ -33,6 +33,36 @@ Take a backup first: `/system/backup/save name=before-dragoman`, and copy it off
 
 ## Running it
 
+The least it needs is the switch and its login, here with changes off:
+
+    DEVICE_BACKEND=routeros
+    ROUTEROS_HOST=192.0.2.10
+    ROUTEROS_USER=dragoman
+    ROUTEROS_APPLY=0
+
+### What it finds itself
+
+*In the next release.*
+
+Without `DEVICE_MAC` or `ROUTEROS_PORTS`, the agent asks the switch at its first start. It only reads.
+
+| Setting | What it takes |
+|---|---|
+| `ROUTEROS_PORTS` | the Ethernet ports in the bridge: copper first, then the cages, in the order of their factory names. A port outside the bridge is left out, since it may lead to the internet |
+| `ROUTEROS_BRIDGE` | the switch's only bridge, whatever its name |
+| `DEVICE_MAC` | a Ubiquiti prefix and three bytes made from the switch's serial number: the same switch always gets the same one |
+| `DEVICE_MODEL` and its name and `DEVICE_SYSID` | the smallest UniFi switch in the agent's list with at least as many ports |
+
+A setting you make yourself is never replaced. **Read the log of the first start:** it says which UniFi port is which port of the switch.
+
+It stops and says why, instead of guessing, when there are several bridges, an aggregation made by hand, more than 52 ports or no port in the bridge.
+
+The answers are kept in `device.json` in the state folder and used from then on, so the port numbers do not move when you add a port to the bridge. To manage that port
+too, set `ROUTEROS_PORTS` yourself, with the new one at the end. If the switch gets another address, change `ROUTEROS_HOST`: the agent checks that it is the same switch.
+The uplink is not among them: the log says which port it is taken to be, and `ROUTEROS_UPLINK` names it for certain. Set it before you turn changes on.
+
+### All of it by hand
+
 `examples/mikrotik.env` is a whole example:
 
     DEVICE_BACKEND=routeros
