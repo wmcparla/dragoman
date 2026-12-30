@@ -273,6 +273,12 @@ def ports_in(bitmap):
     return {i * 8 + bit + 1 for i, byte in enumerate(bitmap or b"") for bit in range(8) if byte & 0x80 >> bit}
 
 
+def has_port(bitmap, port):
+    """Whether a PortList has the bit of one bridge port."""
+    at, bit = divmod(port - 1, 8)
+    return port > 0 and at < len(bitmap or b"") and bool(bitmap[at] & 0x80 >> bit)
+
+
 def mac(numbers):
     return ":".join(f"{int(n):02x}" for n in numbers)
 
@@ -327,25 +333,30 @@ def poe_rows(tables, ports, base, entities):
     return found
 
 
-def vlans_of(tables, base):
-    """({bridge port: {VLAN ids}}, {bridge port: {VLAN ids sent untagged}}, all VLAN ids), from the static VLAN table,
-    or the current one where a switch has no static table."""
+def vlans_of(tables, ports, end=None):
+    """({bridge port: {VLAN ids}}, {bridge port: {VLAN ids sent untagged}}, all VLAN ids) for the bridge ports `ports`, from the
+    static VLAN table, or the current one where a switch has no static table. The switch says how long a port list is and how
+    many there are: only the bits of `ports` are looked at, and after `end` (time.monotonic()) it is a TimeoutError."""
     egress, untagged = tables["egress"], tables["untagged"]
     if not egress:   # indexed by a time filter and the VLAN id
         egress = {k.rpartition(".")[2]: v for k, v in tables["egress_now"].items()}
         untagged = {k.rpartition(".")[2]: v for k, v in tables["untagged_now"].items()}
-    member, plain = {p: set() for p in base}, {p: set() for p in base}
+    member, plain = {p: set() for p in ports}, {p: set() for p in ports}
     for vid, bitmap in egress.items():
-        for p in ports_in(bitmap) & set(base):
-            member[p].add(int(vid))
-        for p in ports_in(bitmap) & ports_in(untagged.get(vid)) & set(base):
-            plain[p].add(int(vid))
+        if end and time.monotonic() > end:
+            raise TimeoutError(f"the switch's tables take longer than {READ_TIME} s")
+        for p in ports:
+            if has_port(bitmap, p):
+                member[p].add(int(vid))
+                if has_port(untagged.get(vid), p):
+                    plain[p].add(int(vid))
     return member, plain, {int(v) for v in egress}
 
 
 def allowed_on(bitmaps):
-    """The VLAN ids a trunk allows, from the TRUNK_VLANS columns: in each the first bit is VLAN 0, 1024, 2048 or 3072."""
-    return {n * 1024 + bit - 1 for n, bitmap in enumerate(bitmaps) for bit in ports_in(bitmap)} & set(range(1, 4095))
+    """The VLAN ids a trunk allows, from the TRUNK_VLANS columns: in each the first bit is VLAN 0, 1024, 2048 or 3072, and what a
+    switch sends after its 1024 bits is not looked at."""
+    return {n * 1024 + bit - 1 for n, bitmap in enumerate(bitmaps) for bit in ports_in((bitmap or b"")[:128])} & set(range(1, 4095))
 
 
 def every_vlan(allowed, vlans):
@@ -679,7 +690,7 @@ class SnmpBackend(PolledBackend):
                   "untagged_now": f"{D1Q}.2.1.5"}
         tables = {k: self.client.walk(oid) for k, oid in tables.items()}
         pvid, port_of = self.client.walk(f"{D1Q}.5.1.1"), {i: p for p, i in base.items()}
-        member, plain, vlans = vlans_of(tables, base)
+        member, plain, vlans = vlans_of(tables, [port_of[i] for i in self.ports if i in port_of], self.client.end)
         if not vlans or not pvid:
             if not self._is_cisco():
                 raise NoVlans("the switch does not report its VLANs (Q-BRIDGE-MIB), so they are not compared")

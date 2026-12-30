@@ -665,6 +665,26 @@ class SnmpTest(unittest.TestCase):
         with mock.patch.multiple(snmp, TIMEOUT=0.05, TRIES=2), self.assertRaises(ConnectionError):
             b.client.walk(snmp.UPTIME)
 
+    def test_wide_port_lists_do_not_hold_the_read(self):
+        """The switch says how long a VLAN's port list is. Only the mapped ports' bits are read, and the time of the read counts here too."""
+        wide = {str(v): bits(1, 3) + b"\xff" * 60000 for v in range(1, 9)}
+        tables = {"egress": wide, "untagged": {**wide, "2": bits(3)}}
+        start = time.monotonic()
+        member, plain, vlans = snmp.vlans_of(tables, [1, 2, 3, 40000, 600000])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual((member[1], member[2], member[40000], member[600000]), (set(range(1, 9)), set(), set(range(1, 9)), set()))
+        self.assertEqual((plain[1], plain[3], vlans), (set(range(1, 9)) - {2}, set(range(1, 9)), set(range(1, 9))))
+        with self.assertRaisesRegex(TimeoutError, "longer than"):
+            snmp.vlans_of(tables, [1], time.monotonic() - 1)
+        b = self.backend(mib())
+        real = snmp.vlans_of
+        with mock.patch.object(snmp, "vlans_of", side_effect=lambda *args: time.sleep(0.3) or real(*args)), \
+                mock.patch.object(snmp, "READ_TIME", 0.2), self.assertRaises(TimeoutError):
+            b.read_config()
+
+    def test_a_trunk_column_is_1024_vlans(self):
+        self.assertEqual(snmp.allowed_on([b"\xff" * 128 + b"\xff" * 60000, None, b"\x80" + bytes(300)]), set(range(1, 1024)) | {2048})
+
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())
         with mock.patch.object(b.client, "_ask", return_value=[]), self.assertRaises(snmp.SnmpError):
