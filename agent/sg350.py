@@ -346,7 +346,7 @@ class SG350Backend(CliWriteBackend):
 
     def read_state(self):
         needed = (STATUS, SETTINGS)
-        a = self._get(needed + (DESCRIPTIONS, COUNTERS, MACS, LAGS, TREE, LLDP, CLOSED, SYSTEM, CPU), needed)
+        a = self._get(needed + (DESCRIPTIONS, COUNTERS, MACS, LAGS, TREE, CLOSED, SYSTEM, CPU, LLDP), needed)   # LLDP last: clishell._ask
         found, on = status(a[STATUS]), status(a[SETTINGS], SETTINGS)
         found = {p: (*s, on[p][3] if p in on else True) for p, s in found.items()}
         self._map(found)

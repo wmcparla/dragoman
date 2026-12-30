@@ -39,7 +39,7 @@ PORTS, DESCRIPTIONS, STATUS, LAGS, SWITCHPORT = ("show port all", "show interfac
 COUNTERS, MACS, STP, LLDP = ("show interface counters", "show mac-addr-table", "show spanning-tree mst port summary 0 all",
                              "show lldp remote-device all")
 STP_ACTIVE, ENVIRONMENT = "show spanning-tree", "show environment"     # 1.12.2 refuses STP, but answers STP_ACTIVE
-STATE = (PORTS, DESCRIPTIONS, STATUS, LAGS, COUNTERS, MACS, STP, STP_ACTIVE, LLDP, ENVIRONMENT, "show sysinfo", "show version")
+STATE = (PORTS, DESCRIPTIONS, STATUS, LAGS, COUNTERS, MACS, STP, STP_ACTIVE, ENVIRONMENT, "show sysinfo", "show version")
 VLANS, NETWORK = "show vlan brief", "show network"
 CONFIG = (PORTS, SWITCHPORT, DESCRIPTIONS, STATUS, LAGS, STP, STP_ACTIVE, VLANS)
 STP_SUMMARY, STP_PORT = "show spanning-tree summary", "show spanning-tree interface detailed"
@@ -618,7 +618,8 @@ class EdgeSwitchBackend(CliWriteBackend):
         self._check_map()
 
     def read_state(self):
-        a = self._get(STATE + (OPTICS_INFO, OPTICS, CPU) + (POE_PORTS, POE_STATUS) * self.poe, STATE[:1])
+        # LLDP last: clishell._ask
+        a = self._get(STATE + (OPTICS_INFO, OPTICS, CPU) + (POE_PORTS, POE_STATUS) * self.poe + (LLDP,), STATE[:1])
         found = ports(a[PORTS])
         self._map(found)
         m = re.search(r"^Software Version\.+ *(\S+)", a["show version"], re.M)

@@ -196,6 +196,8 @@ class CliBackend(PolledBackend):
                     await asyncio.wait_for(proc.wait_closed(), CLOSE_TIMEOUT)
 
     async def _ask(self, commands, needed):
+        """{command: its answer} of one session. A command whose answer holds text from outside the switch (LLDP) goes last: a
+        line of it may read as the prompt, and what the switch sends after that would be taken for the next command's answer."""
         out = {}
         async with asyncio.timeout(ANSWER_MAX), self._login(self.cli) as cli:
             for c in commands:

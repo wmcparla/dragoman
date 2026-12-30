@@ -76,7 +76,9 @@ Read port names through `portcfg.clean_name()`, or one with a sign the controlle
 
 `clishell.CliBackend` (`agent/clishell.py`) adds a login over SSH for a switch with a command line: the prompt, paging, `enable`,
 and a list of the only commands that may be sent. ICX, EdgeSwitch and SG350 use it. A switch may be silent for a minute (three while it
-saves), and a whole read, or all that one command of a change says, may take ten. `agent/cliwrite.py` adds the changing side for a switch
+saves), and a whole read, or all that one command of a change says, may take ten. The command that shows the LLDP neighbours is the
+last of a read: their text is not the switch's, and a line of it that reads as the prompt would pass what follows off as the next
+command's answer. `agent/cliwrite.py` adds the changing side for a switch
 that runs a command at once and forgets it at a restart until it is saved: a second list of commands, the journal, reading back,
 taking back and saving. Such a backend adds a planner: the states of its ports, and the commands from one to another.
 

@@ -25,7 +25,8 @@ log = logging.getLogger("dragoman.fastiron")
 PORT = r"\d+(?:/\d+){0,2}"
 STATES = {"FORWARDING": "forwarding", "FORWARD": "forwarding", "LEARNING": "learning", "LISTENING": "discarding", "BLOCKING": "discarding"}
 UNITS = {"mbit": 1, "gbit": 1000}
-STATE = ("show interfaces", "show interfaces brief", "show mac-address", "show lldp neighbors detail", "show version")
+STATE = ("show interfaces", "show interfaces brief", "show mac-address", "show version")
+LLDP = "show lldp neighbors detail"
 NAME_MAX = 64
 INTERFACES = "show running-config interface"
 CYCLE = 5                   # seconds without PoE in a Power Cycle
@@ -326,7 +327,7 @@ class FastIronBackend(CliWriteBackend):
         self._check_map()
 
     def read_state(self):
-        a = self._get(STATE + (POE,) * self.poe, STATE[:2])
+        a = self._get(STATE + (POE,) * self.poe + (LLDP,), STATE[:2])   # LLDP last: clishell._ask
         found, short = interfaces(a[STATE[0]]), brief(a[STATE[1]])
         self._map(found)
         trunks = {}
@@ -339,7 +340,7 @@ class FastIronBackend(CliWriteBackend):
         m = re.search(r"^\s*HW: (?:Stackable )?(\S+)", a["show version"], re.M)
         self._hardware = m[1] if m else "", version(a["show version"])
         return rows(self.ports, found, macs(a["show mac-address"], trunks)), {} if up is None else {"uptime": up}, \
-            neighbours(a["show lldp neighbors detail"], self.ports), {}
+            neighbours(a[LLDP], self.ports), {}
 
     # --- PoE (FASTIRON_POE) ----------------------------------------------------------------------------------------
     def _power(self, text):

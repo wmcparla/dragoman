@@ -11,6 +11,8 @@ import asyncssh
 import tests.util
 import clishell
 from clishell import Cli
+import edgeswitch
+import fastiron
 import sg350
 
 
@@ -57,6 +59,20 @@ class Slow(unittest.TestCase):
     def test_a_silent_switch_is_still_given_up_after_one_wait(self):
         with self.assertRaisesRegex(ConnectionError, "stopped answering"):
             asyncio.run(session(["x"], 3, 0.1).run("show vlan"))
+
+
+class Order(unittest.TestCase):
+    def test_the_neighbours_are_asked_for_last(self):
+        """Their text is not the switch's: nothing that is read in the session may follow it."""
+        for backend, name, lldp in ((fastiron.FastIronBackend, "FASTIRON", fastiron.LLDP), (sg350.SG350Backend, "SG350", sg350.LLDP),
+                                    (edgeswitch.EdgeSwitchBackend, "EDGESWITCH", edgeswitch.LLDP)):
+            env = {f"{name}_HOST": "192.0.2.10", f"{name}_USER": "u", f"{name}_PW": "p", f"{name}_UPLINK": "1", f"{name}_POE": "1"}
+            with self.subTest(name), tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", env):
+                b = backend(d)
+                with mock.patch.object(b, "_get", side_effect=ConnectionError) as get, self.assertRaises(ConnectionError):
+                    b.read_state()
+                commands = get.call_args.args[0]
+                self.assertEqual((commands.index(lldp), commands.count(lldp)), (len(commands) - 1, 1))
 
 
 class Hostile(unittest.TestCase):
