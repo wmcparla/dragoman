@@ -48,13 +48,15 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **RTLPlayground** firmware (RTL8372, RTL8373) | Yes | Yes | [rtlplayground](docs/rtlplayground.md) |
 | **TP-Link** Easy Smart | Yes | Early | [tplink](docs/tplink.md) |
 | **TP-Link** Omada, JetStream | Early | No | [snmp](docs/snmp.md) |
+| **TP-Link** TL-SG108 (unmanaged), with an ESP32 wired to its board | Yes | Yes | [esp32](docs/esp32.md) |
 | **Ubiquiti** EdgeSwitch | Yes | Yes | [edgeswitch](docs/edgeswitch.md) |
 | **Zyxel** GS1200 | Yes | Early | [zyxel](docs/zyxel.md) |
 | **Any other** managed switch with SNMP | Early | No | [snmp](docs/snmp.md) |
 
 [What you can change on each](docs/features.md): VLANs on every switch that can be changed, and on some also PoE, spanning tree, link aggregation and more.
 
-There is also an experiment that puts an unmanaged TP-Link TL-SG108 in UniFi, with [an ESP32 wired to its board](docs/esp32.md).
+**Yours isn't listed?** This list isn't exhaustive: other models will likely work with some tinkering.
+[Open an issue](https://github.com/wmcparla/dragoman/issues/new/choose) with your model, and we'll help you promptly.
 
 ## Before you start
 

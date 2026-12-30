@@ -74,7 +74,7 @@ class Readme(unittest.TestCase):
         guides = {}
         for row in rows:
             guides.setdefault(re.search(r"\(docs/([\w-]+)\.md", row[-1]).group(1).replace("-", "_"), set()).add(row[2])
-        self.assertEqual(set(guides), set(backends) | {"switch"})
+        self.assertEqual(set(guides), set(backends) | {"switch", "esp32"})
         for row in rows:
             self.assertIn(row[1], ("Yes", "Early"), row[0])
         # "No" and "Early, ..." are for backends that only show a switch unless a setting of its own is on.
