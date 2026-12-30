@@ -135,8 +135,8 @@ its own snooping, IOS's default being on in every VLAN). The older features cann
 write the IOS default when the controller sends nothing (a port with no storm control gets none), so withholding
 them would not leave the switch alone. The settings check refuses any other name before the agent starts.
 
-Two claims also go by themselves: 802.1X without `CISCO_UPLINK` (802.1X), routing on a switch not managed out of
-band (Management, above).
+Two claims also go by themselves: 802.1X without `CISCO_UPLINK` (802.1X), routing on a switch managed through its
+global routing table (Management, above).
 
 Not saved by default: saving is the operator's decision. With `CISCO_SAVE=1` the agent runs `write memory` after
 every push IOS took without an error, never after a partial one. Unsaved, a reboot returns the switch to its
@@ -156,18 +156,20 @@ switches.
 `agent/cisco_mgmt.py`. What the agent may write depends on how it reaches the switch, so it reads that from the
 running config before its first push and again with every later read (logged once as `management: ...`):
 
-- **Out of band** (`CISCO_HOST` is the address of an interface in a VRF: GigabitEthernet0/0 in Mgmt-vrf, as
-  `cisco/base-config.txt` sets it). Gi0/0 is never in the port map, and nothing the agent writes (front ports,
+- **Out of band** (`CISCO_HOST` is the address of a routed port in a VRF that is not in the port map:
+  GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it). Nothing the agent writes (front ports,
   VLANs, SVIs, the global routing table, port ACLs) is on that path. This is the setup to use: every feature is
   claimed.
-- **In band** (`CISCO_HOST` is an address in the global routing table, an SVI or a routed port), or **unknown**
+- **In band** (`CISCO_HOST` is any other address of the switch: an SVI or a mapped port, in the global routing table
+  or in a VRF; an SVI in a management VRF is reached through the front ports like any other), or **unknown**
   (the address is on no interface: NAT, or a name that does not resolve). Then:
-  - layer 3 routing is neither claimed nor translated (it is treated as withheld, below): `ip routing` makes IOS
-    ignore `ip default-gateway`, often the switch's only way back to an agent on another subnet, and the transit's
-    default route only works once the operator carries VLAN 4040 on the uplink. The claim goes when the agent
-    finds this, with a warning, and the controller stops offering routing for the device;
+  - layer 3 routing is neither claimed nor translated (it is treated as withheld, below), unless the address is in a
+    VRF: `ip routing` makes IOS ignore `ip default-gateway`, often the switch's only way back to an agent on another
+    subnet, and the transit's default route only works once the operator carries VLAN 4040 on the uplink. A VRF has
+    its own routes, which neither touches. The claim goes when the agent finds this, with a warning, and the
+    controller stops offering routing for the device;
   - `UNIFI-ACL` starts with `permit tcp any host <address> eq 22` and `eq 443` for the management address (unknown:
-    every global-table address of the switch), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF;
+    every address of the switch that is not out of band), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF;
   - with `CISCO_UPLINK` set, a config is **not sent** when it could cut the agent off at that port (or at a port UniFi
     aggregates with it): the port disabled, another untagged VLAN, the loss of the VLAN the switch has its address in,
     BPDU guard, spanning tree off, port isolation, port security, storm control, an egress limit, a forced speed, a
@@ -189,7 +191,7 @@ band and unknown: no routing, the ACL keeping `CISCO_HOST` open; nothing is push
 anyway.
 
 Read at start on both test Catalysts (December 2026): `management: ... is managed out of band
-(GigabitEthernet0/0, vrf Mgmt-vrf)`.
+(GigabitEthernet0/0, vrf Mgmt-vrf)`. An address in a VRF on an SVI or a mapped port has run on no switch.
 
 ## Aggregation and mirroring
 
@@ -596,13 +598,13 @@ Decisions:
 - **Only what the agent made is removed.** `ip routing`, routes, excluded addresses, pools, SVIs and access lists
   that the applied record holds and the controller no longer wants are removed (`no ...`); the same lines made by
   hand are not. An SVI or `ip routing` the switch already had is not taken over in the first place (Management,
-  above), and routing is translated only on a switch managed out of band. The order: access lists exist before an interface names them; routes and pools follow the SVIs;
+  above), and routing is translated only on a switch managed out of band or through an address in a VRF. The order: access lists exist before an interface names them; routes and pools follow the SVIs;
   removed routes go before their SVI, `no ip routing` after the last SVI, a removed access list after the
   interfaces stopped naming it (`cisco_objects.py`, `commands()`).
 - **VLAN 1 is never routed by the agent**: its SVI is the Catalyst's own in-band address in the base config, and
   UniFi keeps its default network on the gateway. VLANs 1002-1005 are IOS's.
 - **The default route** via the transit goes into the global table. The agent's own management is in Mgmt-vrf on
-  Gi0/0 and is not affected (on any other setup the agent does not route; Management, above). IOS installs the route only while `Vlan4040` is up, i.e. while a port carrying VLAN
+  Gi0/0 and is not affected (managed through the global table the agent does not route; Management, above). IOS installs the route only while `Vlan4040` is up, i.e. while a port carrying VLAN
   4040 has a link: until the operator allows VLAN 4040 on the uplink (UniFi leaves that to them), the switch routes
   between its networks and has no way out, as a real UniFi switch in that state.
 - **Isolate Network** keeps the network from the other networks this switch routes, both ways (the outbound list

@@ -56,6 +56,17 @@ class FindTest(unittest.TestCase):
         self.assertFalse(m.routing_ok)
         self.assertEqual(cisco_mgmt.find(OOB, "switch.invalid", resolved=()).kind, "unknown")
 
+    def test_an_svi_or_a_mapped_port_in_a_vrf_is_in_band(self):
+        # Reached through the front ports like any other, whatever its routing table.
+        for name in ("Vlan10", PORTS[1]):
+            running = OOB + f"interface {name}\n vrf forwarding MGMT\n ip address 198.18.13.5 255.255.255.0\n"
+            m = cisco_mgmt.find(running, "198.18.13.5", PORTS)
+            self.assertEqual((m.kind, m.interface, m.vrf, m.keep_open), ("inband", name, "MGMT", ("198.18.13.5",)))
+            self.assertIn(f"managed in band ({name}, vrf MGMT)", m.describe("198.18.13.5"))
+            self.assertTrue(m.routing_ok)        # the VRF has its own routes: `ip routing` does not touch them
+            self.assertEqual(cisco_mgmt.find(running, "203.0.113.9", PORTS).keep_open, ("198.51.100.12", "198.18.13.5"))
+        self.assertEqual(cisco_mgmt.find(OOB, "192.0.2.12", PORTS).kind, "oob")
+
     def test_hand_made(self):
         running = fixture("running_l3acl_12xs.txt")
         self.assertEqual(cisco_mgmt.hand_made(running, {}), (frozenset({1, 3913, 4040}), True))
@@ -174,9 +185,9 @@ HARMLESS = ("switch.port.2.name=to the core", "switch.vlan.3.port.2.mode=exclude
             "switch.port.1.status=disabled", "switch.port.1.stp.bpdu_guard=enabled")
 
 
-def in_band(*lines, svi="Vlan3913", more=""):
+def in_band(*lines, svi="Vlan3913", more="", vrf=""):
     """A switch managed through an SVI over its second port, a trunk with `lines` on it."""
-    return (f"interface {svi}\n ip address 198.18.13.5 255.255.255.0\ninterface {PORTS[0]}\n" + "".join(f" {l}\n" for l in TRUNK)
+    return (f"interface {svi}\n{vrf} ip address 198.18.13.5 255.255.255.0\ninterface {PORTS[0]}\n" + "".join(f" {l}\n" for l in TRUNK)
             + f"interface {UP}\n" + "".join(f" {l}\n" for l in (*TRUNK, *lines)) + more)
 
 
@@ -192,6 +203,15 @@ class UplinkTest(unittest.TestCase):
                 no = refused(cfg, in_band(), host=host)
                 self.assertEqual(len(no), 1, (cfg, no))
                 self.assertTrue(no[0].startswith("port 2 is the uplink and would ") and word in no[0], no)
+
+    def test_an_svi_in_a_vrf_is_guarded_as_well(self):
+        running = in_band(vrf=" vrf forwarding MGMT\n")
+        for cfg, word in CUTS.items():
+            no = refused(cfg, running)
+            self.assertTrue(len(no) == 1 and word in no[0], (cfg, no))
+        acl = "switch.acl.ip.1.action=deny\nswitch.acl.ip.1.type=ip\nswitch.acl.ip.1.src.ip=any\nswitch.acl.ip.1.dst.ip=198.18.13.0/24"
+        desired, _ = cisco.render(cisco.parse_cfg(f"{SITE}\n{acl}"), PORTS, keep_open=cisco_mgmt.find(running, "198.18.13.5").keep_open)
+        self.assertEqual(desired["acl"][1], " permit tcp any host 198.18.13.5 eq 22")
 
     def test_a_forced_speed_is_refused(self):
         ports = cisco.expand_ports("Gi1/0/1-2")

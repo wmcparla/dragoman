@@ -10,10 +10,11 @@ The agent keeps speaking UniFi's inform protocol; this backend supplies the trut
     the switch, and the controller is seeded from the switch to get there (cisco_seed.py, seed.py).
 
 The agent reads from the running config how it reaches the switch (cisco_mgmt.py): out of band (Gi0/0 in
-Mgmt-vrf, never in the port map) nothing it writes is on that path; in band it does not route and keeps SSH and
-HTTPS to the management address open in its ACL; an SVI or `ip routing` it did not make is never rewritten or
-removed. Settings the translator does not handle yet are logged, not guessed. With CISCO_APPLY=0 it only logs the
-commands it would send. The switch's TLS certificate and SSH host key are pinned on first use (pin.py).
+Mgmt-vrf, never in the port map) nothing it writes is on that path; in band it keeps SSH and HTTPS to the
+management address open in its ACL and, unless that address is in a VRF, does not route; an SVI or `ip routing` it
+did not make is never rewritten or removed. Settings the translator does not handle yet are logged, not guessed.
+With CISCO_APPLY=0 it only logs the commands it would send. The switch's TLS certificate and SSH host key are pinned
+on first use (pin.py).
 """
 
 import asyncio
@@ -853,9 +854,9 @@ class CiscoBackend(Backend):
 
     def _observe(self, running):
         """How the switch is managed and what of its layer 3 the agent did not make, from a running config read
-        (cisco_mgmt.py). A switch not managed out of band is not offered routing: `ip routing` would make IOS ignore
-        the `ip default-gateway` the agent may depend on."""
-        mgmt = cisco_mgmt.find(running, self.host)
+        (cisco_mgmt.py). A switch managed through its global routing table is not offered routing: `ip routing` would
+        make IOS ignore the `ip default-gateway` the agent may depend on."""
+        mgmt = cisco_mgmt.find(running, self.host, self.ports)
         if mgmt != self.mgmt:
             log.info("management: %s", mgmt.describe(self.host))
             if not mgmt.routing_ok and "l3-routing" in self.features:
