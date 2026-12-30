@@ -7,48 +7,56 @@ Not affiliated with or endorsed by Lime Technology, Inc. Unraid® is a trademark
 
 ## Install
 
-One container manages one switch. Its settings are in a file, because every brand has its own. **Make the file first:
-without it Unraid cannot create the container.**
+One container manages one switch.
 
 1. Read [your switch's guide](../README.md#does-it-work-with-my-switch). It says how to prepare the
    switch and take a backup, and how well that switch is supported.
 
-2. Open Unraid's terminal and download the example for your switch. This one is for MikroTik RouterOS; for another switch
-   change `mikrotik.env` to its file in [the examples](../examples).
+2. Install dragoman from the Apps page and fill in the fields. **Switch type** is the word your guide gives for `DEVICE_BACKEND`.
+   Leave **Switch user name** empty where the guide has no such setting. Press Apply.
 
-   ```sh
-   mkdir -p /mnt/user/appdata/dragoman && cd /mnt/user/appdata/dragoman
-   V=$(curl -fsS https://api.github.com/repos/wmcparla/dragoman/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
-   curl -fsS -o switch.env "https://raw.githubusercontent.com/wmcparla/dragoman/$V/examples/mikrotik.env"
-   chmod 600 switch.env
-   nano switch.env
-   ```
+3. Read the container's log. It says which port got which number: compare that with your switch. If a setting is missing or wrong, the container stops and the log
+   names it.
 
-3. In the file:
-   - Set the switch's address, login name, ports and uplink.
-   - Add a line with its password, such as `ROUTEROS_PW=...`. Your guide names the setting. Write it without quotes: they
-     would become part of the password.
-   - Change the last three bytes of `DEVICE_MAC`. It must be unique on your network and stay the same afterwards.
-   - Leave the `..._APPLY` setting at `0`. That is the dry run.
+4. Adopt the switch in UniFi. Set its ports there to match how the switch is configured now.
 
-4. Install dragoman from the Apps page. Fill in your controller's address and press Apply.
+5. When the log shows only changes you expect, put your switch's `..._APPLY=1` in the settings file and restart the container. Until then
+   it is a dry run.
 
-5. Read the container's log, then adopt the switch in UniFi. Set its ports there to match how the switch is configured now.
+## The settings file
 
-6. When the log shows only changes you expect, set `..._APPLY=1` in the file and apply it as below.
+Most switches need none: dragoman [finds the ports and the UniFi model, and makes a MAC](setup.md#what-dragoman-finds-itself), and says in the log what it found. `switch.env`
+in the state folder holds what the page has no field for:
 
-## After you edit the file
+- **turning changes on**: your switch's `..._APPLY=1`
+- **a setting you want yourself**, such as another UniFi model or port list
+- **a switch that is not in the Switch type list**: choose `file` there, and put all of its settings in the file, from [its example](../examples)
+- **`netgear_nsdp`**: `DEVICE_MODEL`, `DEVICE_MODEL_DISPLAY` and `DEVICE_SYSID`, from its example. It also needs a **Device MAC**, under the page's advanced fields
 
-Restarting the container does **not** read the file again. On the Docker page click the container, choose **Edit**, change
-any field and change it back, and press **Apply**.
+In Unraid's terminal:
+
+```sh
+cd /mnt/user/appdata/dragoman/state
+nano switch.env
+chown 99:100 switch.env && chmod 600 switch.env
+```
+
+Then **restart the container**: it reads the file at every start. Write values without quotes. What you fill in on the page counts before the
+file, and the log says so where they differ.
+
+**The password.** Unraid keeps what you type on the page as plain text on its USB stick, and its Flash Backup may upload it. To avoid that, leave the field empty and
+put the password in the file, under the name your guide gives, such as `ROUTEROS_PW=...`. Do that for a password with a `<` in it too: Unraid removes
+what looks like an HTML tag.
 
 ## A second switch
 
-Add the container again with another name, and give it its own file and folder:
+Add the container again with another name, and give it a **State folder** of its own: `/mnt/user/appdata/dragoman-2/state`.
 
-- **Extra Parameters** (Advanced View): `--env-file=/mnt/user/appdata/dragoman-2/switch.env`, keeping the rest of the line
-- **State folder**: `/mnt/user/appdata/dragoman-2/state`
-- another `DEVICE_MAC` in the new file
+## Installed before this page had the switch's fields?
+
+Nothing changes for you: your container keeps its `--env-file` in Extra Parameters, and Unraid does not change installed containers. After an edit of that
+file, choose **Edit**, change any field and change it back, and press **Apply**; a restart does not read it again. To be able to restart instead,
+move the file into the state folder, give it to `99:100` as above, and take the `--env-file=...` out of Extra Parameters (Advanced View).
 
 ## Networks
 
@@ -65,18 +73,23 @@ container, so nothing is published and Unraid's own SSH is not involved.
 
 ## What was tested
 
-On Unraid 7.4.1 with v0.24.1 (2026-12-29), with the code behind the Apps page's search and install and the Docker page's Add and Edit,
-not by clicking in a browser: this template, the settings file, a missing password, and UniFi Network 10.6.109 in a container on
-the same server. It adopted a simulated switch, both at the controller's own address and at a port published on the server. A port
-name set in UniFi arrived, the adoption survived a restart and an Edit, and Forget worked. Not tested: a real switch from an Unraid server.
+On Unraid 7.4.1, with the code behind the Docker page, not by clicking in a browser:
+
+- **This page's fields and the settings file** (2026-12-29): an empty form, a TP-Link with every field filled in but no switch at the address, a
+  file alone with an edit and a restart, and an installation from before the fields.
+- **Adoption**, with v0.24.1 and the page before it had the fields (2026-12-29): search and install from the Apps page, Add and Edit, and UniFi Network 10.6.109 in a
+  container on the same server. It adopted a simulated switch, both at the controller's own address and at a port published on the server. A port
+  name set in UniFi arrived, the adoption survived a restart and an Edit, and Forget worked.
+
+Not tested: a real switch from an Unraid server.
 
 ## If it does not start
 
 | What you see | Why |
 |---|---|
-| `--env-file: open ...: no such file or directory` | The settings file is missing, or Extra Parameters names another path |
+| `--env-file: open ...: no such file or directory` | An installation from before the fields: the file that Extra Parameters names is missing |
 | The container stops after a few tries, and its log says `settings: error:` | A wrong or misspelt setting. The line names it |
 
-Keep `switch.env` and the state folder private, in backups too: they hold the switch's password and the adoption.
+Keep the state folder private, in backups too: it holds the adoption, and the switch's password if that is in `switch.env`.
 
 Problems: [dragoman's issues](https://github.com/wmcparla/dragoman/issues).
