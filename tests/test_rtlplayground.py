@@ -661,6 +661,17 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertEqual(fitted.vlans, frozenset({1}))
         self.assertEqual(len(notes), 5)   # edge, guard, spanning tree, the SFP+ port, the empty VLAN
 
+    def test_the_mac_in_its_lldp_frames(self):
+        """Issue #234: without it the controller draws a second, unknown switch."""
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:99")
+        self.assertIsNone(b.chassis)
+        b.read_state()
+        self.assertEqual(b.chassis, "02:00:00:00:00:01")
+        for odd in ("", "none"):
+            with self.subTest(odd), mock.patch.dict(SAMPLE_INFO, mac_address=odd):
+                b.read_state()
+                self.assertEqual(b.chassis, "02:00:00:00:00:01")
+
     def test_l2_hex_pagination_and_apply_with_poe(self):
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         rows, sys_info, _, env = b.read_state()

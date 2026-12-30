@@ -51,6 +51,8 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
 
 RTLPlayground sends LLDP and keeps it link-local per port, but its JSON API and CLI do not list the neighbours:
 `/lldp.json` is only the switch's own LLDP on/off and each port's permission, and `lldp` on the CLI takes only `on|off`.
+The agent reports the switch's own MAC, which is in its LLDP frames, as its `service_mac`, so the controller does not draw a second,
+unknown switch and that MAC does not have to be changed to `DEVICE_MAC` (not yet seen on a real one).
 A switch behind a UniFi device is placed from that device's own LLDP. To show a device the switch is the parent of, name
 it in `RTLP_LLDP`:
 

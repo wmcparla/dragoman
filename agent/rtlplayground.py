@@ -8,6 +8,7 @@ Defaults to dry run (RTLP_APPLY=0): logs what it would send without changing the
 
 import logging
 import os
+import re
 import time
 
 import backend
@@ -109,7 +110,10 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._sfp_ports = frozenset(int(p["port"]) for p in (ports or []) if p.get("isSFP"))
         rows = client_mod.parse_port_table(ports, traffic, l2)
         self._found([r["port_idx"] for r in rows])
-        return rows, client_mod.parse_system_info(info), self._lldp_rows(rows), client_mod.parse_environment(info)
+        system = client_mod.parse_system_info(info)
+        if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", system.get("mac", "")):
+            self.chassis = system["mac"]       # the firmware sends its management MAC as the LLDP chassis ID
+        return rows, system, self._lldp_rows(rows), client_mod.parse_environment(info)
 
     def _lldp_rows(self, rows):
         """RTLP_LLDP's neighbours on ports with a link: RTLPlayground sends LLDP but its API lists no neighbours."""
