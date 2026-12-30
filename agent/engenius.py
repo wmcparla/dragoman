@@ -231,13 +231,14 @@ class EpcClient:
         self.timeout = timeout
         self.token = None
         self._socks = []   # of the request that runs now
+        self.end = None    # when the read that runs now must be over (webread.in_time)
         https = pins.https_handler() if pins is not None else urllib.request.HTTPSHandler()
         self.opener = urllib.request.build_opener(webread.NoRedirect(), webread.watched(urllib.request.HTTPHandler(), self._socks),
                                                   webread.watched(https, self._socks))
 
     def _open_json(self, req):
         self._socks.clear()
-        with webread.within(self._socks), self.opener.open(req, timeout=self.timeout) as resp:
+        with webread.within(self._socks, webread.left(self.end)), self.opener.open(req, timeout=self.timeout) as resp:
             body = webread.read(resp)
         return json.loads(body.decode())
 
@@ -381,6 +382,7 @@ class EnGeniusBackend(accesspoint.AccessPoint, polled.PolledBackend):
         wanted = ", ".join(n for n in names if n) or f"(none set; {len(candidates)} APs found)"
         raise ValueError(f"EPC AP not found for {wanted}")
 
+    @webread.in_time   # _locate() asks once for every organisation and hierarchy view the controller lists
     def read_state(self):
         self._locate()
         aps, networks = self.client.list_aps(self._org_id, self._hv_id)

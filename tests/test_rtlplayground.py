@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from unittest import mock
@@ -22,6 +23,7 @@ import polled
 import portcfg
 import rtlplayground
 import rtlplayground_client as client_mod
+import webread
 
 
 SAMPLE_INFO = {
@@ -107,6 +109,7 @@ class _MockState:
         self.cut_for = 1000     # so many connections
         self.cut = 0
         self.odd = []           # what /ports.json answers once commands were sent, one after the other
+        self.slow = 0           # seconds it takes over each /vlan.json and /counters.json
 
 
 def _make_handler(state):
@@ -143,6 +146,8 @@ def _make_handler(state):
                 return
             parsed = urllib.parse.urlparse(self.path)
             qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path in ("/vlan.json", "/counters.json"):
+                time.sleep(state.slow)
             if parsed.path == "/information.json":
                 self._send_json(SAMPLE_INFO)
             elif parsed.path == "/ports.json":
@@ -794,6 +799,43 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         self.assertNotIn("rx_bytes", rows[0])
         self.assertNotIn("tx_bytes", rows[0])
         self.assertEqual(rows[0]["rx_packets"], 0x200)
+
+    def test_a_read_of_many_slow_answers_ends(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        vlans, self.state.slow = dict(self.state.vlans), 0.05
+        for vid in range(100, 160):                     # read_config() asks for each: 3 s
+            self.state.vlans[vid] = {"untagged_members": [], "tagged_members": [6], "name": "", "pvid": []}
+        for read in (b.read_config, b.read_state):
+            with self.subTest(read=read.__name__), mock.patch.object(webread, "READ_TIME", 0.3):
+                began = time.monotonic()
+                with self.assertRaisesRegex(webread.AnswerTooSlow, "read not complete after 0.3 s"):
+                    read()
+                self.assertLess(time.monotonic() - began, 2)
+                self.assertIsNone(b.client.end)
+            # read_state() asks for the counters of each port: 2.5 s
+            self.state.vlans, self.state.ports = vlans, [{**self.state.ports[0], "port": n} for n in range(1, 51)]
+        self.state.slow = 0
+        self.assertEqual(len(b.read_config().ports), 50)            # the next read has its own time
+
+    def test_the_ports_and_vlans_a_switch_may_list(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        listed = {"mgmt": 1, "vlan": [{"id": 1}, {"id": 20}] * 50}
+        with mock.patch.object(b.client, "vlanlist", return_value=listed), \
+                mock.patch.object(b.client, "vlan", wraps=b.client.vlan) as asked:
+            self.assertEqual(b.read_config().vlans, {1, 20})
+        self.assertEqual([c.args for c in asked.call_args_list], [(1,), (20,)])
+        for vid in (0, 4095):
+            with mock.patch.object(b.client, "vlanlist", return_value={"mgmt": 1, "vlan": [{"id": vid}]}), \
+                    mock.patch.object(b.client, "vlan") as asked:
+                with self.assertRaisesRegex(ValueError, f"lists VLAN {vid}"):
+                    b.read_config()
+            asked.assert_not_called()
+        self.state.ports = [{**self.state.ports[0], "port": n} for n in range(1, 54)]
+        for read in (b.read_config, b.read_state):
+            with mock.patch.object(b.client, "counters") as asked:
+                with self.assertRaisesRegex(client_mod.HttpError, "lists 53 ports"):
+                    read()
+            asked.assert_not_called()
 
     def test_wrong_password_backs_off(self):
         c = client_mod.Client("127.0.0.1", port=self.port, password="wrong")

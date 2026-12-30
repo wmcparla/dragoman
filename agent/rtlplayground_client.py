@@ -21,6 +21,7 @@ log = logging.getLogger("dragoman.rtlplayground")
 
 LOGIN_BACKOFF = 600   # seconds to wait after a refused login before trying again
 MAX_L2_PAGES = 32     # safety cap on /l2.json pagination
+MAX_PORTS = 52        # in /ports.json: the most a UniFi switch has
 TIMEOUT = 8           # HTTP socket timeout in seconds
 PORT_NAME_MAX = 31    # PORT_NAME_SIZE = 32 in rtlplayground-fw rtl837x_common.h (including NUL)
 
@@ -460,6 +461,7 @@ class Client:
         self.timeout = timeout
         self._cookie = None
         self._auth_fail_at = 0.0
+        self.end = None   # when the read that runs now must be over (webread.in_time)
 
     def _conn(self):
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
@@ -474,7 +476,7 @@ class Client:
             headers["Content-Length"] = str(len(body))
         conn = self._conn()
         try:
-            with webread.deadline(conn):
+            with webread.deadline(conn, webread.left(self.end)):
                 conn.request(method, path, body=body, headers=headers)
                 resp = conn.getresponse()
                 raw = _read(resp)
@@ -500,7 +502,7 @@ class Client:
         body = urllib.parse.urlencode({"pwd": self.password}).encode("ascii")
         conn = self._conn()
         try:
-            with webread.deadline(conn):
+            with webread.deadline(conn, webread.left(self.end)):
                 conn.request("POST", "/login", body=body, headers={
                     "Content-Type": "application/x-www-form-urlencoded",
                     "Content-Length": str(len(body)),
@@ -539,7 +541,10 @@ class Client:
         return self.get_json("/information.json")
 
     def ports(self):
-        return self.get_json("/ports.json")
+        ports = self.get_json("/ports.json")
+        if isinstance(ports, list) and len(ports) > MAX_PORTS:   # each is asked for its counters
+            raise HttpError(f"/ports.json lists {len(ports)} ports")
+        return ports
 
     def traffic(self):
         return self.get_json("/traffic.json")

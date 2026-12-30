@@ -129,3 +129,15 @@ class Drip(unittest.TestCase):
                     with self.assertRaisesRegex(webread.AnswerTooSlow, "not complete after 0.5 s"):
                         ask(self.serve(first))
                     self.assertLess(time.monotonic() - began, 5)
+
+
+class WholeRead(unittest.TestCase):
+    """What an answer gets of the time of the read it is part of (in_time(), left())."""
+
+    def test_an_answer_has_what_is_left_of_its_read(self):
+        self.assertIsNone(webread.left(None))                             # no such read: ANSWER_TIME, as before
+        self.assertEqual(webread.left(time.monotonic() + 1000), webread.ANSWER_TIME)
+        self.assertAlmostEqual(webread.left(time.monotonic() + 7), 7, delta=0.2)
+        with self.assertRaisesRegex(webread.AnswerTooSlow, f"read not complete after {webread.READ_TIME} s"):
+            webread.left(time.monotonic())
+

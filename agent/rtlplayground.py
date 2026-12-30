@@ -15,6 +15,7 @@ import backend
 import polled
 import portcfg
 import rtlplayground_client as client_mod
+import webread
 
 log = logging.getLogger("dragoman.rtlplayground")
 
@@ -120,6 +121,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
                 notes.append(f"port {i}: PoE {mode} is not supported; left as it is")
         return out
 
+    @webread.in_time
     def read_state(self):
         info = self.client.information()
         ports = self.client.ports()
@@ -162,6 +164,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         except (AttributeError, LookupError, TypeError, OverflowError, RecursionError) as exc:   # push() must get to its undo
             raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
 
+    @webread.in_time
     def _read_config(self):
         ports = self.client.ports()
         self._up = client_mod.ports_up(self.client.traffic())
@@ -171,8 +174,9 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         mgmt = (vlanlist or {}).get("mgmt")
         self._mgmt_vlan = int(mgmt) if mgmt else 1
         vlans_by_id = {}
-        for v in (vlanlist or {}).get("vlan") or []:
-            vid = int(v["id"])
+        for vid in dict.fromkeys(int(v["id"]) for v in (vlanlist or {}).get("vlan") or []):   # one request each, so each once
+            if not 1 <= vid <= portcfg.VLAN_MAX:
+                raise ValueError(f"/vlanlist.json lists VLAN {vid}")
             vlans_by_id[vid] = self.client.vlan(vid)
         cfg = client_mod.parse_config(ports, vlanlist, vlans_by_id)
         self._members = client_mod.vlan_members(vlans_by_id)

@@ -1,4 +1,9 @@
 """Tests for the EnGenius Private Cloud (EPC) read-only access point backend (agent/engenius.py)."""
+import http.server
+import json
+import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -6,6 +11,7 @@ import tests.util  # noqa: F401  (puts agent/ on the path)
 import accesspoint
 import dragoman
 import engenius
+import webread
 
 AP = {
     "id": "6950e86c0000000000000001",
@@ -224,6 +230,42 @@ class InformIntegration(unittest.TestCase):
             b = engenius.EnGeniusBackend("/tmp", mac="02:00:00:00:10:01")
             with self.assertRaisesRegex(ValueError, "offline"):
                 b.read_state()
+
+    def test_a_read_of_many_slow_answers_ends(self):
+        asked = []
+
+        class Epc(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                asked.append(self.path)
+                if self.path.endswith("/auth"):
+                    answer = {"message": {"id_token": "t"}}
+                elif self.path.endswith("/user/orgs"):
+                    answer = [{"id": f"org{n}"} for n in range(60)]
+                else:
+                    time.sleep(0.05)
+                    answer = []
+                body = json.dumps(answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Epc)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        env = {"EPC_URL": f"http://127.0.0.1:{server.server_address[1]}", "EPC_EMAIL": "viewer@example.test", "EPC_PASSWORD": "secret"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", env, clear=False), \
+                mock.patch.object(webread, "READ_TIME", 0.3):
+            b = engenius.EnGeniusBackend(tmp, mac="02:00:00:00:10:01")
+            began = time.monotonic()
+            with self.assertRaisesRegex(webread.AnswerTooSlow, "read not complete after 0.3 s"):
+                b.read_state()
+            self.assertLess(time.monotonic() - began, 2)       # 60 organisations take 3 s
+            self.assertLess(len(asked), 20)
+            self.assertIsNone(b.client.end)
 
 
 if __name__ == "__main__":
