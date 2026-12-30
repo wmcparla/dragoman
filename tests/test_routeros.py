@@ -349,6 +349,16 @@ class RouterOSTest(unittest.TestCase):
         self.assertEqual([routeros.mbps(x) for x in ("1Gbps", "2.5Gbps", "100Mbps", None)], [1000, 2500, 100, 0])
         self.assertEqual(routeros.vlan_ids("10,20-22"), {10, 20, 21, 22})
 
+    def test_a_range_that_is_no_vlan_id_is_not_expanded(self):
+        self.assertEqual(len(routeros.vlan_ids("1-4094")), 4094)
+        for value in ("1-100000", "10,4095", "0", "30-20"):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "not VLAN ids"):
+                routeros.vlan_ids(value)
+        self.sw.menus["/interface/bridge/vlan"].append(
+            {".id": "*1", "bridge": "bridge", "vlan-ids": "1-5000", "tagged": "ether1", "untagged": ""})
+        self.assertIsNone(self.b.apply(cfg()))   # as from a switch that did not answer
+        self.assertEqual(self.writes(), [])
+
     def test_read(self):
         self.sw.menus["/interface/bridge/host"] += [
             {"mac-address": "02:00:00:00:00:AA", "vid": "20", "on-interface": "ether1", "dynamic": "true", "local": "false"},

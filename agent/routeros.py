@@ -130,11 +130,14 @@ def names(value):
 
 
 def vlan_ids(value):
-    """The ids of a "10,20-22" list."""
+    """The ids of a "10,20-22" list. ValueError for what is no VLAN id: an answer may name more than fit in the memory."""
     out = set()
     for part in names(value):
         lo, _, hi = part.partition("-")
-        out |= set(range(int(lo), int(hi or lo) + 1))
+        lo, hi = int(lo), int(hi or lo)
+        if not 1 <= lo <= hi <= portcfg.VLAN_MAX:
+            raise ValueError(f"vlan-ids {part[:24]!r}: not VLAN ids (1-{portcfg.VLAN_MAX})")
+        out |= set(range(lo, hi + 1))
     return out
 
 

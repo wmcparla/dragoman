@@ -106,7 +106,8 @@ def vlan_table(cfg):
 
 
 def members(es, names):
-    """The VLAN ids of an ethernet-switching family's member list, or ALL."""
+    """The VLAN ids of an ethernet-switching family's member list, or ALL. ValueError for a number that is no VLAN id:
+    an answer may name more than fit in the memory."""
     out = set()
     for m in es.iterfind("vlan/members"):
         raw = (m.text or m.findtext("name") or "").strip()
@@ -118,7 +119,10 @@ def members(es, names):
             out.add(names[raw])
         elif re.fullmatch(r"\d+(-\d+)?", raw):
             lo, _, hi = raw.partition("-")
-            out |= set(range(int(lo), int(hi or lo) + 1))
+            lo, hi = int(lo), int(hi or lo)
+            if not 1 <= lo <= hi <= portcfg.VLAN_MAX:
+                raise ValueError(f"vlan members {raw[:24]!r}: not VLAN ids (1-{portcfg.VLAN_MAX})")
+            out |= set(range(lo, hi + 1))
     return out
 
 

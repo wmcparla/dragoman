@@ -54,6 +54,12 @@ class ConfigTest(unittest.TestCase):
     def test_a_native_vlan_the_trunk_does_not_carry(self):
         self.assertIsNone(self.port(switched("ge-0/0/0", "20", "trunk", "<native-vlan-id>1</native-vlan-id>")).native)
 
+    def test_a_range_that_is_no_vlan_id_is_not_expanded(self):
+        self.assertEqual(len(self.port(switched("ge-0/0/0", "1-4094", "trunk")).tagged), 4094)
+        for vlans in ("1-100000", "4095", "0", "30-20"):
+            with self.subTest(vlans), self.assertRaisesRegex(ValueError, "not VLAN ids"):
+                self.port(switched("ge-0/0/0", vlans, "trunk"))
+
     def test_what_unifi_cannot_express(self):
         self.assertIn("not a switch port", self.port(f"<interface><name>ge-0/0/0</name>{DHCP}</interface>").odd)
         self.assertIn("several", self.port(switched("ge-0/0/0", "1 20", "access")).odd)
