@@ -987,6 +987,11 @@ def _close(a, b):
     return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
 
 
+def printable(text):
+    """`text` for the log, on one line: a line break in what a switch or a client sent would start a line of its own."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def check_state_dir(path):
     """None when the agent can keep its state in `path`, or why not. A folder made here is the owner's alone: the names and
     times of the files in it say whether the switch is adopted and when its config came."""
@@ -1024,7 +1029,7 @@ def find(env, out):
         errors = [problem] if problem else []
     if not errors:
         try:
-            discover.complete(env, state_dir, lambda text: print(f"settings: {text}", file=out, flush=True))
+            discover.complete(env, state_dir, lambda text: print(f"settings: {printable(text)}", file=out, flush=True))
         except discover.Stop as exc:
             errors = [str(exc)]
     return errors
@@ -1062,7 +1067,7 @@ def check_or_exit(env=None, out=sys.stderr):
         print(f"settings: warning: {w}", file=out)
     if errors:
         for e in errors:
-            print(f"settings: error: {e}", file=out)
+            print(f"settings: error: {printable(e)}", file=out)
         print(f"settings: {len(errors)} error(s); the agent did not start (docs/deploy.md, \"Settings\")", file=out)
         sys.exit(EX_CONFIG)
 

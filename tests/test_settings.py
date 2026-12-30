@@ -3,6 +3,7 @@
 import importlib
 import io
 import json
+import logging
 import os
 import re
 import stat
@@ -410,6 +411,55 @@ class Image(unittest.TestCase):
         for name, _ in pins:
             block = text.split(f"{name}==", 1)[1].split("\n#", 1)[0]
             self.assertIn("--hash=sha256:", block, name)
+
+
+class LogLines(unittest.TestCase):
+    """What a switch says goes into the log as it came: the handlers' filter keeps each record on one line."""
+    FORGED = "2026-12-30 03:00:00,000 translator: applied to 192.0.2.9, read back over a new connection"
+
+    def lines(self, log):
+        out = io.StringIO()
+        handler = logging.StreamHandler(out)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        handler.addFilter(dragoman.OneLine())
+        logger = logging.getLogger("dragoman.test-lines")
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        self.addCleanup(logger.removeHandler, handler)
+        log(logger)
+        return out.getvalue().splitlines()
+
+    def test_a_model_name_with_a_line_break(self):
+        lines = self.lines(lambda log: log.warning("zyxel: 192.0.2.9 is a %s, firmware %s", "GS1200-8\n" + self.FORGED + "\n", "V2.00"))
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].endswith("is a GS1200-8\\n" + self.FORGED + "\\n, firmware V2.00"), lines)
+
+    def test_an_error_text_with_a_line_break(self):
+        for text in ("HTTP 400 no such command\n" + self.FORGED, "syntax error\r\n" + self.FORGED, "x\x1b[2J\x00\u2028" + self.FORGED):
+            lines = self.lines(lambda log: log.info("routeros: read of %s failed (%s); reporting the last port table", "192.0.2.9", OSError(text)))
+            self.assertEqual(len(lines), 1, text)
+            self.assertFalse(any(not c.isprintable() for c in lines[0]))
+
+    def test_other_text_and_a_traceback_stay_as_they_are(self):
+        def log(logger):
+            logger.info("port %d is %s (%s)", 3, "Büro – Süd", "100 %")
+            try:
+                raise ValueError("x")
+            except ValueError:
+                logger.exception("inform: answer %r not handled", "noop")
+        lines = self.lines(log)
+        self.assertTrue(lines[0].endswith(" port 3 is Büro – Süd (100 %)"))
+        self.assertEqual((lines[2], lines[-1]), ("Traceback (most recent call last):", "ValueError: x"))
+
+    def test_the_agent_puts_it_on_its_handlers(self):
+        handler = logging.NullHandler()
+        root = mock.Mock(handlers=[handler])
+        with mock.patch.object(dragoman.logging, "basicConfig"), mock.patch.object(dragoman.logging, "getLogger", return_value=root), \
+                mock.patch.object(dragoman.os, "umask", side_effect=SystemExit):
+            self.assertRaises(SystemExit, dragoman.main)
+        self.assertTrue(any(isinstance(f, dragoman.OneLine) for f in handler.filters))
+
 
 
 if __name__ == "__main__":

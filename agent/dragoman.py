@@ -831,12 +831,27 @@ def console(backend):
     return getattr(backend, "shell", None) if os.environ.get("DEVICE_CONSOLE", "0") == "1" else None
 
 
+class OneLine(logging.Filter):
+    """Keeps a record's message on one line, its control characters escaped: a name or an error text logged as a switch
+    sent it could otherwise start log lines of its own. A traceback keeps its lines."""
+
+    def filter(self, record):
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        record.msg, record.args = settings.printable(msg), None
+        return True
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    # Mask switch secrets (the RADIUS key) on the handlers too, so a logger added later cannot bypass it.
+    # Mask switch secrets (the RADIUS key) on the handlers too, so a logger added later cannot bypass it. The same for
+    # line breaks: on the handlers, no backend has to remember them.
     from cisco_dot1x import MaskFilter
     for handler in logging.getLogger().handlers:
         handler.addFilter(MaskFilter())
+        handler.addFilter(OneLine())
     # asyncssh logs each command in full at INFO, which would print the authkey from set-adopt.
     logging.getLogger("asyncssh").setLevel(logging.WARNING)
     os.umask(0o077)   # the state directory holds keys, the switch's config and the site's password hashes

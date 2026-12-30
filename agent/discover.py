@@ -115,6 +115,8 @@ def bridge_of(bridges, wish):
     if len(names) != 1:
         raise Stop(f"the switch has {len(names)} bridges ({', '.join(map(repr, names))}); name the one with the ports in ROUTEROS_BRIDGE"
                    if names else "the switch has no bridge; put its ports in one (docs/routeros.md)")
+    if not names[0].isprintable():
+        raise Stop(f"the bridge name {names[0]!r} cannot be kept as a setting; rename it on the switch")
     return names[0]
 
 

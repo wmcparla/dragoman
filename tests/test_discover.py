@@ -126,6 +126,21 @@ class Stopping(Case):
                 self.assertIn(word, out)
                 self.assertFalse(os.path.exists(self.path))
 
+    def test_a_name_with_a_line_break_starts_no_line_of_its_own(self):
+        forged = "\n2026-12-30 03:00:00,000 adoption over inform: new key received"
+        said = answers()
+        said["ethernet"].append({"name": "ether99" + forged, "default-name": "ether99", "orig-mac-address": "02:00:00:00:00:99"})
+        code, out, _ = self.start(said)
+        self.assertIsNone(code, out)
+        self.assertEqual([line[:10] for line in out.splitlines()], ["settings: "] * 3, out)
+        self.assertIn("left out, because not in bridge 'bridge': ether99\\n2026-12-30", out)
+        os.remove(self.path)
+        code, out, _ = self.start(answers(bridge="br" + forged))
+        self.assertEqual(code, 78)
+        self.assertIn(r"the bridge name 'br\n2026-12-30", out)
+        self.assertEqual([line[:10] for line in out.splitlines()], ["settings: "] * 2, out)
+        self.assertFalse(os.path.exists(self.path))
+
     def test_the_named_one_of_two_bridges(self):
         two = answers()
         two["bridges"].append({"name": "guest"})

@@ -25,6 +25,7 @@ import weakref
 import asyncssh
 
 from devauth import DeviceAuth
+from settings import printable
 
 log = logging.getLogger("dragoman.ssh")
 HEX_KEY = re.compile(r"\b[0-9a-fA-F]{32}\b")
@@ -35,11 +36,6 @@ MAX_PENDING_SOURCE = 8 # the same from one address (behind Docker's port publish
 MAX_OPEN = 32          # connections logged in, in all, and from one address: one more closes the oldest of them. The
 MAX_OPEN_SOURCE = 8    # controller opens one for an adoption; without a limit the public login could use up every descriptor
 MAX_COMMAND = 4096     # characters; set-adopt with a URL and a key is about 150
-
-
-def printable(text):
-    """`text` for the log, on one line: a line break in it would start a line of the client's own."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
 
 
 class Gate:
