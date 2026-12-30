@@ -56,9 +56,9 @@ class FindTest(unittest.TestCase):
         self.assertFalse(m.routing_ok)
         self.assertEqual(cisco_mgmt.find(OOB, "switch.invalid", resolved=()).kind, "unknown")
 
-    def test_an_svi_or_a_mapped_port_in_a_vrf_is_in_band(self):
-        # Reached through the front ports like any other, whatever its routing table.
-        for name in ("Vlan10", PORTS[1]):
+    def test_only_a_port_outside_the_port_map_is_out_of_band(self):
+        # Anything else in a VRF is reached through the front ports like any other, whatever its routing table.
+        for name in ("Vlan10", PORTS[1], f"{PORTS[1]}.10", "Loopback0", "Port-channel1"):
             running = OOB + f"interface {name}\n vrf forwarding MGMT\n ip address 198.18.13.5 255.255.255.0\n"
             m = cisco_mgmt.find(running, "198.18.13.5", PORTS)
             self.assertEqual((m.kind, m.interface, m.vrf, m.keep_open), ("inband", name, "MGMT", ("198.18.13.5",)))
@@ -66,6 +66,7 @@ class FindTest(unittest.TestCase):
             self.assertTrue(m.routing_ok)        # the VRF has its own routes: `ip routing` does not touch them
             self.assertEqual(cisco_mgmt.find(running, "203.0.113.9", PORTS).keep_open, ("198.51.100.12", "198.18.13.5"))
         self.assertEqual(cisco_mgmt.find(OOB, "192.0.2.12", PORTS).kind, "oob")
+        self.assertEqual(cisco_mgmt.find(OOB.replace("0/0", "0/0.5"), "192.0.2.12", PORTS).kind, "oob")
 
     def test_hand_made(self):
         running = fixture("running_l3acl_12xs.txt")

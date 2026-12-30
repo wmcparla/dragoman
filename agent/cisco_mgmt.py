@@ -4,8 +4,8 @@ Out of band: CISCO_HOST is the address of a routed port in a VRF that is not in 
 GigabitEthernet0/0 in Mgmt-vrf. Nothing the agent writes (front ports, VLANs, SVIs, the global routing table, port
 ACLs) is on that path, so no translation can cut the agent off.
 
-In band: CISCO_HOST is any other address of the switch: an SVI or a mapped port, in the global routing table or in a
-VRF. An SVI in a management VRF is reached through the front ports like any other. Then:
+In band: CISCO_HOST is any other address of the switch: an SVI, a mapped port, a loopback or a channel, in the global
+routing table or in a VRF. An SVI in a management VRF is reached through the front ports like any other. Then:
   * UNIFI-ACL starts with permits for SSH and HTTPS to the management address, so no UniFi rule can lock the agent
     out of the switch it manages;
   * with CISCO_UPLINK set, a config that could cut the agent off at that port is not sent (refusals());
@@ -72,8 +72,9 @@ def find(running_text, host, ports=(), resolved=None):
             continue
         vrf = next((v.group(1) for v in map(VRF_RE.fullmatch, kids) if v), None)
         addrs = [a.group(1) for a in map(ADDR_RE.fullmatch, kids) if a]
-        # A VRF alone does not take an address off the front ports: an SVI in one is reached through them.
-        oob = vrf is not None and not m.group(1).startswith("Vlan") and m.group(1) not in ports
+        # A VRF alone does not take an address off the front ports: an SVI, a loopback or a channel in one is reached
+        # through them, and so is a subinterface of a mapped port.
+        oob = vrf is not None and "Ethernet" in m.group(1) and m.group(1).partition(".")[0] not in ports
         if not oob:
             inband_addrs += addrs
         if targets & set(addrs):

@@ -160,8 +160,8 @@ running config before its first push and again with every later read (logged onc
   GigabitEthernet0/0 in Mgmt-vrf, as `cisco/base-config.txt` sets it). Nothing the agent writes (front ports,
   VLANs, SVIs, the global routing table, port ACLs) is on that path. This is the setup to use: every feature is
   claimed.
-- **In band** (`CISCO_HOST` is any other address of the switch: an SVI or a mapped port, in the global routing table
-  or in a VRF; an SVI in a management VRF is reached through the front ports like any other), or **unknown**
+- **In band** (`CISCO_HOST` is any other address of the switch: an SVI, a mapped port, a loopback or a channel, in the
+  global routing table or in a VRF; an SVI in a management VRF is reached through the front ports like any other), or **unknown**
   (the address is on no interface: NAT, or a name that does not resolve). Then:
   - layer 3 routing is neither claimed nor translated (it is treated as withheld, below), unless the address is in a
     VRF: `ip routing` makes IOS ignore `ip default-gateway`, often the switch's only way back to an agent on another
@@ -191,7 +191,7 @@ band and unknown: no routing, the ACL keeping `CISCO_HOST` open; nothing is push
 anyway.
 
 Read at start on both test Catalysts (December 2026): `management: ... is managed out of band
-(GigabitEthernet0/0, vrf Mgmt-vrf)`. An address in a VRF on an SVI or a mapped port has run on no switch.
+(GigabitEthernet0/0, vrf Mgmt-vrf)`. An in-band address in a VRF has run on no switch.
 
 ## Aggregation and mirroring
 
