@@ -22,11 +22,15 @@ import http.client
 import http.cookiejar
 import json
 import os
+import re
 import ssl
 import urllib.error
 import urllib.request
 
 import webread
+
+
+SITE = re.compile(r"[A-Za-z0-9_-]{1,64}")   # a site's short name: UniFi's are `default` or eight letters and digits
 
 
 class APIError(Exception):
@@ -164,7 +168,11 @@ class Controller:
             raise APIError(f"the key or login is refused (HTTP {exc.code})") from None
         except (OSError, ValueError) as exc:
             raise APIError(str(exc)) from None
-        return [(str(s["name"]), str(s.get("desc") or s["name"])) for s in answer.get("data", []) if s.get("name")]
+        sites = [(str(s["name"]), str(s.get("desc") or s["name"])) for s in answer.get("data", []) if s.get("name")]
+        for name, _ in sites:
+            if not SITE.fullmatch(name):    # setup writes it to the settings file, and it is part of every URL
+                raise APIError(f"the controller names a site {name[:64]!r}, which is no site's short name")
+        return sites
 
     # --- what the agent uses --------------------------------------------------------------------------
     def device(self, mac):

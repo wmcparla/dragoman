@@ -205,6 +205,14 @@ class Talking(Case):
         self.assertLessEqual(given.items(), env.items())
         self.assertNotIn("s3cret", self.read("compose.yaml"))
 
+    def test_a_value_with_a_line_break_is_not_written(self):
+        given = {"CONTROLLER_URL": "https://192.0.2.1", "CONTROLLER_PIN": "ab" * 32, "CONTROLLER_API_KEY": "s3cret-key",
+                 "CONTROLLER_SITE": "\nFIRST_PUSH=apply"}
+        code, out = self.talk(GOOD, copied=given)
+        self.assertEqual(code, 1, out)
+        self.assertIn("CONTROLLER_SITE: a value with a line break", out)
+        self.assertEqual(os.listdir(self.out), [])
+
 
 class Copying(unittest.TestCase):
     CONSOLE = ("https://192.0.2.1", True, "Office\x1b[2J", "ab" * 32)

@@ -320,6 +320,15 @@ class ControllerApiTest(unittest.TestCase):
             c.update_device("d1", {"name": "x"})
         self.assertRaises(controller_api.APIError, c.update_device, "", {})
 
+    def test_a_site_name_that_is_none_is_refused(self):
+        c = controller_api.Controller("https://ctl.example", "default", api_key="k")
+        c._request = lambda *a, **k: {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}, {"name": "x1y2z3a4"}]}
+        self.assertEqual(c.sites(), [("default", "Home"), ("x1y2z3a4", "x1y2z3a4")])
+        for bad in ("\nFIRST_PUSH=apply", "a/../b", "a b", "x" * 65):
+            c._request = lambda *a, **k: {"meta": {"rc": "ok"}, "data": [{"name": bad, "desc": "Default"}]}
+            with self.assertRaisesRegex(controller_api.APIError, "no site's short name", msg=repr(bad)):
+                c.sites()
+
     def test_networks_map_vlans_and_skip_wan(self):
         c = controller_api.Controller("https://ctl.example", "default", api_key="k")
         c._request = lambda *a, **k: {"meta": {"rc": "ok"}, "data": [

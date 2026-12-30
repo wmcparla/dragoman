@@ -384,7 +384,11 @@ def write(out, folder, env, version, guide, extra):
     kind = env["DEVICE_BACKEND"]
     text = ENV.format(docs=DOCS, kind=kind, name=env["DEVICE_HOSTNAME"], inform=env["INFORM_URL"])
     mine = [own(kind, part) for part in ("HOST", "USER", "PW")] + [discover.LISTED.get(kind)] + [envfile.own_name(kind, "ENABLE_PW"), own(kind, "UPLINK")]
-    text += "".join(f"{name}={env[name]}\n" for name in mine if name in env) + "".join(f"{k}={v}\n" for k, v in extra.items())
+    lines = {name: env[name] for name in mine if name in env} | extra
+    bad = [name for name, value in lines.items() if not str(value).isprintable()]
+    if bad:      # a line break in a value would be a setting of its own
+        raise Quit(f"{', '.join(bad)}: a value with a line break or a control character cannot be put in the settings file")
+    text += "".join(f"{name}={value}\n" for name, value in lines.items())
     apply = envfile.own_name(kind, "APPLY")
     if apply in settings.BY_NAME:
         text += APPLY.format(docs=DOCS, apply=apply)
