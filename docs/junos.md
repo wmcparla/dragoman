@@ -1,8 +1,8 @@
 # Juniper backend
 
-> **A starting point, configured on a virtual Juniper only.** Reading and configuring ran against a vQFX (Junos 19.4R1) with
-> working ports, the configuration side also through a UniFi Network 10.6.109 lab controller. Reading has also run, in dry run,
-> on two physical EX2300-C-12P (below). Field names may differ on other models and releases. Start in dry run, on a switch whose
+> **Showing works on two real EX2300-C-12P. Changing is a starting point, done on a virtual Juniper only.** Reading and configuring ran against a vQFX (Junos 19.4R1) with
+> working ports, the configuration side also through a UniFi Network 10.6.109 lab controller. The two EX2300-C-12P ran in dry run
+> (below). Field names may differ on other models and releases. Start in dry run, on a switch whose
 > loss you can afford and that you can reach over its console, and report what you see.
 
 `DEVICE_BACKEND=junos` puts a Juniper EX or QFX behind the controller, over NETCONF. It needs the ELS command line

@@ -31,9 +31,9 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **Cisco** Mobility Express access points | Yes | Early, radios only | [mobilityexpress](docs/mobilityexpress.md) |
 | **EnGenius** access points (Private Cloud) | Yes | No | [engenius](docs/engenius.md) |
 | **GoodTop** GT-ST018M | Yes | Yes | [horaco](docs/horaco.md) |
-| **HomePlug** powerline pair *(next release)* | Early | No | [homeplug](docs/homeplug.md) |
+| **HomePlug** powerline pair | Early | No | [homeplug](docs/homeplug.md) |
 | **Horaco**, Sodola, keepLINK, Hasivo, AMPCOM 2.5G | Yes | Yes | [horaco](docs/horaco.md) |
-| **Juniper** EX and QFX (ELS) | Early | Early | [junos](docs/junos.md) |
+| **Juniper** EX and QFX (ELS) | Yes | Early | [junos](docs/junos.md) |
 | **Linux bridge** | Early | No | [linuxbridge](docs/linuxbridge.md) |
 | **MikroTik** with RouterOS 7 | Yes | Early | [routeros](docs/routeros.md) |
 | **MikroTik** with SwOS (CRS3xx, CSS3xx) | Yes | Yes | [swos_full](docs/swos_full.md) |
@@ -118,8 +118,8 @@ Setup is new, and has run on virtual and emulated switches only so far. [Tell us
 ## Help wanted
 
 **Does yours work, or not?** [Tell us](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md): that is how an Early
-becomes a Yes. [`report.py`](docs/report.md) writes the report for you. We most want to hear from owners of a Cisco SG350, a Catalyst 3650
-or a Juniper.
+becomes a Yes. [`report.py`](docs/report.md) writes the report for you. We most want to hear from owners of a Cisco SG350 or a Catalyst 3650,
+and of a Juniper that UniFi may change.
 
 **Want to add a switch, or finish one?** [`CONTRIBUTING.md`](CONTRIBUTING.md) lists what each one needs. Report security problems
 [privately](SECURITY.md), not in an issue.
