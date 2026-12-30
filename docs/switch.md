@@ -868,10 +868,11 @@ unchanged with every answer is written once. The mark only rises, whatever the s
 server, whose answer is not sealed with the key, so a clock set back to the day of a recording does not let it in. A
 controller whose clock was set back is therefore ignored until it passes the mark, and the log names both times
 (`"setparam" answer of 2026-03-01 10:00:00 UTC not newer than the last one, of 2031-03-01 10:00:00 UTC`). If the mark is
-far ahead because the controller's clock was wrong when an answer was taken, either adopt the switch again (Forget in the
-controller, delete `state.json`, restart the service, adopt: answers recorded before are sealed with the old key) or
-delete `answered.json` and restart the service, on a network you trust: until the controller's next answer is taken, a
-recorded one could be played back.
+far ahead because the controller's clock was wrong when an answer was taken, adopt the switch again: Forget in the
+controller, delete `state.json`, restart the service and adopt as in "Adoption". Answers recorded before are sealed with
+the old key. Deleting `answered.json` and restarting the service also lets the controller in again, but keeps the key: any
+recorded answer can then be played back until the controller's next one is taken, and one recorded while its clock was
+ahead until that time comes.
 After an inform that fails, the next waits 10 s, doubling to a minute.
 
 The HTTP exchange is written out in `switch/internal/exchange/transport.go` rather than taken from Go's `net/http`,
