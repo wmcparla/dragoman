@@ -78,7 +78,8 @@ same port layout (`docs/testing.md`). The other settings are in `docs/deploy.md`
 what it would change and changes nothing. Set `1` once that is what you expect.
 
 After an adoption the controller's first config is held until it matches the switch, and with `CONTROLLER_URL` set the
-agent writes the switch's port settings into the controller so that it does (`docs/seed.md`).
+agent writes the switch's port settings into the controller so that it does (`docs/seed.md`). While it is held, Re-enable
+and a PoE power cycle from the controller are not done either.
 
 The port list takes a range on the last number of a name. The four lanes of a QSFP+ cage are `qsfpplus1-1-4`; one lane
 alone cannot be named, since `qsfpplus1-1` reads as a range. A name without a number is one interface, so renamed ports

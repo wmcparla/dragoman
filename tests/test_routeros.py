@@ -524,6 +524,21 @@ class RouterOSTest(unittest.TestCase):
         self.b.port_recovery(1)
         self.assertEqual(len(self.writes()), 2)
 
+    def test_no_command_changes_a_port_while_the_first_config_is_held(self):
+        self.b.poe = 150
+        self.b.tick()
+        self.b.first.policy = "hold"
+        self.b.adopted()
+        self.assertIs(self.b.first.held, True)
+        self.sw.calls.clear()
+        self.b.port_recovery(2)
+        self.b.power_cycle(1)
+        self.assertFalse([c for c in self.sw.calls if c[0] != "GET"])
+        self.b.first.release()
+        self.b.port_recovery(2)
+        self.b.power_cycle(1)
+        self.assertEqual(len([c for c in self.sw.calls if c[0] != "GET"]), 3)
+
     LAG = {2: {"opmode": "aggregate", "lag": "1", "pvid": 20, "@1": "exclude", "@2": "untagged"},
            3: {"opmode": "aggregate", "lag": "1", "name": "second"}}
 

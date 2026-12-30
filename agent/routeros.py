@@ -790,6 +790,9 @@ class RouterOSBackend(PolledBackend):
         name = self._port_id("port-recovery", port)
         if name is None:
             return
+        if self.first.held:
+            log.info("port-recovery port %d: not done (the first config is held)", port)
+            return
         bond, members = next(((b["name"], names(b.get("slaves"))) for b in self.rest("GET", "/interface/bonding")
                               if b["name"].startswith(LAG) and name in names(b.get("slaves"))), (None, {name}))
         if any(self.ports[i - 1] in members for i in self.protect):   # a bond is disabled and enabled as a whole
@@ -869,6 +872,9 @@ class RouterOSBackend(PolledBackend):
     def power_cycle(self, port):
         if port not in self._poe or port == self.uplink or port in self.protect or not self.apply_enabled:
             log.info("power-cycle port %d: not done (dry run, no PoE there, the uplink, or in ROUTEROS_PROTECT)", port)
+            return
+        if self.first.held:
+            log.info("power-cycle port %d: not done (the first config is held)", port)
             return
         self.rest("POST", "/interface/ethernet/poe/power-cycle", {".id": self._poe_entry(port), "duration": "5s"})
         log.info("power-cycle port %d: power off for 5 s", port)
