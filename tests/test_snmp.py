@@ -685,6 +685,21 @@ class SnmpTest(unittest.TestCase):
     def test_a_trunk_column_is_1024_vlans(self):
         self.assertEqual(snmp.allowed_on([b"\xff" * 128 + b"\xff" * 60000, None, b"\x80" + bytes(300)]), set(range(1, 1024)) | {2048})
 
+    def test_a_number_longer_than_snmp_has(self):
+        """A switch can send an integer of any length. One of thousands of digits could not be put in an inform."""
+        self.assertEqual(snmp.value(0x46, b"\0" + b"\xff" * 8), (1 << 64) - 1)
+        for tag in (2, 0x41, 0x42, 0x43, 0x46):
+            self.assertRaisesRegex(snmp.SnmpError, "a number of 10 bytes", snmp.value, tag, bytes(10))
+        b = self.backend({**mib(), f"{snmp.UPTIME}.0": 10 ** 5000})
+        self.assertRaises(snmp.SnmpError, b.client.walk, snmp.UPTIME)
+        b.tick()
+        self.assertIn("a number of", str(b.failing))
+        # as a request's number it is just not the answer
+        other = snmp.tlv(0x30, snmp.ber_int(1) + snmp.tlv(4, b"") + snmp.tlv(
+            0xA2, snmp.tlv(2, bytes(2000)) + snmp.ber_int(0) + snmp.ber_int(0) + snmp.tlv(0x30, b"")))
+        self.assertIsNone(snmp.response(other, 5))
+        self.assertEqual(self.backend(mib(), spoil=lambda a: [other, a]).client.walk(snmp.UPTIME), {"0": 12345})
+
     def test_an_empty_answer_ends_the_walk(self):
         b = self.backend(mib())
         with mock.patch.object(b.client, "_ask", return_value=[]), self.assertRaises(snmp.SnmpError):

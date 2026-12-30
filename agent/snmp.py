@@ -143,7 +143,10 @@ def text_oid(raw):
 
 
 def value(tag, raw):
-    """int for the number types, bytes for strings, None for "no such object" and "end of the MIB"."""
+    """int for the number types, bytes for strings, None for "no such object" and "end of the MIB". The longest number SNMP has is
+    Counter64, nine bytes with its sign: a longer one is an SnmpError, since a number of thousands of digits cannot be sent on."""
+    if tag in (2, 0x41, 0x42, 0x43, 0x46) and len(raw) > 9:
+        raise SnmpError(f"a number of {len(raw)} bytes")
     if tag == 2:
         return int.from_bytes(raw, signed=True)
     if tag in (0x41, 0x42, 0x43, 0x46):   # Counter32, Gauge32, TimeTicks, Counter64
@@ -166,9 +169,9 @@ def response(data, number):
         if tag != 0x30 or len(parts) != 3 or parts[2][0] != 0xA2:
             return None
         pdu = list(items(parts[2][1]))
+        if len(pdu) != 4 or value(*pdu[0]) != number:
+            return None
     except SnmpError:
-        return None
-    if len(pdu) != 4 or value(*pdu[0]) != number:
         return None
     if value(*pdu[1]):
         raise SnmpError(f"SNMP error {value(*pdu[1])}")
