@@ -199,10 +199,12 @@ simulated switch, adopted over inform):
 - **No answer twice.** Every answer but a noop carries the controller's clock, `server_time_in_utc` in milliseconds
   (all 240 the lab agents logged on 10.6.109 and 11.2.51). On an adopted key the agent takes only one newer than the
   last, so a recorded config or `setdefault` cannot be played back. The mark is kept in `state.json` and starts again
-  with each adoption. A controller whose clock is set back is ignored (logged) until it passes the mark. One that was
-  more than five minutes ahead is heard again at once when its clock is right by the agent's own, but only if the host
-  sets that from a time server (`timedatectl` says "System clock synchronized: yes"): otherwise the agent cannot
-  tell it from a recording.
+  with each adoption. A controller whose clock is set back is ignored (logged) until it passes the mark, whatever the
+  agent's own clock shows: a time server's answer is not sealed with the key, so a host clock set back to the day of
+  a recording must not let that recording in. If the controller's clock was far ahead when an answer was taken
+  (`last_answer` in `state.json`, in milliseconds, is then in the future), adopt the device again: Forget it in the
+  controller, delete `state.json`, restart the agent and adopt it. Recordings are sealed with the old key and are
+  of no use against the new one.
 - **An answer has 30 seconds**, however slowly it arrives, and one that is not HTTP is logged like a failed inform.
 - **Forget.** Forgetting an adopted device in the controller, four trials: in three the next inform got `setdefault`
   once, and a device told to ignore it got HTTP 400 with an empty body on every later inform; in the first (the
