@@ -48,6 +48,7 @@ import cisco_acl
 import cisco_mgmt
 import cisco_objects
 import cisco_telemetry
+import portcfg
 import cisco_cmd
 import pin
 import cisco_portstate
@@ -233,7 +234,15 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
         lag = member_of[uplink]
         trusted = {port_names[i - 1] for i, l in member_of.items() if l == lag} | {lagmirror.channel_block(lag)}
         uplinks = {i for i, l in member_of.items() if l == lag}
-    site_g, late, site_if, site_notes = cisco_site.site_lines(cfg, ifnames, uplink, trusted)
+    # The controller has lines for every port of the model it shows. A port without any is one the model does not have, and
+    # nothing is asked of it: no block, so it is neither compared nor written (portcfg.left_alone()).
+    silent = [i for i in range(1, len(port_names) + 1) if i not in cfg["ports"]] if cfg["ports"] else []
+    if silent:
+        notes.append(f"UniFi has no settings for ports {portcfg.ranges(silent)}, which its model does not have; they stay as they are "
+                     "on the switch")
+    if uplink in silent and cfg["site"]["dhcp_snoop"] == "enabled":
+        notes.append(f"port {uplink} is the uplink and one of them, so it cannot be trusted for DHCP snooping")
+    site_g, late, site_if, site_notes = cisco_site.site_lines(cfg, ifnames, None if uplink in silent else uplink, trusted)
     g += site_g + edgeport.global_lines(cfg, len(port_names))
     notes += site_notes
     if claimed("igmp-snooping"):   # withheld: no IGMP line and no "mrouter" block, so the switch's own are kept
@@ -250,6 +259,8 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     auth = dot1x.checked(cfg.get("dot1x"), {int(d["id"]) for d in cfg["vlans"].values()}, notes)
     mab = False
     for idx, ifname in enumerate(port_names, start=1):
+        if idx in silent:
+            continue
         p = cfg["ports"].get(idx, {})
         lines = []
         desc = description(p.get("name"))
@@ -926,8 +937,10 @@ class CiscoBackend(Backend):
         if not self.uplink:
             return False
         uplink = self.ports[self.uplink - 1]
+        if uplink not in desired:      # UniFi has no settings for it: nothing is written to it
+            return False
         group = [l for l in desired[uplink] if lagmirror.GROUP_RE.match(l)]
-        beside = [(i, p) for i, p in enumerate(self.ports, start=1) if p != uplink and set(group) & set(desired[p])]
+        beside = [(i, p) for i, p in enumerate(self.ports, start=1) if p != uplink and set(group) & set(desired.get(p, ()))]
         no = cisco_mgmt.refusals(desired, running, record, self.mgmt, [(self.uplink, uplink), *beside])
         if no:
             log.info("translator: %s to %s: %s", "NOT SENT" if self.apply_enabled else "dry run: would not be sent", self.host,

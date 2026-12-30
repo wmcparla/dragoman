@@ -17,6 +17,14 @@ import (
 )
 
 // unifi is a system_cfg for the seven ports of testdata: VLANs 1, 20 and 30, and per port "untagged/tagged,tagged name|off".
+func TestPortsTheModelDoesNotHave(t *testing.T) {
+	running := map[string]PortConfig{"Gi1/0/1": {}, "Gi1/0/2": {}}
+	p := MakePlan(unifi("20/ desk"), []string{"Gi1/0/1", "Gi1/0/2"}, map[string]string{}, running, map[int]bool{1: true, 20: true, 30: true}, Rules{})
+	if !slices.Equal(p.Ports, []string{"Gi1/0/1"}) || !strings.Contains(strings.Join(p.Notes, "\n"), "no settings for ports 2,") {
+		t.Fatalf("ports %v, notes %q", p.Ports, p.Notes)
+	}
+}
+
 func unifi(ports ...string) string {
 	ids := []int{1, 20, 30}
 	var b strings.Builder

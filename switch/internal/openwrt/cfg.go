@@ -1,6 +1,7 @@
 package openwrt
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -195,6 +196,24 @@ func (c Cfg) portIndexes() []int {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// Silent is the ports 1 to n the config has no line about. The controller has lines for every port of the model it shows, so
+// these are ports the model does not have, and nothing is asked of them. None when the config names no port at all.
+func (c Cfg) Silent(n int) []int {
+	var out []int
+	for i := 1; i <= n && len(c.Ports) > 0; i++ {
+		if c.Ports[i] == nil {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// SilentNote is the note about such ports.
+func SilentNote(ports []int) string {
+	return fmt.Sprintf("UniFi has no settings for ports %s, which its model does not have; they stay as they are on the switch",
+		strings.Trim(strings.Join(strings.Fields(fmt.Sprint(ports)), ", "), "[]"))
 }
 
 // port is cfg.Ports[idx], or an empty port.

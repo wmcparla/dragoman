@@ -267,7 +267,14 @@ func MakePlan(systemCfg string, ports []string, full map[string]string, running 
 		words string
 	}
 	changes := map[string]change{}
+	silent := cfg.Silent(len(ports))
+	if len(silent) > 0 {
+		note("%s", openwrt.SilentNote(silent))
+	}
 	for i, name := range ports {
+		if slices.Contains(silent, i+1) {
+			continue
+		}
 		p, inConfig := cfg.Ports[i+1]
 		live, onSwitch := running[name]
 		if !onSwitch {

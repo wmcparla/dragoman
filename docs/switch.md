@@ -103,6 +103,8 @@ If something is wrong, say so in the settings (and in a hardware report): `optio
 netdevs and in what order, and a `list port '<netdev> copper|sfp <Mbit/s>'` line, kind or speed or both, for each port to
 correct.
 
+A port the UniFi model does not have gets no settings from the controller. It keeps those it has, and the log says so.
+
 UniFi draws the faceplate of the `model` in the settings, not the ports reported, so choose a UniFi model with the same
 ports. The controller is told each port's `media` and `speed_caps`: `GE`/1048623, `2P5GE`/1048687 and `SFP+`/1048928, as real
 UniFi switches report them (`docs/protocol.md`), and `SFP`/1048608, `FE`, `5GE` and `10GE` by the same bits, not checked against

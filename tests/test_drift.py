@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from tests.util import fixture
+from tests.util import every_port, fixture
 import cisco
 import cisco_drift as drift
 import cisco_session as session
@@ -255,9 +255,9 @@ TRUNK_SHOWN = ["switchport trunk allowed vlan 1,30", "switchport mode trunk", "s
 
 
 def lab_cfg():
-    return "\n".join(["switch.vlan.1.id=1", "switch.vlan.1.mode=untagged", "switch.vlan.2.id=30",
-                      "switch.vlan.2.mode=tagged", "switch.stp.status=enabled", "switch.stp.version=rstp",
-                      "switch.stp.priority=32768"])
+    return every_port(12) + "\n".join(["switch.vlan.1.id=1", "switch.vlan.1.mode=untagged", "switch.vlan.2.id=30",
+                                       "switch.vlan.2.mode=tagged", "switch.stp.status=enabled", "switch.stp.version=rstp",
+                                       "switch.stp.priority=32768"])
 
 
 class CompareTest(unittest.TestCase):

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.util import fixture
+from tests.util import every_port, fixture
 import blocklist
 import cisco
 import cisco_drift as drift
@@ -13,7 +13,7 @@ import dragoman
 
 PORTS_12 = cisco.expand_ports("Te2/0/1-12")
 PORTS_24 = cisco.expand_ports("Gi1/0/1-24,Te1/1/3-4")
-LAB = fixture("system_cfg_multicast_lab.txt")
+LAB = every_port(12) + fixture("system_cfg_multicast_lab.txt")
 
 
 def lab(text=LAB, blocked=None, own=frozenset()):

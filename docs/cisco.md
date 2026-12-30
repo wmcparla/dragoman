@@ -977,6 +977,7 @@ C3850-NM-2-10G uplink module only slots 3 and 4 are 10G (`Te1/1/3`, `Te1/1/4`); 
 - **PoE is left alone.** On a 48PS, 48PD, 48FS and the like the ports keep powering what they power, but UniFi shows no PoE and cannot switch it off.
 - **Multigigabit ports** (12X48 and 48FQM models) are named `Te1/0/N` and are reported as SFP+ cages, which they are not.
 - In a stack, `Gi2/0/1` and so on belong to the second switch. UniFi's 48-port model has 52 ports, so map one switch's.
+  A port beyond those of the model is left as it is on the switch, and the log says so.
 - `US48PRO2` (USW Pro 48) has the same 48 ports and four cages. It is not in the list of models tried with a controller in `docs/testing.md`; an SNMP user runs it (issue #139).
 
 ## Results

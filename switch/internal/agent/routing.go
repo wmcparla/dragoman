@@ -90,6 +90,10 @@ func (a *Agent) makePlan(systemCfg string) (openwrt.Plan, []string, error) {
 	if err != nil {
 		return openwrt.Plan{}, notes, err
 	}
+	if silent := cfg.Silent(a.layout.NumPorts()); len(silent) > 0 {
+		sections = openwrt.KeepPorts(sections, silent, a.layout, a.show)
+		notes = append(notes, openwrt.SilentNote(silent))
+	}
 	if !a.features.Routing && len(a.show.RoutedDevices()) == 0 { // nothing in the other configs, wanted or left behind
 		plan, err := openwrt.MakePlan(sections, a.layout, a.show)
 		return plan, notes, err

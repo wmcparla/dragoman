@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.util import fixture
+from tests.util import every_port, fixture
 import cisco
 import cisco_drift as drift
 import cisco_mgmt
@@ -169,8 +169,8 @@ class BackendTest(unittest.TestCase):
 
 
 UP = "TenGigabitEthernet2/1/2"
-SITE = "\n".join(["switch.vlan.1.id=1", "switch.vlan.1.mode=untagged", "switch.vlan.2.id=3913", "switch.vlan.2.mode=tagged",
-                  "switch.vlan.3.id=30", "switch.vlan.3.mode=tagged", "switch.stp.status=enabled"])
+SITE = every_port(len(PORTS)) + "\n".join(["switch.vlan.1.id=1", "switch.vlan.1.mode=untagged", "switch.vlan.2.id=3913", "switch.vlan.2.mode=tagged",
+                                              "switch.vlan.3.id=30", "switch.vlan.3.mode=tagged", "switch.stp.status=enabled"])
 TRUNK = ["switchport mode trunk", "switchport nonegotiate", "switchport trunk allowed vlan 1,30,3913"]
 # What UniFi may set on port 2, and a word of the reason.
 CUTS = {"switch.port.2.status=disabled": "disabled", "switch.port.2.stp.bpdu_guard=enabled": "BPDU guard",
