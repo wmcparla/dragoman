@@ -134,7 +134,10 @@ def snapshot(bridge, cli):
     ports = {name: physical(links[name]) for name in members(links, bridge)}
     mapping = port_map(links, bridge, ports)
     local = {link["address"].lower() for link in links.values() if link.get("address")}
-    fdb, cut = capped(list(learned(read("bridge", "-j", "fdb", "show"), mapping, local)))
+    try:
+        fdb, cut = capped(list(learned(read("bridge", "-j", "fdb", "show"), mapping, local)))
+    except subprocess.TimeoutExpired:    # a table too long to print in read()'s time: no port has its clients listed
+        fdb, cut = [], sorted(ports)
     for row in lldp(cli, "interfaces"):
         if row["name"] in ports:
             ports[row["name"]]["chassis"] = chassis(row)

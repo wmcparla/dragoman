@@ -109,7 +109,7 @@ class LinuxBridgeBackend(polled.PolledBackend):
         self.expected = env["LINUXBRIDGE_CHASSIS"].lower()
         self.own = {(mac or "").lower(), self.expected}
         self.native = int(env["LINUXBRIDGE_NATIVE_VLAN"]) if "LINUXBRIDGE_NATIVE_VLAN" in env else None
-        self.cut = set()    # ports shown without clients, because they learned too many addresses
+        self.cut = set()    # ports shown without clients, because of too many learned addresses
 
     async def _snapshot(self):
         # A dedicated key, no agent or user SSH config. The host forces the collector, whatever command is requested.
@@ -155,8 +155,8 @@ class LinuxBridgeBackend(polled.PolledBackend):
         self.chassis = self.expected
         if cut != self.cut:
             for name in sorted(cut - self.cut):
-                log.info("WARNING: linuxbridge: %s has learned more than %d addresses: its clients are not shown "
-                         "(docs/linuxbridge.md)", name, FDB_PORT_MAX)
+                log.info("WARNING: linuxbridge: the clients on %s are not shown: too many learned addresses "
+                         "(docs/linuxbridge.md)", name)
             for name in sorted(self.cut - cut):
                 log.info("linuxbridge: the clients on %s are shown again", name)
             self.cut = cut

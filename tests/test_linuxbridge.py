@@ -321,7 +321,7 @@ class BridgeTest(unittest.TestCase):
         self.assertLess(len(json.dumps(sample)), 4096)
         with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
             self.publish(sample)
-        self.assertRegex(logged.output[0], "WARNING: linuxbridge: lan has learned more than 1024 addresses")
+        self.assertRegex(logged.output[0], "WARNING: linuxbridge: the clients on lan are not shown: too many")
         self.assertFalse(self.unit.table_stale)
         lan, _, wan = self.unit.table()
         self.assertEqual((lan["mac_table"], lan["up"], lan["rx_bytes"], wan["rx_bytes"]), ([], True, 1234, 1234))
@@ -346,13 +346,33 @@ class BridgeTest(unittest.TestCase):
             self.fdb.append(fdb("red", CHILD, "tagged"))    # a fifth on lan, learned on its VLAN interface
             self.assertEqual(self.collect()["fdb_cut"], ["lan", "wan"])
 
+    def test_a_table_too_long_to_print_in_time_costs_every_port_its_client_list_and_nothing_else(self):
+        self.publish()
+        read = collector.read
+
+        def slow_bridge(*argv):
+            if argv[0] == "bridge":
+                raise collector.subprocess.TimeoutExpired(argv, 5)
+            return read(*argv)
+
+        with mock.patch.object(collector, "read", slow_bridge):
+            sample = self.collect()
+        self.assertEqual((sample["fdb"], sample["fdb_cut"]), ([], ["lan", "spare", "wan"]))
+        with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
+            self.publish(sample)
+        self.assertEqual(len(logged.output), 2)    # lan and spare; the uplink shows no clients anyway
+        self.assertFalse(self.unit.table_stale)
+        lan = self.unit.table()[0]
+        self.assertEqual((lan["mac_table"], lan["up"], lan["rx_bytes"]), ([], True, 1234))
+        self.assertEqual(len(self.unit.lldp()), 2)
+
     def test_the_agent_applies_the_limit_to_a_collector_that_has_none(self):
         sample = self.collect()
         del sample["fdb_cut"]
         sample["fdb"] += [{"port": "lan", "mac": entry["mac"], "vlan": None} for entry in self.flood("lan", 1023)]
         with self.assertLogs("dragoman.linuxbridge", "INFO") as logged:
             self.publish(sample)
-        self.assertIn("lan has learned more than 1024", logged.output[0])
+        self.assertIn("the clients on lan are not shown", logged.output[0])
         self.assertFalse(self.unit.table_stale)
         self.assertEqual(self.unit.table()[0]["mac_table"], [])
         self.assertEqual(len(self.unit.lldp()), 2)

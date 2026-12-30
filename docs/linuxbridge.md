@@ -140,8 +140,10 @@ The collector lists at most 1024 learned addresses for a port, counting those on
 more is shown without clients and the agent logs its name. The other ports, the counters and the neighbours are
 reported as before. Any device on a port can make the bridge learn that many addresses, so the limit keeps one
 port from pushing the reading past 4 MiB, which would fail it as a whole. The agent applies the same limit to the
-output of a collector that has none. On Linux 6.7 and later the bridge can limit what it learns in the first place:
-`ip link set br0 type bridge fdb_max_learned 4096`.
+output of a collector that has none, as long as that output stays under 4 MiB. When `bridge` cannot print the table
+within the collector's five seconds, no port has its clients listed; a bridge on Linux 6.12 in a virtual machine
+needed that long for about 300,000 addresses. On Linux 6.7 and later the bridge can limit what it learns in the
+first place: `ip link set br0 type bridge fdb_max_learned 4096`.
 It waits for a complete first reading with the expected ports and chassis. On later failures it can repeat the
 last good reading for up to ten minutes, then stops informing until a read succeeds.
 
