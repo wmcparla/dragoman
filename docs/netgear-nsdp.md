@@ -142,8 +142,12 @@ as protection for the agent's own traffic rather than as an NSDP access-control 
   except the dragoman agent.
 - Change the factory password (`password`) to a strong, unique, non-reused one. The credential is only weakly
   obfuscated on the wire: GS108PEv2 XORs it with a fixed public key, so one captured write reveals it; GS116Ev2
-  sends an 8-byte auth-v2 token derived from the password, switch MAC and a fresh 4-byte salt, and a captured
-  token is replayable until another `0x0017` read or password change. Three wrong tokens trigger a lockout.
+  sends an 8-byte auth-v2 token derived from the password, switch MAC and a fresh 4-byte salt. Each token byte is
+  an XOR of password, MAC and salt bytes, so one captured salt with its token is as good as the password: it gives
+  the token for any later salt, until the password changes. That was worked out from the token scheme and run
+  against the test suite's simulated switch, not against hardware. The agent sends a token with every write, once
+  at each start for the FDB read, and on patched firmware with every page of the FDB read, about every 30 seconds.
+  Three wrong tokens trigger a lockout.
 - The GS116Ev2/JGS516PE firmware accepts a lone DHCP-mode write (`0x000b`) without auth; any L2-reachable client can move
   the switch's address that way. The backend never sends it. Enable Plus Utility only while NSDP management is
   needed, keep TFTP disabled, and protect physical/serial console access, which bypasses NSDP security.
