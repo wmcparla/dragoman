@@ -1,7 +1,5 @@
 # Setting up by questions
 
-*In the next release; the test version 0.26.0-rc.1 has it for MikroTik on RouterOS 7 only.*
-
 Make a new, empty folder for the switch, and run this in it:
 
 ```sh

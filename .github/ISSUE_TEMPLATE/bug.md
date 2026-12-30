@@ -11,7 +11,7 @@ Controller (version; self-hosted or which UniFi OS console):
 
 Backend, switch model and firmware, and DEVICE_MODEL:
 
-What `python check.py` in the container says (from the release after 0.25.1; take out addresses and names):
+What `python check.py` in the container says (take out addresses and names):
 
 ```
 ```

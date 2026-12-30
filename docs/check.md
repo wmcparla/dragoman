@@ -1,7 +1,5 @@
 # When something is not right
 
-*In the next release.*
-
 ```sh
 docker compose run --rm dragoman python check.py
 ```

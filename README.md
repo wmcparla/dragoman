@@ -13,8 +13,55 @@ your UniFi gear.
 > Unofficial community project, not affiliated with or endorsed by Ubiquiti Inc. It contains no Ubiquiti firmware, binaries
 > or code ([`NOTICE`](NOTICE)).
 
-[Does it work with my switch?](#does-it-work-with-my-switch) · [Before you run it](#before-you-run-it) ·
-[Quick start](#quick-start) · [Unraid](docs/unraid.md) · [Features](#features) · [Help wanted](#help-wanted)
+[Quick start](#quick-start) · [Does it work with my switch?](#does-it-work-with-my-switch) · [Before you run it](#before-you-run-it) ·
+[Unraid](docs/unraid.md) · [OpenWrt](#on-the-switch-openwrt) · [Features](#features) · [Help wanted](#help-wanted)
+
+## Quick start
+
+You need a computer that is always on and runs Docker, such as a NAS or a small server. **On Unraid**, install dragoman from the Apps page instead: [the Unraid guide](docs/unraid.md).
+For **OpenWrt**, see [below](#on-the-switch-openwrt): there it runs on the switch itself.
+
+**1. Set it up.** Find your switch in [the table](#does-it-work-with-my-switch), and prepare it as its guide says. Then, in a new folder for this switch:
+
+```sh
+mkdir office-switch && cd office-switch
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/wmcparla/dragoman:latest python configure.py
+```
+
+It asks which switch it is, its address and login, and where your UniFi controller is. It finds out the rest, and only reads from the switch:
+
+```
+In UniFi it will be a USW-Pro-8-PoE.
+
+    1  ether1           1000 Mbit/s, 12 devices behind it
+    2  ether2           1000 Mbit/s, 1 device behind it
+    3  ether3           no link
+    ...
+
+Which number leads to your router [1]:
+```
+
+**2. Start it, and adopt the switch in UniFi.**
+
+```sh
+docker compose up -d
+```
+
+The switch shows up under Devices in UniFi. Press **Adopt**. If you let setup do so, dragoman then
+[copies the switch's port names and VLANs into UniFi](docs/setup.md#copying-the-port-settings-into-unifi). Nothing on the switch is changed yet, so look around.
+
+**3. Turn changes on,** when it looks right and [the table](#does-it-work-with-my-switch) says that your switch can be changed. Read [Before you run it](#before-you-run-it) first.
+
+```sh
+docker compose exec dragoman python changes.py
+```
+
+**Something is not right?** This says what, and what to do: `docker compose run --rm dragoman python check.py` ([more](docs/check.md)).
+
+One container manages one switch: for another, do it again in another folder. A few switches are not in setup yet, and start from
+[an example file](docs/deploy.md#setting-up-by-hand). [`docs/deploy.md`](docs/deploy.md) also has every setting, networking, health checks and upgrades.
+
+Setup is new, and has run on virtual and emulated switches only so far. [Tell us](https://github.com/wmcparla/dragoman/issues) how it went on yours, right or wrong.
 
 ## Does it work with my switch?
 
@@ -62,60 +109,14 @@ As an experiment, even an unmanaged TP-Link TL-SG108 can be managed from UniFi, 
   (A Catalyst with `CISCO_SAVE=0` keeps it until its next reload.)
 - **It holds the keys to your network**: the switch's login and, if you set one, a controller API key. Run the container on a
   host only you can reach.
-- **It starts in dry run.** It logs what it would change and changes nothing until you turn that on.
+- **It starts without changing anything.** It shows the switch and logs what it would change, until you [turn changes on](docs/changes.md).
 - **Have another way into the switch**, such as its serial console, before you let it make changes. OpenWrt, RouterOS and
   Juniper undo a change that cuts dragoman off. Most others can't, full SwOS and EdgeSwitch included, so read in the guide where the agent
   may run before you turn changes on. Manage a Catalyst through its management port.
 
 It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some switches with other versions, as their guides say.
 
-## Quick start
-
-There are two versions. The **container** runs on any Docker host and manages a switch over the network. The **on-switch
-agent** runs on an OpenWrt switch itself.
-
-**On Unraid**, install the container from Community Applications: follow [the Unraid guide](docs/unraid.md), as it needs a settings file first.
-
-### Container: every switch except OpenWrt
-
-*(Next release:)* for most switches, [a setup command](docs/setup.md) asks a few questions and writes the files for you. [Another](docs/check.md) says what is wrong when something is.
-
-One container manages one switch. **First follow your switch's [guide](#does-it-work-with-my-switch)** to prepare the switch
-and take a backup. This example is for MikroTik RouterOS.
-
-1. Get the example files:
-
-   ```sh
-   git clone https://github.com/wmcparla/dragoman.git
-   cp -r dragoman/examples my-switch && cd my-switch
-   cp mikrotik.env switch.env
-   ```
-
-   For another switch, copy its file instead of `mikrotik.env`. Your guide names it.
-
-2. Edit the files:
-   - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
-     unique on your network, and stay the same afterwards. *(Next release:)* on RouterOS you can delete `DEVICE_MAC`,
-     `ROUTEROS_PORTS` and the three `DEVICE_MODEL`, `DEVICE_MODEL_DISPLAY` and `DEVICE_SYSID` lines instead: the agent
-     [finds them on the switch](docs/routeros.md#what-it-finds-itself).
-   - `secrets/switch.env`: a new file with the password, `ROUTEROS_PW=...`. Your guide names the variable.
-   - `one-switch.yaml`: your controller's IP address in `INFORM_URL`.
-
-3. Start it, and read the log:
-
-   ```sh
-   chmod 600 secrets/switch.env
-   docker compose -f one-switch.yaml up -d
-   docker compose -f one-switch.yaml logs -f
-   ```
-
-4. Adopt the new switch in UniFi, and set its ports there to match how the switch is configured now.
-5. When the log shows only changes you expect, set `ROUTEROS_APPLY=1` in `switch.env` and run the `up -d` command again. The
-   show-only switches have no such setting.
-
-[`docs/deploy.md`](docs/deploy.md) has every setting, networking, health checks and upgrades.
-
-### On the switch: OpenWrt
+## On the switch: OpenWrt
 
 1. Download the binary for your switch's processor from the
    [latest release](https://github.com/wmcparla/dragoman/releases/latest). Every Realtek switch uses
@@ -145,8 +146,8 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 ## Help wanted
 
-**Have a switch? You don't need to write code.** Run dragoman, in dry run if you like, then `docker exec -it <container> python report.py` *(next release)*: it
-[writes the report](docs/report.md) and sends nothing by itself. On OpenWrt, until then, or by hand, use the
+**Have a switch? You don't need to write code.** Run dragoman, without changes if you like, then `docker compose exec dragoman python report.py`: it
+[writes the report](docs/report.md) and sends nothing by itself. On OpenWrt, or by hand, use the
 [form](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md). That is how a starting point becomes a working switch. **Most wanted:**
 
 - a Cisco SG350, a Catalyst 3650 or a Juniper: we have no report from a real one

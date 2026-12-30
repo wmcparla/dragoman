@@ -65,7 +65,7 @@ For a switch that already runs OpenWrt:
    "Proven on hardware" does, and turn off in the settings what does not work.
 6. **PoE.** The agent uses OpenWrt's `realtek-poe` daemon or the kernel's PoE drivers, whichever the switch has
    ("PoE", below). We have no report from a switch with PoE yet.
-7. **First run.** Dry run, then apply with the rollback on, as in the README's quick start. Keep another way in, such as the serial console. Test the rollback on purpose before you rely on
+7. **First run.** Dry run, then apply with the rollback on, as in the README. Keep another way in, such as the serial console. Test the rollback on purpose before you rely on
    it.
 
 A pull request that makes a switch work better is welcome: say what you ran it on and what you saw (`CONTRIBUTING.md`).

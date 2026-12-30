@@ -7,12 +7,49 @@ repository's GitHub container registry for every `v*` tag (`.github/workflows/ci
     docker pull ghcr.io/wmcparla/dragoman:0.25.1      # a release; tags 0.25.1 and 0.25 (the latest 0.25.x)
     docker build -t dragoman agent/                  # or build it yourself
 
-`examples/one-switch.yaml` runs one container for one switch (the README's quick start). `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
+`examples/one-switch.yaml` runs one container for one switch ("Setting up by hand", below). `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
 `switch-b.env` hold each one's settings, `secrets/` its login (`secrets/switch-a.env.example` shows the form). Copy
 the folder, fill in the files, `docker compose up -d`, check the log for the commands the agent would send (it starts
 with `CISCO_APPLY=0`), then adopt each device in the controller. For another switch, start from its settings file in the same
 folder: `mikrotik.env`, `mikrotik-swos.env`, `mikrotik-swos-full.env`, `tplink.env`, `zyxel.env`, `horaco.env`, `rtlplayground.env`, `juniper.env`,
 `icx.env`, `edgeswitch.env`, `sg350.env`, `snmp.env`, `netgear_nsdp.env`, `netgear_web.env` or `mobilityexpress.env`. With `sg200.env`, [make and mount its login file](sg200.md) instead of putting a password in an env file.
+
+## Setting up by hand
+
+[The setup command](setup.md) does this for most switches. By hand:
+
+One container manages one switch. **First follow your switch's [guide](../README.md#does-it-work-with-my-switch)** to prepare the switch
+and take a backup. This example is for MikroTik RouterOS.
+
+1. Get the example files:
+
+   ```sh
+   git clone https://github.com/wmcparla/dragoman.git
+   cp -r dragoman/examples my-switch && cd my-switch
+   cp mikrotik.env switch.env
+   ```
+
+   For another switch, copy its file instead of `mikrotik.env`. Your guide names it.
+
+2. Edit the files:
+   - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
+     unique on your network, and stay the same afterwards.
+     On most switches you can delete `DEVICE_MAC`, the port list and the three `DEVICE_MODEL`, `DEVICE_MODEL_DISPLAY` and `DEVICE_SYSID`
+     lines instead: the agent [finds them out](setup.md#what-dragoman-finds-itself).
+   - `secrets/switch.env`: a new file with the password, `ROUTEROS_PW=...`. Your guide names the variable.
+   - `one-switch.yaml`: your controller's IP address in `INFORM_URL`.
+
+3. Start it, and read the log:
+
+   ```sh
+   chmod 600 secrets/switch.env
+   docker compose -f one-switch.yaml up -d
+   docker compose -f one-switch.yaml logs -f
+   ```
+
+4. Adopt the new switch in UniFi, and set its ports there to match how the switch is configured now.
+5. When the log shows only changes you expect, set `ROUTEROS_APPLY=1` in `switch.env` and run the `up -d` command again. The
+   show-only switches have no such setting.
 
 ## The image
 

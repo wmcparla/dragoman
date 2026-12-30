@@ -1,7 +1,5 @@
 # Turning changes on
 
-*In the next release.*
-
 A new setup changes nothing on the switch: it shows it in UniFi, and logs what it would do. When the switch looks right there, turn changes on with
 
 ```sh

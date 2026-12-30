@@ -42,8 +42,6 @@ Take a backup first: `/system/backup/save name=before-dragoman`, and copy it off
 
 ### What it finds itself
 
-*In the next release, and in the test version 0.26.0-rc.1.*
-
 Without `DEVICE_MAC` or `ROUTEROS_PORTS`, the agent asks the switch at its first start. It only reads.
 
 | Setting | What it takes |

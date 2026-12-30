@@ -1,4 +1,4 @@
-# One switch, one container (the README's quick start). Settings go in switch.env, the password in secrets/switch.env, and
+# One switch, one container (docs/deploy.md, "Setting up by hand"). Settings go in switch.env, the password in secrets/switch.env, and
 # the controller's IP address below; then: docker compose -f one-switch.yaml up -d
 # Nothing is published: the controller then adopts over the inform connection and lists the container's own address.
 # docs/deploy.md, "Networking", has the other ways, and compose.yaml an example with two switches.

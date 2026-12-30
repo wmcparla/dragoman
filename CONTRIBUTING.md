@@ -75,7 +75,7 @@ they are what the protocol docs record.
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `lab-stack.py` (the simulated stack against a throwaway controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
 | `docs/` | a guide for each switch, and `deploy.md` (running the container), `protocol.md` (what UniFi and the agent say to each other), `backends.md` (adding a backend), `accesspoint.md` (showing an access point), `seed.md` (the first push), `testing.md` |
-| `examples/` | `one-switch.yaml` (the README's quick start), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
+| `examples/` | `one-switch.yaml` (setting up by hand, `docs/deploy.md`), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
 | `unraid/`, `ca_profile.xml` | the template for Unraid's Community Applications and its icon; the publisher file it wants in the root (`docs/unraid.md`) |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `.github/workflows/lab-stack.yml` | `tools/lab-stack.py` on a GitHub runner, started by hand (`docs/testing.md`, "Stack test") |
