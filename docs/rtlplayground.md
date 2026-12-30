@@ -1,7 +1,7 @@
 # RTLPlayground backend (RTL8372 / RTL8373)
 
-> **Showing works on real switches; changing has run on one real switch (a port off and on, and its untagged VLAN, issue #234),
-> tagged VLANs only on a mock.** PoE support requires [RTLPlayground/firmware#1116](https://github.com/RTLPlayground/firmware/pull/1116),
+> **Showing works on three real switches, and changing on one of them (an unused port off and on, its untagged VLAN and a tagged
+> one, issue #234).** PoE and port names have changed only on a mock. PoE support requires [RTLPlayground/firmware#1116](https://github.com/RTLPlayground/firmware/pull/1116),
 > which is still open. Start with `RTLP_APPLY=0` (the default dry run) first.
 
 `DEVICE_BACKEND=rtlplayground` manages RTL8372/RTL8373 switches running [RTLPlayground](https://github.com/RTLPlayground/firmware)
@@ -52,7 +52,8 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
 RTLPlayground sends LLDP and keeps it link-local per port, but its JSON API and CLI do not list the neighbours:
 `/lldp.json` is only the switch's own LLDP on/off and each port's permission, and `lldp` on the CLI takes only `on|off`.
 The agent reports the switch's own MAC, which is in its LLDP frames, as its `service_mac`, so the controller does not draw a second,
-unknown switch and that MAC does not have to be changed to `DEVICE_MAC` (not yet seen on a real one).
+unknown switch and that MAC does not have to be changed to `DEVICE_MAC` (seen on a GoodTop GT-ST018M
+with its factory MAC: one switch, on the right port).
 A switch behind a UniFi device is placed from that device's own LLDP. To show a device the switch is the parent of, name
 it in `RTLP_LLDP`:
 
@@ -98,7 +99,8 @@ placed from its own LLDP.
 - **On a GoodTop GT-ST018M** (RTLPlayground `v0.1.0-8b544ef`), with UniFi Network 10.6.111 on a UniFi Express 7 (issue
   #234): ports, links (2.5G and 1G), L2 counts, LLDP, and unused port 1 disabled then enabled again from the controller
   with `RTLP_APPLY=1`, read back each time. Then, with ports 4 to 8 in `RTLP_PROTECT`, port 1 was moved to a new VLAN 100 (untagged) and
-  back; the other ports kept their VLANs, and the switch ended as it began. No tagged VLAN, no PoE (this model has none), and no SFP+
-  module was tried.
-- **Not yet proven on real hardware:** tagged VLANs, port names and PoE with `RTLP_APPLY=1`, and putting the old settings back after a failed
+  back; the other ports kept their VLANs, and the switch ended as it began. Then port 1 got VLAN 100 untagged
+  and VLAN 101 tagged, and went back, again with nothing left behind. That last test, and the one with the factory MAC, ran on a build of
+  dragoman and of the firmware with changes that are not in a release. No PoE (this model has none), no SFP+ module and no port with a link was changed.
+- **Not yet proven on real hardware:** changing a port that has a link, port names and PoE with `RTLP_APPLY=1`, and putting the old settings back after a failed
   change.

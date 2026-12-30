@@ -121,8 +121,8 @@ at the top. These exist and need somebody with the hardware:
   read-only report from a real one comes first.
 - **Ubiquiti EdgeSwitch** (`docs/edgeswitch.md`): VLANs and most port settings work on one ES-16-XG. Reports from other models come first,
   then spanning tree, link aggregation and PoE (`EDGESWITCH_POE`).
-- **RTLPlayground** (`docs/rtlplayground.md`): showing has run on three real switches; of the changes, only a port off and on and its untagged VLAN. A dry run comes first, then
-  a change on a port that does not matter.
+- **RTLPlayground** (`docs/rtlplayground.md`): showing has run on three real switches, and changing on one, a GoodTop GT-ST018M: an unused
+  port off and on, its untagged VLAN and a tagged one. Reports of PoE, port names and changes on other models come next.
 - **TP-Link Omada and Netgear** are shown read-only over SNMP (`docs/snmp.md`), so far on two Netgear GS348T. That model can be
   changed too, as an option (`docs/gs348t.md`). Reports from other models come first. Setting VLANs on them needs somebody with
   the switch, to see what each model accepts and what undoes a change that cuts the agent off.

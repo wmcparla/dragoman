@@ -31,11 +31,11 @@ your UniFi gear.
 | **Ubiquiti EdgeSwitch** | **Working** | **Working** | An ES-16-XG | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | **Working** | An HC-SWTGW218AS and a GoodTop GT-ST018M, VLANs changed on both (power cut on the GoodTop); other settings and models simulated only | [horaco](docs/horaco.md) |
 | **Brocade, Ruckus** ICX | **Working** | **Working** | An ICX7250-24P, an unused port's untagged VLAN changed and changed back; other settings and models simulated only | [fastiron](docs/fastiron.md) |
+| **RTLPlayground** (RTL8372, RTL8373) | **Working** | **Working** | Two POE-2G040210GSM and a GoodTop GT-ST018M; on the GoodTop an unused port was turned off and on, and an untagged and a tagged VLAN changed and changed back; PoE, port names and other models simulated only | [rtlplayground](docs/rtlplayground.md) |
 | **MikroTik**, RouterOS 7 | **Working** | Starting point | CRS304, CRS305, CRS309, CRS326; one VLAN change, on an RB951G | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | **Working** | Starting point | A CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **HomePlug** powerline pair *(next release)* | Starting point | No | Two NetComm NP511 adapters, their readings replayed; the powerline rates are only in the agent's log, not in UniFi | [homeplug](docs/homeplug.md) |
 | **TP-Link** Easy Smart | **Working** | Starting point | Two TL-SG108PE and a TL-SG108E; changes on an unused port | [tplink](docs/tplink.md) |
-| **RTLPlayground** (RTL8372, RTL8373) | **Working** | Starting point | Two POE-2G040210GSM and a GoodTop GT-ST018M; on the GoodTop a port was turned off and on and its untagged VLAN changed, the rest simulated only | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** ProSAFE Plus: GS108PEv2, GS116Ev2, JGS516PE | **Working** | Starting point | A GS108PEv2 and a GS116Ev2, VLANs changed on both; no report from a JGS516PE yet | [netgear-nsdp](docs/netgear-nsdp.md) |
 | **Zyxel** GS1200 | **Working** | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |
 | **Older Cisco Catalysts**, classic IOS: 2960, 3560, 3750 | **Working** | Option: starting point | A 3560V2 and three 2960-X; changes on one 2960-X | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
