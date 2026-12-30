@@ -30,11 +30,11 @@ your UniFi gear.
 | **MikroTik**, full SwOS (CRS3xx, CSS3xx) | **Working** | **Working** | A CRS328-24P-4S+ running a home network | [swos_full](docs/swos_full.md) |
 | **Ubiquiti EdgeSwitch** | **Working** | **Working** | An ES-16-XG | [edgeswitch](docs/edgeswitch.md) |
 | **Horaco**, Sodola, keepLINK and similar 2.5G | **Working** | **Working** | An HC-SWTGW218AS and a GoodTop GT-ST018M, VLANs changed on both (power cut on the GoodTop); other settings and models simulated only | [horaco](docs/horaco.md) |
+| **Brocade, Ruckus** ICX | **Working** | **Working** | An ICX7250-24P, an unused port's untagged VLAN changed and changed back; other settings and models simulated only | [fastiron](docs/fastiron.md) |
 | **MikroTik**, RouterOS 7 | **Working** | Starting point | CRS304, CRS305, CRS309, CRS326; one VLAN change, on an RB951G | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | **Working** | Starting point | A CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **HomePlug** powerline pair *(next release)* | Starting point | No | Two NetComm NP511 adapters, their readings replayed; the powerline rates are only in the agent's log, not in UniFi | [homeplug](docs/homeplug.md) |
 | **TP-Link** Easy Smart | **Working** | Starting point | Two TL-SG108PE and a TL-SG108E; changes on an unused port | [tplink](docs/tplink.md) |
-| **Brocade, Ruckus** ICX | **Working** | Starting point | An ICX7250; changes simulated only | [fastiron](docs/fastiron.md) |
 | **RTLPlayground** (RTL8372, RTL8373) | **Working** | Starting point | Two POE-2G040210GSM and a GoodTop GT-ST018M; on the GoodTop a port was turned off and on and its untagged VLAN changed, the rest simulated only | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** ProSAFE Plus: GS108PEv2, GS116Ev2, JGS516PE | **Working** | Starting point | A GS108PEv2 and a GS116Ev2, VLANs changed on both; no report from a JGS516PE yet | [netgear-nsdp](docs/netgear-nsdp.md) |
 | **Zyxel** GS1200 | **Working** | Starting point | A GS1200-8; changes on an unused port | [zyxel](docs/zyxel.md) |
@@ -146,14 +146,15 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 [form](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md). That is how a starting point becomes a working switch. **Most wanted:**
 
 - a Cisco SG350, a Catalyst 3650 or a Juniper: we have no report from a real one
-- an older Catalyst or an ICX that you want to change from UniFi: start by only looking, nothing is changed until you turn that on
+- an older Catalyst or an ICX that you want to change from UniFi: start by only looking, nothing is changed until you turn that on.
+  On the ICX, tagged VLANs, PoE and every model but the ICX7250 still need a report
 - an EdgeSwitch other than the ES-16-XG, the only one we have a report of
 
 **Can code, or work with an AI tool?**
 
 - **Finish a starting point.** Each guide lists what is missing. MikroTik's PoE is written and needs somebody to try it;
   Juniper has neither PoE nor link aggregation; EdgeSwitch's PoE needs somebody to try it; ICX has no link
-  aggregation, and its changes need somebody to try them.
+  aggregation, and most of its settings need somebody to try them.
 - **Add a switch**: Aruba, Arista, Dell, or anything with an API, a command line or SNMP. The UniFi side is
   done, so most of the work is translating ports and VLANs. Start with [`docs/backends.md`](docs/backends.md).
 

@@ -113,8 +113,8 @@ at the top. These exist and need somebody with the hardware:
   firmware come next. PoE is missing.
 - **Juniper EX and QFX** has run on a virtual Juniper only (`docs/junos.md`): a report of what it reads from a physical switch
   comes first.
-- **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing has run on one ICX7250, changing on a simulated switch only. A report of a
-  change on a real one, on a port that does not matter, comes first, then link aggregation and port speeds.
+- **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing and changing a port's untagged VLAN have run on one ICX7250-24P. Reports of
+  tagged VLANs, PoE and other models come first, then link aggregation and port speeds.
 - **Cisco SG200-08P** (`docs/sg200.md`) reads one real switch on 1.0.8.3. Reports from the SG200-08 and from an SG200-08P delivering power would help. Keep login files and raw pages private.
 - **Cisco SG350** and the rest of the 350 and 550 series (`docs/sg350.md`): written from the command reference, run on a simulated switch only. A
   read-only report from a real one comes first.

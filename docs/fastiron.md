@@ -1,8 +1,8 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
-> **Showing works on a real switch, an ICX7250-24P on FastIron 08.0.95 (#57), the only one we have a report of. Changing is a starting point: we have
-> no report of it on a real switch yet**, and ran it only against a simulated one. It changes nothing until you set `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before
-> you do. If you have another ICX, a report of what it shows is what it needs next.
+> **Showing and changing work on a real switch, an ICX7250-24P on FastIron 08.0.95 (#57), the only one we have a report of.** There an unused port's
+> untagged VLAN was changed from UniFi and changed back; every other setting has only run against a simulated switch. It changes nothing until you set
+> `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before you do. If you have another ICX, a report of what it shows is what it needs next.
 
 `DEVICE_BACKEND=fastiron` puts a Brocade or Ruckus ICX behind the UniFi controller, over SSH. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the
 ICX7000 series. A switch without SSH set up can be shown over SNMP instead (`docs/snmp.md`).
@@ -190,11 +190,16 @@ login, adoption, the port map, links and speeds, clients, traffic totals and, si
 PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70); we have no report of
 `FASTIRON_POE=1` on a real one yet. No sample shows one denied power, or a stack of several units.
 
-Changing has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused
+On the same switch @Barrel0Memes97 moved an unused port from the default VLAN to another and back from UniFi (with `FASTIRON_SAVE=0`). The switch
+took the commands, dragoman read both changes back as right, and `show running-config vlan` after the first showed that port moved and no
+other VLAN changed. Nothing was saved on the switch.
+
+Everything else that changes a switch has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
 none of its code is here). The simulated switch was also adopted by a self-hosted controller (Network 10.6.109), which set and
 took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
 
-Not proven: changing a real switch, any other model, and FastIron 09 and 10.
+Not proven on a real switch: tagged VLANs, new networks, saving (`write memory`), PoE and the other settings in the table, any other model, and
+FastIron 09 and 10.
