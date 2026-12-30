@@ -7,6 +7,9 @@
 `DEVICE_BACKEND=rtlplayground` manages RTL8372/RTL8373 switches running [RTLPlayground](https://github.com/RTLPlayground/firmware)
 through their native JSON endpoints and `POST /cmd` CLI interface.
 
+It has run on the MokerLink `POE-2G040210GSM` (dry run) and the GoodTop GT-ST018M. The switch must already run RTLPlayground: this
+backend does not work with the maker's own firmware. On a MokerLink that still has it, we have no report of any backend working.
+
 ## Running it
 
     DEVICE_BACKEND=rtlplayground
