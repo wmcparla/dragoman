@@ -84,9 +84,10 @@ redistribute Netgear firmware and requires the user to download the official
 Netgear image locally. The backend queries `0x0015` only on GS116Ev2/JGS516PE;
 on stock firmware the switch answers TLV unsupported (`0x0300`) once per agent
 run, the backend remembers it and does not ask again, leaving `mac_table` empty
-without failing the inform. If a supported FDB read later fails (for example an
-authentication failure), the last good table is kept for up to 180 seconds of
-failed reads and then cleared with a log line. JGS516PE is expected to
+without failing the inform. All pages of one FDB read share 30 seconds; a table
+that takes longer counts as a failed read. If a supported FDB read later fails
+(for example an authentication failure), the last good table is kept for up to
+180 seconds of failed reads and then cleared with a log line. JGS516PE is expected to
 be firmware-identical but is **untested on JGS516PE hardware**.
 
 ## Preparing the switch

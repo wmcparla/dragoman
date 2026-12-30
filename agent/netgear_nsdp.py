@@ -64,6 +64,7 @@ FDB_RECORD = struct.Struct(">BBH6s")
 FDB_MAX_PAGE_LEN = 4 + FDB_MAX_RECORDS * FDB_RECORD.size  # 64 bytes, the firmware handler buffer
 FDB_END = 0xffff
 FDB_MAX_ENTRIES = 0xffff
+FDB_TIME = 30  # seconds for all pages of one FDB read; each request has its own timeout, and a page is two requests
 
 RESULT_MESSAGES = {
     RESULT_OK: "OK",
@@ -395,18 +396,21 @@ def decode_fdb_page(value):
     return next_start, records
 
 
-def read_fdb_pages(read_page, max_entries=FDB_MAX_ENTRIES):
+def read_fdb_pages(read_page, max_entries=FDB_MAX_ENTRIES, seconds=FDB_TIME):
     """Read all TLV 0x0015 pages, calling read_page(start) -> raw page value bytes.
 
     Starts at cursor 0 and follows next_start until returned_count == 0, next_start == 0xffff,
-    or a malformed/cyclic cursor raises ValueError. Also rejects more than max_entries records.
+    or a malformed/cyclic cursor raises ValueError. Also rejects more than max_entries records,
+    and raises TimeoutError when the pages together take longer than `seconds`.
     """
     if not isinstance(max_entries, int) or max_entries < 0:
         raise ValueError("FDB entry limit must be a non-negative integer")
-    records, seen, start = [], set(), 0
+    records, seen, start, end = [], set(), 0, time.monotonic() + seconds
     while True:
         if start in seen:
             raise ValueError(f"FDB paging repeated cursor {start}")
+        if time.monotonic() > end:
+            raise TimeoutError(f"FDB table not read within {seconds} s")
         seen.add(start)
         next_start, page = decode_fdb_page(read_page(start))
         records.extend(page)
@@ -1049,7 +1053,7 @@ class NetgearNsdpBackend(PolledBackend):
             return values[0]
 
         try:
-            records = read_fdb_pages(read_page)
+            records = read_fdb_pages(read_page, seconds=FDB_TIME)
         except PermissionError as exc:
             self.client.auth_blocked = True
             if self._fdb_failed_since is None:

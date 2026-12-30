@@ -560,6 +560,19 @@ class CodecTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds 6 entries"):
             nsdp.read_fdb_pages(read_page, max_entries=6)
 
+    def test_fdb_paging_ends_after_its_time(self):
+        clock, cursors = [1000.0], []
+
+        def slow_page(cursor):    # one record a page, one second each, without end
+            cursors.append(cursor)
+            clock[0] += 1
+            return fdb_page(cursor + 1, [(1, 1, 1, bytes((2, 0, 0, 0, cursor >> 8, cursor & 0xff)))])
+
+        with mock.patch.object(nsdp.time, "monotonic", lambda: clock[0]):
+            with self.assertRaisesRegex(TimeoutError, "not read within 30 s"):
+                nsdp.read_fdb_pages(slow_page)
+        self.assertEqual(len(cursors), 31)
+
     def test_fdb_group_records_to_ports(self):
         records = [
             {"iftype": 1, "ifid": 0, "vlan": 1, "mac": "02:00:00:00:00:06"},
@@ -1571,6 +1584,19 @@ class BackendTest(unittest.TestCase):
         b.read_state()
         self.fake.ignore_from_write = 2
         self.assertIsNone(self.apply_ports(ports, nets))
+
+    def test_read_state_gs116_fdb_out_of_time_keeps_last_good_table(self):
+        b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
+        rows = b.read_state()[0]
+        asked = len(self.fake.requests)
+        with mock.patch.object(nsdp, "FDB_TIME", -1), self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            rows2 = b.read_state()[0]
+        self.assertEqual(rows2[1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("FDB table not read within", "\n".join(logs.output))
+        self.assertFalse(any(r.get("tags") in ([0x0017], [0x0015]) for r in self.fake.requests[asked:]))
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("reads work again", "\n".join(logs.output))
 
     def test_auth_failure_first_write_blocks_future_writes(self):
         b = self.start(model=MODEL_108, password="right")
