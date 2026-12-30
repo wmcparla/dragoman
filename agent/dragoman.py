@@ -777,14 +777,15 @@ def handle(reply, state, backend, sent=None, lock=None):
     return 10
 
 
-def beat(outcome, last_ok, problem=None):
+def beat(outcome, last_ok, problem=None, switch=None):
     """The heartbeat file the image's health check reads (healthcheck.py): written once per inform cycle and every
     BEAT_EVERY seconds of a longer wait, whatever the controller answered, so its age says whether the loop runs.
-    The text says how the last inform went; `problem` (Backend.problem()) why the switch behind it is not served."""
+    The text says how the last inform went; `problem` (Backend.problem()) why the switch behind it is not served,
+    and `switch` (Backend.failing) why the last reading failed, which is no problem yet."""
     path = os.path.join(STATE_DIR, "heartbeat")
     try:
         with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-            json.dump({"time": int(time.time()), "inform": outcome, "last_answered": last_ok, "problem": problem}, fh)
+            json.dump({"time": int(time.time()), "inform": outcome, "last_answered": last_ok, "problem": problem, "switch": switch}, fh)
         os.replace(path + ".tmp", path)
     except OSError as exc:
         log.info("heartbeat not written: %s", exc)
@@ -917,9 +918,9 @@ def main():
     while True:
         if ports.problem():
             known.trouble()
-        beat(outcome, last_ok, ports.problem() or unbuilt.problem)
+        beat(outcome, last_ok, ports.problem() or unbuilt.problem, ports.failing)
         # An adoption cuts the wait short, as a real device informs at once.
-        pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem() or unbuilt.problem))
+        pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem() or unbuilt.problem, ports.failing))
         adopt_now.clear()
         ports.tick()
         if ports.offline():

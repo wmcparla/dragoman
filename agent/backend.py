@@ -174,6 +174,7 @@ class Backend(abc.ABC):
     # inform carries this one as `service_mac`: without it the controller draws a second, unknown switch (docs/protocol.md, "Informs").
     chassis = None
 
+    failing = None             # why the last reading of the switch failed; None while readings work (check.py)
     counts_changes = False     # whether it fills `proven`
     _hardware = "", ""         # hardware(), once read
 

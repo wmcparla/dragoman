@@ -434,6 +434,7 @@ Done: compose.yaml, and state/ with the settings and the password. Keep state/ p
      dragoman then copies its port settings there. The log says what it wrote, and what it could not.""" if copied else ""}
 
 Nothing on the switch is changed until you turn changes on, once it looks right in UniFi{":  docker compose exec dragoman python changes.py" if envfile.own_name(kind, "APPLY") in settings.BY_NAME else "; this kind is only shown"}
+When something is not right:  docker compose run --rm dragoman python check.py
 The guide for this switch: {DOCS}/{guide}.md
 To change a setting, edit state/switch.env and run `docker compose restart`. For another switch, run this again in another folder.""")
 

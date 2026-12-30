@@ -116,6 +116,7 @@ def general(env, known):
 
 
 def own_name(kind, part):
+    """The backend's own setting for "HOST", "PW" and so on. Whether there is one is for the caller to look up."""
     return "SNMP_COMMUNITY" if (kind, part) == ("snmp", "PW") else f"{PREFIX[kind]}_{part}"
 
 

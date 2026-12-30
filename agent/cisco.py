@@ -530,6 +530,7 @@ class CiscoBackend(Backend):
                          "3560, 3750) has none: use DEVICE_BACKEND=snmp instead (docs/snmp.md). On IOS XE turn it on with `restconf`",
                          self.host, exc)
             self._stale_since = self._stale_since or now
+            self.failing = str(exc) or type(exc).__name__
             if now - self._stale_since < STALE_MAX:
                 log.info("restconf read failed (%s); reporting the last port table", exc)
                 self.table_stale = True   # rates.py repeats the last rates instead of reading this as idle
@@ -545,7 +546,7 @@ class CiscoBackend(Backend):
         if self._stale_since:
             log.info("restconf reads of %s work again after %d s%s", self.host, int(time.time() - self._stale_since),
                      "; informing again" if time.time() - self._stale_since >= STALE_MAX else "")
-        self._stale_since, self.table_stale = 0, False
+        self._stale_since, self.table_stale, self.failing = 0, False, None
         macs = self._macs()
         stp = self._stp_ports()
         applied = self._applied()   # the oper model has no edge leaf: fall back to the portfast we configured

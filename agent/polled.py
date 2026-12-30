@@ -119,6 +119,7 @@ class PolledBackend(Backend, abc.ABC):
             self._rows, self._sys, self._lldp, self._env = self.read_state()
         except Exception as exc:   # an answer the parser does not know is a failed read, not the end of the agent
             self._stale_since = self._stale_since or now
+            self.failing = str(exc) or type(exc).__name__
             if now - self._stale_since < STALE_MAX:
                 self.table_stale = True
                 log.info("%s: read of %s failed (%s); reporting the last port table", self.label, self.host, exc)
@@ -129,7 +130,7 @@ class PolledBackend(Backend, abc.ABC):
             return
         if self._stale_since:
             log.info("%s: reads of %s work again after %d s", self.label, self.host, int(now - self._stale_since))
-        self._stale_since, self.table_stale = 0, False
+        self._stale_since, self.table_stale, self.failing = 0, False, None
         up = next((r for r in self._rows if r["port_idx"] == self.uplink), None) if self.uplink else \
             self._guess.pick(self._rows, self.gateways, self.kinds)
         if up and not up["up"] and up.get("lag_member"):        # an aggregation is the uplink as long as one of its links is up
