@@ -84,8 +84,10 @@ Cycle, and cannot leave them out. **They do nothing**: that is why it is off by 
 ## Link aggregation
 
 An aggregated interface (`ae0`) is shown on its member ports, with what LACP says of each: `ae0` is UniFi's aggregation 1.
-Its clients are on its lowest port, its VLANs and spanning-tree state on every member. It is never changed: unless
-`JUNOS_READ_ONLY=1`, a config for a member port is not applied, so leave those ports out of `JUNOS_PORTS`.
+Its clients are on its lowest port, its VLANs and spanning-tree state on every member. It is never changed.
+
+**With `JUNOS_APPLY=1`, one member port in the port map stops every change to the switch**, not only that port's: the agent logs
+`REFUSED` and sends nothing. The ports it finds by itself include the members, so set `JUNOS_PORTS` by hand and leave them out.
 
 UniFi Network 11.1.65 marked the member ports but did not list the aggregation. The likely reason is that the controller
 computes this from its own port settings, so it shows only what was configured in UniFi (`docs/cisco.md`).
