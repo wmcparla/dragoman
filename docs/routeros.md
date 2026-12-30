@@ -125,9 +125,9 @@ so that the CPU is not busy without a break.
 Setting something back to its default in the controller undoes it on the switch. A mapped port is the controller's: VLANs
 it carried by hand are removed once the first config is through. Everything else stays: ports not mapped, the bridge's
 own membership of a VLAN, and any VLAN with a VLAN interface on the bridge keeps the bridge as a member, so
-management in a VLAN goes on working. An entry of the VLAN table that you disabled stays disabled and as it is: a VLAN
-the controller wants on a port gets an entry of its own beside it, without the disabled one's members (on the simulated switch only so far:
-a RouterOS that refuses the second entry has the change undone at once).
+management in a VLAN goes on working. An entry of the VLAN table that you disabled stays disabled and as it is. RouterOS takes no
+second entry for a VLAN beside a disabled one ("vlan already added", RouterOS 7.25.3), so when the controller wants such a VLAN on a port
+nothing is sent and the log names the VLAN: enable or remove the entry on the switch, or take the VLAN off the ports in the controller.
 
 VLAN filtering that is off holds the first push, because turning it on can cut off VLANs nobody told the bridge about.
 Turn it on yourself with the VLAN table filled in, or set `FIRST_PUSH=apply` and let the agent do it.
@@ -195,7 +195,7 @@ in place when a push changes all of them alike. When it changes only some, the l
 the other VLANs are taken out of it and written again one at a time, and a port in those, a protected one too, loses them for a moment.
 A VLAN the switch itself may be reached in, which is one with a VLAN interface on the bridge or the bridge's pvid, is the one that stays, so
 management there is not cut off. When two such VLANs of one entry would have to part, nothing is sent and the log names the VLAN.
-Give each VLAN an entry of its own to avoid both. Taking VLANs out of an entry has run on the simulated switch only.
+Give each VLAN an entry of its own to avoid both. Taking VLANs out of an entry has run on a virtual switch (CHR 7.25.3), on no physical one.
 
 Run on a CHR (RouterOS 7.22.1), without UniFi: four configs that would change the protected port were refused with nothing sent, and another
 port was changed and put back. Also refused was a change of another port that would have taken a protected one out of its place in the VLAN table, in

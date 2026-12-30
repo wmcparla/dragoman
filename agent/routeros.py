@@ -283,7 +283,7 @@ def operations(want, live, raw, ports):
     own = own_vlans(raw)
     for v in raw.vlans:
         if yes(v.get("disabled")):
-            continue   # switched off by hand: it stays off, and a VLAN UniFi wants gets an entry of its own
+            continue   # switched off by hand: it stays off; a VLAN of it that UniFi wants is refused in refusals()
         vids = vlan_ids(v["vlan-ids"])
         alike = {}   # {(tagged, untagged): the VLANs of this entry that get them}
         for x in sorted(vids):
@@ -358,6 +358,12 @@ def refusals(want, live, raw, ports, protect):
                            "or untagged there while it takes only tagged frames, which the controller cannot express")
             if bond and set(old[bond]) != set(new[bond]):
                 out.append(f"port {i} is in ROUTEROS_PROTECT and the ports of its aggregation would change")
+    off = {x for v in raw.vlans if yes(v.get("disabled")) for x in vlan_ids(v["vlan-ids"])}
+    twice = off & {x for method, path, body in ops if (method, path) == ("PUT", "/interface/bridge/vlan")
+                   for x in vlan_ids(body["vlan-ids"])}
+    if twice:   # RouterOS takes no second entry for a VLAN beside a disabled one either ("vlan already added")
+        out.append(f"VLAN {portcfg.ranges(twice)} is wanted on a port, and its entry in the VLAN table is disabled: RouterOS takes no "
+                   "second entry for it. Enable or remove that entry on the switch, or take the VLAN off the ports in the controller")
     apart = missing(raw, ops)
     if apart:
         out.append(f"VLAN {portcfg.ranges(apart)} would be out of the VLAN table for a moment, and the switch itself may be reached in it: "

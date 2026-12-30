@@ -82,7 +82,7 @@ class FakeSwitch:
             return self.menus[path]
         if "vlan-ids" in (body or {}) and "bridge/vlan" in path:   # RouterOS 7.17 and later: no second entry for a VLAN
             taken = {x for e in self.menus["/interface/bridge/vlan"] if e[".id"] != path.rpartition("/")[2]
-                     and not routeros.yes(e.get("disabled")) for x in routeros.vlan_ids(e["vlan-ids"])}
+                     for x in routeros.vlan_ids(e["vlan-ids"])}   # a disabled entry counts too (RouterOS 7.25.3)
             if taken & routeros.vlan_ids(body["vlan-ids"]):
                 raise routeros.Refused(f"{method} {path}: HTTP 400 failure: vlan already added")
         if method == "PUT":
@@ -313,18 +313,27 @@ class RouterOSTest(unittest.TestCase):
         self.assertEqual(now["50"][0], "x")
 
     def test_an_entry_switched_off_by_hand_stays_off(self):
-        off = {".id": "*1", "bridge": "bridge", "vlan-ids": "30", "tagged": "bridge,sfp9", "untagged": "", "disabled": "true"}
+        off = {".id": "*1", "bridge": "bridge", "vlan-ids": "40", "tagged": "bridge,sfp9", "untagged": "", "disabled": "true"}
         self.sw.menus["/interface/bridge/vlan"].append(dict(off))
-        self.assertIs(self.b.apply(cfg()), True)
+        self.assertIs(self.b.apply(cfg()), True)    # the controller has no VLAN 40
         table = self.sw.menus["/interface/bridge/vlan"]
         self.assertEqual(table[0], off)
-        # The VLAN UniFi wants has an entry of its own, without the bridge and the port that were switched off.
-        self.assertEqual([(v["tagged"], v["comment"]) for v in table[1:] if v["vlan-ids"] == "30"],
-                         [("ether1,ether2,ether3", "dragoman")])
+        self.assertEqual(sorted(v["vlan-ids"] for v in table[1:]), ["20", "30"])
         n = len(self.writes())
         self.assertIs(self.b.apply(cfg({2: {"name": "printer"}})), True)
         self.assertEqual([c[1] for c in self.writes()[n:]], ["/interface/*2"])
         self.assertEqual(table[0], off)
+
+    def test_a_vlan_whose_entry_is_switched_off_is_not_sent(self):
+        # RouterOS 7.25.3 answers a second entry for the VLAN, beside the disabled one, with "vlan already added".
+        off = {".id": "*1", "bridge": "bridge", "vlan-ids": "30,40", "tagged": "bridge,sfp9", "untagged": "", "disabled": "true"}
+        self.sw.menus["/interface/bridge/vlan"].append(dict(off))
+        with self.assertLogs("dragoman.routeros", "INFO") as said:
+            self.assertIs(self.b.apply(cfg()), False)
+        self.assertIn("VLAN 30 is wanted on a port, and its entry in the VLAN table is disabled", said.output[-1])
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.sw.menus["/system/scheduler"], [])
+        self.assertEqual(self.sw.menus["/interface/bridge/vlan"], [off])
 
     def test_turning_vlan_filtering_on_is_never_harmless(self):
         self.sw.menus["/interface/bridge"][0]["vlan-filtering"] = "false"
