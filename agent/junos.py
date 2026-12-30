@@ -34,6 +34,10 @@ log = logging.getLogger("dragoman.junos")
 
 END = "]]>]]>"                    # NETCONF 1.0 message separator
 SSH_TIMEOUT, RPC_TIMEOUT, COMMIT_TIMEOUT = 20, 60, 180
+# Seconds for the login and all RPCs of one read. RPC_TIMEOUT counts for one answer, and a read is 12 RPCs and one more for each
+# port with a neighbour, so a switch that answers each just in time could hold the agent for an hour. 48 such ports may take 4 s
+# for each answer. And it is less than HEARTBEAT_MAX_AGE (300), after which the agent counts as stuck.
+READ_TIME = 240
 MARGIN = 15                       # seconds before Junos undoes a commit in which it is no longer confirmed
 UNDO_TIME = 120                   # seconds Junos may take to undo it (a vQFX took one minute longer than asked)
 AF_MOST = 15.4      # watts an 802.3af port gives at most
@@ -531,6 +535,15 @@ class JunosBackend(PolledBackend):
 
     # --- read ---------------------------------------------------------------------------------------------------
     async def _get(self, rpcs):
+        try:
+            async with asyncio.timeout(READ_TIME) as limit:
+                return await self._answers(rpcs)
+        except TimeoutError:
+            if limit.expired():
+                raise TimeoutError(f"the switch's answers take longer than {READ_TIME} s") from None
+            raise
+
+    async def _answers(self, rpcs):
         out = {}
         async with self._session() as s:
             if self._model is None:

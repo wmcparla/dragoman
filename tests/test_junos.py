@@ -560,6 +560,27 @@ ge-0/0/0
         b.read_state()
         self.assertEqual(len(asked()), 3)   # one RPC for the interface, not one for each neighbour
 
+    def test_a_read_has_one_limit_for_all_its_answers(self):
+        """Each answer comes within RPC_TIMEOUT, all of them together do not come within READ_TIME."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.dict(os.environ, {"JUNOS_HOST": "192.0.2.9", "JUNOS_USER": "u", "JUNOS_PW": "p",
+                                          "JUNOS_PORTS": "ge-0/0/5,xe-0/1/1"}):
+            b = junos.JunosBackend(tmp.name)
+        sent = []
+
+        class Slow(FakeSession):
+            async def rpc(self, body, timeout=0):
+                await asyncio.sleep(0.02)
+                return await super().rpc(body)
+        b._session = lambda: Slow({"get-interface": reply(self.INTERFACES)}, sent)
+        with mock.patch.object(junos, "READ_TIME", 0.07), self.assertRaisesRegex(TimeoutError, "longer than 0.07 s"):
+            b.read_state()
+        self.assertLess(len(sent), len(junos.STATE))
+        sent.clear()
+        self.assertEqual(len(b.read_state()[0]), 2)   # the same switch within the real limit
+        self.assertEqual(len(sent), len(junos.STATE))
+
     def test_uptime_of_a_member(self):
         up = ('<multi-routing-engine-results><multi-routing-engine-item><system-uptime-information>'
               '<system-booted-time><time-length junos:seconds="133">00:02:13</time-length></system-booted-time>'

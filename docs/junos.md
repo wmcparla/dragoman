@@ -124,6 +124,9 @@ asks that interface (`get-lldp-interface-neighbors`, `show lldp neighbors interf
 neighbours it has, when one first shows and then every ten minutes. If that fails, the port ID it had stays. Neighbours that
 the brief list gives a port ID for cost nothing more.
 
+One read of the switch, with its login and all these RPCs, has four minutes. A switch that takes longer counts as not
+answering: the last port table is reported, and the next read starts again.
+
 ## Identity pinning
 
 The switch's SSH host key is pinned on the first connection, and a different one is refused before the password is sent.
