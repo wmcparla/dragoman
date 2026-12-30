@@ -78,6 +78,8 @@ agent** runs on an OpenWrt switch itself.
 
 ### Container: every switch except OpenWrt
 
+*(Next release:)* for a MikroTik on RouterOS, [a setup command](docs/setup.md) asks a few questions and writes the files for you.
+
 One container manages one switch. **First follow your switch's [guide](#does-it-work-with-my-switch)** to prepare the switch
 and take a backup. This example is for MikroTik RouterOS.
 

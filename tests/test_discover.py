@@ -114,7 +114,7 @@ class Stopping(Case):
         two, hand = answers(), answers()
         two["bridges"].append({"name": "guest"})
         hand["bonds"] = [{"name": "bond1", "slaves": "ether1,ether2"}]
-        for said, word in ((two, "2 bridges"), (hand, "made by hand (bond1)"), ({**answers(), "bridges": []}, "no bridge"),
+        for said, word in ((two, "2 bridges"), (hand, "made by hand ('bond1')"), ({**answers(), "bridges": []}, "no bridge"),
                            (answers(out=("ether1", "ether2", "ether10", "sfp-sfpplus1", "sfp-sfpplus2")), "no port is in bridge"),
                            (answers([f"ether{i}" for i in range(1, 55)]), "54 ports"),
                            (answers(names={"ether1": "my port"}), "'my port' cannot be put in a list"),

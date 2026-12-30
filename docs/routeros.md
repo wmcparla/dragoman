@@ -33,7 +33,7 @@ Take a backup first: `/system/backup/save name=before-dragoman`, and copy it off
 
 ## Running it
 
-The least it needs is the switch and its login, here with changes off:
+[The setup command](setup.md) asks for what it needs and writes the files. By hand, the least it needs is the switch and its login, here with changes off:
 
     DEVICE_BACKEND=routeros
     ROUTEROS_HOST=192.0.2.10

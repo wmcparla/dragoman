@@ -90,7 +90,7 @@ def ports_of(ethernet, members, bonds, bridge, ours):
     the bonds the agent makes."""
     hand = [b["name"] for b in bonds if not b["name"].startswith(ours)]
     if hand:
-        raise Stop(f"the switch has an aggregation made by hand ({', '.join(hand)}); set ROUTEROS_PORTS (docs/routeros.md, \"Link aggregation\")")
+        raise Stop(f"the switch has an aggregation made by hand ({', '.join(map(repr, hand))}); set ROUTEROS_PORTS (docs/routeros.md, \"Link aggregation\")")
     inside = {m["interface"] for m in members if m.get("bridge") == bridge and m.get("dynamic") not in ("true", True)}
     inside |= {s for b in bonds if b["name"] in inside for s in (b.get("slaves") or "").split(",")}
     ports = sorted(ethernet, key=lambda e: order(e.get("default-name") or e["name"]))
