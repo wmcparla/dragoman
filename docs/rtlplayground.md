@@ -1,7 +1,7 @@
 # RTLPlayground backend (RTL8372 / RTL8373)
 
-> **Showing works on real switches; changing has run on one real switch (a port off and on, issue #234), and VLAN changes
-> only on a mock.** PoE support requires [RTLPlayground/firmware#1116](https://github.com/RTLPlayground/firmware/pull/1116),
+> **Showing works on real switches; changing has run on one real switch (a port off and on, and its untagged VLAN, issue #234),
+> tagged VLANs only on a mock.** PoE support requires [RTLPlayground/firmware#1116](https://github.com/RTLPlayground/firmware/pull/1116),
 > which is still open. Start with `RTLP_APPLY=0` (the default dry run) first.
 
 `DEVICE_BACKEND=rtlplayground` manages RTL8372/RTL8373 switches running [RTLPlayground](https://github.com/RTLPlayground/firmware)
@@ -97,6 +97,8 @@ placed from its own LLDP.
 - **Proven (real hardware, dry run `RTLP_APPLY=0`):** Two MokerLink `POE-2G040210GSM` (`2M-PCB49-V1.1`, `RTL8372` + `RTL8238B`) switches running RTLPlayground (PR #747 + PR #1116), adopted cleanly as `USLP8P` (`USW-Pro-8-PoE`, `DEVICE_SYSID=60762`) on a UniFi UCG-Fiber (Network 11.1.61). Live speeds (100M / 1G / 2.5G / 10G SFP+), L2 counts, and Class 4 PoE telemetry confirmed.
 - **On a GoodTop GT-ST018M** (RTLPlayground `v0.1.0-8b544ef`), with UniFi Network 10.6.111 on a UniFi Express 7 (issue
   #234): ports, links (2.5G and 1G), L2 counts, LLDP, and unused port 1 disabled then enabled again from the controller
-  with `RTLP_APPLY=1`, read back each time. No VLAN change, no PoE (this model has none), and no SFP+ module was tried.
-- **Not yet proven on real hardware:** VLAN changes with `RTLP_APPLY=1`, and putting the old settings back after a failed
+  with `RTLP_APPLY=1`, read back each time. Then, with ports 4 to 8 in `RTLP_PROTECT`, port 1 was moved to a new VLAN 100 (untagged) and
+  back; the other ports kept their VLANs, and the switch ended as it began. No tagged VLAN, no PoE (this model has none), and no SFP+
+  module was tried.
+- **Not yet proven on real hardware:** tagged VLANs, port names and PoE with `RTLP_APPLY=1`, and putting the old settings back after a failed
   change.
