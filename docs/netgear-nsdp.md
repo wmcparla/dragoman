@@ -129,6 +129,12 @@ read its TLVs. The optional patched-GS116Ev2 FDB TLV `0x0015` is the exception: 
 per page. Unauthenticated reads expose model, MAC, serial, IP config, firmware, VLAN topology, PVIDs, six
 counters per port and more.
 
+Nothing proves who sent a reply either. A host that can send UDP to the agent with the switch's address as source
+can make a reading fail or show wrong values while it keeps sending. What one such reply can do for good is
+limited: only the answer to a request that carried the password or a token (a write, or a page of the patched FDB
+read) can block writes until the agent restarts, and the agent takes the switch's MAC, which goes into every token,
+once from its identity read.
+
 Run the switch management traffic and the dragoman agent on a **dedicated management VLAN**, and treat that VLAN
 as protection for the agent's own traffic rather than as an NSDP access-control boundary:
 

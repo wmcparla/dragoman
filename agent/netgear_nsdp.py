@@ -11,7 +11,8 @@
   safety   require 802.1Q Advanced VLAN mode (mode 4); never change the VLAN mode, disable or re-PVID the
            uplink, or touch protected ports; widen VLANs, move PVIDs, narrow, then delete; confirm with a
            fresh readback and roll back to the previous raw state on mismatch; an authentication failure
-           (0x0700/0x0d00/0x0e00) blocks every later write until the agent restarts
+           (0x0700/0x0d00/0x0e00) in answer to a write or an FDB page blocks every later write until the
+           agent restarts
 
 Reads are unauthenticated (except the optional patched-GS116Ev2/JGS516PE FDB TLV 0x0015, which authenticates each
 page with a fresh auth-v2 token), and the switch does not enforce VLAN boundaries for NSDP. Keep the agent on the
@@ -485,7 +486,7 @@ class NsdpClient:
         self.timeout, self.read_retries = timeout, read_retries
         self.type_only_tags = type_only_tags
         self.auth = auth
-        self.switch_mac = b"\x00" * 6
+        self.switch_mac = b"\x00" * 6    # set by the backend from its identity read; no later reply changes it
         self.auth_blocked = False
         self._seq = int.from_bytes(os.urandom(2), "big") or 1
 
@@ -552,10 +553,14 @@ class NsdpClient:
                     time.sleep(0.1)
         raise last
 
-    def _raise_result(self, result, blamed):
+    def _raise_result(self, result, blamed, credential=False):
+        """Raise for a failed request. Only the answer to a request that carried a credential blocks later writes:
+        a read presents nothing to refuse, and anyone on the network can send an answer to one."""
         if result == RESULT_OK:
             return
         if result in (RESULT_PASSWORD, RESULT_TOKEN, RESULT_LOCKOUT):
+            if not credential:
+                raise ValueError(f"authentication result 0x{result:04x} for a request without a credential")
             self.auth_blocked = True
             if result == RESULT_PASSWORD:
                 raise PermissionError(f"{self.host} refused the NSDP password (NETGEAR_NSDP_PW)")
@@ -601,21 +606,15 @@ class NsdpClient:
         result, blamed, body = self._read_body(tags)
         self._raise_result(result, blamed)
         parser_tags = self.type_only_tags if type_only_tags is None else type_only_tags
-        parsed = parse_tlvs(body, parser_tags)
-        for tag, value in parsed:
-            if tag == 0x0004 and len(value) == 6:
-                self.switch_mac = value
-        return parsed
+        return parse_tlvs(body, parser_tags)
 
-    def read_with_value(self, tag, value):
-        """Read one TLV while sending a request value, with the same retry/result/TLV parsing as read()."""
+    def read_with_value(self, tag, value, credential=False):
+        """Read one TLV while sending a request value, with the same retry/result/TLV parsing as read().
+
+        `credential` says the value holds an auth-v2 token, so a refusal blocks later writes."""
         result, blamed, body = self._read_raw([build_tlv(tag, value)], [tag])
-        self._raise_result(result, blamed)
-        parsed = parse_tlvs(body, self.type_only_tags)
-        for t, v in parsed:
-            if t == 0x0004 and len(v) == 6:
-                self.switch_mac = v
-        return parsed
+        self._raise_result(result, blamed, credential)
+        return parse_tlvs(body, self.type_only_tags)
 
     def read_single(self, tag):
         """Read one tag; a bare tag followed by the end marker is the type-only empty quirk."""
@@ -624,11 +623,7 @@ class NsdpClient:
         if len(body) >= 2 and struct.unpack(">H", body[:2])[0] == tag:
             if body[2:] == b"\xff\xff\x00\x00":
                 return [(tag, b"")]
-        parsed = parse_tlvs(body, frozenset())
-        for t, value in parsed:
-            if t == 0x0004 and len(value) == 6:
-                self.switch_mac = value
-        return parsed
+        return parse_tlvs(body, frozenset())
 
     def read_salt(self):
         """Read the 4-byte auth-v2 salt (fresh for every 0x0017 read)."""
@@ -673,7 +668,7 @@ class NsdpClient:
         except TimeoutError:
             raise TimeoutError(f"no NSDP write reply from {self.host} for TLVs "
                                f"{', '.join(f'0x{tag:04x}' for tag in config_tags)}") from None
-        self._raise_result(result, blamed)
+        self._raise_result(result, blamed, credential=True)
         if body in (b"", END_MARKER):
             return []
         return parse_tlvs(body, self.type_only_tags)
@@ -1046,7 +1041,7 @@ class NetgearNsdpBackend(PolledBackend):
             salt = self.client.read_salt()
             token = auth_v2_token(self.client.password, self.client.switch_mac, salt)
             value = struct.pack(">H", cursor) + token
-            tlvs = self.client.read_with_value(FDB_TAG, value)
+            tlvs = self.client.read_with_value(FDB_TAG, value, credential=True)
             values = [value for tag, value in tlvs if tag == FDB_TAG]
             if len(values) != 1:
                 raise ValueError(f"expected one FDB TLV (0x0015) page for cursor {cursor}, got {len(values)}")
@@ -1055,7 +1050,6 @@ class NetgearNsdpBackend(PolledBackend):
         try:
             records = read_fdb_pages(read_page, seconds=FDB_TIME)
         except PermissionError as exc:
-            self.client.auth_blocked = True
             if self._fdb_failed_since is None:
                 self._fdb_failed_since = time.monotonic()
             if self._fdb_note != "auth":

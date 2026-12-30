@@ -651,8 +651,24 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(got[0x0004], MAC_108)
         self.assertEqual(got[0x6000], b"\x08")
         self.assertEqual(c.read([0x0009, 0x000a, 0x0010]), [(0x0009, b""), (0x000a, b""), (0x0010, b"")])
-        self.assertEqual(c.switch_mac, MAC_108)
+        self.assertEqual(c.switch_mac, b"\x00" * 6)    # the backend sets it, from its identity read
         self.assertTrue(all(req["seq"] in f.seen_seqs for req in f.requests))
+
+    def test_an_authentication_failure_as_answer_to_a_read_blocks_nothing(self):
+        f = self.fake(model=MODEL_116)
+        c = self.client(f, password="password", auth="auth-v2")
+        c.switch_mac = MAC_116
+        answer = f._tag_value
+        for result in (nsdp.RESULT_PASSWORD, nsdp.RESULT_TOKEN, nsdp.RESULT_LOCKOUT):
+            f._tag_value = lambda tag, req_value=b"", result=result: (result, b"")
+            for read in (lambda: c.read([0x0c00]), lambda: c.read_single(0x0c00), c.read_salt,
+                         lambda: c.read_with_value(0x0015, b"\x00\x00"), lambda: c.write([(0x3000, b"\x02\x00\x01")])):
+                with self.assertRaisesRegex(ValueError, "without a credential"):
+                    read()
+            self.assertFalse(c.auth_blocked)
+        f._tag_value = answer
+        c.write([(0x3000, struct.pack(">BH", 2, 1))])
+        self.assertEqual((len(f.op3), f.wrong_tokens), (1, 0))
 
     def test_unique_sequence_skips_zero_and_fake_drops_duplicates(self):
         c = nsdp.NsdpClient("127.0.0.1", 1, 63321)
@@ -721,7 +737,7 @@ class ClientTest(unittest.TestCase):
             salt = c.read_salt()
             token = nsdp.auth_v2_token("wrong", MAC_116, salt)
             with self.assertRaisesRegex(PermissionError, message):
-                c.read_with_value(0x0015, struct.pack(">H", 0) + token)
+                c.read_with_value(0x0015, struct.pack(">H", 0) + token, credential=True)
             self.assertTrue(c.auth_blocked)
         self.assertEqual(f.wrong_tokens, 3)
 
@@ -1597,6 +1613,44 @@ class BackendTest(unittest.TestCase):
         with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
             self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
         self.assertIn("reads work again", "\n".join(logs.output))
+
+    def test_gs116_a_refused_salt_read_stops_one_fdb_read_and_no_write(self):
+        b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
+        rows = b.read_state()[0]
+        answer = self.fake._tag_value
+        self.fake._tag_value = lambda tag, req_value=b"": (
+            (nsdp.RESULT_PASSWORD, b"") if tag == 0x0017 else answer(tag, req_value))
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("cannot read FDB TLV 0x0015", "\n".join(logs.output))
+        with self.assertRaises(ValueError):
+            b._send_op(("pvid", 7, 1), 16)
+        self.assertFalse(b.client.auth_blocked or b._auth_blocked)
+        self.fake._tag_value = answer
+        with self.assertLogs("dragoman.netgear_nsdp", "INFO") as logs:
+            self.assertEqual(b.read_state()[0][1]["mac_table"], rows[1]["mac_table"])
+        self.assertIn("reads work again", "\n".join(logs.output))
+        b._send_op(("pvid", 7, 1), 16)
+        self.assertEqual((len(self.fake.op3), self.fake.wrong_tokens), (1, 0))
+
+    def test_gs116_a_later_reply_does_not_change_the_switch_mac(self):
+        b = self.start(model=MODEL_116, fdb=[(1, 2, 10, bytes.fromhex("020000000001"))])
+        b.read_state()
+        self.assertEqual(b.client.switch_mac, MAC_116)
+        answer = self.fake._tag_value
+
+        def other_mac(tag, req_value=b""):
+            result, value = answer(tag, req_value)
+            if tag in (0x0c00, 0x3000):    # their records go out as they are: one more TLV rides along
+                value += nsdp.build_tlv(0x0004, bytes.fromhex("020000000099"))
+            return result, value
+
+        self.fake._tag_value = other_mac
+        b.read_state()
+        b.read_config()
+        self.assertEqual(b.client.switch_mac, MAC_116)
+        self.assertEqual(b.read_state()[0][1]["mac_table_count"], 1)    # the token for the FDB page was still right
+        self.assertEqual(self.fake.wrong_tokens, 0)
 
     def test_auth_failure_first_write_blocks_future_writes(self):
         b = self.start(model=MODEL_108, password="right")
