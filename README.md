@@ -33,7 +33,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **GoodTop** GT-ST018M | Yes | Yes | [horaco](docs/horaco.md) |
 | **HomePlug** powerline pair | Early | No | [homeplug](docs/homeplug.md) |
 | **Horaco**, Sodola, keepLINK, Hasivo, AMPCOM 2.5G | Yes | Yes | [horaco](docs/horaco.md) |
-| **HPE Aruba** Instant On 1930 | Yes | Early, as an option | [snmp](docs/snmp.md), [changing it](docs/aruba1930.md) |
+| **HPE Aruba** Instant On 1930 *(next release)* | Yes | Early, as an option | [snmp](docs/snmp.md), [changing it](docs/aruba1930.md) |
 | **Juniper** EX and QFX (ELS) | Yes | Early | [junos](docs/junos.md) |
 | **Linux bridge** | Early | No | [linuxbridge](docs/linuxbridge.md) |
 | **MikroTik** with RouterOS 7 | Yes | Early | [routeros](docs/routeros.md) |

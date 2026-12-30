@@ -12,7 +12,7 @@ COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "Sw
            "EdgeSwitch": "edgeswitch", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350",
            "Netgear NSDP": "netgear_nsdp"}
 # Switches the snmp backend changes only when a setting of their own is on.
-OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t"}
+OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t", "Aruba 1930": "aruba1930"}
 # What a backend claims on some of its switches only: "some" in the table.
 SOME = {"horaco": horaco_more.FEATURES}
 # Table row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
