@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -346,6 +347,40 @@ class AgentSSHTest(unittest.TestCase):
         for i, c in enumerate(conns):
             gate.logged_in(c, str(i))
         self.assertEqual([c.abort.called for c in conns], [True] + [False] * sshd.MAX_OPEN)
+
+    @unittest.skipUnless(sys.platform == "linux", "needs more than one loopback address")
+    def test_waiting_connections_do_not_keep_a_login_out(self):
+        # Left to itself asyncssh refuses a new connection at random once ten wait: about every second one here.
+        idle = [socket.socket() for _ in range(sshd.MAX_PENDING)]
+        for i, s in enumerate(idle):
+            s.bind((f"127.0.0.{2 + i % 8}", 0))
+            s.connect(("127.0.0.1", self.port))
+
+        async def go():
+            await asyncio.sleep(0.3)
+            done = 0
+            for _ in range(12):
+                async with self.connect("ubnt", "ubnt") as c:
+                    done += (await c.run("true")).exit_status == 0
+            return done
+        try:
+            self.assertEqual(asyncio.run(go()), 12)
+        finally:
+            for s in idle:
+                s.close()
+
+    def test_at_the_total_the_address_with_the_most_loses_one(self):
+        # Clients that keep reconnecting from a few addresses must not push out a login from another one while it is checked.
+        gate, login = sshd.Gate(), mock.Mock()
+        first = [mock.Mock() for _ in range(sshd.MAX_PENDING)]
+        for i, c in enumerate(first):
+            gate.add(c, f"192.0.2.{1 + i % 4}")
+        gate.add(login, "192.0.2.9")
+        for i in range(3 * sshd.MAX_PENDING):
+            gate.add(mock.Mock(), f"192.0.2.{1 + i % 4}")
+        self.assertTrue(all(c.abort.called for c in first))
+        self.assertFalse(login.abort.called)
+        self.assertEqual(len(gate.pending), sshd.MAX_PENDING)
 
     def test_an_open_console_ends_with_the_login(self):
         ended = threading.Event()

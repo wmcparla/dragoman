@@ -639,7 +639,10 @@ enabled accounts with a real crypt hash and a login shell are accepted (the hash
 
 A session opened with the site's login ends when that login does: after a `setdefault`, or once a `system_cfg` has another
 password hash for its user, no such user, or `sshd.auth.passwd=disabled`. At most 8 sessions from one address and 32 in
-all stay open; one more closes the oldest.
+all stay open; one more from an address closes its oldest, and one more in all the oldest from the address with the most.
+Connections that have not logged in yet have the same limits, so clients that keep connecting from a few addresses drop each
+other and not the controller's login. Clients at more than 32 addresses, or at the controller's own, can still keep it out for
+as long as they go on: keep the port off networks you do not trust.
 
 Commands are parsed for `set-adopt` / `set-inform` and answered with exit 0; their URL is taken only if it passes
 the checks under "Lifecycle" (the key is taken either way, if it is 32 hex digits). An adopted device takes them

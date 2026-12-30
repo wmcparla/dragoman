@@ -15,6 +15,7 @@ adopts the agent then runs the switch behind it, and before adoption, or after a
 """
 
 import asyncio
+import collections
 import logging
 import os
 import re
@@ -31,9 +32,9 @@ log = logging.getLogger("dragoman.ssh")
 HEX_KEY = re.compile(r"\b[0-9a-fA-F]{32}\b")
 FAIL_DELAY = 2         # seconds before a refused password is answered
 LOGIN_TIMEOUT = 30     # seconds a client has to authenticate
-MAX_PENDING = 32       # connections not logged in yet, in all; one more drops the oldest of them
-MAX_PENDING_SOURCE = 8 # the same from one address (behind Docker's port publishing every client may share one)
-MAX_OPEN = 32          # connections logged in, in all, and from one address: one more closes the oldest of them. The
+MAX_PENDING = 32       # connections not logged in yet, in all; one more drops the oldest from the address with the most
+MAX_PENDING_SOURCE = 8 # from one address; one more drops its oldest (behind Docker's port publishing every client may share one)
+MAX_OPEN = 32          # connections logged in, in all, and from one address: one more closes one the same way. The
 MAX_OPEN_SOURCE = 8    # controller opens one for an adoption; without a limit the public login could use up every descriptor
 MAX_COMMAND = 4096     # characters; set-adopt with a URL and a key is about 150
 
@@ -42,7 +43,9 @@ class Gate:
     """What the connections of one server share: those not logged in yet, those that are, and a lock per source address that lets one
     password be checked at a time. A refusal holds the lock for FAIL_DELAY, so guessing over many connections is no
     faster than over one. At the limit the oldest waiting connection goes, not the new one: idle connections
-    cannot keep the controller out."""
+    cannot keep the controller out. At the limit for all it is the oldest from the address that has the most: clients that
+    keep reconnecting from a few addresses drop each other, not the controller's login from its own address. From more
+    addresses than the limit, one connection each, they still can: nothing tells them from the controller."""
 
     def __init__(self):
         self.pending = {}   # connection -> source address, oldest first
@@ -52,11 +55,16 @@ class Gate:
     @staticmethod
     def _add(table, conn, source, per_source, total):
         table[conn] = source
-        same = [c for c, s in table.items() if s == source]
-        old = same[0] if len(same) > per_source else next(iter(table)) if len(table) > total else None
-        if old is not None:
-            del table[old]
-            old.abort()
+        counts = collections.Counter(table.values())
+        if counts[source] > per_source:
+            old = next(c for c, s in table.items() if s == source)
+        elif len(table) > total:
+            most = max(counts.values())
+            old = next(c for c, s in table.items() if counts[s] == most)
+        else:
+            return
+        del table[old]
+        old.abort()
 
     def add(self, conn, source):
         self._add(self.pending, conn, source, MAX_PENDING_SOURCE, MAX_PENDING)
@@ -217,11 +225,13 @@ async def create(on_adopt, state_dir, port=22, auth=None, shell=None, adopt_guar
             os.chmod(path, 0o600)
         paths.append(path)
     # No line editor: a console passes keystrokes through raw, so IOS does its own echo, "?" help and completion.
+    # max_startups: asyncssh's own limit refuses new connections at random once ten wait, which would let idle ones keep
+    # the controller out. The gate limits them, and drops an old one.
     gate = Gate()
     server = await asyncssh.create_server(lambda: Server(auth, gate), "", port, server_host_keys=paths,
                                           process_factory=lambda p: handle(p, on_adopt, shell, adopt_guard),
                                           encoding="utf-8", line_editor=False, login_timeout=LOGIN_TIMEOUT,
-                                          **LEGACY)
+                                          max_startups=None, **LEGACY)
     loop = asyncio.get_running_loop()
     auth.on_change = lambda: loop.call_soon_threadsafe(gate.close_ended)   # called from the inform loop's thread
     return server
