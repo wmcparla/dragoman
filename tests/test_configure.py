@@ -13,6 +13,7 @@ import tests.util  # noqa: F401
 import configure
 import discover
 import envfile
+import portcfg
 import settings
 from tests.test_discover import answers
 
@@ -48,6 +49,8 @@ class Case(unittest.TestCase):
             if env["DEVICE_BACKEND"] != "routeros" and said:
                 raise said.pop(0)
             names = ("ether1", "ether2", "ether10", "sfp-sfpplus1", "sfp-sfpplus2")
+            if env["DEVICE_BACKEND"] == "routeros":
+                names = portcfg.expand_ports(env["ROUTEROS_PORTS"], bare=True)
             return discover.Look([(i, n, 1000 if i == 1 else 0, 3 if i == 1 else 0) for i, n in enumerate(names, start=1)], likely, None)
         self.looked = []
         spec = {"cisco": "Gi1/0/1-4,Te1/1/1", "junos": "ge-0/0/0-3,xe-0/1/0"}
@@ -78,7 +81,7 @@ class Case(unittest.TestCase):
             return fh.read()
 
 
-GOOD = ["1", "192.0.2.10", "", "", "192.0.2.1"]
+GOOD = ["1", "192.0.2.10", "", "", "", "192.0.2.1"]
 
 
 class Talking(Case):
@@ -112,7 +115,7 @@ class Talking(Case):
         self.assertEqual(set(self.owned), {(1000, 1000)})
 
     def test_every_answer_can_be_given_again(self):
-        code, out = self.talk(["0", "15", "1", "bad address!", "192.0.2.10", "y", "", "me", "y", "", "9", "x", "5", "192.0.2.300", "192.0.2.3", "n", "192.0.2.2", "n", "192.0.2.1"],
+        code, out = self.talk(["0", "15", "1", "bad address!", "192.0.2.10", "y", "", "me", "y", "", "", "9", "x", "5", "192.0.2.300", "192.0.2.3", "n", "192.0.2.2", "n", "192.0.2.1"],
                               passwords=["", " x", "wrong", SECRET], certificate=[OSError("refused"), "certificate sha256 ab"],
                               said=[discover.Stop("the switch refused the login (ROUTEROS_USER, ROUTEROS_PW)"), answers()],
                               unifi=[OSError("no route"), False, True])
@@ -122,7 +125,7 @@ class Talking(Case):
         self.assertEqual((env["ROUTEROS_USER"], env["ROUTEROS_UPLINK"], env["INFORM_URL"]), ("me", "5", "http://192.0.2.1:8080/inform"))
 
     def test_nothing_is_left_behind_when_it_stops(self):
-        for typed, more, word in ((GOOD[:3], {}, "Nothing was written"), (GOOD[:4] + [KeyboardInterrupt()], {}, "Nothing was written"),
+        for typed, more, word in ((GOOD[:3], {}, "Nothing was written"), (GOOD[:5] + [KeyboardInterrupt()], {}, "Nothing was written"),
                                   (["1", "192.0.2.10", "n"], dict(certificate=[OSError("refused")]), "Nothing was written"),
                                   (GOOD[:3] + ["n"], dict(said=[discover.Stop("the switch has 2 bridges")]), "2 bridges")):
             code, out = self.talk(typed, **more)
@@ -146,7 +149,7 @@ class Talking(Case):
         os.mkdir(self.out)
 
     def test_an_uplink_that_is_not_known_has_to_be_named(self):
-        code, _ = self.talk(["1", "192.0.2.10", "", "", "2", "192.0.2.1"], likely=None)
+        code, _ = self.talk(["1", "192.0.2.10", "", "", "", "2", "192.0.2.1"], likely=None)
         self.assertEqual((code, envfile.parse(self.read("state", "switch.env"))[0]["ROUTEROS_UPLINK"]), (0, "2"))
 
 
@@ -157,7 +160,7 @@ class Talking(Case):
                 self.assertTrue(os.path.isfile(os.path.join(tests.util.ROOT, "docs", guide + ".md")))
                 user = [""] if configure.own(kind, "USER") else []
                 enable = [""] if envfile.own_name(kind, "ENABLE_PW") in settings.BY_NAME else []
-                code, out = self.talk([str(i), "192.0.2.10", *user, *([""] if kind in discover.LISTED else []), "", "192.0.2.1"], passwords=[SECRET, *enable])
+                code, out = self.talk([str(i), "192.0.2.10", *user, *([""] if kind in configure.PORTS else []), "", "192.0.2.1"], passwords=[SECRET, *enable])
                 self.assertEqual(code, 0, out)
                 env, log = {"STATE_DIR": os.path.join(self.out, "state")}, io.StringIO()
                 with mock.patch.object(discover, "look", side_effect=AssertionError("asked again")):
@@ -179,6 +182,30 @@ class Talking(Case):
         env = {"STATE_DIR": os.path.join(self.out, "state")}
         settings.check_or_exit(env, out=io.StringIO())
         self.assertEqual((env["CISCO_PORTS"], env["DEVICE_MODEL"], len(self.looked)), ("Gi1/0/1-4,Te1/1/3", "USFXG", 2))
+
+    def test_a_port_of_a_mikrotik_can_be_left_out(self):
+        code, out = self.talk(["1", "192.0.2.10", "", "ether2,ether10,ether11", "ether2,ether10,sfp-sfpplus1-2", "", "", "192.0.2.1"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("ether11: not a port in the switch's bridge", out)
+        self.assertIn("  1  ether2 ", out)
+        env = {"STATE_DIR": os.path.join(self.out, "state")}
+        with mock.patch.object(discover, "patiently", side_effect=AssertionError("the switch is not asked again")):
+            settings.check_or_exit(env, out=io.StringIO())
+        self.assertEqual((env["ROUTEROS_PORTS"], env["ROUTEROS_BRIDGE"], env["DEVICE_MODEL"], len(self.looked)),
+                         ("ether2,ether10,sfp-sfpplus1-2", "bridge", "USFXG", 2))
+
+    def test_the_model_goes_by_the_ports_that_are_left(self):
+        said = answers()
+        said["ethernet"] = [{"name": n, "default-name": n, "orig-mac-address": f"02:00:00:00:01:{i:02x}"} for i, n in
+                            enumerate(["ether1"] + [f"sfp-sfpplus{n}" for n in range(1, 25)] + [f"qsfpplus{c}-{n}" for c in (1, 2) for n in range(1, 5)])]
+        said["members"] = [{"interface": e["name"], "bridge": "bridge"} for e in said["ethernet"]]
+        ports = "sfp-sfpplus1-24,qsfpplus1-1-4,qsfpplus2-1-4"
+        code, out = self.talk(["1", "192.0.2.10", "", ports, "", "", "192.0.2.1"], said=[said, said])
+        self.assertEqual(code, 0, out)
+        self.assertIn(" 33  qsfpplus2-4", out)
+        env = {"STATE_DIR": os.path.join(self.out, "state")}
+        settings.check_or_exit(env, out=io.StringIO())
+        self.assertEqual((env["ROUTEROS_PORTS"], env["DEVICE_MODEL"]), (ports, "USAGGPRO"))
 
     def test_a_refused_login_can_be_given_again(self):
         code, out = self.talk(["5", "192.0.2.10", "y", "", "192.0.2.1"], passwords=["wrong", SECRET], said=[ValueError("the switch refused the login")])

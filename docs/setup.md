@@ -50,7 +50,8 @@ the Cisco SG200, access points, Linux bridges and HomePlug. They start from [an 
 **A Catalyst or a Juniper** names more or fewer ports than it has on the front, so setup shows the list it worked out and asks whether it is right. Compare it with the
 switch, uplink module and all, and type the list if it is not.
 
-**RouterOS** gets two things more. When the switch does not take a secure connection yet, it prints the commands to prepare it. And it shows the switch's certificate before it
+**RouterOS** gets three things more. Setup shows the ports in the switch's bridge, and you can type the list without the ones you do not want in UniFi, such as a copper
+management port. The UniFi model goes by the number of ports that are left. When the switch does not take a secure connection yet, it prints the commands to prepare it. And it shows the switch's certificate before it
 asks for the password; from then on the agent accepts only that one. To compare it, see the fingerprint of `rest` in `/certificate/print detail` on the switch.
 
 ## What dragoman finds itself

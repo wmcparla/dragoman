@@ -22,6 +22,7 @@ import controller_api
 import discover
 import envfile
 import pin
+import portcfg
 import settings
 
 OUT = "/out"
@@ -45,6 +46,8 @@ SWITCHES = (("MikroTik on RouterOS 7", "routeros", "routeros", {}),
             ("Juniper EX or QFX with the newer command line (ELS)", "junos", "junos", {}),
             ("Cisco SG350, SG550 and the like", "sg350", "sg350", {"SG350_SAVE": "0"}),
             ("Any other with SNMP, only shown (TP-Link Omada, Netgear, older Catalysts)", "snmp", "snmp", {}))
+# The setting with the list of ports, for the switches where it can be put right by hand.
+PORTS = {**discover.LISTED, "routeros": "ROUTEROS_PORTS"}
 
 PREPARE = """
 The switch does not take the connection yet. In its terminal (WinBox: New Terminal), with a password of your own
@@ -195,7 +198,7 @@ def free(out):
 
 
 def own(kind, part):
-    """The switch's own setting for "HOST", "USER", "PW" or "UPLINK", or None when it has none."""
+    """The switch's own setting for "HOST", "USER", "PW", "UPLINK" or "BRIDGE", or None when it has none."""
     name = envfile.own_name(kind, part)
     return name if name in settings.BY_NAME else None
 
@@ -239,7 +242,7 @@ def connect(folder, kind):
 def sign_in(env, folder, guide):
     """Ask for the login until the switch takes it, and find out the rest. Fills in `env`; what the switch looks like."""
     kind = env["DEVICE_BACKEND"]
-    kind_ports = discover.LISTED.get(kind)
+    kind_ports = PORTS.get(kind)
     given, name = dict(env), {"routeros": "dragoman", "junos": "dragoman"}.get(kind, "admin")
     password = secret if kind != "swos_full" else lambda text: text and secret(text)     # SwOS ships without one
     while True:
@@ -271,18 +274,25 @@ def sign_in(env, folder, guide):
 
 def agree(env, folder, seen, setting):
     """Let somebody who sees the switch put right the ports that were found; the Look at the right ones."""
+    routeros = env["DEVICE_BACKEND"] == "routeros"
+    there = {name for _, name, _, _ in seen.ports}
+
     def check(text):
         settings.BY_NAME[setting].check(text)
+        if routeros and (odd := [n for n in portcfg.expand_ports(text, bare=True) if n not in there]):
+            raise ValueError(f"{', '.join(odd)}: not a port in the switch's bridge")
         return text
     while True:
         list_ports(seen)
-        show("\nThat should be every port on the front, in order. If not, type the list as the guide has it.")
+        show("\nThose are the ports in the switch's bridge. To leave one out, type the list without it." if routeros else
+             "\nThat should be every port on the front, in order. If not, type the list as the guide has it.")
         ports = ask("The ports", check, env[setting])
         if ports == env[setting]:
             return seen
         base = {k: v for k, v in env.items() if k not in ("DEVICE_MAC", "DEVICE_MODEL", "DEVICE_MODEL_DISPLAY", "DEVICE_SYSID")} | {setting: ports}
         os.remove(os.path.join(folder, discover.NAME))          # the model goes by the number of ports
         seen = discover.complete(base, folder, lambda text: None, lambda attempt, say: discover.patiently(attempt, say, tries=1))
+        seen = seen or discover.patiently(lambda: discover.look(base, folder), lambda text: None, tries=1)
         env.update(base)
 
 
@@ -296,10 +306,8 @@ def list_ports(seen):
 
 def uplink(env, seen):
     show(f"\nIn UniFi it will be a {env['DEVICE_MODEL_DISPLAY']}.")
-    if env["DEVICE_BACKEND"] not in discover.LISTED:         # those have just been shown
+    if env["DEVICE_BACKEND"] not in PORTS:         # those have just been shown
         list_ports(seen)
-    if env["DEVICE_BACKEND"] == "routeros":
-        show("\nA port that is missing is not in the switch's bridge.")
     return str(ask("\nWhich number leads to your router", number(len(seen.ports)), str(seen.uplink) if seen.uplink else None))
 
 
@@ -383,7 +391,7 @@ def write(out, folder, env, version, guide, extra):
     """The settings into `folder`, `folder` to its place, and the compose file last."""
     kind = env["DEVICE_BACKEND"]
     text = ENV.format(docs=DOCS, kind=kind, name=env["DEVICE_HOSTNAME"], inform=env["INFORM_URL"])
-    mine = [own(kind, part) for part in ("HOST", "USER", "PW")] + [discover.LISTED.get(kind)] + [envfile.own_name(kind, "ENABLE_PW"), own(kind, "UPLINK")]
+    mine = [own(kind, part) for part in ("HOST", "USER", "PW")] + [PORTS.get(kind), own(kind, "BRIDGE")] + [envfile.own_name(kind, "ENABLE_PW"), own(kind, "UPLINK")]
     lines = {name: env[name] for name in mine if name in env} | extra
     bad = [name for name, value in lines.items() if not str(value).isprintable()]
     if bad:      # a line break in a value would be a setting of its own
