@@ -544,9 +544,11 @@ class Repairs:
 
     def pushed(self, desired, drift, failed=(), refused=()):
         """`failed`: the blocks of the push with an error, as merge_record() takes them; `refused`: the commands IOS refused.
-        "top" in `failed` stands for every global block, so of these it is the one the refused command belongs to."""
+        "top" in `failed` stands for every global block, so of these it is the one the refused command belongs to. The late
+        block has its own name there, also when it was not sent because the block of the port it trusts failed."""
         words = [c.strip().removeprefix("no ") for c in refused]
         for key, d in drift.items():
             self.last[key] = (tuple(desired.get(key, [])), tuple(d))
-            bad = key in failed if is_interface(key) else any(w in l for w in words for l in (*desired.get(key, ()), *d))
+            bad = key in failed if is_interface(key) or key == "late" else \
+                any(w in l for w in words for l in (*desired.get(key, ()), *d))
             (self.refusals.add if bad else self.refusals.discard)(key)

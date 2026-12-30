@@ -714,6 +714,14 @@ class BackendTest(unittest.TestCase):
         self.assertNotIn("ip dhcp snooping", fake.typed)                     # what IOS refuses is not
         self.assertNotIn("ip dhcp snooping", self.record(b).get("late", []))
 
+    def test_dhcp_snooping_held_back_for_its_trusted_port_is_never_reported_as_on(self):
+        # Whatever line of the uplink IOS refuses, snooping does not start: the port it trusts must be set first.
+        for line in ("ip dhcp snooping trust", "switchport nonegotiate"):
+            b, fake, first, again = self.refusing(line, more="\nswitch.dhcp_snoop.status=enabled")
+            self.assertEqual((first, again), (False, False), line)
+            self.assertNotIn("ip dhcp snooping", fake.typed)
+            self.assertNotIn("ip dhcp snooping", self.record(b).get("late", []))
+
     def test_verify_dry_run_sends_nothing(self):
         with mock.patch.dict(os.environ, {"CISCO_APPLY": "0"}):
             fake = FakeIOS()

@@ -937,6 +937,7 @@ before authentication: "Host key is not trusted"); `CISCO_REPIN=1` re-pinned bot
   lines change. If IOS refused a line that keeps something out (802.1X, DHCP snooping, port security, isolation, BPDU guard,
   a disabled port, a port's access list), the block is not sent again either, but the config does not count as applied:
   the log says so, the controller keeps the switch in Provisioning, and the port table shows the port as it is, open.
+  The same holds while DHCP snooping cannot start because IOS refuses a line of the port it trusts.
   A refused storm-control line does not hold the config back: it limits a rate and shuts nobody out. The log
   names the line once, and UniFi shows the limit as set.
 
