@@ -89,6 +89,7 @@ notes)` is for where the switch cannot do everything `portcfg.Port` can say: it 
    pure translators from parsed `system_cfg` to the switch's commands, tested without hardware.
 2. A line in `agent/backends.py`, which imports only the backend that is used. If it finds its ports itself, also in `READING` in
    `agent/discover.py` and `SWITCHES` in `agent/configure.py`: then it needs no MAC, and the setup command knows it.
+   One whose ports have to be named goes in `LISTED` there, with a way to find them in `agent/frontports.py`.
 3. Its settings in `agent/settings.py`: a `Setting` per variable with `scope` the backend's name, required ones
    marked, secrets marked, the backend's name added to the `DEVICE_BACKEND` choice; then `python3 tools/env-table.py`.
    `tests/test_settings.py` fails for a variable the code reads that is not there.

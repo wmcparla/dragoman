@@ -43,15 +43,16 @@ class Case(unittest.TestCase):
                 raise got
             return got
 
-        def look(env, folder):
+        def look(env, folder, own=None):
             self.looked.append(dict(env))
             if env["DEVICE_BACKEND"] != "routeros" and said:
                 raise said.pop(0)
             names = ("ether1", "ether2", "ether10", "sfp-sfpplus1", "sfp-sfpplus2")
             return discover.Look([(i, n, 1000 if i == 1 else 0, 3 if i == 1 else 0) for i, n in enumerate(names, start=1)], likely, None)
         self.looked = []
+        spec = {"cisco": "Gi1/0/1-4,Te1/1/1", "junos": "ge-0/0/0-3,xe-0/1/0"}
         certificate, unifi, said = list(certificate), list(unifi), list(said or [])
-        with mock.patch.object(configure, "fingerprint", pinned), mock.patch.object(discover, "ask", ask), \
+        with mock.patch.object(configure, "fingerprint", pinned), mock.patch.object(discover, "ask", ask), mock.patch.object(discover, "front_ports", lambda env, *a: (spec[env["DEVICE_BACKEND"]], None)), \
                 mock.patch.object(configure, "name_of", lambda *a: "rack-switch"), mock.patch.object(discover, "look", look), \
                 mock.patch.object(configure, "controller", side_effect=unifi), mock.patch.object(configure, "OUT", self.out), \
                 mock.patch("builtins.input", lambda _: self.next(typed)), mock.patch.object(configure.getpass, "getpass", lambda _: self.next(passwords)), \
@@ -111,7 +112,7 @@ class Talking(Case):
         self.assertEqual(set(self.owned), {(1000, 1000)})
 
     def test_every_answer_can_be_given_again(self):
-        code, out = self.talk(["0", "13", "1", "bad address!", "192.0.2.10", "y", "", "me", "y", "", "9", "x", "5", "192.0.2.300", "192.0.2.3", "n", "192.0.2.2", "n", "192.0.2.1"],
+        code, out = self.talk(["0", "15", "1", "bad address!", "192.0.2.10", "y", "", "me", "y", "", "9", "x", "5", "192.0.2.300", "192.0.2.3", "n", "192.0.2.2", "n", "192.0.2.1"],
                               passwords=["", " x", "wrong", SECRET], certificate=[OSError("refused"), "certificate sha256 ab"],
                               said=[discover.Stop("the switch refused the login (ROUTEROS_USER, ROUTEROS_PW)"), answers()],
                               unifi=[OSError("no route"), False, True])
@@ -150,13 +151,13 @@ class Talking(Case):
 
 
     def test_every_switch_in_the_list(self):
-        self.assertEqual({k for _, k, _, _ in configure.SWITCHES}, {"routeros", *discover.READING})
+        self.assertEqual({k for _, k, _, _ in configure.SWITCHES}, {"routeros", *discover.READING, *discover.LISTED})
         for i, (_, kind, guide, extra) in enumerate(configure.SWITCHES, start=1):
             with self.subTest(kind):
                 self.assertTrue(os.path.isfile(os.path.join(tests.util.ROOT, "docs", guide + ".md")))
                 user = [""] if configure.own(kind, "USER") else []
                 enable = [""] if envfile.own_name(kind, "ENABLE_PW") in settings.BY_NAME else []
-                code, out = self.talk([str(i), "192.0.2.10", *user, "", "192.0.2.1"], passwords=[SECRET, *enable])
+                code, out = self.talk([str(i), "192.0.2.10", *user, *([""] if kind in discover.LISTED else []), "", "192.0.2.1"], passwords=[SECRET, *enable])
                 self.assertEqual(code, 0, out)
                 env, log = {"STATE_DIR": os.path.join(self.out, "state")}, io.StringIO()
                 with mock.patch.object(discover, "look", side_effect=AssertionError("asked again")):
@@ -171,6 +172,13 @@ class Talking(Case):
                         os.remove(os.path.join(root, name))
                     for name in folders:
                         os.rmdir(os.path.join(root, name))
+
+    def test_ports_that_were_found_wrong_can_be_put_right(self):
+        code, out = self.talk(["11", "192.0.2.10", "", "Gi1/0/x", "Gi1/0/1-4,Te1/1/3", "", "", "192.0.2.1"])
+        self.assertEqual(code, 0, out)
+        env = {"STATE_DIR": os.path.join(self.out, "state")}
+        settings.check_or_exit(env, out=io.StringIO())
+        self.assertEqual((env["CISCO_PORTS"], env["DEVICE_MODEL"], len(self.looked)), ("Gi1/0/1-4,Te1/1/3", "USFXG", 2))
 
     def test_a_refused_login_can_be_given_again(self):
         code, out = self.talk(["5", "192.0.2.10", "y", "", "192.0.2.1"], passwords=["wrong", SECRET], said=[ValueError("the switch refused the login")])

@@ -22,7 +22,7 @@ port can cut off its own access.
 
 ## Running it
 
-`examples/juniper.env` is a whole example:
+[The setup command](setup.md) asks for what it needs and finds the ports. By hand, `examples/juniper.env` is a whole example:
 
     DEVICE_BACKEND=junos
     DEVICE_MODEL=US24PRO2

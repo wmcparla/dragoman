@@ -201,7 +201,7 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO_HOST` | required | cisco | The Catalyst's management address. |
 | `CISCO_USER` | required | cisco | Its login (privilege 15). |
 | `CISCO_PW` | required | cisco | Its password. Keep it in an env file. |
-| `CISCO_PORTS` | required | cisco | Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`. |
+| `CISCO_PORTS` | found on the switch | cisco | Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`. Left out: the ports the switch says it has (`docs/setup.md`, "What dragoman finds itself"). |
 | `CISCO_APPLY` | `0` | cisco | `1` applies the translated config; `0` only logs the commands it would send. |
 | `CISCO_SAVE` | `0` | cisco | `1` runs `write memory` after every push IOS took without an error; `0` changes the running config only. |
 | `CISCO_UPLINK` | unset | cisco | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). DHCP snooping trusts only this port (or its port-channel) and stays off without it; 802.1X is not claimed without it (it never closes the uplink). Never power-cycled. |
@@ -299,7 +299,7 @@ the two differ or when the code reads a variable that is not in it.
 | `JUNOS_PORT` | `22` | junos | The SSH port that answers NETCONF (22, or 830). |
 | `JUNOS_USER` | required | junos | Its login (`docs/junos.md` has the class it needs). |
 | `JUNOS_PW` | required | junos | Its password. Keep it in an env file. |
-| `JUNOS_PORTS` | required | junos | Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`. |
+| `JUNOS_PORTS` | found on the switch | junos | Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`. Left out: the ports the switch says it has (`docs/setup.md`, "What dragoman finds itself"). |
 | `JUNOS_APPLY` | `0` | junos | `1` applies the translated config; `0` only logs what differs. |
 | `JUNOS_UPLINK` | unset | junos | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `JUNOS_ROLLBACK` | `2` | junos | Minutes after which Junos undoes a commit the agent has not confirmed (`docs/junos.md`, "Applying"). |

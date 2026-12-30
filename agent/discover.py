@@ -5,6 +5,7 @@ and used at every later start: worked out again, a port added to the bridge woul
 UniFi's VLANs would go to the wrong ports. It only reads from the switch, and stops with a reason rather than guess.
 """
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -14,10 +15,12 @@ import secrets
 import shutil
 import tempfile
 import time
+import urllib.error
 from typing import NamedTuple, Optional
 
 import backends
 import envfile
+import frontports
 import portcfg
 import uplink
 
@@ -33,6 +36,8 @@ MODELS = ((5, "USFXG", "USW-Flex-XG", 60736), (8, "USL8LP", "USW-Lite-8-PoE", 60
 # The backends that find their ports themselves, so that a reading says enough. RouterOS has more to find (below).
 READING = ("swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "fastiron", "edgeswitch", "sg350", "snmp")
 SILENT = {errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, errno.ETIMEDOUT}
+# And those whose ports have to be named, but can be found (frontports.py): the setting with the list.
+LISTED = {"cisco": "CISCO_PORTS", "junos": "JUNOS_PORTS"}
 KINDS = ("ether", "combo", "sfp", "qsfp")     # copper first, then the cages
 
 
@@ -54,6 +59,10 @@ def wanted(env):
         if env.get("DEVICE_MAC") and env.get("ROUTEROS_PORTS"):
             return []
         names = ["DEVICE_MAC"] + ([] if env.get("ROUTEROS_PORTS") else ["ROUTEROS_PORTS", "ROUTEROS_BRIDGE"])
+    elif kind in LISTED:
+        names = ["DEVICE_MAC", LISTED[kind]]
+        if env.get("DEVICE_MAC") and env.get(LISTED[kind]):
+            return []
     elif kind in READING and not env.get("DEVICE_MAC"):
         names = ["DEVICE_MAC"]
     else:
@@ -87,7 +96,7 @@ def spec(names):
     except ValueError:
         pass
     odd = next((n for n in names if not _alone(n)), names[0])
-    raise Stop(f"the port name {odd!r} cannot be put in a list; rename it on the switch, or set ROUTEROS_PORTS")
+    raise Stop(f"the port name {odd!r} cannot be put in a list; rename it on the switch, or name the ports yourself")
 
 
 def _alone(name):
@@ -164,9 +173,10 @@ def ask(rest):
             ("members", "/interface/bridge/port"), ("bonds", "/interface/bonding"))}
 
 
-def look(env, state_dir):
-    """Read the switch once with its own backend, changes off. The backend's own files go to a folder that is thrown away;
-    the identity it pins stays in `state_dir`."""
+@contextlib.contextmanager
+def backend(env, state_dir):
+    """The switch's own backend, changes off. Its files go to a folder that is thrown away; the identity it pins stays in
+    `state_dir`."""
     kind = env["DEVICE_BACKEND"]
     pins, before = os.path.join(state_dir, "pins.json"), dict(os.environ)
     with tempfile.TemporaryDirectory(prefix=".look-", dir=state_dir) as scratch:
@@ -176,19 +186,58 @@ def look(env, state_dir):
             os.environ.update({k: v for k, v in env.items() if v or k == "SWOS_PW"} | {f"{envfile.PREFIX[kind]}_APPLY": "0"})
             for control in ("GS348T_CONTROL", "CATALYST_CONTROL"):
                 os.environ.pop(control, None)
-            backend = backends.make(kind, scratch)
-            rows = backend.read_state()[0]
+            yield backends.make(kind, scratch)
         finally:
             os.environ.clear()
             os.environ.update(before)
-        if os.path.exists(os.path.join(scratch, "pins.json")):
-            os.replace(os.path.join(scratch, "pins.json"), pins)
-    if not rows:
-        raise ValueError("it lists no ports")
-    likely = uplink.Guess().pick(rows, backend.gateways, backend.kinds)
-    names = list(backend.ports) if len(backend.ports) == len(rows) else [""] * len(rows)
-    return Look([(r["port_idx"], n, r["speed"] if r["up"] else 0, r["mac_table_count"]) for r, n in zip(rows, names)],
-                likely and likely["port_idx"], backend.chassis)
+            if os.path.exists(os.path.join(scratch, "pins.json")):
+                os.replace(os.path.join(scratch, "pins.json"), pins)
+
+
+def look(env, state_dir, chassis=None):
+    """Read the switch once."""
+    with backend(env, state_dir) as b:
+        rows = b.read_state()[0] if hasattr(b, "read_state") else b.table()       # the Catalyst's has only table()
+        if not rows:
+            raise ValueError("its ports could not be read")
+        likely = uplink.Guess().pick(rows, getattr(b, "gateways", ()), getattr(b, "kinds", {}))
+        names = list(b.ports) if len(b.ports) == len(rows) else [""] * len(rows)
+        return Look([(r["port_idx"], n, r["speed"] if r["up"] else 0, r["mac_table_count"]) for r, n in zip(rows, names)],
+                    likely and likely["port_idx"], b.chassis or chassis)
+
+
+def front_ports(env, state_dir, say):
+    """(the list for LISTED, a MAC of the switch's own or None)"""
+    if env["DEVICE_BACKEND"] == "junos":
+        with backend({**env, "JUNOS_PORTS": "ge-0/0/0"}, state_dir) as b:
+            return spec(b.front_ports()), None
+    import cisco
+    import pin
+    rc = cisco.Restconf(env["CISCO_HOST"], env["CISCO_USER"], env["CISCO_PW"], pin.Pins(state_dir, env.get("CISCO_REPIN") == "1"))
+    path, key = "Cisco-IOS-XE-interfaces-oper:interfaces/interface?fields=", "Cisco-IOS-XE-interfaces-oper:interface"
+    try:
+        found, left = frontports.catalyst(rc.get(path + "name;oper-status").get(key) or [])
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise Stop("the switch has no RESTCONF. A Catalyst with classic IOS (2960, 3560, 3750) has none: use the SNMP backend "
+                       "(docs/snmp.md). On IOS XE turn it on with `restconf` (docs/cisco.md)") from None
+        raise
+    if left:
+        say(f"left out, since this backend has no name for that speed: {', '.join(left)}")
+    try:
+        macs = [m.lower() for i in rc.get(path + "name;phys-address").get(key) or [] if (m := i.get("phys-address"))]
+    except (OSError, ValueError):
+        macs = []        # not in every release, perhaps; the MAC is then made up
+    return found, min(macs, default=None)
+
+
+def listed(env, have, state_dir, say):
+    """(the ports, the Look) of a switch in LISTED."""
+    name = LISTED[env["DEVICE_BACKEND"]]
+    ports, own = env.get(name) or have.get(name), None
+    if not ports:
+        ports, own = front_ports(env, state_dir, say)
+    return ports, look({**env, name: ports}, state_dir, own)
 
 
 def patiently(attempt, say, tries=TRIES, sleep=time.sleep):
@@ -202,6 +251,8 @@ def patiently(attempt, say, tries=TRIES, sleep=time.sleep):
             raise Stop("the switch refused the login (ROUTEROS_USER, ROUTEROS_PW)" if "HTTP 401" in str(exc) else str(exc)) from None
         except pin.PinMismatch as exc:
             raise Stop(f"{exc}. If the switch was replaced, reset or given a new certificate, start once with its ..._REPIN=1") from None
+        except frontports.Unsure as exc:
+            raise Stop(f"{exc} (its ..._PORTS setting)") from None
         except OSError as exc:
             # Only silence is tried again: a login that is refused again and again can lock the switch.
             if not left or not (isinstance(exc, TimeoutError) or exc.errno in SILENT):
@@ -258,9 +309,15 @@ def complete(env, state_dir, say, reach=patiently):
             own = identity_of(answers["board"], answers["ethernet"])
             found = work_out(env, have, answers, own, say)
         else:
-            seen = reach(lambda: look(env, state_dir), say)
+            ports = None
+            if kind in LISTED:
+                ports, seen = reach(lambda: listed(env, have, state_dir, say), say)
+            else:
+                seen = reach(lambda: look(env, state_dir), say)
+            say("UniFi's port numbers: " + ", ".join(f"{i} is {n or 'port ' + str(i)}" + (f" ({mbps} Mbit/s)" if mbps else "") for i, n, mbps, _ in seen.ports))
             own = hashlib.sha256(b"dragoman:" + seen.chassis.encode()).hexdigest() if seen.chassis else ""
-            found = {"DEVICE_MAC": mac_from(own or secrets.token_hex(3)), **model_settings(env, len(seen.ports))}
+            found = {"DEVICE_MAC": mac_from(own or secrets.token_hex(3)), **model_settings(env, len(seen.ports)),
+                     **({LISTED[kind]: ports} if ports else {})}
         if kept and own and kept["switch"] and kept["switch"] != own:
             raise Stop(f"another switch answers at {host} than the one this state folder is for; give each switch a folder of its own")
         have.update({n: v for n, v in found.items() if n in missing})

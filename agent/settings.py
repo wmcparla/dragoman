@@ -141,6 +141,13 @@ def rtlp_lldp(v):
             raise ValueError("the remote port after / must be 1-1024")
 
 
+def cisco_ports(v):
+    # The backend's own parser says the rest, below: importing it reads settings that are not checked yet.
+    for part in v.split(","):
+        if not re.fullmatch(r"(Gi|Te)\d+/\d+/\d+(-\d+)?", part.strip()):
+            raise ValueError(f"bad port spec {part!r}; expected e.g. Gi1/0/1-24,Te1/1/3-4")
+
+
 def routeros_ports(v):
     portcfg.expand_ports(v, bare=True)
 
@@ -323,8 +330,9 @@ SPEC = [
     Setting("CISCO_HOST", None, "cisco", host, "The Catalyst's management address.", required=True),
     Setting("CISCO_USER", None, "cisco", None, "Its login (privilege 15).", required=True),
     Setting("CISCO_PW", None, "cisco", None, "Its password. Keep it in an env file.", secret=True, required=True),
-    Setting("CISCO_PORTS", None, "cisco", None,
-            "Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`.", required=True),
+    Setting("CISCO_PORTS", None, "cisco", cisco_ports,
+            "Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`. Left out: the ports the switch says it has "
+            "(`docs/setup.md`, \"What dragoman finds itself\").", required=True, found="found on the switch"),
     Setting("CISCO_APPLY", "0", "cisco", flag,
             "`1` applies the translated config; `0` only logs the commands it would send."),
     Setting("CISCO_SAVE", "0", "cisco", flag,
@@ -533,7 +541,8 @@ SPEC = [
     Setting("JUNOS_USER", None, "junos", None, "Its login (`docs/junos.md` has the class it needs).", required=True),
     Setting("JUNOS_PW", None, "junos", None, "Its password. Keep it in an env file.", secret=True, required=True),
     Setting("JUNOS_PORTS", None, "junos", port_list,
-            "Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`.", required=True),
+            "Port map, UniFi port 1 first, e.g. `ge-0/0/0-23,xe-0/1/0-1`. Left out: the ports the switch says it has "
+            "(`docs/setup.md`, \"What dragoman finds itself\").", required=True, found="found on the switch"),
     Setting("JUNOS_APPLY", "0", "junos", flag, "`1` applies the translated config; `0` only logs what differs."),
     Setting("JUNOS_UPLINK", None, "junos", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
@@ -979,7 +988,8 @@ def load(env):
 
 def find(env, out):
     """Let discover.py fill in what it can find on the switch, once everything else is right. Returns errors."""
-    stand_in = {"DEVICE_MAC": "74:83:c2:00:00:00", "ROUTEROS_PORTS": "ether1-128"}
+    stand_in = {"DEVICE_MAC": "74:83:c2:00:00:00", "ROUTEROS_PORTS": "ether1-128", "CISCO_PORTS": "Gi1/0/1-128", "JUNOS_PORTS": "ge-0/0/0-127"}
+    stand_in = {k: v for k, v in stand_in.items() if k in discover.wanted(env)}
     given = {k: v for k, v in env.items() if v or k not in discover.wanted(env)}
     errors = validate({**stand_in, **given})[0]
     state_dir = env.get("STATE_DIR") or BY_NAME["STATE_DIR"].default

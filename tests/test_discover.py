@@ -217,6 +217,7 @@ class Reading(Case):
         env = self.env(switch)
         code, out = self.begin(env)
         self.assertEqual((code, env["DEVICE_MODEL"], env["DEVICE_SYSID"], switch.typed), (None, "USXG", "60192", []), out)
+        self.assertIn("5 is 0/5, 6 is 0/6 (", out)
         self.assertEqual(dict(os.environ), before)
         self.assertEqual(sorted(os.listdir(self.dir)), ["device.json", "pins.json"])
         logins, again = switch.logins, self.env(switch)

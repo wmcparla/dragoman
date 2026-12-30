@@ -28,8 +28,8 @@ IMAGE = "ghcr.io/wmcparla/dragoman"
 DOCS = "https://github.com/wmcparla/dragoman/blob/main/docs"
 TIMEOUT = 10
 
-# (what it is called, DEVICE_BACKEND, its guide, settings to begin with). Not here: what needs its ports typed in (cisco, junos),
-# netgear_nsdp (it answers one source port only, which a container's network may change), and what logs in another way.
+# (what it is called, DEVICE_BACKEND, its guide, settings to begin with). Not here: netgear_nsdp (it answers one source port only,
+# which a container's network may change), and what logs in another way.
 SWITCHES = (("MikroTik on RouterOS 7", "routeros", "routeros", {}),
             ("MikroTik on SwOS (CRS3xx, CSS3xx)", "swos_full", "swos_full", {}),
             ("MikroTik on SwOS Lite (CSS610 and the like)", "swos", "swos", {}),
@@ -40,6 +40,8 @@ SWITCHES = (("MikroTik on RouterOS 7", "routeros", "routeros", {}),
             ("RTLPlayground firmware", "rtlplayground", "rtlplayground", {}),
             ("Ubiquiti EdgeSwitch", "edgeswitch", "edgeswitch", {"EDGESWITCH_SAVE": "0"}),
             ("Brocade or Ruckus ICX", "fastiron", "fastiron", {"FASTIRON_SAVE": "0"}),
+            ("Cisco Catalyst 3850 or 3650, on IOS XE", "cisco", "cisco", {"CISCO_SAVE": "0"}),
+            ("Juniper EX or QFX with the newer command line (ELS)", "junos", "junos", {}),
             ("Cisco SG350, SG550 and the like", "sg350", "sg350", {"SG350_SAVE": "0"}),
             ("Any other with SNMP, only shown (TP-Link Omada, Netgear, older Catalysts)", "snmp", "snmp", {}))
 
@@ -201,7 +203,7 @@ def choose():
     show("Which switch is it?\n")
     for i, (words, *_) in enumerate(SWITCHES, start=1):
         show(f"  {i:>2}  {words}")
-    show(f"\nAnother one, or a Catalyst 3850, a Juniper or an access point: https://github.com/wmcparla/dragoman#does-it-work-with-my-switch\n")
+    show(f"\nAnother one, or an access point: https://github.com/wmcparla/dragoman#does-it-work-with-my-switch\n")
     return SWITCHES[ask("Its number", number(len(SWITCHES))) - 1]
 
 
@@ -236,7 +238,8 @@ def connect(folder, kind):
 def sign_in(env, folder, guide):
     """Ask for the login until the switch takes it, and find out the rest. Fills in `env`; what the switch looks like."""
     kind = env["DEVICE_BACKEND"]
-    given, name = dict(env), {"routeros": "dragoman"}.get(kind, "admin")
+    kind_ports = discover.LISTED.get(kind)
+    given, name = dict(env), {"routeros": "dragoman", "junos": "dragoman"}.get(kind, "admin")
     password = secret if kind != "swos_full" else lambda text: text and secret(text)     # SwOS ships without one
     while True:
         env.clear()
@@ -254,7 +257,10 @@ def sign_in(env, folder, guide):
         show("  Reading the switch...")
         try:
             seen = discover.complete(env, folder, lambda text: None, lambda attempt, say: discover.patiently(attempt, say, tries=1))
-            return seen or discover.patiently(lambda: discover.look(env, folder), lambda text: None, tries=1)
+            seen = seen or discover.patiently(lambda: discover.look(env, folder), lambda text: None, tries=1)
+            if not kind_ports:
+                return seen
+            return agree(env, folder, seen, kind_ports)
         except discover.Stop as exc:
             show(f"  {exc}")
             show(f"  How to prepare it: {DOCS}/{guide}.md")
@@ -262,12 +268,35 @@ def sign_in(env, folder, guide):
                 raise Quit("Nothing was written.") from None
 
 
-def uplink(env, seen):
-    show(f"\nIn UniFi it will be a {env['DEVICE_MODEL_DISPLAY']}, with these ports:\n")
+def agree(env, folder, seen, setting):
+    """Let somebody who sees the switch put right the ports that were found; the Look at the right ones."""
+    def check(text):
+        settings.BY_NAME[setting].check(text)
+        return text
+    while True:
+        list_ports(seen)
+        show("\nThat should be every port on the front, in order. If not, type the list as the guide has it.")
+        ports = ask("The ports", check, env[setting])
+        if ports == env[setting]:
+            return seen
+        base = {k: v for k, v in env.items() if k not in ("DEVICE_MAC", "DEVICE_MODEL", "DEVICE_MODEL_DISPLAY", "DEVICE_SYSID")} | {setting: ports}
+        os.remove(os.path.join(folder, discover.NAME))          # the model goes by the number of ports
+        seen = discover.complete(base, folder, lambda text: None, lambda attempt, say: discover.patiently(attempt, say, tries=1))
+        env.update(base)
+
+
+def list_ports(seen):
+    show()
     for i, name, speed, clients in seen.ports:
         behind = f", {clients} device{'s' * (clients != 1)} behind it" if clients else ""
         link = f"{speed} Mbit/s{behind}" if speed else "no link"
         show(f"  {i:>3}  {name:<16} {link}")
+
+
+def uplink(env, seen):
+    show(f"\nIn UniFi it will be a {env['DEVICE_MODEL_DISPLAY']}.")
+    if env["DEVICE_BACKEND"] not in discover.LISTED:         # those have just been shown
+        list_ports(seen)
     if env["DEVICE_BACKEND"] == "routeros":
         show("\nA port that is missing is not in the switch's bridge.")
     return str(ask("\nWhich number leads to your router", number(len(seen.ports)), str(seen.uplink) if seen.uplink else None))
@@ -293,7 +322,7 @@ def write(out, folder, env, version, guide, extra):
     """The settings into `folder`, `folder` to its place, and the compose file last."""
     kind = env["DEVICE_BACKEND"]
     text = ENV.format(docs=DOCS, kind=kind, name=env["DEVICE_HOSTNAME"], inform=env["INFORM_URL"])
-    mine = [own(kind, part) for part in ("HOST", "USER", "PW")] + [envfile.own_name(kind, "ENABLE_PW"), own(kind, "UPLINK")]
+    mine = [own(kind, part) for part in ("HOST", "USER", "PW")] + [discover.LISTED.get(kind)] + [envfile.own_name(kind, "ENABLE_PW"), own(kind, "UPLINK")]
     text += "".join(f"{name}={env[name]}\n" for name in mine if name in env) + "".join(f"{k}={v}\n" for k, v in extra.items())
     apply = envfile.own_name(kind, "APPLY")
     if apply in settings.BY_NAME:

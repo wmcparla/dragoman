@@ -22,6 +22,7 @@ from xml.sax.saxutils import escape
 
 import asyncssh
 
+import frontports
 import polled
 import portcfg
 import webread
@@ -441,6 +442,14 @@ class JunosBackend(PolledBackend):
                     log.debug("junos: %s: %s", key, exc)
                     out[key] = ET.Element("nothing")
         return out
+
+    def front_ports(self):
+        """The ports there are (frontports.py)."""
+        a = self._run(self._get({"interfaces": "<get-interface-information><terse/></get-interface-information>",
+                                 "blocks": "<get-pic-information/>"}))
+        blocks = {(number(fpc, "slot"), number(pic, "pic-slot")): text(pic, "pic-type")
+                  for fpc in a["blocks"].iter("fpc") for pic in fpc.iterfind("pic") if None not in (number(fpc, "slot"), number(pic, "pic-slot"))}
+        return frontports.juniper([text(i, "name") for i in a["interfaces"].iter("physical-interface")], blocks)
 
     def read_state(self):
         a = self._run(self._get(STATE))

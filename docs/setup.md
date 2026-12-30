@@ -26,11 +26,14 @@ answered, and never touches a setup that is already in the folder. Changes are o
 
 ## Which switches
 
-MikroTik (RouterOS 7, SwOS, SwOS Lite), TP-Link Easy Smart, Zyxel GS1200, Netgear GS308Ev4, Horaco and the like, RTLPlayground, EdgeSwitch, Brocade and Ruckus ICX,
+Cisco Catalyst 3850 and 3650, Juniper EX and QFX (ELS), MikroTik (RouterOS 7, SwOS, SwOS Lite), TP-Link Easy Smart, Zyxel GS1200, Netgear GS308Ev4, Horaco and the like, RTLPlayground, EdgeSwitch, Brocade and Ruckus ICX,
 Cisco 350 and 550 series, and others that are only shown over SNMP.
 
-**Not yet:** a Catalyst with the `cisco` backend and a Juniper (their ports have to be typed in), Netgear ProSAFE Plus over NSDP (it depends on the container's network),
+**Not yet:** Netgear ProSAFE Plus over NSDP (it depends on the container's network),
 the Cisco SG200, access points, Linux bridges and HomePlug. They start from [an example file](deploy.md).
+
+**A Catalyst or a Juniper** names more or fewer ports than it has on the front, so setup shows the list it worked out and asks whether it is right. Compare it with the
+switch, uplink module and all, and type the list if it is not.
 
 **RouterOS** gets two things more. When the switch does not take a secure connection yet, it prints the commands to prepare it. And it shows the switch's certificate before it
 asks for the password; from then on the agent accepts only that one. To compare it, see the fingerprint of `rest` in `/certificate/print detail` on the switch.
@@ -42,6 +45,11 @@ Without a `DEVICE_MAC`, the agent asks these switches at its first start too, so
 - **`DEVICE_MAC`:** a Ubiquiti prefix and three bytes of its own. Where the switch gives a MAC or serial number of its own, it always gets the same one; otherwise it is made up once.
 - **`DEVICE_MODEL`**, its name and `DEVICE_SYSID`: the smallest UniFi switch in the agent's list with at least as many ports.
 - **RouterOS:** [the ports and the bridge](routeros.md#what-it-finds-itself) as well.
+- **Catalyst** (`CISCO_PORTS`): the gigabit and 10 gigabit ports, without those the switch calls "not present", which belong to uplink modules it does not have. A stack is not guessed.
+- **Juniper** (`JUNOS_PORTS`): the ports it has an interface for, and the empty SFP+ cages from `show chassis fpc pic-status`. A QSFP port without an interface is left out,
+  as it may be a stacking port. A virtual chassis is not guessed.
+
+When you put another module in a Catalyst or a Juniper, set the list yourself: the one that was found is kept.
 
 They are kept in `device.json` in the state folder and used from then on. A setting you make yourself is never replaced. When the switch refuses the login, the agent stops at
 once: tried again and again, some switches lock it.
