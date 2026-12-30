@@ -1,7 +1,7 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
 > **Showing and changing work on a real switch, an ICX7250-24P on FastIron 08.0.95 (#57), the only one we have a report of.** There an unused port's
-> untagged VLAN was changed from UniFi and changed back; every other setting has only run against a simulated switch. It changes nothing until you set
+> untagged VLAN was changed from UniFi and changed back, and three VLANs were tagged on the uplink; every other setting has only run against a simulated switch. It changes nothing until you set
 > `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before you do. If you have another ICX, a report of what it shows is what it needs next.
 
 `DEVICE_BACKEND=fastiron` puts a Brocade or Ruckus ICX behind the UniFi controller, over SSH. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the
@@ -55,7 +55,9 @@ Set `FASTIRON_UPLINK` to the UniFi number of the port that leads to your router.
 most clients, which may be one with an access point: the controller then draws the switch behind that.
 
 The controller draws the ports of the model in `DEVICE_MODEL`. A USW Pro 24 has two SFP+ cages, so of an ICX7250-24P's
-eight it draws two.
+eight it draws two. `FASTIRON_PORTS` says which: `1/1/1-24,1/2/2,1/2/4` shows 1/2/2 as port 25 and 1/2/4 as port 26. The others keep working on
+the switch, but UniFi neither shows nor changes them. UniFi keeps its settings by port number, so before you map a number to another
+port, make the settings of both the same in UniFi.
 
 ## What it shows
 
@@ -194,6 +196,9 @@ On the same switch @Barrel0Memes97 moved an unused port from the default VLAN to
 took the commands, dragoman read both changes back as right, and `show running-config vlan` after the first showed that port moved and no
 other VLAN changed. Nothing was saved on the switch.
 
+They then tagged three existing VLANs on its uplink, a copper port, from UniFi, also with `FASTIRON_SAVE=0`. dragoman read the change back as
+right, `show running-config vlan` shows the three on that port and nothing else changed, and the switch stayed reachable.
+
 Everything else that changes a switch has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
@@ -201,5 +206,5 @@ none of its code is here). The simulated switch was also adopted by a self-hoste
 took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
 
-Not proven on a real switch: tagged VLANs, new networks, saving (`write memory`), PoE and the other settings in the table, any other model, and
+Not proven on a real switch: taking a tagged VLAN off a port, new networks, saving (`write memory`), PoE and the other settings in the table, any other model, and
 FastIron 09 and 10.
