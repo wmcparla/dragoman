@@ -725,9 +725,7 @@ class RouterOSBackend(PolledBackend):
         left, vlans = ["never read back"], vlans_after(raw, ops)
         while time.monotonic() < end - 5:
             try:
-                left = [t for _, t, _ in portcfg.diff(want, self.read_config())]
-                if vlan_table(self._raw) != vlans:
-                    left.append("the VLAN table is not what was written")
+                left = self._left(want, vlans)
                 if not left:
                     for s in self._armed():
                         self.rest("DELETE", f"/system/scheduler/{s['.id']}")
@@ -736,9 +734,16 @@ class RouterOSBackend(PolledBackend):
             except polled.ERRORS as exc:
                 log.info("translator: %s not readable yet (%s)", self.host, exc)
             time.sleep(2)
-        log.info("translator: NOT CONFIRMED on %s (%s); the switch puts its old settings back", self.host,
-                 "; ".join(left) or "the rollback had already run")
-        return self._undone(end)
+        if left:
+            log.info("translator: NOT CONFIRMED on %s (%s); the switch puts its old settings back", self.host, "; ".join(left))
+        return self._undone(end, (want, vlans))
+
+    def _left(self, want, vlans):
+        """What the switch's config, read now, lacks of `want` and of the VLAN table `vlans`, in words."""
+        left = [t for _, t, _ in portcfg.diff(want, self.read_config())]
+        if vlan_table(self._raw) != vlans:
+            left.append("the VLAN table is not what was written")
+        return left
 
     def _undo(self, script, end):
         try:
@@ -747,11 +752,16 @@ class RouterOSBackend(PolledBackend):
             log.info("translator: %s did not take the undo (%s); its scheduler does it", self.host, exc)
         return self._undone(end)
 
-    def _undone(self, end):
-        """Wait for the rollback entry to be gone, which is the script's last act; always False."""
+    def _undone(self, end, written=None):
+        """Wait for the rollback entry to be gone, which is the script's last act; False. With `written`, (want, vlans) of
+        the change, the switch is read once more then: an entry that went because the agent removed it, with the answer
+        lost, leaves the switch running the change, and that is True."""
         while time.monotonic() < end + 30:
             try:
                 if not self._armed():
+                    if written and not self._left(*written):
+                        log.info("translator: %s runs the change: the answer to its confirmation was lost", self.host)
+                        return True
                     log.info("translator: %s runs its settings from before the change again", self.host)
                     return False
             except polled.ERRORS:

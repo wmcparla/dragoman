@@ -255,6 +255,32 @@ class RouterOSTest(unittest.TestCase):
         self.b.rest = mock.Mock(side_effect=call, timeout=20)
         self.assertIs(self.b.apply(cfg()), True)
 
+    def test_a_confirmation_whose_answer_is_lost_still_counts(self):
+        for name, late in (("with time left", 0), ("in the last seconds", 55)):
+            def call(method, path, body=None, real=self.sw.__call__):
+                out = real(method, path, body)
+                if method == "DELETE" and "scheduler" in path:
+                    self.clock += late
+                    raise ConnectionResetError("reset")
+                return out
+            self.b.rest = mock.Mock(side_effect=call, timeout=20)
+            with self.subTest(name), self.assertLogs("dragoman.routeros", "INFO") as said:
+                self.clock = 0.0
+                self.assertIs(self.b.apply(cfg({2: {"name": name}})), True)
+                self.assertIn("192.0.2.9 runs the change", said.output[-1])
+                self.assertEqual(self.sw.menus["/interface"][1]["comment"], name)
+
+    def test_a_rollback_that_ran_just_before_the_confirmation_is_seen(self):
+        def call(method, path, body=None, real=self.sw.__call__):
+            if (method, path) == ("GET", "/system/scheduler") and self.writes():   # the switch's script, and its last act
+                self.sw.menus["/interface"][1]["comment"] = ""
+                self.sw.menus["/system/scheduler"] = []
+            return real(method, path, body)
+        self.b.rest = mock.Mock(side_effect=call, timeout=20)
+        with self.assertLogs("dragoman.routeros", "INFO") as said:
+            self.assertIs(self.b.apply(cfg({2: {"name": "PC"}})), False)
+        self.assertIn("runs its settings from before the change again", said.output[-1])
+
     def test_a_change_the_switch_may_undo_is_not_taken_for_applied(self):
         self.b.apply(cfg())
         self.sw.menus["/system/scheduler"].append({".id": "*1", "name": routeros.ROLLBACK})

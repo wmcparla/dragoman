@@ -170,7 +170,9 @@ that goes so slowly that the last ten seconds would not be left to read it back:
 an aggregation is involved, undoing it builds the bonds and their bridge ports again as they were.
 
 A change is right only if the whole VLAN table is as written, ports outside `ROUTEROS_PORTS` included. While the entry is
-there, after a restart of the agent too, nothing is compared or reported as applied.
+there, after a restart of the agent too, nothing is compared or reported as applied. When the entry is gone before the agent
+has an answer to removing it, the agent reads the configuration once more and reports what the switch runs then: the change, or
+the settings from before.
 
 The rollback proves that the agent still reaches the switch, not that everything behind it still works.
 
