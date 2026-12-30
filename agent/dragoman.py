@@ -38,6 +38,7 @@ if __name__ == "__main__":
     settings.check_or_exit()
 
 from backend import Backend, poe_fields
+import backends
 import capabilities
 import facts
 import cisco_lagmirror as lagmirror
@@ -841,73 +842,7 @@ def main():
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     state = load_state()
     kind = os.environ.get("DEVICE_BACKEND", "sim")
-    if kind == "cisco":
-        from cisco import CiscoBackend
-        ports = CiscoBackend(STATE_DIR, mac=MAC)
-    elif kind == "routeros":
-        from routeros import RouterOSBackend
-        ports = RouterOSBackend(STATE_DIR, mac=MAC)
-    elif kind == "swos":
-        from swos import SwosBackend
-        ports = SwosBackend(STATE_DIR, mac=MAC)
-    elif kind == "swos_full":
-        from swos_full import SwosFullBackend
-        ports = SwosFullBackend(STATE_DIR, mac=MAC)
-    elif kind == "homeplug":
-        from homeplug import HomePlugBackend
-        ports = HomePlugBackend(os.environ["PLC_SNAPSHOT"], os.environ["PLC_FIRST"], os.environ["PLC_SECOND"])
-    elif kind == "tplink":
-        from tplink import TplinkBackend
-        ports = TplinkBackend(STATE_DIR, mac=MAC)
-    elif kind == "zyxel":
-        from zyxel import ZyxelBackend
-        ports = ZyxelBackend(STATE_DIR, mac=MAC)
-    elif kind == "netgear_web":
-        from netgear_web import NetgearWebBackend
-        ports = NetgearWebBackend(STATE_DIR, mac=MAC)
-    elif kind == "netgear_nsdp":
-        from netgear_nsdp import NetgearNsdpBackend
-        ports = NetgearNsdpBackend(STATE_DIR, mac=MAC)
-    elif kind == "horaco":
-        from horaco import HoracoBackend
-        ports = HoracoBackend(STATE_DIR, mac=MAC)
-    elif kind == "rtlplayground":
-        from rtlplayground import RtlPlaygroundBackend
-        ports = RtlPlaygroundBackend(STATE_DIR, mac=MAC)
-    elif kind == "junos":
-        from junos import JunosBackend
-        ports = JunosBackend(STATE_DIR, mac=MAC)
-    elif kind == "fastiron":
-        from fastiron import FastIronBackend
-        ports = FastIronBackend(STATE_DIR, mac=MAC)
-    elif kind == "sg200":
-        from sg200 import SG200Backend
-        ports = SG200Backend(STATE_DIR, mac=MAC)
-    elif kind == "linuxbridge":
-        from linuxbridge import LinuxBridgeBackend
-        ports = LinuxBridgeBackend(STATE_DIR, mac=MAC)
-    elif kind == "sg350":
-        from sg350 import SG350Backend
-        ports = SG350Backend(STATE_DIR, mac=MAC)
-    elif kind == "edgeswitch":
-        from edgeswitch import EdgeSwitchBackend
-        ports = EdgeSwitchBackend(STATE_DIR, mac=MAC)
-    elif kind == "engenius":
-        from engenius import EnGeniusBackend
-        ports = EnGeniusBackend(STATE_DIR, mac=MAC)
-    elif kind == "snmp":
-        if os.environ.get("GS348T_CONTROL", "0") == "1":
-            from gs348t import GS348TBackend as SnmpBackend
-        elif os.environ.get("CATALYST_CONTROL", "0") == "1":
-            from catalyst import CatalystBackend as SnmpBackend
-        else:
-            from snmp import SnmpBackend
-        ports = SnmpBackend(STATE_DIR, mac=MAC)
-    elif kind == "mobilityexpress":
-        from mobilityexpress import MobilityExpressBackend
-        ports = MobilityExpressBackend(STATE_DIR, mac=MAC)
-    else:
-        ports = Ports()
+    ports = backends.make(kind, STATE_DIR, MAC) or Ports()
     off = [f for f in os.environ.get("DEVICE_FEATURES_OFF", "").split(",") if f]
     if off:
         ports.withhold(off)   # settings.py checked the names against what this backend can withhold

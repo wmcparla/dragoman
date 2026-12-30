@@ -162,7 +162,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SWITCH_USER` | unset | most | For its `..._USER`. |
 | `SWITCH_PASSWORD` | unset | most | For its `..._PW`, or `SNMP_COMMUNITY`. |
 | `SWITCH_UPLINK` | unset | most | For its `..._UPLINK`. |
-| `DEVICE_MAC` | required, but for `routeros` | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. Left out with `routeros`, it is made from the switch's serial number (`docs/routeros.md`, "What it finds itself"). |
+| `DEVICE_MAC` | made by the agent, or required | all | The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one device to the controller, so there is no default. Left out, the agent makes one at its first start and keeps it, on most backends (`docs/setup.md`, "What dragoman finds itself"). |
 | `DEVICE_MODEL` | `US24PRO` | all | The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board revision and manufacturer reported (`docs/protocol.md`, "Hardware identity"). |
 | `DEVICE_MODEL_DISPLAY` | `USW-Pro-24-PoE` | all | The model's display name. |
 | `DEVICE_SYSID` | `0` | all | The catalog's `systemIdHexadecimal` for the model, as a decimal number; `0` leaves it out. |

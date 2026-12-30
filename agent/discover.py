@@ -1,17 +1,25 @@
-"""What the agent finds out about its switch by itself, before it starts (docs/routeros.md, "What it finds itself").
+"""What the agent finds out about its switch by itself, before it starts (docs/setup.md, "What dragoman finds itself").
 
-Runs only when DEVICE_MAC or ROUTEROS_PORTS is not set, and never replaces a setting that is. The answers are kept in STATE_DIR/device.json
+Runs only when DEVICE_MAC (or RouterOS's ROUTEROS_PORTS) is not set, and never replaces a setting that is. The answers are kept in STATE_DIR/device.json
 and used at every later start: worked out again, a port added to the bridge would move the numbers of the ones after it, and
 UniFi's VLANs would go to the wrong ports. It only reads from the switch, and stops with a reason rather than guess.
 """
 
+import errno
 import hashlib
 import json
 import os
 import re
+import secrets
+import shutil
+import tempfile
 import time
+from typing import NamedTuple, Optional
 
+import backends
+import envfile
 import portcfg
+import uplink
 
 NAME = "device.json"
 OUI = "74:83:c2"          # Ubiquiti's, as in examples/
@@ -22,6 +30,9 @@ MODELS = ((5, "USFXG", "USW-Flex-XG", 60736), (8, "USL8LP", "USW-Lite-8-PoE", 60
           (16, "USXG", "US-16-XG", 60192), (18, "USPM16P", "USW-Pro-Max-16-PoE", 60784), (26, "US24PRO2", "USW-Pro-24", 60215),
           (28, "USPH24P", "USW-Pro-HD-24-PoE", 60786), (32, "USAGGPRO", "USW-Pro-Aggregation", 60199),
           (52, "US48PRO2", "USW-Pro-48", 60264))
+# The backends that find their ports themselves, so that a reading says enough. RouterOS has more to find (below).
+READING = ("swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "fastiron", "edgeswitch", "sg350", "snmp")
+SILENT = {errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, errno.ETIMEDOUT}
 KINDS = ("ether", "combo", "sfp", "qsfp")     # copper first, then the cages
 
 
@@ -29,11 +40,24 @@ class Stop(Exception):
     """Why the agent cannot find it out."""
 
 
+class Look(NamedTuple):
+    """One reading of a switch."""
+    ports: list                # (UniFi number, the switch's name for it, Mbit/s or 0 without a link, clients)
+    uplink: Optional[int]      # the port the agent would take for the uplink
+    chassis: Optional[str]     # the MAC it sends over LLDP, if the backend knows
+
+
 def wanted(env):
     """The settings to find; empty when there is nothing to do."""
-    if env.get("DEVICE_BACKEND") != "routeros" or env.get("DEVICE_MAC") and env.get("ROUTEROS_PORTS"):
+    kind = env.get("DEVICE_BACKEND")
+    if kind == "routeros":
+        if env.get("DEVICE_MAC") and env.get("ROUTEROS_PORTS"):
+            return []
+        names = ["DEVICE_MAC"] + ([] if env.get("ROUTEROS_PORTS") else ["ROUTEROS_PORTS", "ROUTEROS_BRIDGE"])
+    elif kind in READING and not env.get("DEVICE_MAC"):
+        names = ["DEVICE_MAC"]
+    else:
         return []
-    names = ["DEVICE_MAC"] + ([] if env.get("ROUTEROS_PORTS") else ["ROUTEROS_PORTS", "ROUTEROS_BRIDGE"])
     if not env.get("DEVICE_MODEL"):
         names += ["DEVICE_MODEL", "DEVICE_MODEL_DISPLAY", "DEVICE_SYSID"]
     return [n for n in names if not env.get(n)]
@@ -113,7 +137,7 @@ def model_for(count):
     for ports, *model in MODELS:
         if ports >= count:
             return model
-    raise Stop(f"no UniFi model here has {count} ports; set DEVICE_MODEL, or fewer ports in ROUTEROS_PORTS")
+    raise Stop(f"no UniFi model here has {count} ports; set DEVICE_MODEL, or name fewer ports")
 
 
 # --- the switch and the file ------------------------------------------------------------------------------------------
@@ -140,19 +164,48 @@ def ask(rest):
             ("members", "/interface/bridge/port"), ("bonds", "/interface/bonding"))}
 
 
-def patiently(rest, say, tries=TRIES, sleep=time.sleep):
+def look(env, state_dir):
+    """Read the switch once with its own backend, changes off. The backend's own files go to a folder that is thrown away;
+    the identity it pins stays in `state_dir`."""
+    kind = env["DEVICE_BACKEND"]
+    pins, before = os.path.join(state_dir, "pins.json"), dict(os.environ)
+    with tempfile.TemporaryDirectory(prefix=".look-", dir=state_dir) as scratch:
+        if os.path.exists(pins):
+            shutil.copy(pins, scratch)
+        try:
+            os.environ.update({k: v for k, v in env.items() if v or k == "SWOS_PW"} | {f"{envfile.PREFIX[kind]}_APPLY": "0"})
+            for control in ("GS348T_CONTROL", "CATALYST_CONTROL"):
+                os.environ.pop(control, None)
+            backend = backends.make(kind, scratch)
+            rows = backend.read_state()[0]
+        finally:
+            os.environ.clear()
+            os.environ.update(before)
+        if os.path.exists(os.path.join(scratch, "pins.json")):
+            os.replace(os.path.join(scratch, "pins.json"), pins)
+    if not rows:
+        raise ValueError("it lists no ports")
+    likely = uplink.Guess().pick(rows, backend.gateways, backend.kinds)
+    names = list(backend.ports) if len(backend.ports) == len(rows) else [""] * len(rows)
+    return Look([(r["port_idx"], n, r["speed"] if r["up"] else 0, r["mac_table_count"]) for r, n in zip(rows, names)],
+                likely and likely["port_idx"], backend.chassis)
+
+
+def patiently(attempt, say, tries=TRIES, sleep=time.sleep):
+    """What attempt() returns, tried again while the switch does not answer."""
     import pin
     import routeros
     for left in range(tries - 1, -1, -1):
         try:
-            return ask(rest)
+            return attempt()
         except routeros.Refused as exc:
             raise Stop("the switch refused the login (ROUTEROS_USER, ROUTEROS_PW)" if "HTTP 401" in str(exc) else str(exc)) from None
         except pin.PinMismatch as exc:
-            raise Stop(f"{exc}. If the switch was replaced, reset or given a new certificate, start once with ROUTEROS_REPIN=1") from None
+            raise Stop(f"{exc}. If the switch was replaced, reset or given a new certificate, start once with its ..._REPIN=1") from None
         except OSError as exc:
-            if not left:
-                raise Stop(f"the switch does not answer ({exc}); check ROUTEROS_HOST and its HTTPS service (docs/routeros.md)") from None
+            # Only silence is tried again: a login that is refused again and again can lock the switch.
+            if not left or not (isinstance(exc, TimeoutError) or exc.errno in SILENT):
+                raise Stop(f"the switch does not answer, or refuses the login ({exc}); check its address, and what its guide says to turn on") from None
             say(f"the switch does not answer yet ({exc}); trying again in {PAUSE} s")
             sleep(PAUSE)
         except ValueError as exc:
@@ -163,13 +216,14 @@ def load(path):
     try:
         with open(path) as fh:
             kept = json.load(fh)
-        if not all(isinstance(kept[k], t) for k, t in (("host", str), ("switch", str), ("settings", dict))) or \
+        kept.setdefault("kind", "routeros")      # 0.26.0-rc.1 did not write it
+        if not all(isinstance(kept[k], t) for k, t in (("host", str), ("kind", str), ("switch", str), ("settings", dict))) or \
                 not all(isinstance(v, str) for v in kept["settings"].values()):
             raise ValueError
         return kept
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise Stop(f"{path} cannot be read; put it back from a backup, or set DEVICE_MAC and ROUTEROS_PORTS as they were") from None
 
 
@@ -182,33 +236,57 @@ def adopted(state_dir):
 
 
 def complete(env, state_dir, say, reach=patiently):
-    """Fill in what wanted() names. Raises Stop."""
-    names = wanted(env)
+    """Fill in what wanted() names. Raises Stop. Returns the Look, when there was one."""
+    names, seen = wanted(env), None
     if not names:
-        return
+        return None
+    kind = env["DEVICE_BACKEND"]
+    host = env[envfile.own_name(kind, "HOST")]
     path = os.path.join(state_dir, NAME)
     kept = load(path)
     if kept is None and not env.get("DEVICE_MAC") and adopted(state_dir):
         raise Stop("DEVICE_MAC: not set any more, and UniFi knows this switch by it; set it as it was")
+    if kept and kept["kind"] != kind:
+        raise Stop(f"this state folder is for a switch of kind {kept['kind']!r}, not {kind!r}; give each switch a folder of its own")
     have = dict(kept["settings"]) if kept else {}
     missing = [n for n in names if n not in have]
-    asked = bool(missing or kept["host"] != env["ROUTEROS_HOST"])
+    asked = bool(missing or kept["host"] != host)
     if asked:
-        answers = reach(connection(env, state_dir), say)
-        own = identity_of(answers["board"], answers["ethernet"])
-        if kept and kept["switch"] != own:
-            raise Stop(f"another switch answers at {env['ROUTEROS_HOST']} than the one this state folder is for; give each switch a folder of its own")
-        have.update({n: v for n, v in work_out(env, have, answers, own, say).items() if n in missing})
+        if kind == "routeros":
+            rest = connection(env, state_dir)
+            answers = reach(lambda: ask(rest), say)
+            own = identity_of(answers["board"], answers["ethernet"])
+            found = work_out(env, have, answers, own, say)
+        else:
+            seen = reach(lambda: look(env, state_dir), say)
+            own = hashlib.sha256(b"dragoman:" + seen.chassis.encode()).hexdigest() if seen.chassis else ""
+            found = {"DEVICE_MAC": mac_from(own or secrets.token_hex(3)), **model_settings(env, len(seen.ports))}
+        if kept and own and kept["switch"] and kept["switch"] != own:
+            raise Stop(f"another switch answers at {host} than the one this state folder is for; give each switch a folder of its own")
+        have.update({n: v for n, v in found.items() if n in missing})
         with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-            json.dump({"host": env["ROUTEROS_HOST"], "switch": own, "settings": have}, fh, indent=1)
+            json.dump({"host": host, "kind": kind, "switch": own or (kept or {}).get("switch", ""), "settings": have}, fh, indent=1)
         os.replace(path + ".tmp", path)
     for n in names:
         env[n] = have[n]
     say(("found on the switch: " if asked else "found on the switch earlier: ") + " ".join(f"{n}={env[n]}" for n in names) + f" (kept in {path})")
+    return seen
+
+
+def mac_from(digits):
+    return ":".join([OUI, digits[:2], digits[2:4], digits[4:6]])
+
+
+def model_settings(env, count):
+    """DEVICE_MODEL and what belongs to it, for this many ports; nothing when the model is set."""
+    if env.get("DEVICE_MODEL"):
+        return {}
+    code, display, sysid = model_for(count)
+    return {"DEVICE_MODEL": code, "DEVICE_MODEL_DISPLAY": display, "DEVICE_SYSID": str(sysid)}
 
 
 def work_out(env, have, answers, own, say):
-    out = {"DEVICE_MAC": ":".join([OUI, own[:2], own[2:4], own[4:6]])}
+    out = {"DEVICE_MAC": mac_from(own)}
     listed = env.get("ROUTEROS_PORTS") or have.get("ROUTEROS_PORTS")
     if not listed:
         import routeros
@@ -218,7 +296,4 @@ def work_out(env, have, answers, own, say):
         say("UniFi's port numbers: " + ", ".join(f"{i} is {p}" for i, p in enumerate(ports, start=1)))
         if left:
             say(f"left out, because not in bridge {bridge!r}: {', '.join(left)}")
-    if not env.get("DEVICE_MODEL"):
-        code, display, sysid = model_for(len(portcfg.expand_ports(listed, bare=True)))
-        out.update(DEVICE_MODEL=code, DEVICE_MODEL_DISPLAY=display, DEVICE_SYSID=str(sysid))
-    return out
+    return {**out, **model_settings(env, len(portcfg.expand_ports(listed, bare=True)))}

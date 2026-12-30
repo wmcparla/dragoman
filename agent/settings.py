@@ -233,8 +233,8 @@ SPEC = [
             "The device's identity. Use a Ubiquiti OUI (recent Protect releases refuse other prefixes and Network "
             "may follow) with the low three bytes derived from something stable, e.g. a hash of the switch's "
             "serial. A new MAC is a new device: the controller adopts it again. Two agents with one MAC are one "
-            "device to the controller, so there is no default. Left out with `routeros`, it is made from the switch's serial number "
-            "(`docs/routeros.md`, \"What it finds itself\").", required=True, found="required, but for `routeros`"),
+            "device to the controller, so there is no default. Left out, the agent makes one at its first start and keeps "
+            "it, on most backends (`docs/setup.md`, \"What dragoman finds itself\").", required=True, found="made by the agent, or required"),
     Setting("DEVICE_MODEL", "US24PRO", "all", None,
             "The UniFi model code it poses as (`docs/testing.md` has tested choices). It also picks the bootloader, board "
             "revision and manufacturer reported (`docs/protocol.md`, \"Hardware identity\")."),

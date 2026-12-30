@@ -37,14 +37,22 @@ class Case(unittest.TestCase):
                 fh.write("{}")
             return got
 
-        def reach(rest, say, tries):
+        def ask(rest):
             got = said.pop(0) if said else answers()
             if isinstance(got, Exception):
                 raise got
             return got
+
+        def look(env, folder):
+            self.looked.append(dict(env))
+            if env["DEVICE_BACKEND"] != "routeros" and said:
+                raise said.pop(0)
+            names = ("ether1", "ether2", "ether10", "sfp-sfpplus1", "sfp-sfpplus2")
+            return discover.Look([(i, n, 1000 if i == 1 else 0, 3 if i == 1 else 0) for i, n in enumerate(names, start=1)], likely, None)
+        self.looked = []
         certificate, unifi, said = list(certificate), list(unifi), list(said or [])
-        with mock.patch.object(configure, "fingerprint", pinned), mock.patch.object(discover, "patiently", reach), \
-                mock.patch.object(configure, "name_of", lambda *a: "rack-switch"), mock.patch.object(configure, "likely_uplink", lambda *a: likely), \
+        with mock.patch.object(configure, "fingerprint", pinned), mock.patch.object(discover, "ask", ask), \
+                mock.patch.object(configure, "name_of", lambda *a: "rack-switch"), mock.patch.object(discover, "look", look), \
                 mock.patch.object(configure, "controller", side_effect=unifi), mock.patch.object(configure, "OUT", self.out), \
                 mock.patch("builtins.input", lambda _: self.next(typed)), mock.patch.object(configure.getpass, "getpass", lambda _: self.next(passwords)), \
                 mock.patch.object(configure.logging, "disable"), mock.patch.object(configure.os, "umask"), mock.patch("sys.stdout", out), \
@@ -69,7 +77,7 @@ class Case(unittest.TestCase):
             return fh.read()
 
 
-GOOD = ["192.0.2.10", "", "", "192.0.2.1"]
+GOOD = ["1", "192.0.2.10", "", "", "192.0.2.1"]
 
 
 class Talking(Case):
@@ -77,7 +85,7 @@ class Talking(Case):
         code, out = self.talk(GOOD)
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted(os.listdir(self.out)), ["compose.yaml", "state"])
-        for words in ("certificate sha256 ab", "USW-Flex-XG", "  3  ether10", "A UniFi controller answers", 'Adopt "rack-switch"'):
+        for words in ("certificate sha256 ab", "USW-Flex-XG", "  1  ether1           1000 Mbit/s, 3 devices behind it", "  3  ether10          no link", "A UniFi controller answers", 'Adopt "rack-switch"'):
             self.assertIn(words, out)
         env = {"STATE_DIR": os.path.join(self.out, "state")}
         log = io.StringIO()
@@ -103,19 +111,19 @@ class Talking(Case):
         self.assertEqual(set(self.owned), {(1000, 1000)})
 
     def test_every_answer_can_be_given_again(self):
-        code, out = self.talk(["bad address!", "192.0.2.10", "y", "", "me", "y", "", "9", "x", "5", "192.0.2.300", "192.0.2.3", "n", "192.0.2.2", "n", "192.0.2.1"],
+        code, out = self.talk(["0", "13", "1", "bad address!", "192.0.2.10", "y", "", "me", "y", "", "9", "x", "5", "192.0.2.300", "192.0.2.3", "n", "192.0.2.2", "n", "192.0.2.1"],
                               passwords=["", " x", "wrong", SECRET], certificate=[OSError("refused"), "certificate sha256 ab"],
                               said=[discover.Stop("the switch refused the login (ROUTEROS_USER, ROUTEROS_PW)"), answers()],
                               unifi=[OSError("no route"), False, True])
         self.assertEqual(code, 0, out)
         self.assertIn("common-name=192.0.2.10", out)
         env = envfile.parse(self.read("state", "switch.env"))[0]
-        self.assertEqual((env["ROUTEROS_USER"], env["ROUTEROS_UPLINK"], env["INFORM_URL"]), ("dragoman", "5", "http://192.0.2.1:8080/inform"))
+        self.assertEqual((env["ROUTEROS_USER"], env["ROUTEROS_UPLINK"], env["INFORM_URL"]), ("me", "5", "http://192.0.2.1:8080/inform"))
 
     def test_nothing_is_left_behind_when_it_stops(self):
-        for typed, more, word in ((GOOD[:2], {}, "Nothing was written"), (GOOD[:3] + [KeyboardInterrupt()], {}, "Nothing was written"),
-                                  (["192.0.2.10", "n"], dict(certificate=[OSError("refused")]), "Nothing was written"),
-                                  (GOOD, dict(said=[discover.Stop("the switch has 2 bridges")]), "2 bridges")):
+        for typed, more, word in ((GOOD[:3], {}, "Nothing was written"), (GOOD[:4] + [KeyboardInterrupt()], {}, "Nothing was written"),
+                                  (["1", "192.0.2.10", "n"], dict(certificate=[OSError("refused")]), "Nothing was written"),
+                                  (GOOD[:3] + ["n"], dict(said=[discover.Stop("the switch has 2 bridges")]), "2 bridges")):
             code, out = self.talk(typed, **more)
             self.assertEqual((code, os.listdir(self.out)), (1, []), out)
             self.assertIn(word, out)
@@ -137,8 +145,45 @@ class Talking(Case):
         os.mkdir(self.out)
 
     def test_an_uplink_that_is_not_known_has_to_be_named(self):
-        code, _ = self.talk(["192.0.2.10", "", "", "2", "192.0.2.1"], likely=None)
+        code, _ = self.talk(["1", "192.0.2.10", "", "", "2", "192.0.2.1"], likely=None)
         self.assertEqual((code, envfile.parse(self.read("state", "switch.env"))[0]["ROUTEROS_UPLINK"]), (0, "2"))
+
+
+    def test_every_switch_in_the_list(self):
+        self.assertEqual({k for _, k, _, _ in configure.SWITCHES}, {"routeros", *discover.READING})
+        for i, (_, kind, guide, extra) in enumerate(configure.SWITCHES, start=1):
+            with self.subTest(kind):
+                self.assertTrue(os.path.isfile(os.path.join(tests.util.ROOT, "docs", guide + ".md")))
+                user = [""] if configure.own(kind, "USER") else []
+                enable = [""] if envfile.own_name(kind, "ENABLE_PW") in settings.BY_NAME else []
+                code, out = self.talk([str(i), "192.0.2.10", *user, "", "192.0.2.1"], passwords=[SECRET, *enable])
+                self.assertEqual(code, 0, out)
+                env, log = {"STATE_DIR": os.path.join(self.out, "state")}, io.StringIO()
+                with mock.patch.object(discover, "look", side_effect=AssertionError("asked again")):
+                    settings.check_or_exit(env, out=log)
+                self.assertEqual((env["DEVICE_BACKEND"], env[configure.own(kind, "PW")], env[configure.own(kind, "UPLINK")], env["DEVICE_MODEL"]),
+                                 (kind, SECRET, "1", "USFXG"))
+                self.assertFalse([k for k, v in env.items() if k.endswith("_APPLY") and v != "0"])
+                self.assertLessEqual(extra.items(), env.items())
+                self.assertEqual(len(self.looked), 1)        # one login is enough
+                for root, folders, files in os.walk(self.out, topdown=False):
+                    for name in files:
+                        os.remove(os.path.join(root, name))
+                    for name in folders:
+                        os.rmdir(os.path.join(root, name))
+
+    def test_a_refused_login_can_be_given_again(self):
+        code, out = self.talk(["5", "192.0.2.10", "y", "", "192.0.2.1"], passwords=["wrong", SECRET], said=[ValueError("the switch refused the login")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs/zyxel.md", out)
+
+    def test_swos_may_have_no_password(self):
+        code, out = self.talk(["2", "192.0.2.10", "", "", "192.0.2.1"], passwords=[""])
+        self.assertEqual((code, envfile.parse(self.read("state", "switch.env"))[0]["SWOS_PW"]), (0, ""), out)
+
+    def test_an_enable_password_is_kept(self):
+        self.talk(["9", "192.0.2.10", "", "", "192.0.2.1"], passwords=[SECRET, "s3cret-too"])
+        self.assertEqual(envfile.parse(self.read("state", "switch.env"))[0]["EDGESWITCH_ENABLE_PW"], "s3cret-too")
 
 
 class Parts(unittest.TestCase):

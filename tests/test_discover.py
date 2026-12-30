@@ -1,4 +1,5 @@
 """What the agent finds out about a MikroTik by itself (agent/discover.py). The answers have the shape RouterOS 7.25.3 gives."""
+import errno
 import io
 import json
 import os
@@ -35,7 +36,7 @@ class Case(unittest.TestCase):
 
     def start(self, said=None, **env):
         """check_or_exit() with the switch answering `said`: (exit code, output, the environment)."""
-        def reach(rest, say):
+        def reach(attempt, say):
             self.asked += 1
             if isinstance(said, Exception):
                 raise said
@@ -170,14 +171,14 @@ class Asking(unittest.TestCase):
                     raise left.pop(0)
                 return []
         try:
-            return discover.patiently(Rest(), said.append, tries=3, sleep=slept.append), len(slept)
+            return discover.patiently(lambda: discover.ask(Rest()), said.append, tries=3, sleep=slept.append), len(slept)
         except discover.Stop as exc:
             return str(exc), len(slept)
 
     def test_it_waits_for_a_switch_that_is_starting_and_not_after_a_refusal(self):
-        self.assertEqual(self.ask(OSError("no route"))[1], 1)
-        self.assertIn("does not answer (no route)", self.ask(*[OSError("no route")] * 3)[0])
-        for exc, word in ((routeros.Refused("GET /x: HTTP 401 Unauthorized"), "refused the login"), (pin.PinMismatch("other"), "ROUTEROS_REPIN"),
+        self.assertEqual(self.ask(OSError(errno.EHOSTUNREACH, "no route"))[1], 1)
+        self.assertIn("does not answer, or refuses the login", self.ask(*[OSError(errno.EHOSTUNREACH, "no route")] * 3)[0])
+        for exc, word in ((routeros.Refused("GET /x: HTTP 401 Unauthorized"), "refused the login"), (pin.PinMismatch("other"), "_REPIN"), (ConnectionError("Permission denied"), "refuses the login"),
                           (ValueError("bad"), "cannot be read")):
             text, slept = self.ask(exc)
             self.assertIn(word, text)
@@ -192,6 +193,56 @@ class Asking(unittest.TestCase):
             rest = discover.connection({**ENV}, tmp)
         self.assertIsInstance(rest, routeros.ReadOnly)
         self.assertNotRegex(open(discover.__file__).read(), r'rest\("(?!GET)')
+
+
+class Reading(Case):
+    """The switches whose own backend finds the ports, on a simulated EdgeSwitch."""
+
+    def env(self, switch, **more):
+        return {"DEVICE_BACKEND": "edgeswitch", "EDGESWITCH_HOST": "127.0.0.1", "EDGESWITCH_PORT": str(switch.port), "EDGESWITCH_USER": "reader",
+                "EDGESWITCH_PW": "secret", "EDGESWITCH_APPLY": "1", "EDGESWITCH_UPLINK": "6", "STATE_DIR": self.dir, **more}
+
+    def begin(self, env):
+        out, code = io.StringIO(), None
+        try:
+            settings.check_or_exit(env, out=out)
+        except SystemExit as exc:
+            code = exc.code
+        return code, out.getvalue()
+
+    def test_a_mac_and_a_model_from_one_reading(self):
+        from tests.edgeswitch_sim import EdgeSwitch
+        switch = EdgeSwitch()
+        before = dict(os.environ)
+        env = self.env(switch)
+        code, out = self.begin(env)
+        self.assertEqual((code, env["DEVICE_MODEL"], env["DEVICE_SYSID"], switch.typed), (None, "USXG", "60192", []), out)
+        self.assertEqual(dict(os.environ), before)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["device.json", "pins.json"])
+        logins, again = switch.logins, self.env(switch)
+        self.assertIsNone(self.begin(again)[0])
+        self.assertEqual((switch.logins, again), (logins, env))      # not asked again
+        seen = discover.look(env, self.dir)
+        self.assertEqual((len(seen.ports), [p[0] for p in seen.ports if p[2]]), (16, [6, 13]))
+
+    def test_a_wrong_password_is_tried_once(self):
+        from tests.edgeswitch_sim import EdgeSwitch
+        with mock.patch.object(discover.time, "sleep", side_effect=AssertionError("tried again")):
+            code, out = self.begin(self.env(EdgeSwitch(), EDGESWITCH_PW="s3cret-wrong"))
+        self.assertEqual(code, 78)
+        self.assertIn("refuses the login", out)
+        self.assertNotIn("s3cret", out)
+        self.assertEqual([n for n in os.listdir(self.dir) if n != "pins.json"], [])
+
+    def test_a_folder_is_for_one_kind_of_switch(self):
+        self.start()
+        code, out, _ = self.start(DEVICE_BACKEND="zyxel", ZYXEL_HOST="192.0.2.10", ZYXEL_PW="x")
+        self.assertEqual(code, 78)
+        self.assertIn("of kind 'routeros', not 'zyxel'", out)
+
+    def test_a_setup_with_its_mac_is_left_alone(self):
+        for kind in discover.READING:
+            self.assertEqual(discover.wanted({"DEVICE_BACKEND": kind, "DEVICE_MAC": "74:83:c2:12:34:56"}), [])
 
 
 class Pure(unittest.TestCase):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set up a container for one switch by questions (docs/setup.md). MikroTik on RouterOS only, so far.
+"""Set up a container for one switch by questions (docs/setup.md).
 
     docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/wmcparla/dragoman python configure.py
 
@@ -21,13 +21,27 @@ import urllib.parse
 import discover
 import envfile
 import pin
-import portcfg
 import settings
 
 OUT = "/out"
 IMAGE = "ghcr.io/wmcparla/dragoman"
 DOCS = "https://github.com/wmcparla/dragoman/blob/main/docs"
 TIMEOUT = 10
+
+# (what it is called, DEVICE_BACKEND, its guide, settings to begin with). Not here: what needs its ports typed in (cisco, junos),
+# netgear_nsdp (it answers one source port only, which a container's network may change), and what logs in another way.
+SWITCHES = (("MikroTik on RouterOS 7", "routeros", "routeros", {}),
+            ("MikroTik on SwOS (CRS3xx, CSS3xx)", "swos_full", "swos_full", {}),
+            ("MikroTik on SwOS Lite (CSS610 and the like)", "swos", "swos", {}),
+            ("TP-Link Easy Smart (TL-SG108E and the like)", "tplink", "tplink", {}),
+            ("Zyxel GS1200", "zyxel", "zyxel", {}),
+            ("Netgear GS308Ev4", "netgear_web", "netgear_web", {}),
+            ("Horaco, Sodola, keepLINK and the like, 2.5G with a web page", "horaco", "horaco", {"HORACO_READ_ONLY": "1"}),
+            ("RTLPlayground firmware", "rtlplayground", "rtlplayground", {}),
+            ("Ubiquiti EdgeSwitch", "edgeswitch", "edgeswitch", {"EDGESWITCH_SAVE": "0"}),
+            ("Brocade or Ruckus ICX", "fastiron", "fastiron", {"FASTIRON_SAVE": "0"}),
+            ("Cisco SG350, SG550 and the like", "sg350", "sg350", {"SG350_SAVE": "0"}),
+            ("Any other with SNMP, only shown (TP-Link Omada, Netgear, older Catalysts)", "snmp", "snmp", {}))
 
 PREPARE = """
 The switch does not take the connection yet. In its terminal (WinBox: New Terminal), with a password of your own
@@ -59,17 +73,14 @@ services:
 """
 
 ENV = """# This switch's settings, read at every start ({docs}/deploy.md). No quotes around values.
-DEVICE_BACKEND=routeros
+DEVICE_BACKEND={kind}
 DEVICE_HOSTNAME={name}
 # An unprivileged port inside the container.
 DEVICE_SSH_PORT=2222
 INFORM_URL={inform}
-ROUTEROS_HOST={host}
-ROUTEROS_USER={user}
-ROUTEROS_PW={password}
-ROUTEROS_UPLINK={uplink}
-# 0: only log what would change. Set 1 once that looks right ({docs}/routeros.md).
-ROUTEROS_APPLY=0
+"""
+APPLY = """# 0: only log what would change. Before you set 1, read {docs}/{guide}.md
+{apply}=0
 """
 
 
@@ -153,24 +164,6 @@ def name_of(env, folder):
     return name if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", name) else "mikrotik"
 
 
-def likely_uplink(env, folder):
-    """The port the agent would take for the uplink, or None."""
-    import routeros
-    with tempfile.TemporaryDirectory() as scratch:
-        shutil.copy(os.path.join(folder, "pins.json"), scratch)
-        before = dict(os.environ)
-        os.environ.update(env, ROUTEROS_READ_ONLY="1")
-        try:
-            backend = routeros.RouterOSBackend(scratch)
-            backend.tick()
-            return next((r["port_idx"] for r in backend.table() if r.get("is_uplink")), None)
-        except (OSError, ValueError, KeyError):
-            return None
-        finally:
-            os.environ.clear()
-            os.environ.update(before)
-
-
 def controller(url):
     """Whether what answers at the inform port is a UniFi controller. OSError when nothing does."""
     parts = urllib.parse.urlsplit(url)
@@ -198,11 +191,35 @@ def free(out):
         raise Quit(f"User {os.getuid()} cannot write to this folder. Did you leave out --user \"$(id -u):$(id -g)\"?")
 
 
-def connect(folder):
-    """Ask for the switch until it answers; its address."""
+def own(kind, part):
+    """The switch's own setting for "HOST", "USER", "PW" or "UPLINK", or None when it has none."""
+    name = envfile.own_name(kind, part)
+    return name if name in settings.BY_NAME else None
+
+
+def choose():
+    show("Which switch is it?\n")
+    for i, (words, *_) in enumerate(SWITCHES, start=1):
+        show(f"  {i:>2}  {words}")
+    show(f"\nAnother one, or a Catalyst 3850, a Juniper or an access point: https://github.com/wmcparla/dragoman#does-it-work-with-my-switch\n")
+    return SWITCHES[ask("Its number", number(len(SWITCHES))) - 1]
+
+
+def number(most):
+    def check(text):
+        if not re.fullmatch(r"[0-9]{1,3}", text) or not 1 <= int(text) <= most:
+            raise ValueError(f"a number from 1 to {most}")
+        return int(text)
+    return check
+
+
+def connect(folder, kind):
+    """The switch's address. RouterOS is asked for its certificate first, before there is a password to send."""
     host = None
     while True:
         host = ask("The switch's IP address", address, host)
+        if kind != "routeros":
+            return host
         try:
             shown = fingerprint(host, folder)
         except OSError as exc:
@@ -216,35 +233,44 @@ def connect(folder):
         return host
 
 
-def sign_in(env, folder):
-    """Ask for the login until the switch takes it, and find out the rest. Fills in `env`."""
-    given, quiet = dict(env), lambda text: None
+def sign_in(env, folder, guide):
+    """Ask for the login until the switch takes it, and find out the rest. Fills in `env`; what the switch looks like."""
+    kind = env["DEVICE_BACKEND"]
+    given, name = dict(env), {"routeros": "dragoman"}.get(kind, "admin")
+    password = secret if kind != "swos_full" else lambda text: text and secret(text)     # SwOS ships without one
     while True:
         env.clear()
-        env.update(given, ROUTEROS_USER=ask("Its user name", login_name, "dragoman"),
-                   ROUTEROS_PW=ask("Its password (not shown)", secret, read=getpass.getpass))
+        env.update(given)
+        if own(kind, "USER"):
+            name = env[own(kind, "USER")] = ask("Its user name", login_name, name)
+        words = "Its read-only SNMP community" if kind == "snmp" else "Its password"
+        env[own(kind, "PW")] = ask(f"{words} (not shown)", password, read=getpass.getpass)
+        enable = envfile.own_name(kind, "ENABLE_PW")
+        if enable in settings.BY_NAME:
+            again = ask("Its enable password, if it asks for one (not shown, Enter for none)", lambda t: t and secret(t), read=getpass.getpass)
+            env.update({enable: again} if again else {})
+        if settings.BY_NAME[own(kind, "UPLINK")].required:
+            env[own(kind, "UPLINK")] = "1"           # until it is known
+        show("  Reading the switch...")
         try:
-            discover.complete(env, folder, quiet, lambda rest, say: discover.patiently(rest, say, tries=1))
-            return
+            seen = discover.complete(env, folder, lambda text: None, lambda attempt, say: discover.patiently(attempt, say, tries=1))
+            return seen or discover.patiently(lambda: discover.look(env, folder), lambda text: None, tries=1)
         except discover.Stop as exc:
             show(f"  {exc}")
-            if "refused the login" not in str(exc) or not yes("Try again", "y"):
+            show(f"  How to prepare it: {DOCS}/{guide}.md")
+            if not yes("Try the login again", "y"):
                 raise Quit("Nothing was written.") from None
 
 
-def uplink(env, folder):
-    ports = portcfg.expand_ports(env["ROUTEROS_PORTS"], bare=True)
+def uplink(env, seen):
     show(f"\nIn UniFi it will be a {env['DEVICE_MODEL_DISPLAY']}, with these ports:\n")
-    for i, name in enumerate(ports, start=1):
-        show(f"  {i:>3}  {name}")
-    show("\nA port that is missing is not in the switch's bridge.")
-
-    def check(text):
-        if not re.fullmatch(r"[0-9]{1,3}", text) or not 1 <= int(text) <= len(ports):
-            raise ValueError(f"a number from 1 to {len(ports)}")
-        return str(int(text))
-    likely = likely_uplink(env, folder)
-    return ask("Which number leads to your router", check, str(likely) if likely else None)
+    for i, name, speed, clients in seen.ports:
+        behind = f", {clients} device{'s' * (clients != 1)} behind it" if clients else ""
+        link = f"{speed} Mbit/s{behind}" if speed else "no link"
+        show(f"  {i:>3}  {name:<16} {link}")
+    if env["DEVICE_BACKEND"] == "routeros":
+        show("\nA port that is missing is not in the switch's bridge.")
+    return str(ask("\nWhich number leads to your router", number(len(seen.ports)), str(seen.uplink) if seen.uplink else None))
 
 
 def informs():
@@ -263,10 +289,15 @@ def informs():
             return url
 
 
-def write(out, folder, env, version):
+def write(out, folder, env, version, guide, extra):
     """The settings into `folder`, `folder` to its place, and the compose file last."""
-    text = ENV.format(docs=DOCS, name=env["DEVICE_HOSTNAME"], inform=env["INFORM_URL"], host=env["ROUTEROS_HOST"], user=env["ROUTEROS_USER"],
-                      password=env["ROUTEROS_PW"], uplink=env["ROUTEROS_UPLINK"])
+    kind = env["DEVICE_BACKEND"]
+    text = ENV.format(docs=DOCS, kind=kind, name=env["DEVICE_HOSTNAME"], inform=env["INFORM_URL"])
+    mine = [own(kind, part) for part in ("HOST", "USER", "PW")] + [envfile.own_name(kind, "ENABLE_PW"), own(kind, "UPLINK")]
+    text += "".join(f"{name}={env[name]}\n" for name in mine if name in env) + "".join(f"{k}={v}\n" for k, v in extra.items())
+    apply = envfile.own_name(kind, "APPLY")
+    if apply in settings.BY_NAME:
+        text += APPLY.format(docs=DOCS, guide=guide, apply=apply)
     found = envfile.parse(text)[0]
     with open(os.path.join(folder, discover.NAME)) as fh:
         errors = settings.validate(json.load(fh)["settings"] | found)[0]
@@ -288,28 +319,28 @@ def write(out, folder, env, version):
 
 def talk(out, version):
     free(out)
-    show("dragoman setup, for a MikroTik on RouterOS 7. It only reads from the switch, and writes to this folder at the end.\n"
-         f"For any other switch, and for SwOS, start from an example: {DOCS}/deploy.md\n")
+    show("dragoman setup. It only reads from the switch, and writes to this folder at the end.\n")
+    _, kind, guide, extra = choose()
+    show(f"First prepare the switch and take a backup of it: {DOCS}/{guide}.md\n")
     folder = tempfile.mkdtemp(prefix=".setup-", dir=out)      # beside its place, so that a rename moves it there
     try:
-        env = {"DEVICE_BACKEND": "routeros", "ROUTEROS_HOST": connect(folder)}
-        sign_in(env, folder)
-        env["DEVICE_HOSTNAME"] = name_of(env, folder)
-        env["ROUTEROS_UPLINK"] = uplink(env, folder)
+        env = {"DEVICE_BACKEND": kind, envfile.own_name(kind, "HOST"): connect(folder, kind)}
+        seen = sign_in(env, folder, guide)
+        env["DEVICE_HOSTNAME"] = name_of(env, folder) if kind == "routeros" else kind.replace("_", "-")
+        env[own(kind, "UPLINK")] = uplink(env, seen)
         env["INFORM_URL"] = informs()
-        write(out, folder, env, version)
+        write(out, folder, env, version, guide, extra)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     show(f"""
 Done: compose.yaml, and state/ with the settings and the password. Keep state/ private.
 
-  1. Take a backup of the switch: /system/backup/save name=before-dragoman
-  2. Start it:          docker compose up -d
-  3. Read its log:      docker compose logs -f
-  4. Adopt "{env['DEVICE_HOSTNAME']}" in UniFi, and set its ports there as the switch has them now.
+  1. Start it:          docker compose up -d
+  2. Read its log:      docker compose logs -f
+  3. Adopt "{env['DEVICE_HOSTNAME']}" in UniFi, and set its ports there as the switch has them now.
 
-Nothing on the switch is changed until you set ROUTEROS_APPLY=1 in state/switch.env and run `docker compose restart`.
-For another switch, run this again in another folder.""")
+Nothing on the switch is changed until you turn changes on. How, and whether this switch can: {DOCS}/{guide}.md
+To change a setting, edit state/switch.env and run `docker compose restart`. For another switch, run this again in another folder.""")
 
 
 def main():
