@@ -334,7 +334,7 @@ class SwosTest(unittest.TestCase):
         self.b.api = lossy
         with self.assertLogs("dragoman.swos", "INFO") as logs:
             self.assertIsNone(self.apply({**same(), 5: {**access(2), "@3": "tagged", "@4": "tagged"}}))
-        self.assertEqual((calls[0], calls[3]), ("vlan.b", "fwd.b"))
+        self.assertEqual(calls, ["vlan.b", "fwd.b", "vlan.b", "fwd.b", "vlan.b", "link.b", "rstp.b"])      # two of the change, five of the undo
         self.assertEqual(self.switch.pages["vlan.b"], swos.decode(PAGES["vlan.b"]))     # the VLANs are back, so UniFi's view is too
         self.assertEqual(self.switch.pages["fwd.b"]["i17"][4], swos.ANY)                # only untagged before
         self.assertIn("fwd.b reads back differently", "\n".join(logs.output))

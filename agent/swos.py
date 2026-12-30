@@ -262,7 +262,7 @@ def operations(want, raw, sfp):
 
 
 def written(raw):
-    """{page: value} of everything operations() can change, as `raw` has it."""
+    """{page: value} of everything operations() can change, as `raw` has it, in the order restore() writes them."""
     return {"fwd.b": raw.fwd, "vlan.b": vlan_page(raw.members, raw.igmp), "link.b": {k: raw.link[k] for k in LINK_FIELDS},
             "rstp.b": {"i01": raw.rstp["i01"]}}
 
