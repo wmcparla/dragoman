@@ -31,18 +31,18 @@ management on a network you trust.
 [The setup command](setup.md) asks for what it needs and writes the files. By hand:
 
     DEVICE_BACKEND=fastiron
-    DEVICE_MODEL=US24PRO2
-    DEVICE_MODEL_DISPLAY=USW-Pro-24
-    DEVICE_SYSID=60215
+    DEVICE_MODEL=US48PRO
+    DEVICE_MODEL_DISPLAY=USW-Pro-48-PoE
+    DEVICE_SYSID=60263
     FASTIRON_HOST=192.0.2.10
     FASTIRON_USER=dragoman
     FASTIRON_UPLINK=25
-    FASTIRON_PORTS=1/1/1-24,1/2/1-2
+    FASTIRON_PORTS=1/1/1-24,1/2/1-8
     FASTIRON_APPLY=0
 
 `FASTIRON_PW` and `FASTIRON_ENABLE_PW` go in the secrets file (`examples/icx.env`). The agent logs its port map:
 
-    fastiron: UniFi ports 1 to 28 are 1/1/1, 1/1/2, ... 1/2/4
+    fastiron: UniFi ports 1 to 32 are 1/1/1, 1/1/2, ... 1/2/8
 
 Without `FASTIRON_PORTS` it holds every port but the stacking ones. **Map no more ports than the model has.** UniFi takes no settings
 for a port its model does not have. Up to 0.26.0 dragoman took that for each network's default and tagged the networks on such a port; now
@@ -57,10 +57,25 @@ it leaves the port as it is and says so in the log. The other settings are in `d
 Set `FASTIRON_UPLINK` to the UniFi number of the port that leads to your router. Without it the agent takes the port with the
 most clients, which may be one with an access point: the controller then draws the switch behind that.
 
-The controller draws the ports of the model in `DEVICE_MODEL`. A USW Pro 24 has two SFP+ cages, so of an ICX7250-24P's
-eight it draws two. `FASTIRON_PORTS` says which: `1/1/1-24,1/2/2,1/2/4` shows 1/2/2 as port 25 and 1/2/4 as port 26. The others keep working on
-the switch, but UniFi neither shows nor changes them. UniFi keeps its settings by port number, so before you map a number to another
-port, make the settings of both the same in UniFi.
+**Take a model with at least as many ports as the switch.** An ICX7250-24P has 24 copper ports and eight SFP+, and no UniFi switch has the same.
+As a USW Pro 48 PoE, which has 52, all 32 can be set in UniFi. It draws only the 32, with the last eight marked SFP. As a USW Pro 24, which has 26, six
+SFP+ ports have to be left out: they keep working on the switch, but UniFi neither shows nor changes them. An ICX with 48 copper ports and eight SFP+ has more ports
+than the USW Pro 48 PoE; leave four out with `FASTIRON_PORTS`.
+
+UniFi keeps its settings by port number, so before you map a number to another port, make the settings of both the same in UniFi.
+
+### From a USW Pro 24 to a USW Pro 48 PoE
+
+UniFi keeps the model a switch was adopted as, so changing the settings alone is not enough. It has to be removed and adopted again, and **UniFi then
+forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this. The switch itself keeps running as it is.
+
+1. Write down what each port has in UniFi, or take screenshots. Take a backup of the switch's configuration (`show running-config`).
+2. Set `FASTIRON_APPLY=0`, the three `DEVICE_MODEL` lines above and `FASTIRON_PORTS=1/1/1-24,1/2/1-8`. Leave `DEVICE_MAC` and `FASTIRON_UPLINK` as they are.
+   Recreate the container and keep its volume.
+3. In UniFi, remove the switch. It comes back in the list as a USW Pro 48 PoE; adopt it.
+4. Set the ports in UniFi as they are on the switch. A port that carries no tagged VLANs needs Tagged VLAN Management on Block All: UniFi's default is to tag every
+   network, on the new SFP+ ports too.
+5. When the log says `nothing to change` or `the controller's config matches`, go on with step 4 of "Trying it safely".
 
 ## What it shows
 
@@ -208,6 +223,10 @@ those for VLANs are also in a Terraform provider used on real ICX7250 and ICX715
 none of its code is here). The simulated switch was also adopted by a self-hosted controller (Network 10.6.109), which set and
 took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
+
+The USW Pro 48 PoE and the change to it from a USW Pro 24 ran against the simulated ICX7250-24P, with Network 10.6.109: the switch's VLANs stayed as they were until a
+VLAN was changed on 1/2/8, and then only that changed. On Network 11.1.65, dragoman's simulated switch with the same 32 ports took a name on every one, a VLAN on the last
+and PoE Off as that model. No real ICX has run as one yet.
 
 Not proven on a real switch: taking a tagged VLAN off a port, new networks, saving (`write memory`), PoE and the other settings in the table, any other model, and
 FastIron 09 and 10.
