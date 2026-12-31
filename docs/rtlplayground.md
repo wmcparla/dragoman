@@ -12,6 +12,8 @@ backend does not work with the maker's own firmware. On a MokerLink that still h
 
 ## Running it
 
+[The setup command](setup.md) asks for what it needs and writes the files. By hand:
+
     DEVICE_BACKEND=rtlplayground
     RTLP_HOST=192.0.2.10
     RTLP_UPLINK=6

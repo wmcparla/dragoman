@@ -9,8 +9,8 @@ For Omada and JetStream switches see `docs/snmp.md`.
 
 ## Running it
 
-Turn on 802.1Q VLAN on the switch first (that deletes its port-based VLANs, so the agent does not do it). Then as in
-`examples/tplink.env`, with `TPLINK_PW` in the secrets file.
+Turn on 802.1Q VLAN on the switch first (that deletes its port-based VLANs, so the agent does not do it). Then
+[the setup command](setup.md) asks for what it needs and writes the files. By hand, use `examples/tplink.env`, with `TPLINK_PW` in the secrets file.
 
 - **The password crosses the network in clear text** at every login, twice a minute or more: the switch offers nothing
   else. Use one that is used nowhere else, and keep the switch on a management network.

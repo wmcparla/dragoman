@@ -24,7 +24,7 @@ that needs more than its port can give may do the same on other switches.
 
 ## Running it
 
-`examples/snmp.env` is a whole example:
+[The setup command](setup.md) asks for what it needs and writes the files. By hand, `examples/snmp.env` is a whole example:
 
     DEVICE_BACKEND=snmp
     DEVICE_MODEL=US24PRO2

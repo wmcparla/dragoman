@@ -6,7 +6,7 @@
 > against an emulated switch only. Start in dry run.
 
 `DEVICE_BACKEND=zyxel` puts a Zyxel GS1200-5 or GS1200-8 behind the controller, through its web page: it has no API, SNMP or command line.
-Use `examples/zyxel.env`, with `ZYXEL_PW` in the secrets file.
+[The setup command](setup.md) asks for what it needs and writes the files. By hand, use `examples/zyxel.env`, with `ZYXEL_PW` in the secrets file.
 
 It reports uptime, link, speed, duplex and packets. The switch has no MAC table, byte counters or LLDP on its page, so the controller
 shows no clients or traffic rates for it.

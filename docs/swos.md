@@ -8,7 +8,7 @@
 
 ## Running it
 
-`examples/mikrotik-swos.env` is a whole example:
+[The setup command](setup.md) asks for what it needs and writes the files. By hand, `examples/mikrotik-swos.env` is a whole example:
 
     DEVICE_BACKEND=swos
     DEVICE_MODEL=USLP8P

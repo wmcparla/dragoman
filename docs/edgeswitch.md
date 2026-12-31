@@ -21,6 +21,10 @@ switch's management on a network you trust.
 
 ## Running it
 
+**Use [the setup command](setup.md):** it asks for the switch's address and login, finds the rest, and writes the files. On a Synology, see [its guide](synology.md).
+
+By hand:
+
     DEVICE_BACKEND=edgeswitch
     DEVICE_MODEL=USXG
     DEVICE_MODEL_DISPLAY=US-16-XG

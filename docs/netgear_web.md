@@ -4,7 +4,7 @@
 > port was changed from UniFi Network 10.6.111. The undo has run against an emulated switch only.
 
 `DEVICE_BACKEND=netgear_web` shows a Netgear GS308Ev4 in the controller, through its web page: it has no SNMP, API or command line.
-Use `examples/netgear_web.env`, with `NETGEAR_WEB_PW` in the secrets file. Name the port that leads to your router in
+[The setup command](setup.md) asks for what it needs and writes the files. By hand, use `examples/netgear_web.env`, with `NETGEAR_WEB_PW` in the secrets file. Name the port that leads to your router in
 `NETGEAR_WEB_UPLINK`: the switch shows nothing the agent could tell it from.
 
 It reports link, speed, duplex, port names, and the bytes and CRC errors of each port, so the controller shows traffic rates. The switch

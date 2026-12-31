@@ -10,7 +10,7 @@ SwOS Lite see `docs/swos.md`, for RouterOS `docs/routeros.md`.
 
 ## Running it
 
-`examples/mikrotik-swos-full.env` is a whole example:
+[The setup command](setup.md) asks for what it needs and writes the files. By hand, `examples/mikrotik-swos-full.env` is a whole example:
 
     DEVICE_BACKEND=swos_full
     DEVICE_MODEL=USPH24P

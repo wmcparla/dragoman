@@ -18,6 +18,8 @@ open-source RTLPlayground firmware have other pages and do not work.
 
 ## Running it
 
+[The setup command](setup.md) asks for what it needs and writes the files. By hand:
+
     DEVICE_BACKEND=horaco
     HORACO_HOST=192.0.2.10
     HORACO_USER=admin

@@ -28,6 +28,8 @@ management on a network you trust.
 
 ## Running it
 
+[The setup command](setup.md) asks for what it needs and writes the files. By hand:
+
     DEVICE_BACKEND=fastiron
     DEVICE_MODEL=US24PRO2
     DEVICE_MODEL_DISPLAY=USW-Pro-24

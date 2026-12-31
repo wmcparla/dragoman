@@ -7,6 +7,8 @@ mkdir office-switch && cd office-switch
 docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/wmcparla/dragoman:latest python configure.py
 ```
 
+On a Synology the commands need `sudo`: [the Synology guide](synology.md). On Unraid, use [the Apps page](unraid.md).
+
 First prepare the switch as [its guide](../README.md#does-it-work-with-my-switch) says, and take a backup of it. Then it asks for:
 
 1. **which kind of switch it is**

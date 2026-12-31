@@ -1,0 +1,58 @@
+# On a Synology
+
+> Not tried on a Synology yet: these are the ordinary Docker steps, written for DSM 7.2 and newer. [Tell us](https://github.com/wmcparla/dragoman/issues) how it
+> went, right or wrong.
+
+You need a Synology with an Intel, AMD or 64-bit ARM processor that has **Container Manager** in its Package Center (some versions of DSM call it Docker).
+Not affiliated with or endorsed by Synology Inc.
+
+One container manages one switch.
+
+## Install
+
+1. **Prepare the switch** as [its guide](../README.md#does-it-work-with-my-switch) says, and take a backup of it. For an EdgeSwitch that is turning on SSH.
+
+2. **Install Container Manager** from Package Center. It makes the shared folder `docker`.
+
+3. **Turn on SSH on the Synology:** Control Panel > Terminal & SNMP > Enable SSH service. You can turn it off again when you are done.
+
+4. **Log in to the Synology** from a terminal (on Windows: PowerShell), with an account that is an administrator there:
+
+   ```sh
+   ssh your-name@192.0.2.5
+   ```
+
+5. **Run setup,** one line at a time. `sudo` asks for your Synology password. If your shared folder is not on the first volume, change `/volume1`.
+
+   ```sh
+   mkdir /volume1/docker/office-switch
+   cd /volume1/docker/office-switch
+   sudo docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/wmcparla/dragoman:latest python configure.py
+   ```
+
+   It asks which switch it is, its address and login, and where your UniFi controller is. [What it asks, and why](setup.md). It only reads from the switch.
+
+6. **Start it:**
+
+   ```sh
+   sudo docker compose up -d
+   ```
+
+7. **Press Adopt** in UniFi, under Devices. Nothing on the switch is changed until you [turn that on](changes.md).
+
+**The other commands in these guides** need the same two things: be in the switch's folder, and put `sudo` in front of `docker`.
+
+## When something is not right
+
+| What you see | What to do |
+|---|---|
+| `permission denied` and `docker.sock` | put `sudo` in front of the command |
+| `docker: command not found` | install Container Manager |
+| `docker: 'compose' is not a docker command` | Docker is too old: update Container Manager and DSM, or try `sudo docker-compose up -d` |
+| `mkdir: cannot create directory` | give your account Read/Write on the shared folder `docker`: Control Panel > Shared Folder > Edit > Permissions |
+| setup says that a user cannot write to this folder | the same |
+| `no matching manifest` | the Synology's processor is not supported |
+| the switch refuses the connection | turn on SSH, or what its guide asks for, on the **switch** too |
+| it started, but does not show up in UniFi | `sudo docker compose run --rm dragoman python check.py` says why ([more](check.md)) |
+
+Still stuck? [Open an issue](https://github.com/wmcparla/dragoman/issues/new/choose) with your Synology's and your switch's model, and the last lines you see. Leave out passwords.
