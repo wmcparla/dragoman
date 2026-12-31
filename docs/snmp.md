@@ -127,11 +127,11 @@ Also on a Catalyst WS-C2960X-48LPD-L (issue #150): the watts per port and the 37
 
 ## The controller's settings
 
-Nothing the controller sends reaches the switch. The agent compares it with the switch's port names and disabled ports, and
-logs the differences. VLANs and spanning tree are compared only if the config mentions them: this backend does not claim
-them, and Network 10.6.109 then sends nothing about them. With `CONTROLLER_URL` set it writes the switch's own settings into the controller
-(`docs/seed.md`), so that the controller shows the ports as they are; a change made there has no effect on the switch.
-The controller still offers settings such as VLANs, and shows them as applied: remember that they are not.
+In the default read-only mode, controller changes leave the switch untouched. The agent compares the controller's
+port names and disabled ports with the switch's settings and logs the differences. It compares VLANs and spanning
+tree only if the config mentions them. This backend does not advertise them, so Network 10.6.109 omits them.
+With `CONTROLLER_URL` set, the agent copies the switch's settings into the controller ([seed](seed.md)).
+The controller can still show changes such as VLAN edits as applied even when the switch has kept its old settings.
 
 **To get rid of UniFi's Update button,** set `DEVICE_VERSION` to exactly the version it offers, e.g. `7.6.11.17272`. There is no UniFi firmware on the switch, so
 there is nothing to update. This worked on a Catalyst 3560V2 (issue #139).
@@ -140,7 +140,8 @@ there is nothing to update. This worked on a Catalyst 3560V2 (issue #139).
 
 Three options write through SNMP, the [Netgear GS348T](gs348t.md), [older Cisco Catalysts](catalyst-snmp.md) and
 the [HPE Aruba Instant On 1930](aruba1930.md).
-The [3850 PoE option](iosxe-poe.md) uses SSH for inline power alone.
+The [3850 PoE option](iosxe-poe.md) uses SSH for inline power alone. Separate tools [tested power cycling on a 3850](iosxe-poe.md#hardware-test)
+under supervision. The integrated agent has run only in simulation.
 
 Q-BRIDGE-MIB defines writable VLAN tables, but whether a model accepts writes, in which order, and whether it keeps
 them differs, and neither brand's documents say. There is also nothing like Junos's `commit confirmed` to undo a change

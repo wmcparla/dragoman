@@ -305,9 +305,23 @@ class PowerTest(unittest.TestCase):
         self.b.command(cycle())
         self.assertEqual(len(self.sw.writes), 2)
         self.sw.poe("detect")["1.8"] = 3
-        self.b.tick()
+        with mock.patch.object(self.sw, "read", side_effect=AssertionError("SSH after Auto")) as read:
+            self.b.tick()
+            self.assertEqual(self.b._pending()["phase"], "checking")
+            self.sw.poe("drawn")["1.8"] = 1600
+            self.b.tick()
+            read.assert_not_called()
         self.assertIsNone(self.b._pending())
         self.assertEqual(len(self.sw.writes), 2)
+
+    def test_idle_cannot_restore_or_cut_power_over_the_direct_transport(self):
+        self.assertTrue(self.b.apply(ON))
+        self.sleep.side_effect = lambda _: setattr(self.sw, "down", True)
+        self.b.command(cycle())
+        self.sw.down = False
+        self.b.idle()
+        self.assertEqual(self.b._pending()["phase"], "down")
+        self.assertEqual(self.sw.writes, [(NAME, "auto", "off")])
 
     def test_incomplete_cycle_history_blocks_both_actions(self):
         self.assertTrue(self.b.apply(ON))

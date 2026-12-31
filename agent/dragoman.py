@@ -872,13 +872,18 @@ def beat(outcome, last_ok, problem=None, switch=None):
         log.info("heartbeat not written: %s", exc)
 
 
-def pause(seconds, wake, heartbeat):
-    """Wait `seconds`, or until `wake` is set (an adoption), calling heartbeat() every BEAT_EVERY seconds."""
+def pause(seconds, wake, heartbeat, idle=None):
+    """Keep the heartbeat and optional local checks going during a long controller wait."""
     while seconds > BEAT_EVERY:
         if wake.wait(BEAT_EVERY):
             return
-        heartbeat()
         seconds -= BEAT_EVERY
+        if idle:
+            # A local check must not add its duration to the controller's requested interval.
+            started = time.monotonic()
+            idle()
+            seconds = max(0, seconds - (time.monotonic() - started))
+        heartbeat()
     wake.wait(seconds)
 
 
@@ -1017,7 +1022,8 @@ def main():
             known.trouble()
         beat(outcome, last_ok, ports.problem() or unbuilt.problem, ports.failing)
         # An adoption cuts the wait short, as a real device informs at once.
-        pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem() or unbuilt.problem, ports.failing))
+        pause(wait, adopt_now, lambda: beat(outcome, last_ok, ports.problem() or unbuilt.problem, ports.failing),
+              getattr(ports, "idle", None))
         adopt_now.clear()
         ports.tick()
         if ports.offline():

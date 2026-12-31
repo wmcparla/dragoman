@@ -5,7 +5,8 @@
 `examples/switch-a.env` is a whole example, for a 3850.
 [The setup command](setup.md) asks for what it needs and finds the ports.
 
-For PoE alone on a 3850, see the separate [SNMP and SSH option](iosxe-poe.md), tested on a simulator only.
+For PoE alone on a 3850, see the separate [SNMP and SSH option](iosxe-poe.md). The integrated agent has run
+in simulation. Separate tools [cycled power on one 3850 port](iosxe-poe.md#hardware-test) under supervision.
 The RESTCONF backend described here still leaves inline power alone.
 
 > **It needs IOS XE with RESTCONF.** A Catalyst with classic IOS (2960, 2960-X, 3560, 3750 and other older models) has none, and every

@@ -416,7 +416,7 @@ class CheckOrExit(unittest.TestCase):
                 os.umask(old)
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(tmp, "new", "state")).st_mode), 0o700)
 
-    @unittest.skipIf(os.getuid() == 0, "root writes anywhere")
+    @unittest.skipIf(not hasattr(os, "getuid") or os.getuid() == 0, "needs a non-root POSIX user")
     def test_an_unwritable_state_dir_stops_the_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp, 0o500)

@@ -83,8 +83,8 @@ no drift repair. The [single-device option](#cycle-only-with-one-pinned-device) 
 * **Cycle.** The agent requires an individual `power-cycle` command with one port, a unique `_id` and a millisecond
   `time` within 60 seconds of the agent clock. Keep clocks aligned. Short forms without that metadata and stack
   selectors are ignored. The agent records the last 32 IDs and enforces a 60-second cooldown across the switch.
-  The normal pause after confirmed Off is five seconds, plus management latency. Check for renewed delivery
-  and device startup separately. A controller accepting a button click does not verify either.
+  The normal pause after confirmed Off is five seconds, plus management latency. Recovery requires a
+  positive watt reading, even when the port already reports delivery. Check device startup separately.
 
 ## Cycle only with one pinned device
 
@@ -145,6 +145,12 @@ counter wrap, switch restart or expired window leaves the request pending for ma
 device alone cannot establish that a cycle ran. The EEM transport never retries the command or sends a
 separate restore request. Do not switch transports to resolve pending work.
 
+The confirmation window and cooldown are independent. The window starts when the intent is recorded.
+The 60-second cooldown starts when recovery is verified. During a long controller wait the agent checks
+EEM recovery locally at each 30-second heartbeat. These checks use SNMP reads only and send no extra
+informs. A missing receipt or an expired window appears in the local health check. Inspect the journal
+and the port before intervening. A stalled or unreachable switch can still prevent timely confirmation.
+
 ## Interruption and rollback
 
 Keep the state directory private, writable and persistent. Before a cycle cuts power, the agent records the
@@ -183,6 +189,7 @@ The controller omitted the explicit port PoE mode. A separately deployed local c
 adopted read-only agent's fresh command. It used the pinned endpoint checks, the level 1 SSH trigger and
 the delivery checks from this change, with its own journal and site-specific EEM policy. The switch
 validated the caller, source, interface, access profile, single learned endpoint and current power mode.
+This deployment used its own 120-second cooldown.
 An inert policy passed first. The active policy handled both Off and Auto locally.
 
 One operator click produced one submission. Independent CLI samples showed Off and then Auto 5.14 seconds

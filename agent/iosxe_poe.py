@@ -256,6 +256,7 @@ class IosXePoeBackend(snmp.SnmpBackend):
         self.cli = transport(self.host, os.environ.get("IOSXE_POE_USER"), os.environ.get("IOSXE_POE_PASSWORD"),
                              self.pins, self.pin) if self.apply_enabled else None
         self.journal = os.path.join(state_dir, "iosxe-poe-cycle.json")
+        self._cycle_problem = None
         self._baseline = self._unmanaged = None
 
     @property
@@ -463,6 +464,7 @@ class IosXePoeBackend(snmp.SnmpBackend):
                 if prepared is None or self._pending() != prepared:
                     raise Refused("EEM acknowledgement has no matching intent")
                 self._save(dict(prepared, ack=True))
+                self._read_t = 0
                 self._restore()
                 return
 
@@ -505,17 +507,15 @@ class IosXePoeBackend(snmp.SnmpBackend):
             remaining = CYCLE - (time.time() - note["time"])
             if remaining > 0:
                 time.sleep(remaining)
-        if note["phase"] == "down" or not self.pinned:
+        if note["phase"] == "down":
             p = self._live(n)[n]
             if p.identity != note.get("identity") or self.cli.read(p.name) != p.mode:
                 raise Refused("cannot verify the port for power recovery")
-        if note["phase"] == "down":
             if p.mode == "off":
                 self.cli.set_mode(p.name, "off", "auto")
             note["phase"] = "checking"
             self._save(note)
-            if not self.pinned:
-                p = self._check(n, p, "auto")
+            self._read_t = 0
         if self.pinned:
             # The watt meter and learned MAC can lag Auto by several polls. From
             # checking onwards, even after restart, use only a fresh SNMP read.
@@ -536,15 +536,38 @@ class IosXePoeBackend(snmp.SnmpBackend):
                         or self._pending() != note):
                     return
             self._read_t = 0
-        elif not p.delivering:
-            raise Refused("power delivery not yet confirmed")
+        else:
+            # A PD can report "delivering" before the watt meter moves. During
+            # checking only observe the original port, even after a restart.
+            p = self._live(n)[n]
+            if p.identity != note.get("identity") or not confirm_delivery(self.client, p):
+                return
+            self._read_t = 0
+        if self._pending() != note:
+            raise Refused("cycle record changed during delivery check")
         self._save(dict(note, phase="done", time=time.time()))
         log.info("IOS XE PoE port %d: power delivery verified", n)
 
+    def problem(self):
+        return super().problem() or self._cycle_problem
+
+    def _recover(self):
+        try:
+            self._restore()
+            self._cycle_problem = None
+        except Exception as exc:
+            issue = "IOS XE power recovery pending: " + reason(exc)
+            if issue != self._cycle_problem:
+                log.warning("%s", issue)
+            self._cycle_problem = issue
+
+    def idle(self):
+        # An inform may be 300 s away. EEM owns both transitions, so this
+        # path can only observe delivery, never send an SSH command.
+        if self.eem:
+            self._recover()
+
     def tick(self):
         if self.cli:
-            try:
-                self._restore()
-            except Exception as exc:
-                log.warning("IOS XE power recovery pending: %s", reason(exc))
+            self._recover()
         super().tick()

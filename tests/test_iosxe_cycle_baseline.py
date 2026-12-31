@@ -7,6 +7,7 @@ from unittest import mock
 
 from tests import replay
 from tests.test_iosxe_poe import ENV, NAME, Switch, cycle
+import dragoman
 import iosxe_poe as poe
 import snmp
 
@@ -126,6 +127,63 @@ class PinnedTest(unittest.TestCase):
         trigger.trigger.assert_called_once()
         self.assertFalse(self.sw.writes)
         self.assertIsNotNone(agent._pending())
+        self.assertIn("manual review", agent.problem())
+        agent.idle()
+        trigger.trigger.assert_called_once()
+
+    def test_confirmation_while_waiting_for_a_long_noop(self):
+        agent, trigger = self.eem()
+        agent._read_t = self.clock()
+        agent.command(self.request())
+        self.assertEqual(agent._read_t, 0)
+        self.sw.poe("drawn")["1.8"] = 0
+        self.clock.return_value += 5
+        agent.tick()
+        self.assertTrue(agent._pending())
+        t0 = self.clock()
+        beats = []
+
+        def wait(seconds):
+            self.clock.return_value += seconds
+            delta = self.clock() - t0
+            if delta >= 24:
+                self.sw.columns[f"{snmp.IF}.9"]["102"] = 100600
+                self.sw.columns[snmp.UPTIME]["0"] = 100500 + round(100 * delta)
+                self.sw.poe("drawn")["1.8"] = 2000
+            return False
+
+        interval = dragoman.handle({"_type": "noop", "interval": 300}, {}, agent)
+        with mock.patch("dragoman.time.monotonic", side_effect=self.clock):
+            dragoman.pause(interval, mock.Mock(wait=wait), lambda: beats.append(agent._pending()), agent.idle)
+        self.assertEqual(self.clock() - t0, 300)
+        self.assertEqual(beats, [None] * 9)
+        self.assertIsNone(agent.problem())
+        self.assertLess(agent._note()["time"] - t0, poe.EEM_WINDOW)
+        trigger.trigger.assert_called_once()
+        self.assertFalse(self.sw.writes)
+
+    def test_expired_eem_cycle_marks_heartbeat_without_another_request(self):
+        agent, trigger = self.eem()
+        agent.command(self.request())
+        self.clock.return_value += poe.EEM_WINDOW + 1
+        with mock.patch.object(poe.log, "warning") as log:
+            agent.idle()
+            agent.tick()
+            log.assert_called_once()
+        self.assertIn("manual review", agent.problem())
+        self.assertIsNotNone(agent._pending())
+        trigger.trigger.assert_called_once()
+
+    def test_wait_counts_poll_time_and_wakes_early_for_adoption(self):
+        wake, beat, poll = mock.Mock(), mock.Mock(), mock.Mock()
+        wake.wait.side_effect = (False, False)
+        with mock.patch("dragoman.time.monotonic", side_effect=[5, 12]):
+            dragoman.pause(50, wake, beat, poll)
+        self.assertEqual(wake.wait.call_args_list, [mock.call(30), mock.call(13)])
+        wake.wait.side_effect = (True,)
+        dragoman.pause(300, wake, beat, poll)
+        poll.assert_called_once()
+        beat.assert_called_once()
 
     def test_eem_lost_receipt_write_cannot_be_reconstructed_after_restart(self):
         agent, trigger = self.eem()
