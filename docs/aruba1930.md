@@ -72,6 +72,7 @@ On one real HPE Aruba Instant On 1930 **JL686A** (48× 1G Class4 PoE+ + 4× 10G 
 - Live on `3.4.3.0 (1)` (port 2): CPU utilization (`rlCpuUtilDuringLastMinute`), per-port loop protection (`rlLbdPortAdminStatus` via `feature_caps`), forced copper speed/duplex (`100M` full, `100M` half, return to Auto), automatic rollback on `SNMP error 10`, and `rlCopy` save (`3.19 s`)
 - Live on `3.4.3.0 (1)`: global and per-VLAN IGMP snooping off/on sync and `rlCopy` save (`2.95 s`)
 - Live on `3.4.3.0 (1)`: creating a brand-new VLAN (`2`) via UniFi, adding it as tagged on port `2`, removing it from port `2`, read-back, and `rlCopy` save (`3.0 s`)
+- Live on `3.4.3.0 (1)` with 0.27.0-rc.1: after the update the config was held once for the new settings (IGMP snooping, loop protection, port speed) and let through at once, since UniFi matched the switch; after a plain restart nothing was held, and a rename of port `2` from UniFi was applied and saved; port `2` forced to `100M` full and back to Auto, both read back and saved
 
 Tested on the simulated JL686A (`tests/aruba1930_sim.py`) only:
 
@@ -81,5 +82,7 @@ Tested on the simulated JL686A (`tests/aruba1930_sim.py`) only:
 - `ARUBA1930_SAVE=0` reboot revert verification
 - `rlEnv` overheating threshold trigger and fan/PSU fault alert deduplication (live temperature and fan presence verified on `3.4.3.0 (1)`)
 - `loopDetected(3)` warning trigger deduplication
+- The undo of a speed change that stops halfway
+- An SFP+ port that reports less than 10G, as with a 1G module, left alone
 
 Not proven: other 1930 models (8G, 24G, JL686B) or firmware versions, LAG member ports, tagged-only ports via UniFi, `10G` SFP+ forced speed, and SNMPv3.
