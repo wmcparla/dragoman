@@ -82,5 +82,5 @@ RouterOS on two real switches with RouterOS 7.17beta4, a CRS305-1G-4S+ and a CRS
 adopted in UniFi Network 10.6, has run on a virtual MikroTik only.
 
 Horaco on three emulated switches that run the
-vendors' firmware (V1.9, V1.9.1 and V200.1). EdgeSwitch on a simulated one. The others with made-up answers only. None of these on a real switch yet:
+vendors' firmware (V1.9, V1.9.1 and V200.1). EdgeSwitch on a real ES-24-250W, from a Synology, up to the switch adopted in UniFi. The others with made-up answers only. No other on a real switch yet:
 [tell us](https://github.com/wmcparla/dragoman/issues) how it went, right or wrong.

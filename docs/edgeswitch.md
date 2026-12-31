@@ -1,7 +1,7 @@
 # Ubiquiti EdgeSwitch backend
 
-> **Showing and changing work on a real ES-16-XG** with firmware 1.12.2 (issue #83), the only one we have a report of: most of what the agent can set was
-> set there. **Spanning tree, link aggregation, access and trunk mode, PoE and taking a change back have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
+> **Showing and changing work on a real ES-16-XG** with firmware 1.12.2 (issue #83): most of what the agent can set was
+> set there. An ES-24-250W with 1.13.0-lite has been adopted; more about it is not known yet. **Spanning tree, link aggregation, access and trunk mode, PoE and taking a change back have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
 > first, and use a switch whose loss would not hurt.
 
 `DEVICE_BACKEND=edgeswitch` logs in to an EdgeSwitch over SSH, reads it with `show` commands, and shows it in the UniFi
@@ -44,6 +44,21 @@ By hand:
 | ES-24-500W | `US24P500` | US-24-500W |
 | ES-48-500W | `US48P500` | US-48-500W |
 | ES-48-750W | `US48P750` | US-48-750W |
+
+**Set up with 0.26.0 or older?** Setup then chose a UniFi switch without PoE, such as a USW Pro 24. To change that, add the three lines for your switch to `state/switch.env`, and
+`EDGESWITCH_POE=1` to see [PoE](#poe). While changes are off, that only reads.
+
+| EdgeSwitch | `DEVICE_SYSID` |
+|---|---|
+| ES-8-150W | `60675` |
+| ES-16-150W | `60193` |
+| ES-24-250W | `60209` |
+| ES-24-500W | `60210` |
+| ES-48-500W | `60258` |
+| ES-48-750W | `60259` |
+
+`DEVICE_MODEL` and `DEVICE_MODEL_DISPLAY` are in the table above. Start it again, then remove the switch in UniFi and adopt it again: UniFi keeps the old model until then. **Turn changes off first**
+(`EDGESWITCH_APPLY=0`), as a switch that is new in UniFi has every port at its defaults there.
 
 With the container on a Docker bridge network, the controller shows the container's own address (172.18.0.2, say). That is
 harmless: adoption works without it. To show an address the controller can reach, set `DEVICE_IP` (`docs/deploy.md`).

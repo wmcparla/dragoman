@@ -1,7 +1,6 @@
 # On a Synology
 
-> Not tried on a Synology yet: these are the ordinary Docker steps, written for DSM 7.2 and newer. [Tell us](https://github.com/wmcparla/dragoman/issues) how it
-> went, right or wrong.
+> Run on a DS920+, up to a switch adopted in UniFi. [Tell us](https://github.com/wmcparla/dragoman/issues) how it went on yours, right or wrong.
 
 You need a Synology with an Intel, AMD or 64-bit ARM processor that has **Container Manager** in its Package Center (some versions of DSM call it Docker).
 Not affiliated with or endorsed by Synology Inc.
@@ -44,6 +43,15 @@ One container manages one switch.
 7. **Press Adopt** in UniFi, under Devices. Nothing on the switch is changed until you [turn that on](changes.md).
 
 **The other commands in these guides** need the same two things: be in the switch's folder, and put `sudo` in front of `docker`.
+
+## Update
+
+In the switch's folder, put the new version behind `image:` in `compose.yaml`, then start it again. The switch stays adopted.
+
+```sh
+sudo sed -i 's|image: .*|image: ghcr.io/wmcparla/dragoman:0.27.0|' compose.yaml
+sudo docker compose up -d
+```
 
 ## When something is not right
 
