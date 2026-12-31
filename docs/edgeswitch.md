@@ -1,7 +1,7 @@
 # Ubiquiti EdgeSwitch backend
 
 > **Showing and changing work on a real ES-16-XG** with firmware 1.12.2 (issue #83): most of what the agent can set was
-> set there. An ES-24-250W with 1.13.0-lite has been adopted; more about it is not known yet. **Spanning tree, link aggregation, access and trunk mode, PoE and taking a change back have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
+> set there. **A real ES-24-250W is shown**, with its PoE power, on firmware 1.13.0-lite; there is no report yet of changing one. **Spanning tree, link aggregation, access and trunk mode, switching PoE and taking a change back have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
 > first, and use a switch whose loss would not hurt.
 
 `DEVICE_BACKEND=edgeswitch` logs in to an EdgeSwitch over SSH, reads it with `show` commands, and shows it in the UniFi
@@ -185,7 +185,7 @@ A config is refused whole, with the reason in the log, when
 
 ## PoE
 
-Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: we have no report from a switch with PoE yet. The controller then
+Off unless `EDGESWITCH_POE=1`. The power readings work on a real ES-24-250W. Switching PoE is written from the command reference and has run on a simulated switch only. The controller then
 shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. Neither is
 done on the uplink or on a port in `EDGESWITCH_PROTECT`.
 
@@ -228,6 +228,11 @@ On a real ES-16-XG with firmware 1.12.2, adopted by a UniFi OS console as a `USX
 - **changed, with 0.21.0-rc.1**: isolation, with two clients that could not ping each other afterwards, and storm control in percent, in
   packets per second, and off again.
 
+On a real ES-24-250W with firmware 1.13.0-lite, as its owner reports, with 0.27.0 on a Synology:
+
+- **shown**: the switch as a US-24-250W, and the PoE power of its ports;
+- **the topology**: a UniFi switch, a pair of UniFi Building Bridges, the EdgeSwitch behind them, and four UniFi access points behind that, all in the right place.
+
 The parsers read whole recordings correctly:
 
 - from that ES-16-XG on 1.12.2: `show running-config interface` of an isolated port, `show storm-control all`, `show interfaces switchport` (every port in general mode, VLAN 1 only), `show interface
@@ -252,6 +257,6 @@ name, a disabled port, an aggregation of two ports, spanning tree off and an edg
 IGMP snooping, a forced speed and a rate limit. It was also
 upgraded in place from 0.17.1 and from 0.18.0-rc.1; the upgrade itself changed nothing on the switch.
 
-Not proven on a real switch: changing spanning tree, 2.5 Gbit/s set by the agent and a link with a 2.5 Gbit/s module, whether an egress limit or storm control holds the traffic to it, taking a change back, any other
-model, a port-channel with members, ports in access and trunk mode, PoE, seeding with
+Not proven on a real switch: changing spanning tree, 2.5 Gbit/s set by the agent and a link with a 2.5 Gbit/s module, whether an egress limit or storm control holds the traffic to it, taking a change back, any change on another
+model, a port-channel with members, ports in access and trunk mode, switching PoE off or on, seeding with
 `CONTROLLER_URL`, whether the `Burned In MAC Address` reported as `service_mac` is the chassis ID the switch sends over LLDP, and the drawing of the other models above.
