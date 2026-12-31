@@ -467,6 +467,8 @@ the two differ or when the code reads a variable that is not in it.
 | `IOSXE_POE_CONTROL` | `0` | snmp | `1` previews PoE changes on IOS XE. Requires `SNMP_POE=1`, `SNMP_PORTS` listing each ifIndex separately, `SNMP_UPLINK` and `FIRST_PUSH=hold` (`docs/iosxe-poe.md`). |
 | `IOSXE_POE_APPLY` | `0` | snmp | `1` allows PoE changes over SSH on the listed ports after a fresh baseline. Requires `IOSXE_POE_CONTROL=1`. |
 | `IOSXE_POE_ACTIONS` | unset | snmp | Required with `IOSXE_POE_APPLY=1`. Allow `mode` (Auto and Off), `cycle` (restart power) or `both`. |
+| `IOSXE_POE_CYCLE_TARGET` | unset | snmp | Pin one powered device by `entity/group.port/unicast-MAC` when UniFi omits its PoE mode. Requires `IOSXE_POE_APPLY=1`, `IOSXE_POE_ACTIONS=cycle` and one allowed port. Use the measured PSE group and port from SNMP (`docs/iosxe-poe.md`). |
+| `IOSXE_POE_EEM` | `0` | snmp | `1` sends a fixed trigger over SSH to a switch-side EEM applet. Requires `IOSXE_POE_CYCLE_TARGET`, a dedicated privilege level 1 login and a pinned SSH host key (`docs/iosxe-poe.md`). |
 | `IOSXE_POE_PORTS` | unset | snmp | Required with `IOSXE_POE_CONTROL=1`. List each permitted UniFi port, e.g. `2,5`. Exclude the uplink. |
 | `IOSXE_POE_MEMBER` | unset | snmp | Physical stack member (1-8) for `Gi<member>/0/<UniFi port>`. Required with `IOSXE_POE_CONTROL=1`. |
 | `IOSXE_POE_USER` | unset | snmp | Dedicated SSH login on `SNMP_HOST`. Required with `IOSXE_POE_APPLY=1`. |

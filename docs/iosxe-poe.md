@@ -1,7 +1,9 @@
 # Catalyst 3850 inline power over SSH
 
-**Experimental, next release.** Tested with a simulated WS-C3850-48P-S on IOS XE 16.12.11, synthetic SNMP tables
-and a loopback SSH server. No physical power change or live controller has been tested. The separate
+**Experimental, next release.** The agent's SSH path has been tested with a simulated WS-C3850-48P-S on
+IOS XE 16.12.11, synthetic SNMP tables and a loopback SSH server. Two [hardware trials](#hardware-test)
+exercised the cycle path, including a persistent companion with a switch-owned recovery action.
+The integrated agent and unattended fault recovery still need hardware testing. The separate
 [Catalyst backend](cisco.md) is unchanged.
 
 Start with [read-only SNMP](snmp.md). Set `SNMP_POE=1` to see watts. Stop there for monitoring.
@@ -28,7 +30,8 @@ Losing management or the agent between them can leave a device off.
   simple access configuration, no aggregation or custom power profile, a 30 W maximum and either an empty
   port or an IEEE PD of class 0–4. Unknown output and inconsistent readings stop the operation.
 * Protect the management network. SNMPv2c sends the community in clear text. Use a separate restricted SSH identity
-  with switch-side command and interface authorisation. The account must land directly at a privileged prompt.
+  with switch-side command and interface authorisation. The [EEM option](#switch-owned-cycle) needs a level 1
+  account. The direct CLI transport requires the account to land at a privileged prompt.
   It needs session paging control, version and interface checks, inline power and per-interface running-config
   reads, config mode, the selected interface, `power inline auto`, `power inline never` and `end`.
   There is no enable dialog. Keep writes off if you cannot enforce that scope independently.
@@ -68,10 +71,11 @@ Choose `IOSXE_POE_ACTIONS` explicitly and set `IOSXE_POE_APPLY=1` only when read
 | `cycle` | Momentarily remove and restore power on a port delivering power |
 | `both` | Both actions |
 
-After a restart or adoption a fresh controller configuration must match the switch. The agent skips the saved
-configuration. Align the allowed ports in the controller before requesting a change. The first matching push
-records the baseline without changing power. A missing or duplicate mode, a changed mapping, an unexpected
-mode on the switch or multiple mode changes block the request. Realign after a refusal. There is no drift repair.
+By default, after a restart or adoption a fresh controller configuration must match the switch. The agent
+skips the saved configuration. Align the allowed ports in the controller before requesting a change. The first
+matching push records the baseline without changing power. A missing or duplicate mode, a changed mapping,
+an unexpected mode on the switch or multiple mode changes block the request. Realign after a refusal. There is
+no drift repair. The [single-device option](#cycle-only-with-one-pinned-device) below can handle an omitted mode.
 
 * **Mode.** A change on one allowed port from `switch.port.N.poe=auto` to `shutdown` sends `power inline never`.
   Changing it back sends `power inline auto`. Each operation checks the CLI and then the SNMP mode.
@@ -82,16 +86,111 @@ mode on the switch or multiple mode changes block the request. Realign after a r
   The normal pause after confirmed Off is five seconds, plus management latency. Check for renewed delivery
   and device startup separately. A controller accepting a button click does not verify either.
 
+## Cycle only with one pinned device
+
+Some controllers omit `switch.port.N.poe` even when the port has a Power Cycle button. To allow only that
+action for one known device, keep the verified SSH credentials, host key and port map above. Replace the
+preview settings with the following overrides **only after** independently checking the mapping and access
+restrictions. The numbers and locally administered address are examples.
+
+```ini
+FIRST_PUSH=hold
+IOSXE_POE_CONTROL=1
+IOSXE_POE_APPLY=1
+IOSXE_POE_ACTIONS=cycle
+IOSXE_POE_PORTS=3
+IOSXE_POE_CYCLE_TARGET=409/1.7/02:00:00:00:00:0a
+```
+
+`IOSXE_POE_CYCLE_TARGET` is optional. Its fields are the physical entity index, the measured PSE group and
+port separated by a dot, and the device's unicast MAC. The PSE numbers can differ from the stack member
+and front-panel port. Confirm the entity's IF-MIB alias and the PSE row's entity before enabling this option.
+The read view also needs operational link state, Cisco's actual power draw, `dot1dBasePortIfIndex`,
+`dot1dTpFdbPort` and `dot1dTpFdbStatus` on the default bridge.
+
+With that pin, the agent can accept a fresh command without waiting for another configuration push. A saved or
+incoming configuration can block the request. It can never initiate a power change. An explicit Shutdown,
+an unrecognised target profile, a change to the observed profile or a new adoption disarms this option.
+Review the controller and switch settings before restarting the agent. Leave the pin unset for preview,
+multiple permitted ports or any mode changes.
+
+Both `time` and `server_time_in_utc` must be newer than the start of monitoring, no older than 60 seconds
+and at most five seconds ahead of the agent. A fresh SNMP read must identify the exact powered copper port,
+with both its link and the designated uplink up, Auto enabled, delivery reported and measured draw above
+zero and at most 30 W. Exactly one learned address must be present on that bridge port and match the pin.
+An absent, ambiguous or late reading prevents the cut. The MAC check guards against a moved cable.
+Keep the management network and switch-side authorisation restricted.
+
+## Switch-owned cycle
+
+For installations with a separately provisioned Cisco Embedded Event Manager (EEM) policy, add
+`IOSXE_POE_EEM=1` to the pinned, cycle-only configuration above. It defaults to off. The agent does
+not install the applet or change AAA. Use a dedicated user EXEC account. After host-key verification,
+the client requires a `>` prompt and `show privilege` reporting level 1. It requests exactly one fixed
+command, `dgmcyclepN`, with the physical panel number in place of N. The only successful response is
+the echoed command, a line containing `DG` followed by the panel number and `AUTO` (for example, `DG3AUTO` for port 3),
+and the same prompt. No enable secret or generic configuration command is sent.
+
+The switch owner must configure and verify a single exact trigger. Match the authenticated user and
+source, enforce a cooldown and independently confirm the permitted interface, connected device,
+access mode and simple Auto power profile before any change. Never interpolate operator input into
+configuration commands. The switch must own both transitions, including the delay and Auto readback.
+Test these checks first with a policy that has no power actions. Check independent recovery access.
+
+The EEM transport needs IF-MIB `ifLastChange` and `sysUpTime.0`. It journals the request before sending
+it and records the exact switch acknowledgement separately. Within 120 seconds of recording the request,
+the agent must verify a new link transition, continuous switch uptime and restored delivery to the same
+endpoint. The switch and local elapsed times may differ by up to five seconds. A missing acknowledgement,
+counter wrap, switch restart or expired window leaves the request pending for manual inspection. A live
+device alone cannot establish that a cycle ran. The EEM transport never retries the command or sends a
+separate restore request. Do not switch transports to resolve pending work.
+
 ## Interruption and rollback
 
 Keep the state directory private, writable and persistent. Before a cycle cuts power, the agent records the
-pinned target in `iosxe-poe-cycle.json`. During recovery it can restore Auto only with cycle permission on
-the same host, key and physical port. After Auto is observed it checks delivery without repeating the write.
-A pending cycle blocks further changes. A missing or unreadable state directory can defeat recovery.
+pinned target in `iosxe-poe-cycle.json`. During recovery the direct CLI transport can restore Auto only with cycle permission on
+the same host, key and physical port. A pinned cycle also requires the original endpoint pin and mapping.
+After Auto is observed the agent checks delivery without repeating the write. With a pinned device,
+the journal stays in `checking` until the watt reading is positive, the links are up and the switch has
+relearned the original MAC as the port's only client. Later agent ticks repeat only SNMP reads for this check.
+A slow meter or a device still booting does not trigger another cut. A pending cycle blocks further
+changes. A missing or unreadable state directory can defeat recovery.
 
 If a cycle stalls, stop competing changes. Verify the original port and power profile from the console.
 If intervention is necessary, stop the writer, inspect the running configuration and restore the recorded
 mode manually on that port. Confirm power, the connected device and the running configuration before saving
-anything. Keep the journal for diagnosis. For read-only operation, disable both IOS XE switches
-(`IOSXE_POE_APPLY=0` and `IOSXE_POE_CONTROL=0`), remove the SSH credentials and restart only the agent.
+anything. Keep the journal for diagnosis. For read-only operation, unset `IOSXE_POE_CYCLE_TARGET`,
+disable `IOSXE_POE_EEM`, `IOSXE_POE_APPLY` and `IOSXE_POE_CONTROL`, remove the SSH credentials and restart only the agent.
 Disabling the feature does not undo an existing Off or recover an unfinished cycle.
+
+## Hardware test
+
+UniFi Network 11.1.65 on UniFi OS sent one `power-cycle` command for a spare IEEE class 0 camera on a
+WS-C3850-48P running IOS XE 16.12.11. The installed agent remained read-only. A one-shot harness reused
+the command checks, CLI parsers, journal and readbacks. An operator confirmed the baseline and elevated
+the SSH session interactively. An independent timer restored Auto.
+
+The meter went from 2.17 W to zero. Auto was confirmed 5.34 seconds after the Off command, including
+management latency. The switch reported delivery while the meter still read zero on two polls. The first
+positive sample came about 19 seconds after Auto. Within 30 seconds the original device accepted a TCP
+connection to its RTSP port. No other active interface's last-change counter advanced.
+
+The harness finished in `checking`. Independent observations confirmed recovery.
+
+### Switch-owned cycle on the same hardware
+
+The controller omitted the explicit port PoE mode. A separately deployed local companion consumed the
+adopted read-only agent's fresh command. It used the pinned endpoint checks, the level 1 SSH trigger and
+the delivery checks from this change, with its own journal and site-specific EEM policy. The switch
+validated the caller, source, interface, access profile, single learned endpoint and current power mode.
+An inert policy passed first. The active policy handled both Off and Auto locally.
+
+One operator click produced one submission. Independent CLI samples showed Off and then Auto 5.14 seconds
+apart. The switch acknowledged Auto. The companion verified positive draw, a new link and the same
+learned endpoint about 24 seconds later. The endpoint accepted a connection on its RTSP port. The other
+powered device kept receiving power and none of the six other active links changed. The controller
+subsequently displayed 2.28 W on the target. These are observations from one cycle, not timing guarantees.
+
+This trial did not exercise the integrated agent's complete inform loop, restart during a cycle, general
+mode changes or other switch models. A local operator supervised the test. The companion, operational
+credentials and switch policy are site-specific and excluded from this change.

@@ -189,6 +189,11 @@ def iosxe_poe_ports(v):
         raise ValueError("must be distinct copper port numbers from 1 to 48")
 
 
+def iosxe_poe_cycle_target(v):
+    from iosxe_poe import CycleTarget
+    CycleTarget.parse(v)
+
+
 def ssh_fingerprint(v):
     # OpenSSH prints 32 bytes in unpadded base64. The last character has only four data bits.
     if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]", v):
@@ -812,6 +817,13 @@ SPEC = [
             "`1` allows PoE changes over SSH on the listed ports after a fresh baseline. Requires `IOSXE_POE_CONTROL=1`."),
     Setting("IOSXE_POE_ACTIONS", None, "snmp", choice("mode", "cycle", "both"),
             "Required with `IOSXE_POE_APPLY=1`. Allow `mode` (Auto and Off), `cycle` (restart power) or `both`."),
+    Setting("IOSXE_POE_CYCLE_TARGET", None, "snmp", iosxe_poe_cycle_target,
+            "Pin one powered device by `entity/group.port/unicast-MAC` when UniFi omits its PoE mode. "
+            "Requires `IOSXE_POE_APPLY=1`, `IOSXE_POE_ACTIONS=cycle` and one allowed port. "
+            "Use the measured PSE group and port from SNMP (`docs/iosxe-poe.md`)."),
+    Setting("IOSXE_POE_EEM", "0", "snmp", flag,
+            "`1` sends a fixed trigger over SSH to a switch-side EEM applet. Requires `IOSXE_POE_CYCLE_TARGET`, "
+            "a dedicated privilege level 1 login and a pinned SSH host key (`docs/iosxe-poe.md`)."),
     Setting("IOSXE_POE_PORTS", None, "snmp", iosxe_poe_ports,
             "Required with `IOSXE_POE_CONTROL=1`. List each permitted UniFi port, e.g. `2,5`. Exclude the uplink."),
     Setting("IOSXE_POE_MEMBER", None, "snmp", choice("1", "2", "3", "4", "5", "6", "7", "8"),
@@ -942,6 +954,15 @@ def _check_iosxe_poe(env, errors):
     # envfile.general has already mapped SWITCH_PASSWORD to SNMP_COMMUNITY. SNMPv2c sends it in clear text.
     if env.get("IOSXE_POE_PASSWORD") and env["IOSXE_POE_PASSWORD"] == env.get("SNMP_COMMUNITY"):
         errors.append("IOSXE_POE_PASSWORD: choose a separate SSH password from SNMP_COMMUNITY (SWITCH_PASSWORD)")
+    if env.get("IOSXE_POE_EEM") == "1" and not env.get("IOSXE_POE_CYCLE_TARGET"):
+        errors.append("IOSXE_POE_EEM=1 requires IOSXE_POE_CYCLE_TARGET")
+    if env.get("IOSXE_POE_CYCLE_TARGET"):
+        for name, required in (("IOSXE_POE_CONTROL", "1"), ("IOSXE_POE_APPLY", "1"), ("IOSXE_POE_ACTIONS", "cycle")):
+            if env.get(name) != required:
+                errors.append(f"IOSXE_POE_CYCLE_TARGET requires {name}={required}")
+        # PSE indexes can differ from the stack member and front-panel port. The backend checks the live mapping.
+        if len(portcfg.port_numbers(env.get("IOSXE_POE_PORTS") or "")) != 1:
+            errors.append("IOSXE_POE_CYCLE_TARGET requires exactly one port in IOSXE_POE_PORTS")
     if env.get("IOSXE_POE_CONTROL") != "1":
         if env.get("IOSXE_POE_APPLY") == "1":
             errors.append("IOSXE_POE_APPLY=1: not possible without IOSXE_POE_CONTROL=1")
