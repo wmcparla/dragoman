@@ -22,6 +22,7 @@ def make(kind, state_dir, mac=None):
     where = CLASSES.get(kind)
     if kind == "snmp":
         where = ("gs348t", "GS348TBackend") if os.environ.get("GS348T_CONTROL", "0") == "1" else \
+            ("iosxe_poe", "IosXePoeBackend") if os.environ.get("IOSXE_POE_CONTROL", "0") == "1" else \
             ("catalyst", "CatalystBackend") if os.environ.get("CATALYST_CONTROL", "0") == "1" else \
             ("aruba1930", "Aruba1930Backend") if os.environ.get("ARUBA1930_CONTROL", "0") == "1" else ("snmp", "SnmpBackend")
     return getattr(importlib.import_module(where[0]), where[1])(state_dir, mac=mac) if where else None

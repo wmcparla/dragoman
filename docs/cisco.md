@@ -5,6 +5,9 @@
 `examples/switch-a.env` is a whole example, for a 3850.
 [The setup command](setup.md) asks for what it needs and finds the ports.
 
+For PoE alone on a 3850, see the separate [SNMP and SSH option](iosxe-poe.md), tested on a simulator only.
+The RESTCONF backend described here still leaves inline power alone.
+
 > **It needs IOS XE with RESTCONF.** A Catalyst with classic IOS (2960, 2960-X, 3560, 3750 and other older models) has none, and every
 > read ends in `HTTP Error 404`. Use the show-only SNMP backend for those: [`docs/snmp.md`](snmp.md).
 

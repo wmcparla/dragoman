@@ -667,7 +667,7 @@ def take_mgmt(mgmt, state, backend, sent, lock):
 def record(reply, state, backend):
     """Keep every non-noop reply for reading: messages.jsonl (secrets redacted), and with DEVICE_CFG_HISTORY=N the
     last N system_cfg texts under cfg/ (what backend.keep() leaves of them, secrets redacted too) so successive versions can be compared. Only the
-    current config, system_cfg.txt, is kept whole: the agent applies it again at start."""
+    current config, system_cfg.txt, is kept whole for site logins and backends that reapply it at start."""
     entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "cfgversion_before": state["cfgversion"],
              "reply": redact({k: v for k, v in reply.items() if k != "system_cfg"})}
     if "system_cfg" in reply and CFG_HISTORY:
@@ -983,8 +983,9 @@ def main():
             if ports.keep(text) != text:
                 save_text("system_cfg.txt", ports.keep(text))   # kept by an agent that saved more
             AUTH.configure(text)
-            if lifecycle.outdated(text, ports.offers, state.get("offers")):
-                log.info("the saved config is from before this backend offered all it does now; asking the controller for a new one")
+            # An old PoE mode must never count as the first push after a restart.
+            if getattr(ports, "skip_saved_config", False) or lifecycle.outdated(text, ports.offers, state.get("offers")):
+                log.info("skipping saved config; asking the controller for a fresh one")
                 state["cfgversion"] = "?"
                 state.pop("pending_cfg", None)
                 save_state(state)

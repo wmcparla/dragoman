@@ -23,7 +23,7 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "IOSXE_POE_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -179,6 +179,25 @@ def index_list(v):
         lo, _, hi = part.partition("-")
         if not int(lo) <= int(hi or lo) < int(lo) + 128:
             raise ValueError(f"{part} is not a rising range of at most 128 interfaces")
+
+
+def iosxe_poe_ports(v):
+    if not re.fullmatch(r"[1-9][0-9]?(,[1-9][0-9]?)*", v):
+        raise ValueError("list each port separately, e.g. 2,5")
+    ports = portcfg.port_numbers(v)
+    if len(ports) != len(v.split(",")) or max(ports) > 48:
+        raise ValueError("must be distinct copper port numbers from 1 to 48")
+
+
+def ssh_fingerprint(v):
+    # OpenSSH prints 32 bytes in unpadded base64. The last character has only four data bits.
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]", v):
+        raise ValueError("must be an OpenSSH SHA256 fingerprint, including SHA256:")
+
+
+def ssh_login_field(v):
+    if not v.isprintable():
+        raise ValueError("must not contain control characters")
 
 
 def icx_list(v):
@@ -753,8 +772,9 @@ SPEC = [
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("SNMP_POE", "0", "snmp", flag,
-            "`1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which work only on a Catalyst with `CATALYST_APPLY=1` "
-            "or an Aruba Instant On 1930 with `ARUBA1930_APPLY=1` (`docs/snmp.md`, \"PoE\")."),
+            "`1` shows PoE. PoE Off and Power Cycle require `CATALYST_APPLY=1` on classic IOS, `ARUBA1930_APPLY=1` "
+            "on an Aruba Instant On 1930 or `IOSXE_POE_APPLY=1` "
+            "on supported IOS XE ports."),
     # Changing a Netgear GS348T, on top of the SNMP backend
     Setting("GS348T_CONTROL", "0", "snmp", choice("0", "1"),
             "`1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`)."),
@@ -784,6 +804,26 @@ SPEC = [
             "Ports that must never change, e.g. `3,5-7`: a config that would change one is refused.", empty_ok=True),
     Setting("CATALYST_MAX_PORTS", "8", "snmp", integer(1, 52),
             "Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once."),
+    # IOS XE PoE only, with read-only SNMP and pinned SSH
+    Setting("IOSXE_POE_CONTROL", "0", "snmp", flag,
+            "`1` previews PoE changes on IOS XE. Requires `SNMP_POE=1`, `SNMP_PORTS` listing each ifIndex separately, `SNMP_UPLINK` and "
+            "`FIRST_PUSH=hold` (`docs/iosxe-poe.md`)."),
+    Setting("IOSXE_POE_APPLY", "0", "snmp", flag,
+            "`1` allows PoE changes over SSH on the listed ports after a fresh baseline. Requires `IOSXE_POE_CONTROL=1`."),
+    Setting("IOSXE_POE_ACTIONS", None, "snmp", choice("mode", "cycle", "both"),
+            "Required with `IOSXE_POE_APPLY=1`. Allow `mode` (Auto and Off), `cycle` (restart power) or `both`."),
+    Setting("IOSXE_POE_PORTS", None, "snmp", iosxe_poe_ports,
+            "Required with `IOSXE_POE_CONTROL=1`. List each permitted UniFi port, e.g. `2,5`. Exclude the uplink."),
+    Setting("IOSXE_POE_MEMBER", None, "snmp", choice("1", "2", "3", "4", "5", "6", "7", "8"),
+            "Physical stack member (1-8) for `Gi<member>/0/<UniFi port>`. Required with `IOSXE_POE_CONTROL=1`."),
+    Setting("IOSXE_POE_USER", None, "snmp", ssh_login_field,
+            "Dedicated SSH login on `SNMP_HOST`. Required with `IOSXE_POE_APPLY=1`."),
+    Setting("IOSXE_POE_PASSWORD", None, "snmp", ssh_login_field,
+            "SSH password for `IOSXE_POE_APPLY=1`. Keep it in an env file. It must differ from `SNMP_COMMUNITY` "
+            "(`SWITCH_PASSWORD`), which travels in clear text.", secret=True),
+    Setting("IOSXE_POE_HOST_KEY", None, "snmp", ssh_fingerprint,
+            "The switch's SSH host key fingerprint in OpenSSH `SHA256:...` form, verified independently. "
+            "Required with `IOSXE_POE_APPLY=1`."),
     # Changing an HPE Aruba Instant On 1930, on top of the SNMP backend
     Setting("ARUBA1930_CONTROL", "0", "snmp", choice("0", "1"),
             "`1` lets the controller change an HPE Aruba Instant On 1930: VLANs, port on or off, port names, PoE (`docs/aruba1930.md`)."),
@@ -896,6 +936,48 @@ OPTIONAL = {
                           "loop-protection", "port-security", "dhcp-snooping", "acl-ip",
                           "lldp-med", "jumbo", "dot1x", "qos-profile"}),
 }
+
+
+def _check_iosxe_poe(env, errors):
+    # envfile.general has already mapped SWITCH_PASSWORD to SNMP_COMMUNITY. SNMPv2c sends it in clear text.
+    if env.get("IOSXE_POE_PASSWORD") and env["IOSXE_POE_PASSWORD"] == env.get("SNMP_COMMUNITY"):
+        errors.append("IOSXE_POE_PASSWORD: choose a separate SSH password from SNMP_COMMUNITY (SWITCH_PASSWORD)")
+    if env.get("IOSXE_POE_CONTROL") != "1":
+        if env.get("IOSXE_POE_APPLY") == "1":
+            errors.append("IOSXE_POE_APPLY=1: not possible without IOSXE_POE_CONTROL=1")
+        return
+    for name in ("GS348T_CONTROL", "CATALYST_CONTROL", "CATALYST_SAVE", "ARUBA1930_CONTROL", "ARUBA1930_SAVE", "CISCO_REPIN"):
+        if env.get(name) == "1":
+            errors.append(f"{name}=1: not possible with IOSXE_POE_CONTROL=1")
+    for name in ("GS348T_WRITE_COMMUNITY", "CATALYST_WRITE_COMMUNITY", "ARUBA1930_WRITE_COMMUNITY"):
+        if env.get(name):
+            errors.append(f"{name}: remove all SNMP write credentials with IOSXE_POE_CONTROL=1")
+    if env.get("FIRST_PUSH", "hold") != "hold":
+        errors.append("FIRST_PUSH: IOSXE_POE_CONTROL=1 requires hold")
+    if env.get("SNMP_POE") != "1":
+        errors.append("SNMP_POE=1: required with IOSXE_POE_CONTROL=1")
+    for name in ("IOSXE_POE_MEMBER", "IOSXE_POE_PORTS"):
+        if not env.get(name):
+            errors.append(f"{name}: required with IOSXE_POE_CONTROL=1")
+    if env.get("IOSXE_POE_APPLY") == "1":
+        for name in ("IOSXE_POE_ACTIONS", "IOSXE_POE_USER", "IOSXE_POE_PASSWORD", "IOSXE_POE_HOST_KEY"):
+            if not env.get(name):
+                errors.append(f"{name}: required with IOSXE_POE_APPLY=1")
+
+    # The allowlist and uplink are UniFi port numbers. SNMP_PORTS lists ifIndexes in that order.
+    spec = env.get("SNMP_PORTS", "auto")
+    if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", spec):
+        errors.append("SNMP_PORTS: list each positive ifIndex separately with IOSXE_POE_CONTROL=1")
+        return
+    indexes = spec.split(",")
+    if len(set(indexes)) != len(indexes) or any(int(i) > 2147483647 for i in indexes):
+        errors.append("SNMP_PORTS: IOSXE_POE_CONTROL=1 needs distinct positive ifIndexes (1-2147483647)")
+    uplink = int(env.get("SNMP_UPLINK") or 0)
+    if not 1 <= uplink <= len(indexes):
+        errors.append("SNMP_UPLINK: name the uplink in SNMP_PORTS with IOSXE_POE_CONTROL=1")
+    ports = portcfg.port_numbers(env.get("IOSXE_POE_PORTS", ""))
+    if uplink in ports or any(p > len(indexes) for p in ports):
+        errors.append("IOSXE_POE_PORTS: select mapped ports only and exclude SNMP_UPLINK")
 
 
 def validate(env):
@@ -1075,6 +1157,7 @@ def validate(env):
                 errors.append(f"SNMP_UPLINK: required with {name}_CONTROL=1 (the port that is never cut off)")
         if sum(env.get(f"{name}_CONTROL") == "1" for name in ("GS348T", "CATALYST", "ARUBA1930")) > 1:
             errors.append("GS348T_CONTROL, CATALYST_CONTROL and ARUBA1930_CONTROL: set only one")
+        _check_iosxe_poe(env, errors)
     if backend == "mobilityexpress":
         import identity
         model = env.get("DEVICE_MODEL", BY_NAME["DEVICE_MODEL"].default)

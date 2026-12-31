@@ -451,7 +451,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
 | `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
 | `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
-| `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which work only on a Catalyst with `CATALYST_APPLY=1` or an Aruba Instant On 1930 with `ARUBA1930_APPLY=1` (`docs/snmp.md`, "PoE"). |
+| `SNMP_POE` | `0` | snmp | `1` shows PoE. PoE Off and Power Cycle require `CATALYST_APPLY=1` on classic IOS, `ARUBA1930_APPLY=1` on an Aruba Instant On 1930 or `IOSXE_POE_APPLY=1` on supported IOS XE ports. |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |
 | `GS348T_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `GS348T_CONTROL=1`. |
 | `GS348T_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `GS348T_APPLY=1`; keep it in an env file. |
@@ -464,6 +464,14 @@ the two differ or when the code reads a variable that is not in it.
 | `CATALYST_SAVE` | `0` | snmp | `1` saves the switch's config after a change, everything it runs included. `0`: a restart of the switch brings back what was saved before. |
 | `CATALYST_PROTECT` | unset | snmp | Ports that must never change, e.g. `3,5-7`: a config that would change one is refused. |
 | `CATALYST_MAX_PORTS` | `8` | snmp | Refuse a config that changes the untagged VLAN, the kind (access or trunk) or the state of more ports than this at once. |
+| `IOSXE_POE_CONTROL` | `0` | snmp | `1` previews PoE changes on IOS XE. Requires `SNMP_POE=1`, `SNMP_PORTS` listing each ifIndex separately, `SNMP_UPLINK` and `FIRST_PUSH=hold` (`docs/iosxe-poe.md`). |
+| `IOSXE_POE_APPLY` | `0` | snmp | `1` allows PoE changes over SSH on the listed ports after a fresh baseline. Requires `IOSXE_POE_CONTROL=1`. |
+| `IOSXE_POE_ACTIONS` | unset | snmp | Required with `IOSXE_POE_APPLY=1`. Allow `mode` (Auto and Off), `cycle` (restart power) or `both`. |
+| `IOSXE_POE_PORTS` | unset | snmp | Required with `IOSXE_POE_CONTROL=1`. List each permitted UniFi port, e.g. `2,5`. Exclude the uplink. |
+| `IOSXE_POE_MEMBER` | unset | snmp | Physical stack member (1-8) for `Gi<member>/0/<UniFi port>`. Required with `IOSXE_POE_CONTROL=1`. |
+| `IOSXE_POE_USER` | unset | snmp | Dedicated SSH login on `SNMP_HOST`. Required with `IOSXE_POE_APPLY=1`. |
+| `IOSXE_POE_PASSWORD` | unset | snmp | SSH password for `IOSXE_POE_APPLY=1`. Keep it in an env file. It must differ from `SNMP_COMMUNITY` (`SWITCH_PASSWORD`), which travels in clear text. |
+| `IOSXE_POE_HOST_KEY` | unset | snmp | The switch's SSH host key fingerprint in OpenSSH `SHA256:...` form, verified independently. Required with `IOSXE_POE_APPLY=1`. |
 | `ARUBA1930_CONTROL` | `0` | snmp | `1` lets the controller change an HPE Aruba Instant On 1930: VLANs, port on or off, port names, PoE (`docs/aruba1930.md`). |
 | `ARUBA1930_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `ARUBA1930_CONTROL=1`. |
 | `ARUBA1930_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `ARUBA1930_APPLY=1`; keep it in an env file. |
