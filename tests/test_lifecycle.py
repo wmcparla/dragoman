@@ -169,6 +169,23 @@ class CfgversionTest(AgentCase):
         self.assertEqual(b.calls, 1)
         self.assertEqual(self.state["applied_cfg"], "v2")
 
+    def test_a_config_from_before_a_forget_or_an_adoption_is_applied_again(self):
+        """The version was applied once, but not since: a mgmt_cfg that claims it must not have its config skipped."""
+        for what in ("forget", "adoption"):
+            with self.subTest(what):
+                b = Backend(True, True)
+                b.forgotten = lambda: None
+                self.state.update(authkey=KEY, adopted=True)
+                self.push(f"v2-{what}", b)
+                if what == "forget":
+                    dragoman.handle({"_type": "setdefault"}, self.state, b)
+                    self.state.update(authkey=KEY, adopted=True)
+                else:
+                    dragoman.adopted(b, self.state)
+                dragoman.handle({"_type": "setparam", "mgmt_cfg": f"cfgversion=v2-{what}\n"}, self.state, b)
+                self.push(f"v2-{what}", b)
+                self.assertEqual(b.calls, 2)
+
     def test_going_back_to_the_applied_version_restores_what_the_backend_works_towards(self):
         """Refuse a port rename (v2), go back to v1, and let the drift check run for 20 minutes: the port keeps v1's
         name. With v1 skipped, the backend still worked towards v2 and renamed the port at 600 s while the agent

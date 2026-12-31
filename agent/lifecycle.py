@@ -186,6 +186,8 @@ class ConfigApply:
         that failed."""
         p = self.pending
         if version and not (p and p.get("cfgversion") == version):
+            if version != self.state.get("cfgversion"):
+                self.state.pop("applied_cfg", None)   # from before a Forget or a new adoption, it says nothing about this one
             self.state["cfgversion"] = version
 
     def report(self):
