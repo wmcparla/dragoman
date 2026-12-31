@@ -166,6 +166,10 @@ jobs:
           grep -q "CISCO_APPLY='yes': must be 0 or 1" err.txt
           docker run --rm --entrypoint python dragoman:ci -c "import glob, importlib; [importlib.import_module(f[:-3]) for f in sorted(glob.glob('*.py'))]"
           test "$(docker image inspect -f '{{.Config.User}}' dragoman:ci)" = "1000:1000"
+      - name: Setup and start, as the users people run it as
+        run: |
+          shellcheck tests/image_users.sh
+          tests/image_users.sh dragoman:ci
       # The image's operating-system packages (pip-audit covers only Python's): any HIGH or CRITICAL advisory that has
       # a fixed version fails the job. Ones with no fix yet are not counted; the base image's next build takes them.
       # trivy is pinned by version and checksum; update both by hand from its release's checksums file.

@@ -14,7 +14,8 @@ example settings in `examples/` pass the check.
 ## The image
 
 CI (`.github/workflows/ci.yml`) builds the amd64 image, runs it once with a wrong setting (it must exit 78 and name
-it), imports every module in it, checks it runs as uid 1000 and scans its operating-system packages with trivy (a
+it), imports every module in it, checks it runs as uid 1000, starts it as people do (`tests/image_users.sh`: the setup command as uid 1000, as
+1026:100 like on a Synology and as root, each with the `compose.yaml` it wrote, and with the options of the Unraid template, reading a simulated EdgeSwitch) and scans its operating-system packages with trivy (a
 HIGH or CRITICAL advisory that has a fix fails the job), then builds amd64 and arm64 together. The Python packages are
 checked with pip-audit in the test job. Both also run weekly. By hand:
 
