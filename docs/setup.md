@@ -61,7 +61,8 @@ asks for the password; from then on the agent accepts only that one. To compare 
 Without a `DEVICE_MAC`, the agent asks these switches at its first start too, so a setup by hand or on Unraid needs no more than the switch's address, login and uplink.
 
 - **`DEVICE_MAC`:** a Ubiquiti prefix and three bytes of its own. Where the switch gives a MAC or serial number of its own, it always gets the same one; otherwise it is made up once.
-- **`DEVICE_MODEL`**, its name and `DEVICE_SYSID`: the smallest UniFi switch in the agent's list with at least as many ports.
+- **`DEVICE_MODEL`**, its name and `DEVICE_SYSID`: the smallest UniFi switch in the agent's list with at least as many ports. An EdgeSwitch with PoE gets
+  [the UniFi switch with the same ports](edgeswitch.md#running-it).
 - **RouterOS:** [the ports and the bridge](routeros.md#what-it-finds-itself) as well.
 - **Catalyst** (`CISCO_PORTS`): the gigabit and 10 gigabit ports, without those the switch calls "not present", which belong to uplink modules it does not have. A stack is not guessed.
 - **Juniper** (`JUNOS_PORTS`): the ports it has an interface for, and the empty SFP+ cages from `show chassis fpc pic-status`. A QSFP port without an interface is left out,

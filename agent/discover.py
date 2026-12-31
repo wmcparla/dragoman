@@ -33,6 +33,10 @@ MODELS = ((5, "USFXG", "USW-Flex-XG", 60736), (8, "USL8LP", "USW-Lite-8-PoE", 60
           (16, "USXG", "US-16-XG", 60192), (18, "USPM16P", "USW-Pro-Max-16-PoE", 60784), (26, "US24PRO2", "USW-Pro-24", 60215),
           (28, "USPH24P", "USW-Pro-HD-24-PoE", 60786), (32, "USAGGPRO", "USW-Pro-Aggregation", 60199),
           (52, "US48PRO2", "USW-Pro-48", 60264))
+# The UniFi switch with the same ports, PoE and all, by the name an EdgeSwitch gives itself (docs/edgeswitch.md).
+TWINS = {"ES-8-150W": (10, "US8P150", "US-8-150W", 60675), "ES-16-150W": (18, "US16P150", "US-16-150W", 60193),
+         "ES-24-250W": (26, "US24P250", "US-24-250W", 60209), "ES-24-500W": (26, "US24P500", "US-24-500W", 60210),
+         "ES-48-500W": (52, "US48P500", "US-48-500W", 60258), "ES-48-750W": (52, "US48P750", "US-48-750W", 60259)}
 # The backends that find their ports themselves, so that a reading says enough. RouterOS has more to find (below).
 READING = ("swos", "swos_full", "tplink", "zyxel", "netgear_web", "horaco", "rtlplayground", "fastiron", "edgeswitch", "sg350", "snmp")
 SILENT = {errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, errno.ETIMEDOUT}
@@ -50,6 +54,7 @@ class Look(NamedTuple):
     ports: list                # (UniFi number, the switch's name for it, Mbit/s or 0 without a link, clients)
     uplink: Optional[int]      # the port the agent would take for the uplink
     chassis: Optional[str]     # the MAC it sends over LLDP, if the backend knows
+    model: str = ""            # what the switch calls itself, if the backend knows
 
 
 def wanted(env):
@@ -144,7 +149,10 @@ def identity_of(board, ethernet):
     return hashlib.sha256(b"dragoman:" + own.encode()).hexdigest()
 
 
-def model_for(count):
+def model_for(count, switch=""):
+    """The UniFi switch to be shown as. Its twin only with the twin's number of ports: a shorter list may number them otherwise."""
+    if switch in TWINS and TWINS[switch][0] == count:
+        return TWINS[switch][1:]
     for ports, *model in MODELS:
         if ports >= count:
             return model
@@ -205,7 +213,7 @@ def look(env, state_dir, chassis=None):
         likely = uplink.Guess().pick(rows, getattr(b, "gateways", ()), getattr(b, "kinds", {}))
         names = list(b.ports) if len(b.ports) == len(rows) else [""] * len(rows)
         return Look([(r["port_idx"], n, r["speed"] if r["up"] else 0, r["mac_table_count"]) for r, n in zip(rows, names)],
-                    likely and likely["port_idx"], b.chassis or chassis)
+                    likely and likely["port_idx"], b.chassis or chassis, b.hardware()[0])
 
 
 def vlans(env, state_dir):
@@ -332,7 +340,7 @@ def complete(env, state_dir, say, reach=patiently):
                 seen = reach(lambda: look(env, state_dir), say)
             say("UniFi's port numbers: " + ", ".join(f"{i} is {n or 'port ' + str(i)}" + (f" ({mbps} Mbit/s)" if mbps else "") for i, n, mbps, _ in seen.ports))
             own = hashlib.sha256(b"dragoman:" + seen.chassis.encode()).hexdigest() if seen.chassis else ""
-            found = {"DEVICE_MAC": mac_from(own or secrets.token_hex(3)), **model_settings(env, len(seen.ports)),
+            found = {"DEVICE_MAC": mac_from(own or secrets.token_hex(3)), **model_settings(env, len(seen.ports), seen.model),
                      **({LISTED[kind]: ports} if ports else {})}
         if kept and own and kept["switch"] and kept["switch"] != own:
             raise Stop(f"another switch answers at {host} than the one this state folder is for; give each switch a folder of its own")
@@ -350,11 +358,11 @@ def mac_from(digits):
     return ":".join([OUI, digits[:2], digits[2:4], digits[4:6]])
 
 
-def model_settings(env, count):
+def model_settings(env, count, switch=""):
     """DEVICE_MODEL and what belongs to it, for this many ports; nothing when the model is set."""
     if env.get("DEVICE_MODEL"):
         return {}
-    code, display, sysid = model_for(count)
+    code, display, sysid = model_for(count, switch)
     return {"DEVICE_MODEL": code, "DEVICE_MODEL_DISPLAY": display, "DEVICE_SYSID": str(sysid)}
 
 

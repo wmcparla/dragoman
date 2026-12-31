@@ -241,6 +241,17 @@ class Reading(Case):
         seen = discover.look(env, self.dir)
         self.assertEqual((len(seen.ports), [p[0] for p in seen.ports if p[2]]), (16, [6, 13]))
 
+    def test_an_edgeswitch_with_poe_is_shown_as_its_twin(self):
+        from tests.edgeswitch_sim import EdgeSwitch
+        switch = EdgeSwitch()
+        seen = discover.look(self.env(switch), self.dir)
+        self.assertEqual(seen.model, "ES-16-XG")
+        ports = [(i, f"0/{i}", 0, 0) for i in range(1, 27)]
+        with mock.patch.object(discover, "look", return_value=seen._replace(ports=ports, model="ES-24-250W")):
+            env = self.env(switch)
+            code, out = self.begin(env)
+        self.assertEqual((code, env["DEVICE_MODEL"], env["DEVICE_MODEL_DISPLAY"], env["DEVICE_SYSID"]), (None, "US24P250", "US-24-250W", "60209"), out)
+
     def test_a_wrong_password_is_tried_once(self):
         from tests.edgeswitch_sim import EdgeSwitch
         with mock.patch.object(discover.time, "sleep", side_effect=AssertionError("tried again")):
@@ -289,6 +300,13 @@ class Pure(unittest.TestCase):
             self.assertTrue(identity.fields(code))
             self.assertGreater(sysid, 60000)
         self.assertEqual(discover.model_for(26)[0], "US24PRO2")
+
+    def test_twins_are_known_and_need_all_their_ports(self):
+        for name, (count, code, display, sysid) in discover.TWINS.items():
+            self.assertTrue(identity.fields(code).get("kernel_version"))
+            self.assertEqual(list(discover.model_for(count, name)), [code, display, sysid])
+            self.assertEqual(discover.model_for(count - 1, name), discover.model_for(count - 1))
+        self.assertEqual(discover.model_for(26, "ES-24-Lite")[0], "US24PRO2")
 
 
 if __name__ == "__main__":
