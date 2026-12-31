@@ -6,13 +6,16 @@ own `/etc/config/network`. It is a separate program from the Python agent (`agen
 static binary fits on the switch, and its source is `switch/`, its own Go module.
 
 Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x, RTL839x, RTL930x and RTL931x. **We know
-of one switch that runs it**: an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
+of two switches that run it.** The first is an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
 (UniFi Network 11.2) since 2026-12-23. "Proven on hardware" and "Not proven", below, say what has and has not been
-checked there. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
+checked on that one. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
 what it finds is right on that switch, and has otherwise been checked only on fake switches in the tests and in an OpenWrt
 virtual machine.
 
-That switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board support is proposed upstream in
+The second is a XikeStor SKS8300-8X (RTL9303, eight SFP+ cages), reported by its owner on 2026-12-31: adopted and applying
+its config, its features accepted by the driver but not measured ("Reported by others", below).
+
+The first switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board support is proposed upstream in
 [openwrt/openwrt#27841](https://github.com/openwrt/openwrt/pull/27841).
 
 ## How it differs from the Python agent
@@ -35,17 +38,18 @@ system log (`logread -e dragoman`).
 1. Download the binary for the switch's processor from the [latest release](https://github.com/wmcparla/dragoman/releases/latest). Every
    Realtek switch uses `dragoman-switch-linux-mips-softfloat`.
 2. Copy it to the switch's `/tmp`, make it executable and run it with `-probe`, which changes nothing.
-3. Install it with its service and settings file. Leave `apply '0'`, adopt the switch in UniFi ("Adoption", below), and set its ports
+3. Install it with its service and settings file. Set the model and `ip` before its first start
+   ("Using it on another switch", step 2). Leave `apply '0'`, adopt the switch in UniFi ("Adoption", below), and set its ports
    there to match how the switch is configured now.
 4. When the log shows only changes you expect, set `apply '1'` and restart the service.
 
 ## Using it on another switch
 
-What it takes depends on what the switch runs. Only the RTL9302D switch has been done.
+What it takes depends on what the switch runs. Two have been done, an RTL9302D and an RTL9303, both in the first row.
 
 | The switch | What it takes |
 |---|---|
-| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of one such switch that runs it** |
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of two such switches that run it** |
 | Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
 | Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
 | Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
@@ -59,9 +63,11 @@ For a switch that already runs OpenWrt:
    kinds and speeds are right; the settings can correct them ("Which ports", below). **Post the output as a
    [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) even if you go no
    further.**
-2. **Settings.** `model`, `model_display` and `sysid` should name a UniFi model with the same ports, and `uplink` is the port
-   toward the controller: it must be right, as it is what the agent protects, and with DHCP snooping (on by default in
-   UniFi) the only port DHCP servers are heard on.
+2. **Settings.** Before the first start, set `model`, `model_display` and `sysid` to a UniFi model with the same ports. Left alone the
+   switch is listed as a USW Pro 24 PoE; if that has happened, correct them, restart the service, and remove the pending device
+   in the controller. The SKS8300-8X runs as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
+   ("Adoption", below). `uplink` is the port toward the controller: it must be right, as it is what the agent protects,
+   and with DHCP snooping (on by default in UniFi) the only port DHCP servers are heard on.
 3. **Room.** The binary takes about 1.5 MB of an image. Many of these boards have 16 MB of flash in all or less.
 4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
    interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
@@ -207,10 +213,13 @@ Forget, or if `state.json` is lost: set `apply '0'`, restart the service, adopt,
 
 The controller adopts over SSH instead when the address a device reports is the one its informs come from
 (`docs/protocol.md`, "Adoption"), and this agent has no SSH server to answer it: the switch's own SSH login refuses
-the controller's factory login, and the controller marks the device as failed to adopt. Not tried with this agent.
-If it happens, set `ip` to an address that is not the switch's (the lab controller adopted devices reporting an
-unused address on its own subnet over inform), delete the device in the controller and adopt again. The controller
-then shows that address for the switch.
+the controller's factory login. On the SKS8300-8X the adoption then hung at "Connection Interrupted", with HTTP 404 as the
+only answer. So **before you adopt, set `ip` to an unused address** on the controller's subnet, outside the DHCP range and
+different for each switch. If an adoption has already failed, set it, restart the service, delete the device in the
+controller and adopt again.
+
+The controller shows that address for the switch, while SSH stays on the real one. On the RTL9302D, deleting `ip` after the
+adoption and restarting the service brought the real address back and the switch stayed adopted. That is seen on one switch only.
 
 ## Config apply
 
@@ -906,7 +915,7 @@ On the RTL9302D switch above, OpenWrt main, adopted by a UDM Pro on UniFi Networ
   MTU up to 12258; every feature taken by the driver; no PoE. All as it is.
 - Adoption over inform: with `ip` set to an unused address on the management subnet the controller listed the switch
   as discovered via inform and adopted it without SSH. Deleting `ip` afterwards (the real address reported) changed
-  nothing. Adopting with the real address was not tried (the controller is expected to try SSH, which fails).
+  nothing. Adopting with the real address was not tried here; on another switch it failed ("Reported by others").
 - Dry run with the controller's default config, then the switch's ports set in the controller to match it: the
   batch was the takeover plus the same VLANs under the agent's names. With `apply '1'` the takeover (29 sections)
   went through `uci batch` as written, `network.lan` kept working, and the controller answered 36 s after the
@@ -1010,6 +1019,18 @@ case into a trunk port, counted by the filters and where they leave on another p
 - A rule made in UniFi Network on a UDM Pro, for this switch only, was in the chip within 25 seconds and did the same; deleted there, it was gone
   within 18.
 - Not tried: a rule on a port with one untagged network only, whose filter is the kind a blocked client has.
+
+## Reported by others
+
+**XikeStor SKS8300-8X** (sold as ONTi ONT-S508CL-8S too): RTL9303 rev B, eight SFP+ cages, 32 MB flash, 512 MB RAM. Reported on
+Reddit on 2026-12-31, with v0.26.0 on an OpenWrt snapshot (r39946-396cb9911d, kernel 6.18.71) and a UDR7 on UniFi OS 6.2.6.
+
+- Adoption with the switch's real address failed, and with `ip` set to an unused one it worked ("Adoption").
+- Adopted in a dry run, then `apply '1'`: the config was applied and the controller answered after the reload. The uplink ran
+  at 10G on a DAC without errors, and LLDP showed the switch above.
+- The driver took `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`,
+  `loop_protection`, `port_security`, `dot1x` and `acl`; `igmp_snooping` and `jumbo` (MTU up to 12258) were on too. **None of them was measured.**
+- `storm_multicast`, `storm_unicast`, `mac_acl`, `edge_ports` and `port_stp` were off, as expected without our driver and ustpd patches.
 
 ## Checked in a virtual machine
 
@@ -1129,7 +1150,7 @@ port that is full, and full speed (the sending host was the limit).
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.
-- **Every switch but that one**: other Realtek families and boards, gigabit ports, 1G cages, other processors.
+- **Every switch but that one**: other Realtek families and boards (an RTL9303 is reported to run, its features not measured), gigabit ports, 1G cages, other processors.
 - Loop protection against a real loop on the switch. A looped port of a Linux bridge is shut, reported and opened again. On the
   switch, the trap is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.

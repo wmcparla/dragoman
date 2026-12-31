@@ -16,6 +16,7 @@ config dragoman 'main'
 	# A second cable toward the controller that spanning tree keeps blocked until the uplink fails (docs/switch.md).
 	#option backup_uplink ''
 	# What the controller is told the switch is: a UniFi model with the same ports, as the controller draws its front.
+	# Set it before the first start.
 	#option model 'US24PRO'
 	#option model_display 'USW-Pro-24-PoE'
 	# The model's system id (systemIdHexadecimal in the controller's device catalog), decimal or 0x hex.
@@ -23,6 +24,7 @@ config dragoman 'main'
 	#option version '8.0.8.17876'
 	#option hostname 'switch'
 	# The address reported in the inform; by default the switch's own address toward the controller.
+	# To adopt, set an unused address on the controller's subnet: with the real one adoption fails (docs/switch.md).
 	#option ip '192.0.2.10'
 	# 1 lets the controller's Restart reboot the switch.
 	#option allow_reboot '0'
