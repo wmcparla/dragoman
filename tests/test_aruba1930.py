@@ -427,6 +427,23 @@ class Aruba1930Test(unittest.TestCase):
             self.assertIs(b_sfp.apply(make_cfg()), True)
             self.assertEqual((self.sw.mib[f"{a.SW_AUTONEG}.{sfp}"], self.sw.mib[f"{a.SW_SPEED}.{sfp}"]), (2, 0))
 
+    def test_undo_of_a_speed_change_that_stops_halfway(self):
+        def port():
+            return tuple(self.sw.mib[f"{column}.2"] for column in (a.SW_AUTONEG, a.SW_SPEED, a.SW_DUPLEX))
+        forced = make_cfg(ports={2: {"speed": (100, True)}})
+        # Auto-negotiation is off already when the speed or the duplex is refused.
+        for column, refused in ((a.SW_SPEED, 100), (a.SW_DUPLEX, 2)):
+            b = self.make(bad=lambda o, v, c=column, r=refused: 10 if (o, v) == (f"{c}.2", r) else None)
+            self.assertIs(b.apply(make_cfg(ports={2: {"speed": (100, column == a.SW_SPEED)}})), False)
+            self.assertEqual(port(), (1, 0, 3))
+        # Back to auto: the speed is cleared already when auto-negotiation is refused.
+        refuse = []
+        b = self.make(bad=lambda o, v: 10 if refuse and (o, v) == (f"{a.SW_AUTONEG}.2", 1) else None)
+        self.assertIs(b.apply(forced), True)
+        refuse.append(True)
+        self.assertIs(b.apply(make_cfg()), False)
+        self.assertEqual(port(), (2, 100, 3))
+
     def test_igmp_snooping_and_querier_sync(self):
         b = self.make(ARUBA1930_PROTECT="1,52")
         self.assertIn("igmp-snooping", b.offers)

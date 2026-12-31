@@ -121,6 +121,7 @@ class Raw:
         lbd_admin = walk(LBD_ADMIN) if lbd_on else {}
         self.lbd = {n: lbd_admin[i] == 1 for n, i in self.index.items() if i in lbd_admin}
         autoneg, spd, dup = walk(SW_AUTONEG), walk(SW_SPEED), walk(SW_DUPLEX)
+        self.autoneg = {n: autoneg[i] for n, i in self.index.items() if i in autoneg}
         self.speed = {
             n: (int(spd[i]), dup.get(i, 3) != 2) if autoneg.get(i) == 2 and isinstance(spd.get(i), int) and spd[i] > 0 else None
             for n, i in self.index.items()
@@ -143,7 +144,7 @@ class Raw:
 
     def same(self, other):
         return all(getattr(self, k) == getattr(other, k)
-                   for k in ("vlans", "pvid", "on", "alias", "poe", "lbd", "speed", "igmp", "snoop"))
+                   for k in ("vlans", "pvid", "on", "alias", "poe", "lbd", "autoneg", "speed", "igmp", "snoop"))
 
 
 def target(want, raw):
@@ -293,8 +294,9 @@ def restore(now, raw):
     ops += [state_op(raw, n, raw.on[n]) for n in raw.on if raw.on[n] != now.on[n]]
     ops += [poe_op(raw, n, raw.poe[n]) for n in raw.poe if n in now.poe and raw.poe[n] != now.poe[n]]
     ops += [lbd_op(raw, n, raw.lbd[n]) for n in raw.lbd if n in now.lbd and raw.lbd[n] != now.lbd[n]]
+    # A copper port whose change stopped halfway reads auto-neg 2, speed 0: it is not in now.speed, as an SFP+ port is not.
     for n in raw.speed:
-        if n in now.speed and raw.speed[n] != now.speed[n]:
+        if n in now.autoneg and (raw.autoneg[n], raw.speed[n]) != (now.autoneg[n], now.speed.get(n)):
             ops += speed_ops(raw, n, raw.speed[n])
     if None not in (raw.igmp, raw.snoop, now.igmp, now.snoop):
         ops += igmp_ops(now.igmp, now.snoop, raw.igmp, raw.snoop, set(raw.vlans))
