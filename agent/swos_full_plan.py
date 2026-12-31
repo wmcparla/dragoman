@@ -195,14 +195,15 @@ def _table(members, raw, fwd=None, ports=()):
 
 def _egress(row, was, raw, fwd, ports):
     """A CSS106's prt for this row: without a tag where it is the port's default VLAN, with one elsewhere. A port that does not
-    change keeps its value, and so does one that is in the VLAN as before: "leave as is" does the same (docs/swos_full.md, "CSS106")."""
+    change keeps its value, and so does one that is in the VLAN as before: "leave as is" does the same (docs/swos_full.md, "CSS106").
+    The uplink and the ports in SWOS_PROTECT keep whatever they had: another value there can cut the agent off."""
     out = []
     for i in range(raw.count):
         native, had = fwd["dvid"][i] == row["vid"], was["prt"][i] if was else OUT
         wanted = STRIP if native else ADD
         if not bit(row["mbr"], i):
             out.append(OUT)
-        elif had != OUT and (i + 1 not in ports or had == wanted or had == AS_IS and native == (raw.fwd["dvid"][i] == row["vid"])):
+        elif had != OUT and (i + 1 not in ports or i + 1 in raw.closed or had == wanted or had == AS_IS and native == (raw.fwd["dvid"][i] == row["vid"])):
             out.append(had)
         else:
             out.append(wanted)
@@ -241,8 +242,8 @@ def _pages(want, live, raw):
                 fwd["vlni"][i] = ONLY_UNTAGGED
         elif fwd["vlni"][i] == ONLY_UNTAGGED:
             fwd["vlni"][i] = ANY
-        if raw.layout is CSS106 and idx in raw.closed and p.native == have.native:
-            continue        # it comes with no port strict: the uplink takes a new VLAN as it is, and what it carried is not touched
+        if raw.layout is CSS106 and idx in raw.closed and p.native == have.native and fwd["vlan"][i]:
+            continue        # it comes with no port strict: the uplink takes a new VLAN as it is. On "disabled" it ignores the table: refused
         fwd["vlan"][i] = STRICT
         fwd["fvid"] &= ~(1 << i)
     rstp, poe = _posted(raw.rstp, RSTP), None if raw.poe is None else {**_posted(raw.poe, POE), "poe": list(raw.poe["poe"])}

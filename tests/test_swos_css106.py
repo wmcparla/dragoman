@@ -158,6 +158,21 @@ class Writing(Case):
         self.assertIs(self.apply(), True)
         self.assertNotIn(40, self.table())
 
+    def test_a_tag_setting_made_by_hand_on_the_uplink_stays(self):
+        self.start(lambda p: p["vlan.b"][0]["prt"].__setitem__(UPLINK - 1, ADD))   # rewritten, it could cut the agent off
+        new = {"p2": {"tagged": {30, 40}}, "p4": {"tagged": {40}}}
+        self.assertIs(self.apply((1, 30, 40), **new), True)
+        self.assertEqual([self.table()[v][UPLINK - 1] for v in (1, 30, 40)], [ADD, AS_IS, ADD])
+        self.switch.bodies.clear()
+        self.assertIs(self.apply((1, 30, 40), **new), True)                       # and it is not tried again
+        self.assertEqual(self.sent(), [])
+
+    def test_an_uplink_that_ignores_the_vlan_table_takes_no_new_network(self):
+        self.start(lambda p: p["fwd.b"]["vlan"].__setitem__(UPLINK - 1, 0))
+        self.assertIs(self.apply((1, 30, 40), p2={"tagged": {30, 40}}, p4={"tagged": {40}}), False)
+        self.assertEqual(self.sent(), [])
+        self.assertIn("NOT SENT", self.said)
+
     def test_name_state_and_spanning_tree(self):
         self.start()
         self.assertIs(self.apply(p4={"name": "Desk", "enabled": False, "stp": False}), True)

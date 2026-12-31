@@ -1,7 +1,7 @@
 # MikroTik full SwOS backend
 
 > **Showing and changing work on a CRS328-24P-4S+** with SwOS 2.20 that carries its owner's home network (#171), adopted by a UniFi
-> Cloud Gateway Fiber. A CSS106-5G-1S has been read and changed too, but not yet from a controller ([CSS106](#css106)). Start in dry run.
+> Cloud Gateway Fiber. A CSS106-5G-1S has been read and changed too, its VLANs not yet from a controller ([CSS106](#css106)). Start in dry run.
 
 `DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx, CSS106) in the controller, over the API its own web page
 uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before
@@ -115,10 +115,12 @@ A CSS106-5G-1S (RB260GS) has the pages of the bigger switches with other fields,
 `SWOS_HOST`, `SWOS_USER`, `SWOS_PW` and `SWOS_UPLINK` are enough. All of "Changing the switch" holds for it as well, with these differences:
 
 - **Tags are set per VLAN and port.** Each VLAN has "leave as is", "always strip", "add if missing" or "not a member" for every port. The agent
-  writes "always strip" for the port's untagged VLAN and "add if missing" for its tagged ones. A port that keeps a VLAN keeps "leave as is" there.
+  writes "always strip" for the port's untagged VLAN and "add if missing" for its tagged ones. A port that keeps a VLAN keeps "leave as is" there,
+  and the uplink and the ports in `SWOS_PROTECT` keep any setting they had.
   MikroTik's manual says that a VLAN's own setting counts, and "VLAN Header" on the VLAN page does not: the agent sends that one back as it was read.
 - **The uplink's VLAN mode is not changed.** The switch comes with every port on "optional". A new network is added to the uplink and to the ports in
-  `SWOS_PROTECT` without making them strict; every other port becomes strict once its VLANs change.
+  `SWOS_PROTECT` without making them strict; every other port becomes strict once its VLANs change. On "disabled" the switch does not use the VLAN table,
+  so with such an uplink a new network is refused.
 - **Leave VLAN 1 in the VLAN table.** Says MikroTik's manual: with a strict port, the switch itself is only reached untagged while it is there.
 - A new VLAN has "IVL" off, as "Independent VLAN Lookup" on the System page is by default. Both stay as they are on the switch.
 - It has no link aggregation, and this model no PoE and no temperature: leave `SWOS_POE_BUDGET` out. Its gigabit cage is shown as SFP+.
