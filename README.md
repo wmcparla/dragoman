@@ -25,18 +25,18 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **Brocade, Ruckus** ICX | Yes | Yes | [fastiron](docs/fastiron.md) |
 | **Cisco** Catalyst 3850 | Yes | Yes | [cisco](docs/cisco.md) |
 | **Cisco** Catalyst 3650 | Early | Early | [cisco](docs/cisco.md#catalyst-3650) |
-| **Cisco** Catalyst 3750G, classic IOS 12.2, over SSH, read-only *(next release)* | Yes | No | [cisco12](docs/cisco12.md) |
+| **Cisco** Catalyst 3750G, classic IOS 12.2, over SSH, read-only | Yes | No | [cisco12](docs/cisco12.md) |
 | **Cisco** Catalyst 2960, 3560, 3750 (classic IOS) | Yes | Early, as an option | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 | **Cisco** SG200-08, SG200-08P | Early | No | [sg200](docs/sg200.md) |
-| **Cisco** SG300 series, firmware 1.x, over SSH, read-only *(next release)* | Yes | No | [sg300](docs/sg300.md) |
+| **Cisco** SG300 series, firmware 1.x, over SSH, read-only | Yes | No | [sg300](docs/sg300.md) |
 | **Cisco** SG350, 350 and 550 series | Early | Early | [sg350](docs/sg350.md) |
 | **Cisco** Mobility Express access points | Yes | Early, radios only | [mobilityexpress](docs/mobilityexpress.md) |
-| **Dell** N-Series on DNOS 6 *(next release)* | Early | Early | [dellos6](docs/dellos6.md) |
+| **Dell** N-Series on DNOS 6 | Early | Early | [dellos6](docs/dellos6.md) |
 | **EnGenius** access points (Private Cloud) | Yes | No | [engenius](docs/engenius.md) |
 | **GoodTop** GT-ST018M | Yes | Yes | [horaco](docs/horaco.md) |
 | **HomePlug** powerline pair | Early | No | [homeplug](docs/homeplug.md) |
 | **Horaco**, Sodola, keepLINK, Hasivo, AMPCOM 2.5G | Yes | Yes | [horaco](docs/horaco.md) |
-| **HPE Aruba** Instant On 1930 *(next release)* | Yes | Early, as an option | [snmp](docs/snmp.md), [changing it](docs/aruba1930.md) |
+| **HPE Aruba** Instant On 1930 | Yes | Early, as an option | [snmp](docs/snmp.md), [changing it](docs/aruba1930.md) |
 | **Juniper** EX and QFX (ELS) | Yes | Early | [junos](docs/junos.md) |
 | **Linux bridge** | Early | No | [linuxbridge](docs/linuxbridge.md) |
 | **MikroTik** with RouterOS 7 | Yes | Early | [routeros](docs/routeros.md) |
@@ -55,7 +55,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **TP-Link** Easy Smart | Yes | Early | [tplink](docs/tplink.md) |
 | **TP-Link** Omada, JetStream | Early | No | [snmp](docs/snmp.md) |
 | **TP-Link** TL-SG108 (unmanaged), with an ESP32 wired to its board | Yes | Yes | [esp32](docs/esp32.md) |
-| **Ubiquiti** EdgeRouter Lite, EdgeOS, shown as a UniFi gateway *(next release)* | Early | No | [edgeos](docs/edgeos.md) |
+| **Ubiquiti** EdgeRouter Lite, EdgeOS, shown as a UniFi gateway | Early | No | [edgeos](docs/edgeos.md) |
 | **Ubiquiti** EdgeSwitch | Yes | Yes | [edgeswitch](docs/edgeswitch.md) |
 | **Zyxel** GS1200 | Yes | Early | [zyxel](docs/zyxel.md) |
 | **Any other** managed switch with SNMP | Early | No | [snmp](docs/snmp.md) |

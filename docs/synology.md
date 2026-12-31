@@ -27,8 +27,11 @@ One container manages one switch.
    ```sh
    mkdir /volume1/docker/office-switch
    cd /volume1/docker/office-switch
-   sudo docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/wmcparla/dragoman:latest python configure.py
+   sudo docker run --rm -it --user 0:0 -v "$PWD:/out" ghcr.io/wmcparla/dragoman:latest python configure.py
    ```
+
+   `--user 0:0` is for setup only: it hands the files to an ordinary user, and dragoman itself never runs as root. (With your own user, as in the other guides, 0.26.0 stops with
+   `No username set in the environment` on switches it reaches over SSH.) To edit `state/switch.env` later, use `sudo`.
 
    It asks which switch it is, its address and login, and where your UniFi controller is. [What it asks, and why](setup.md). It only reads from the switch.
 
@@ -50,7 +53,7 @@ One container manages one switch.
 | `docker: command not found` | install Container Manager |
 | `docker: 'compose' is not a docker command` | Docker is too old: update Container Manager and DSM, or try `sudo docker-compose up -d` |
 | `mkdir: cannot create directory` | give your account Read/Write on the shared folder `docker`: Control Panel > Shared Folder > Edit > Permissions |
-| setup says that a user cannot write to this folder | the same |
+| `No username set in the environment` | use the command in step 5, with `--user 0:0` |
 | `no matching manifest` | the Synology's processor is not supported |
 | the switch refuses the connection | turn on SSH, or what its guide asks for, on the **switch** too |
 | it started, but does not show up in UniFi | `sudo docker compose run --rm dragoman python check.py` says why ([more](check.md)) |

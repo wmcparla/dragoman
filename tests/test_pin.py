@@ -1,6 +1,7 @@
 """Trust on first use for the switch's TLS certificate and SSH host key (agent/pin.py, docs/cisco.md "Identity
 pinning"). Real servers on 127.0.0.1: an asyncssh server and an HTTPS server with a self-signed certificate."""
 import datetime
+import getpass
 import http.server
 import json
 import os
@@ -8,6 +9,7 @@ import ssl
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
 import asyncssh
@@ -84,6 +86,15 @@ class SSHPinTest(unittest.TestCase):
         self.assertEqual(self.stored()[ident]["value"], self.key.export_public_key("openssh").decode().strip())
         self.assertEqual(oct(os.stat(os.path.join(self.tmp.name, "pins.json")).st_mode & 0o777), "0o600")
         self.assertTrue(self.connect(pin.Pins(self.tmp.name, repin=False)))   # a restarted agent: checked, fine
+
+    def test_a_user_without_a_name_can_log_in(self):
+        """A container run as 99:100 (Unraid) or 1026:100 (a Synology): no such user in the image, and no name in the environment."""
+        bare = {k: v for k, v in os.environ.items() if k not in ("LOGNAME", "USER", "LNAME", "USERNAME")}
+        with mock.patch.dict(os.environ, bare, clear=True), mock.patch("pwd.getpwuid", side_effect=KeyError("uid not found")):
+            with self.assertRaises((KeyError, OSError)):
+                getpass.getuser()
+            self.assertTrue(self.connect(pin.Pins(self.tmp.name, repin=False)))
+        self.assertEqual(_Recording.passwords, ["pw"])
 
     def test_other_host_key_is_refused_before_any_password(self):
         other = asyncssh.generate_private_key("ssh-ed25519").export_public_key("openssh").decode().strip()

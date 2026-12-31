@@ -123,8 +123,8 @@ class Withholding(unittest.TestCase):
 
 class DocsMatchCode(unittest.TestCase):
     def test_every_variable_the_code_reads_is_a_setting(self):
-        # DRAGOMAN_VERSION is the image's own (Dockerfile), not for anybody to set.
-        missing = {n: fn for n, fn in read_names().items() if n not in settings.BY_NAME and n != "DRAGOMAN_VERSION"}
+        # Not for anybody to set: DRAGOMAN_VERSION is the image's own (Dockerfile), and pin.py only writes LOGNAME, for asyncssh.
+        missing = {n: fn for n, fn in read_names().items() if n not in settings.BY_NAME and n not in ("DRAGOMAN_VERSION", "LOGNAME")}
         self.assertEqual(missing, {}, "add these to settings.SPEC, then run tools/env-table.py")
 
     def test_every_setting_is_read_by_the_code(self):

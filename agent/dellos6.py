@@ -186,7 +186,8 @@ def ports(status, admin):
     for p, r in rows.items():
         speed = r.get("Speed", "")
         out[p] = {"up": r.get("Link State") == "Up", "speed": int(speed) if speed.isdigit() else 0, "full": r.get("Duplex") != "Half",
-                  "enabled": more.get(p, {}).get("Admin State", "Up") != "Down", "fast": p[:2] in ("Te", "Fo")}
+                  "enabled": more.get(p, {}).get("Admin State", "Up") != "Down", "fast": p[:2] in ("Te", "Fo"),
+                  "fixed": p.startswith("Te") and r.get("Neg") == "Off"}
     if not out:
         raise CliError(f"{STATUS}: no ports in the answer")
     return out
@@ -470,6 +471,11 @@ def switchport(text):
     return out
 
 
+def unlisted(port, lines):
+    """Whether a port is held to a speed that the running config leaves out, as it is the default."""
+    return port.get("fixed", False) and not any(x.startswith("speed ") for x in lines)
+
+
 def states(said, found, named, poe, lines, storm, inside):
     """{port or port-channel: plan.State}. `inside` {port-channel: its ports}, as the switch lists them."""
     out, member = {}, {p: lag for lag, ports_ in inside.items() for p in ports_}
@@ -490,7 +496,7 @@ def states(said, found, named, poe, lines, storm, inside):
                             portcfg.ALL if every.lower() == "all" else ids(every), i["enabled"], named.get(p, ""),
                             poe.get(p, {}).get("mode", "").replace("static", ""), member.get(p, ""),
                             p in member and not one(r"channel-group (\d+) mode active"), one(r"switchport protected (\d)"),
-                            storm.get(p, frozenset()), one(r"speed (.+)"), int(one(r"traffic-shape (\d+)(?: kbps)?") or 0),
+                            storm.get(p, frozenset()), one(r"speed (.+)") or plan.FIXED * unlisted(i, mine), int(one(r"traffic-shape (\d+)(?: kbps)?") or 0),
                             "keepalive" in mine, clients(mine), "ip dhcp snooping trust" in mine, filters=attached(mine),
                             voice=int(one(r"switchport voice vlan (\d+)") or 0), med="no lldp med" not in mine, auth=logins(mine),
                             policy=one(r"service-policy in (\S+)"), stp="spanning-tree disable" not in mine,
@@ -554,6 +560,7 @@ class DellOs6Backend(CliWriteBackend):
         self._keys, self._by_hand = {}, frozenset()         # every RADIUS key seen since the start; servers and login lines that are not the agent's
         self._channel = {}                  # {UniFi's aggregation: port-channel}
         self._silent = frozenset()          # the ports UniFi has no settings for
+        self._fixed = set()                 # SFP+ ports at the switch's default, which is a speed and no negotiation
         self._l3_by_hand = frozenset()      # what is routed, and is not the agent's
         self._ids, self._offered = frozenset(), False       # the VLANs of the switch, and whether hold_if_new() was asked
         self.blocklist = blocklist.Blocklist(state_dir)
@@ -620,6 +627,7 @@ class DellOs6Backend(CliWriteBackend):
             raise CliError(f"{RUNNING}: no ports in the answer")
         self._now = states(switchport(a[SWITCHPORT]), found, names(a[NAMES]), power(a.get(POWER, ""))[0], lines, storms(a[STORM], lines),
                            lags(a[LAGS]))
+        self._fixed = {p for p, i in found.items() if unlisted(i, lines.get(p, ()))}
         if copied := mirroring(mirror):
             self._now[plan.MIRROR] = copied
         servers_ = {x.split()[-1] for x in lines if x.startswith("radius server auth ")}
@@ -734,6 +742,8 @@ class DellOs6Backend(CliWriteBackend):
 
     def _readable(self, states):
         """A RADIUS server that is gone and whose key nobody knows any more does not come back, nor does 802.1X without it."""
+        # A journal of an earlier version has no speed for a port at the default.
+        states = {p: s._replace(speed=plan.FIXED) if p in self._fixed and not s.speed else s for p, s in states.items()}
         self._learn_keys()
         whole = states.get(plan.WHOLE)
         gone = {x for x in (whole.radius if whole else ()) if x.partition(":")[0] not in self._keys.keys() | {
@@ -989,6 +999,12 @@ class DellOs6Backend(CliWriteBackend):
         """Port i with a speed and limits it can have. The uplink keeps its own: a wrong one cuts the agent off, and only once it is
         saved, so that a restart of the switch would not bring it back."""
         has = config([self.ports[i - 1]], {self.ports[i - 1]: s}, None, False, self.features).ports[1]
+        # UniFi's default is to negotiate, that of an SFP+ port may be not to: only where UniFi had asked for the speed is that a change.
+        asked = set(self._note.get("asked_speed", ()))
+        if p.speed == (int(plan.FIXED), True) and i not in asked:
+            self._write_note(asked_speed=sorted(asked | {i}))
+        elif p.speed is None and has.speed and self.ports[i - 1] in self._fixed and (lifeline or i not in asked):
+            p = p._replace(speed=has.speed)
         for field, words in (("speed", "a speed"), ("storm", "storm control"), ("egress", "an egress limit"), ("loop", "loop protection"), ("isolated", "port isolation")):
             if lifeline and getattr(p, field) != getattr(has, field):
                 notes.append(f"port {i}: {words} is NOT changed, as this is the uplink and it could cut the agent off: set it on the switch")

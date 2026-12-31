@@ -17,6 +17,7 @@ a CA: the Catalyst's is self-signed, so its SHA-256 fingerprint is the identity.
 import asyncio
 import datetime
 import functools
+import getpass
 import hashlib
 import http.client
 import json
@@ -158,6 +159,15 @@ class Pins:
         return _PinnedHTTPS(self, host, port, timeout=timeout, context=ssl._create_unverified_context())
 
 
+def _named():
+    """asyncssh looks up the name of the user this runs as, and fails when there is none, though every login here has a name of its
+    own. A container run as another user than the image's (99:100 on Unraid, or one's own with `--user`) has none."""
+    try:
+        getpass.getuser()
+    except (KeyError, OSError):      # KeyError before Python 3.13
+        os.environ["LOGNAME"] = "dragoman"
+
+
 def _now():
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -170,6 +180,7 @@ class _PinnedSSH:
     async def _connect(self, ident, known):
         """asyncssh.connect(), `ssh_gap` seconds after the last use of the switch, tried again when the switch answers
         with text instead of an SSH packet (see Pins.__init__). Only that error is retried: it comes before any login."""
+        _named()
         tries = 1 + self.pins.ssh_retries
         for attempt in range(1, tries + 1):
             await self.pins.gap(ident)

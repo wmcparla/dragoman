@@ -43,7 +43,9 @@ SHAPE_MIN = 64                  # kbit/s
 PRIORITY = 32768                # of the bridge, when nothing else is set
 EDGE = {"enabled": ["spanning-tree portfast"], "auto": ["no spanning-tree portfast", "spanning-tree auto-portfast"],
         "disabled": ["no spanning-tree portfast", "no spanning-tree auto-portfast"]}
-SPEEDS = {"Gi": {10: "auto 10", 100: "auto 100", 1000: "auto 1000"}, "Te": {10000: "10000"}}
+SPEEDS = {"Gi": {10: "auto 10", 100: "auto 100", 1000: "auto 1000"}, "Te": {1000: "1000", 10000: "10000"}}
+FIXED = "10000"                 # what an SFP+ port runs at without a `speed` line, when it does not negotiate (N1124T-ON, 6.7.1.10)
+NEGOTIATED = {"Te": "auto"}     # there `no speed` goes back to FIXED
 
 
 OTHER_KEY = " and another key"
@@ -262,7 +264,7 @@ def goal(mapped, want, live, now, uplink):
         s = s._replace(enabled=w.enabled, name=w.name if w.name and w.name != l.name else s.name, poe=poe, lag=channel,
                        static=s.static and channel == s.lag, protected=s.protected if w.isolated == l.isolated else GROUP if w.isolated else "",
                        storm=s.storm if w.storm in (None, l.storm) else w.storm,
-                       speed=s.speed if w.speed == l.speed else SPEEDS[port[:2]][w.speed[0]] if w.speed else "",
+                       speed=s.speed if w.speed == l.speed else SPEEDS[port[:2]][w.speed[0]] if w.speed else NEGOTIATED.get(port[:2], ""),
                        shape=s.shape if w.egress == l.egress else w.egress, loop=s.loop if w.loop == l.loop else w.loop,
                        secure=s.secure if w.secure == l.secure else w.secure, voice=0 if channel and channel != s.lag else s.voice)
         carrier, joined = channel or port, now[port].lag != channel

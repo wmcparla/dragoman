@@ -1425,6 +1425,62 @@ class Dell6(unittest.TestCase):
         self.assertIn("speed auto", self.lines("Te1/0/1"))
         self.assertNotIn("goal", b._note)
 
+    def sfp(self, b, **change):
+        return b.apply(config({49: change} if change else None))
+
+    def test_sfp_ports_at_the_default_stay_there(self):
+        """UniFi's default is to negotiate, that of an N1124T-ON is 10000 without it, which it does not list (#292)."""
+        self.sw.fixed = True
+        b = self.ready()
+        self.assertEqual(b.read_config().ports[49].speed, (10000, True))
+        self.assertTrue(b.apply(config({49: {"name": "Host"}, 5: {"name": "Desk"}})))
+        self.assertFalse([x for x in self.sw.typed if "speed" in x])
+
+    def test_the_speeds_of_an_sfp_port(self):
+        self.sw.fixed = True
+        b = self.ready()
+        for change, line in (({"autoneg": "disabled", "speed": "1000"}, "speed 1000"), ({}, "speed auto"),
+                             ({"autoneg": "disabled", "speed": "10000"}, "speed 10000"), ({}, "speed auto")):
+            with self.subTest(line):
+                self.assertTrue(self.sfp(b, **change))
+                self.assertIn(line, self.lines("Te1/0/1"))
+                self.assertEqual(self.sw.flash, self.sw.run)
+
+    def test_auto_after_ten_gigabit_that_was_there_already(self):
+        self.sw.fixed = True
+        b = self.ready()
+        self.assertTrue(self.sfp(b, autoneg="disabled", speed="10000"))
+        self.assertEqual(self.sw.typed, [])
+        b = self.backend()          # it is remembered
+        self.assertTrue(self.sfp(b))
+        self.assertIn("speed auto", self.lines("Te1/0/1"))
+
+    def test_an_sfp_uplink_keeps_the_default(self):
+        self.sw.fixed = True
+        b = self.backend(DELLOS6_UPLINK="49")
+        b.apply(config({49: {"autoneg": "disabled", "speed": "10000"}}))
+        b.apply(config())
+        self.assertFalse([x for x in self.sw.typed if "speed" in x])
+
+    def test_an_sfp_speed_is_taken_back_to_the_default(self):
+        self.sw.fixed = True
+        b = self.ready()
+        self.sw.hidden = "speed 1000$"
+        self.sw.strike["shutdown"] = "ignore"
+        self.assertIs(b.apply(config({49: {"autoneg": "disabled", "speed": "1000"}, 6: {"status": "disabled"}})), False)
+        self.assertNotIn("speed 1000", self.lines("Te1/0/1"))
+        self.assertNotIn("goal", b._note)
+
+    def test_a_journal_from_before_the_default_was_known(self):
+        self.sw.fixed = True
+        b = self.ready()
+        now = {**b._now, "Te1/0/1": b._now["Te1/0/1"]._replace(speed="")}
+        self.port("Te1/0/1")["access"] = 10
+        b._write_note(before=plan.dump(now), goal=plan.dump({**now, "Te1/0/1": now["Te1/0/1"]._replace(access=10, enabled=False)}), made=[], vlans=[1, 10, 20], config="x")
+        self.assertFalse(b.unsettled())
+        self.assertEqual(self.port("Te1/0/1")["access"], 1)
+        self.assertNotIn("goal", b._note)
+
     def test_a_port_channel_that_was_shut_comes_on(self):
         self.port("Po1")["on"] = False
         lag = {"opmode": "aggregate", "lag": "1"}
