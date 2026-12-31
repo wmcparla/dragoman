@@ -4,6 +4,7 @@ SG350 and Dell (docs/backends.md). It sends nothing but the commands a backend's
 
 import asyncio
 import contextlib
+import errno
 import logging
 import re
 import time
@@ -101,7 +102,12 @@ class Cli:
         return m if m and (self.host is None or m[1].strip() == self.host) else None
 
     async def start(self):
-        m, _ = await self._until(self._prompt)
+        try:
+            m, _ = await self._until(self._prompt)
+        except ConnectionError as exc:
+            # The last line is what this switch has for a prompt, or what it asks: without it nobody can tell what is wrong.
+            last = clean(self.buf, self.pager).strip().rpartition("\n")[2].strip()
+            raise ConnectionError(f"{exc} before its prompt; its last line was {last[-60:]!r}") from None
         self.host, self.at = m[1].strip(), m[0].strip()
         if m[2] == ">":                  # user level: the running config needs the privileged one
             await self._enable()
@@ -182,8 +188,13 @@ class CliBackend(PolledBackend):
     @contextlib.asynccontextmanager
     async def _login(self, cli):
         """A session of the class `cli`, logged in and at the privileged level."""
-        async with self.pins.ssh(self.host, self.port, username=self.user, password=self.password, client_keys=[],
-                                 agent_path=None, connect_timeout=SSH_TIMEOUT, login_timeout=SSH_TIMEOUT, **LEGACY) as conn:
+        async with contextlib.AsyncExitStack() as stack:
+            try:
+                conn = await stack.enter_async_context(self.pins.ssh(
+                    self.host, self.port, username=self.user, password=self.password, client_keys=[], agent_path=None,
+                    connect_timeout=SSH_TIMEOUT, login_timeout=SSH_TIMEOUT, **LEGACY))
+            except TimeoutError:         # with its number, so that discover.py knows it for silence and tries again
+                raise ConnectionError(errno.ETIMEDOUT, "no answer to the connection") from None
             proc = await asyncio.wait_for(conn.create_process(term_type="vt100", term_size=(200, 0), errors="replace"), TIMEOUT)
             try:
                 session = cli(proc, self.enable_password)

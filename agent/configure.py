@@ -269,6 +269,7 @@ def sign_in(env, folder, guide):
         except discover.Stop as exc:
             show(f"  {exc}")
             show(f"  How to prepare it: {DOCS}/{guide}.md")
+            show("  If you ask for help, send all of the message above: the part in brackets says the most.")
             if not yes("Try the login again", "y"):
                 raise Quit("Nothing was written.") from None
 

@@ -21,6 +21,8 @@ Then it writes `compose.yaml` and the folder `state`, and says how to start. It 
 answered, and never touches a setup that is already in the folder. Changes are off: the container shows the switch, and logs what it would do. [Turning them on](changes.md) is a command too, and [another](check.md) says what is
 wrong when something is.
 
+- **When it cannot read the switch,** it says why: nothing there, a service that is off, a refused login, encryption it does not know, or a prompt it does not know. In brackets is
+  what the switch or the connection said. Send that part too when you ask for help.
 - **The password** is in `state/switch.env`, which only you can read. Keep the `state` folder private, in backups too.
 - **To change a setting,** edit `state/switch.env` and run `docker compose restart`.
 - **A second switch** gets a folder and a container of its own: run it again there.

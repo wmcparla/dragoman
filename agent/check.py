@@ -49,6 +49,9 @@ def plain_switch(text, guide):
     if "pin" in low and "refused" in low:
         return ("The switch shows another certificate or key than before. If you replaced it, reset it or gave it a new certificate, start once with its "
                 "..._REPIN=1. If not, somebody may be in between.")
+    if "before its prompt" in low or "no matching" in low:
+        return ("The switch answers, but not in a way dragoman knows. Open an issue with the text above, so that it can be added: "
+                "https://github.com/wmcparla/dragoman/issues/new/choose")
     if any(w in low for w in ("401", "403", "login", "password", "permission denied", "auth")):
         return f"The switch refuses the login. Check the user name and password in the settings, and what the guide says about the login: {guide}"
     if "refuses the connection" in low:

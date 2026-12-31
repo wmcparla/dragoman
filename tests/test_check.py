@@ -52,6 +52,7 @@ class Check(Case):
                 ("setting", settings, {}, "TPLINK_APPLY='maybe'", "restart it"),
                 ("switch", lambda: self.beat(switch="timed out"), {"192.0.2.7": "nothing is at that address"}, "nothing is at that address", "switched on"),
                 ("login", lambda: self.beat(switch="login refused"), {}, "cannot read the switch", "user name and password"),
+                ("prompt", lambda: self.beat(switch="the switch stopped answering before its prompt; its last line was 'Password:'"), {}, "cannot read the switch", "Open an issue"),
                 ("login from the start", lambda: self.beat("not informing: switch unreachable", problem="192.0.2.7 unreachable for 0 s: not informing", switch="Permission denied"), {},
                  "cannot read the switch: Permission denied", "user name and password"),
                 ("service", lambda: None, {"192.0.2.7": "something is at that address, but it refuses the connection"}, "refuses the connection", "not turned on"),

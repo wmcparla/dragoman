@@ -4,8 +4,10 @@ import io
 import json
 import os
 import re
+import socket
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 import tests.util  # noqa: F401
@@ -192,12 +194,30 @@ class Asking(unittest.TestCase):
 
     def test_it_waits_for_a_switch_that_is_starting_and_not_after_a_refusal(self):
         self.assertEqual(self.ask(OSError(errno.EHOSTUNREACH, "no route"))[1], 1)
-        self.assertIn("does not answer, or refuses the login", self.ask(*[OSError(errno.EHOSTUNREACH, "no route")] * 3)[0])
+        self.assertIn("nothing is at that address", self.ask(*[OSError(errno.EHOSTUNREACH, "no route")] * 3)[0])
         for exc, word in ((routeros.Refused("GET /x: HTTP 401 Unauthorized"), "refused the login"), (pin.PinMismatch("other"), "_REPIN"), (ConnectionError("Permission denied"), "refuses the login"),
                           (ValueError("bad"), "cannot be read")):
             text, slept = self.ask(exc)
             self.assertIn(word, text)
             self.assertEqual(slept, 0)
+        wrapped = urllib.error.URLError(ConnectionRefusedError(errno.ECONNREFUSED, "refused"))
+        self.assertEqual(self.ask(wrapped)[1], 1)
+
+    def test_each_failure_has_a_reason_of_its_own(self):
+        for exc, word in ((ConnectionError("Permission denied for user a on host 192.0.2.10"), "refuses the login"),
+                          (PermissionError("192.0.2.10 refused the login (SWOS_USER, SWOS_PW)"), "SWOS_USER"),
+                          (urllib.error.HTTPError("https://192.0.2.10/", 401, "Unauthorized", {}, None), "refuses the login"),
+                          (ConnectionError("No matching MAC algorithm found, sent hmac-sha1,hmac-sha2-256 and received hmac-md5"), "no MAC in common with dragoman (it offers only: hmac-md5)"),
+                          (ConnectionError("the switch stopped answering before its prompt; its last line was 'User:'"), "last line was 'User:'"),
+                          (ConnectionRefusedError(errno.ECONNREFUSED, "refused"), "not turned on"),
+                          (ConnectionError("GET /x: ConnectionRefusedError [Errno 111] Connection refused"), "not turned on"),
+                          (OSError(errno.ENETUNREACH, "no network"), "no way to the network"),
+                          (TimeoutError(), "nothing answers"), (ConnectionError(errno.ETIMEDOUT, "no answer"), "nothing answers"),
+                          (TimeoutError("read not complete after 120 s"), "too slowly"), (ConnectionError("Connection lost"), "ended the connection"),
+                          (ConnectionError("no SNMP answer (address, community)"), "no SNMP answer (address, community)")):
+            with self.subTest(word):
+                self.assertIn(word, discover.reason(exc))
+        self.assertNotIn("hmac-sha2-256", discover.reason(ConnectionError("No matching MAC algorithm found, sent hmac-sha2-256 and received x")))
 
     def test_a_virtual_switch_has_no_board(self):
         got, slept = self.ask(routeros.Refused("GET /system/routerboard: HTTP 400 no such command or directory (routerboard)"))
@@ -260,6 +280,24 @@ class Reading(Case):
         self.assertIn("refuses the login", out)
         self.assertNotIn("s3cret", out)
         self.assertEqual([n for n in os.listdir(self.dir) if n != "pins.json"], [])
+
+    def test_a_prompt_that_is_not_known_is_shown(self):
+        from tests.edgeswitch_sim import EdgeSwitch
+        import clishell
+        with mock.patch.object(clishell, "TIMEOUT", 0.5), mock.patch.object(clishell.Cli.__init__, "__defaults__", ("", 0.5)), \
+                mock.patch("edgeswitch.Cli.prompt", re.compile(r"(never)([>#])$")):
+            code, out = self.begin(self.env(EdgeSwitch()))
+        self.assertEqual(code, 78)
+        self.assertRegex(out, r"took the login.*last line was '\(.*>'")
+
+    def test_silence_is_not_an_endless_answer(self):
+        import clishell
+        with socket.create_server(("127.0.0.1", 0)) as quiet, mock.patch.object(clishell, "SSH_TIMEOUT", 0.3), \
+                mock.patch.object(discover, "PAUSE", 0), mock.patch.object(discover.time, "sleep"):
+            env = self.env(mock.Mock(port=quiet.getsockname()[1]))
+            code, out = self.begin(env)
+        self.assertEqual(code, 78)
+        self.assertNotIn("end of its answers", out)
 
     def test_a_folder_is_for_one_kind_of_switch(self):
         self.start()

@@ -264,6 +264,41 @@ def listed(env, have, state_dir, say):
     return ports, look({**env, name: ports}, state_dir, own)
 
 
+HELP = "check its address, and what its guide says to turn on"
+
+
+def reason(exc):
+    """Why the switch could not be read, in plain words, with what the backend said in brackets. Backends pass on most errors as
+    text only, so this goes by the text too."""
+    text = " ".join(str(exc).split()) or type(exc).__name__
+    low, said = text.lower(), re.search(r"\[Errno (\d+)\]", text)
+    number = exc.errno or (int(said[1]) if said else None)
+    if m := re.search(r"No matching (.+?) algorithm found.* received (.*)", text):
+        return (f"the switch answers, but its SSH has no {m[1]} in common with dragoman (it offers only: {m[2][:200]}); newer firmware on the switch "
+                "may help, and please tell us, so that we can look at adding it")
+    if "before its prompt" in low:
+        plain = "the switch took the login, but then did not show a command prompt that dragoman knows"
+    elif isinstance(exc, PermissionError) or re.search(r"permission denied|http(?: error)? 40[13]|refused the login", low):
+        plain = ("the switch answers, but refuses the login: check the user name and password. If they work from another computer, the switch may "
+                 "take logins from some addresses only, or ask for the password in a way dragoman does not know")
+    elif re.search(r"not complete|end of its answers|login timeout", low):
+        plain = "the switch answers, but too slowly; try again when it is less busy"
+    elif number == errno.ECONNREFUSED:
+        plain = "something is at that address, but it refuses the connection: what dragoman talks to, such as SSH or the web page, is not turned on there"
+    elif number in (errno.EHOSTUNREACH, errno.EHOSTDOWN):
+        plain = "nothing is at that address, as seen from this computer: is it right, and is the switch on?"
+    elif number == errno.ENETUNREACH:
+        plain = "this computer has no way to the network of that address"
+    elif isinstance(exc, TimeoutError) or number == errno.ETIMEDOUT or "timed out" in low:
+        plain = ("nothing answers at that address: it is wrong, the switch is off, or a firewall is in between. That another computer reaches the "
+                 "switch does not mean that this one can")
+    elif number == errno.ECONNRESET or re.search(r"connection (lost|closed|reset)|closed the session", low):
+        plain = "the switch answered, and then ended the connection; it may have too many logins open, so wait a few minutes and try again"
+    else:
+        return f"the switch could not be read ({text[:300]}); {HELP}"
+    return f"{plain} ({text[:300]})"
+
+
 def patiently(attempt, say, tries=TRIES, sleep=time.sleep):
     """What attempt() returns, tried again while the switch does not answer."""
     import pin
@@ -278,9 +313,11 @@ def patiently(attempt, say, tries=TRIES, sleep=time.sleep):
         except frontports.Unsure as exc:
             raise Stop(f"{exc} (its ..._PORTS setting)") from None
         except OSError as exc:
+            if isinstance(getattr(exc, "reason", None), OSError):        # urllib's wrapping
+                exc = exc.reason
             # Only silence is tried again: a login that is refused again and again can lock the switch.
             if not left or not (isinstance(exc, TimeoutError) or exc.errno in SILENT):
-                raise Stop(f"the switch does not answer, or refuses the login ({exc}); check its address, and what its guide says to turn on") from None
+                raise Stop(reason(exc)) from None
             say(f"the switch does not answer yet ({exc}); trying again in {PAUSE} s")
             sleep(PAUSE)
         except ValueError as exc:
