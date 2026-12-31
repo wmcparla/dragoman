@@ -106,6 +106,7 @@ class Dell:
         self.flash = copy.deepcopy(self.run)
         self.shut_out, self.asking = [], None
         self.strike, self.dead, self.typed, self.saves, self.lag, self.fold = {}, False, [], 0, {}, None        # `lag`: groups made by hand
+        self.fixed = False                  # SFP+ ports are at 10000 without negotiation by default, as on an N1124T-ON
         self.hidden = ""                    # a pattern of settings that the switch has and does not list
         self.enter = self.full = False      # whether saving wants Enter too, and whether the flash takes no more
         self.loop, ready, me = asyncio.new_event_loop(), threading.Event(), self
@@ -389,17 +390,23 @@ class Dell:
         ports = {p: s for p, s in every.items() if not p.startswith("Po")}
         def up(p):
             return p in self.up and ports[p]["on"]
+        def runs(p):
+            """Its duplex, speed and negotiation."""
+            line = next((x for x in ports[p]["lines"] if x.startswith("speed ")), "speed 10000" if self.fixed and p.startswith("Te") else "")
+            if self.fixed and p.startswith("Te") and "auto" not in line:
+                return f"{'Full':<6} {line.split()[1]:<7} Off "
+            return f"{'Full' if up(p) else 'N/A':<6} {'1000' if up(p) else 'Unknown':<7} Auto"
         if cmd == "show interfaces status":
             head = ("Port      Description     Duplex Speed   Neg  Link    Flow  M  VLAN\n"
                     "                                              State   Ctrl\n"
                     "--------- --------------- ------ ------- ---- ------- ----- -- -------------------\n")
-            return "\n" + head + "".join(f"{p:<9} {s['name'][:15]:<15} {'Full' if up(p) else 'N/A':<6} {'1000' if up(p) else 'Unknown':<7} Auto "
+            return "\n" + head + "".join(f"{p:<9} {s['name'][:15]:<15} {runs(p)} "
                                          f"{'Up' if up(p) else 'Down':<7} On    {s['mode'][0].upper():<2} {s['access']}\n" for p, s in ports.items())
         if cmd == "show interfaces configuration":
             head = ("Port      Description                    Duplex Speed   Neg  MTU   Admin\n"
                     "                                                                   State\n"
                     "--------- ------------------------------ ------ ------- ---- ----- -----\n")
-            return "\n" + head + "".join(f"{p:<9} {s['name'][:30]:<30} {'Full' if up(p) else 'N/A':<6} {'1000' if up(p) else 'Unknown':<7} Auto 1518  "
+            return "\n" + head + "".join(f"{p:<9} {s['name'][:30]:<30} {runs(p)} 1518  "
                                          f"{'Up' if s['on'] else 'Down'}\n" for p, s in ports.items())
         if cmd == "show interfaces description":
             return "\nPort       Description\n---------  ----------\n" + "".join(f"{p:<10} {s['name']}".rstrip() + "\n" for p, s in ports.items())
@@ -420,7 +427,7 @@ class Dell:
         if cmd == "show running-config":
             out = "!Current Configuration:\nconfigure\nvlan 10,20\nexit\nusername \"admin\" password 0123456789abcdef privilege 15 encrypted\n"
             for p, s in every.items():
-                mine = ["shutdown"] * (not s["on"]) + [listed(x) for x in s["lines"] if not (self.hidden and re.match(self.hidden, x))] + ["lldp tlv-select system-description"]
+                mine = ["shutdown"] * (not s["on"]) + [listed(x) for x in s["lines"] if not (self.hidden and re.match(self.hidden, x)) and not (self.fixed and x == "speed 10000")] + ["lldp tlv-select system-description"]
                 out += "!\ninterface " + p.replace("Po", "port-channel ") + "\n" + "\n".join(mine) + "\nexit\n"
             for name, mine in self.run["blocks"].items():
                 if name.startswith(("interface", "ip dhcp")):

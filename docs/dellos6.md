@@ -5,9 +5,10 @@
 > without saving: name, VLANs, isolation, PoE, edge port, speed, storm control, egress limit, port off and on, link aggregation, mirroring, loop protection, port security, ACL rules
 > by IP and by MAC address, a blocked client, voice VLAN, a QoS profile, IGMP snooping with its querier, and routing with a DHCP server and a route. The switch took them and listed them as asked;
 > no traffic went through them. One change that failed was taken back by the agent. Everything else, 802.1X, DHCP snooping, jumbo frames, spanning tree priority and restart among it, has only run against a simulated switch.
+> An N1124T-ON (6.7.1.10, UniFi Network 11.2.51) was changed from UniFi too, in a test of half an hour (#292): names, ports off and on, VLANs, copper speeds and an egress limit that held a client's download.
 > It changes nothing until you set `DELLOS6_APPLY=1`. Read "Trying it safely" before you do.
 
-`DEVICE_BACKEND=dellos6` puts a Dell N-Series switch behind the UniFi controller, over SSH. The N1500, N2000 and N3000 share one command line; a stack
+`DEVICE_BACKEND=dellos6` puts a Dell N-Series switch behind the UniFi controller, over SSH. The N1100, N1500, N2000 and N3000 share one command line; a stack
 was not tried.
 
 ## Setting up the switch
@@ -50,7 +51,7 @@ counts in the table the agent reads, so UniFi shows no traffic graph. No tempera
 | Port name | `description "..."` |
 | Port off | `shutdown` |
 | PoE off (`DELLOS6_POE=1`) | `power inline never` |
-| Link speed | `speed auto 10`, `100` or `1000`: only that speed is advertised, as copper needs its negotiation; `speed 10000` on SFP+. Full duplex only |
+| Link speed | `speed auto 10`, `100` or `1000`: only that speed is advertised, as copper needs its negotiation; `speed 1000` or `10000` on SFP+, without negotiation, and `speed auto` for UniFi's auto. Full duplex only. See below |
 | Link aggregation | `channel-group <n> mode active` (LACP), up to 8 ports; the VLANs go on `interface port-channel <n>` |
 | Port isolation | `switchport protected 0` |
 | Storm control | `storm-control broadcast`, `multicast` and `unicast` with a `level` in percent or a `rate` in packets per second |
@@ -73,6 +74,10 @@ counts in the table the agent reads, so UniFi shows no traffic graph. No tempera
 | Jumbo frames | `system jumbo mtu 9216`, for the whole switch |
 | QoS profile | `class-map` and `policy-map` `UNIFI-Q<n>`, and `service-policy in` on the port. Queue 7 is the switch's own, so UniFi's 7 becomes 6. The N1500 has none of this: withhold `qos-profile` there |
 | 802.1X | see below |
+
+**Speed of SFP+ ports.** On an N1124T-ON such a port runs at 10000 Mbit/s without negotiation unless told otherwise, and its running config does not say so. UniFi's
+own default is auto. The agent leaves a port at the switch's default as it is, so that no working link changes. To have one negotiate, set it to 10 Gbit/s in UniFi, wait until
+that is applied, and then to auto. 1000 and 10000 this way have run on a simulated switch only.
 
 **Spanning tree.** UniFi shows what the switch does; it sets it only with `DELLOS6_STP=1`. The bridge priority is `spanning-tree priority`, a port that
 takes no part `spanning-tree disable`, an edge port `spanning-tree portfast` (auto: `auto-portfast`, disabled: neither). BPDU guard is one setting here
