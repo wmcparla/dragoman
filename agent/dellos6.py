@@ -77,7 +77,7 @@ class Writer(Cli):
                          r"|switchport trunk allowed vlan (?:all|\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)|power inline (?:auto|never)"
                          r"|channel-group \d+ mode (?:active|on)|no channel-group|switchport protected [0-2]|no switchport protected"
                          r"|storm-control (?:broad|multi|uni)cast(?: (?:level|rate) \d+)?|no storm-control (?:broad|multi|uni)cast(?: (?:level|rate))?"
-                         r"|traffic-shape \d+ kbps|no traffic-shape|speed (?:auto(?: \d+)+|\d+)|no speed|clear counters(?: " + PORT + r")?"
+                         r"|traffic-shape \d+ kbps|no traffic-shape|speed (?:auto(?: \d+)*|\d+)|no speed|clear counters(?: " + PORT + r")?"
                          r"|(?:no )?keepalive|(?:no )?ip dhcp snooping(?: trust| vlan \d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)?|switchport port-security dynamic 0"
                          r"|(?:no )?switchport port-security(?: mac-address (?:[0-9a-f]{4}\.){2}[0-9a-f]{4} vlan \d+)?|no switchport port-security dynamic"
                          r"|(?:no )?(?:mac access-list extended|ip access-list) UNIFI-[A-Z]+(?:-\d+)?|(?:mac|ip) access-group UNIFI-[A-Z]+(?:-\d+)? in \d+"

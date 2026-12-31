@@ -1415,6 +1415,16 @@ class Dell6(unittest.TestCase):
         self.assertIs(b.apply(config({5: {"autoneg": "disabled", "speed": "100"}, 6: {"status": "disabled"}})), False)
         self.assertIn("speed auto 100 1000", self.lines("Gi1/0/5"))
 
+    def test_a_plain_speed_auto_comes_back(self):
+        """An SFP+ port of an N1124T-ON lists `speed auto`, and reads as without a speed once it is held to 10000 (#292)."""
+        self.port("Te1/0/1")["lines"].append("speed auto")
+        b = self.ready()
+        self.sw.hidden = "speed 10000"
+        self.assertIs(b.apply(config({49: {"autoneg": "disabled", "speed": "10000"}})), False)
+        self.assertIn("speed 10000", self.sw.typed)
+        self.assertIn("speed auto", self.lines("Te1/0/1"))
+        self.assertNotIn("goal", b._note)
+
     def test_a_port_channel_that_was_shut_comes_on(self):
         self.port("Po1")["on"] = False
         lag = {"opmode": "aggregate", "lag": "1"}

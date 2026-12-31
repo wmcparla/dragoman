@@ -87,7 +87,7 @@ SETTINGS = [(r"authentication port-control (?:auto|force-(?:un)?authorized)", r"
             (r"keepalive", r"no keepalive", r"keepalive"), (r"switchport port-security", r"no switchport port-security", r"switchport port-security"),
             (r"switchport port-security dynamic 0", r"no switchport port-security dynamic", r"switchport port-security dynamic .*"),
             (r"ip dhcp snooping trust", r"no ip dhcp snooping trust", r"ip dhcp snooping trust"),
-            (r"speed (?:auto )?(?:10|100|1000|10000)(?: 1000)?", r"no speed", r"speed .*"),
+            (r"speed (?:auto|(?:auto )?(?:10|100|1000|10000)(?: 1000)?)", r"no speed", r"speed .*"),
             (r"switchport protected [0-2]", r"no switchport protected", r"switchport protected .*"),
             (r"traffic-shape \d+ kbps", r"no traffic-shape", r"traffic-shape .*"),
             (r"channel-group [1-8] mode (?:active|on)", r"no channel-group", r"channel-group .*"),
