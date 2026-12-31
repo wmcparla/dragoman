@@ -51,7 +51,7 @@ counts in the table the agent reads, so UniFi shows no traffic graph. No tempera
 | Port name | `description "..."` |
 | Port off | `shutdown` |
 | PoE off (`DELLOS6_POE=1`) | `power inline never` |
-| Link speed | `speed auto 10`, `100` or `1000`: only that speed is advertised, as copper needs its negotiation; `speed 1000` or `10000` on SFP+, without negotiation, and `speed auto` for UniFi's auto. Full duplex only. See below |
+| Link speed | `speed auto 10`, `100` or `1000`: only that speed is advertised, as copper needs its negotiation; `speed 1000` or `10000` on SFP+, without negotiation; UniFi's auto is the port's default. Full duplex only. See below |
 | Link aggregation | `channel-group <n> mode active` (LACP), up to 8 ports; the VLANs go on `interface port-channel <n>` |
 | Port isolation | `switchport protected 0` |
 | Storm control | `storm-control broadcast`, `multicast` and `unicast` with a `level` in percent or a `rate` in packets per second |
@@ -75,9 +75,11 @@ counts in the table the agent reads, so UniFi shows no traffic graph. No tempera
 | QoS profile | `class-map` and `policy-map` `UNIFI-Q<n>`, and `service-policy in` on the port. Queue 7 is the switch's own, so UniFi's 7 becomes 6. The N1500 has none of this: withhold `qos-profile` there |
 | 802.1X | see below |
 
-**Speed of SFP+ ports.** On an N1124T-ON such a port runs at 10000 Mbit/s without negotiation unless told otherwise, and its running config does not say so. UniFi's
-own default is auto. The agent leaves a port at the switch's default as it is, so that no working link changes. To have one negotiate, set it to 10 Gbit/s in UniFi, wait until
-that is applied, and then to auto. 1000 and 10000 this way have run on a simulated switch only.
+**Speed of SFP+ ports.** On an N1124T-ON such a port runs at 10000 Mbit/s without negotiation unless told otherwise, and its running config does not say so.
+There UniFi's auto means that default: after 1 Gbit/s, auto brings the port back to 10000. `speed auto` is not used for it, as the link did not renegotiate with it (#292).
+A port that has `speed auto` on the switch keeps it until UniFi asks for a speed. The agent has to have seen a port at its default to know it. One that was at another
+speed from the start gets `speed auto`: set it to 10 Gbit/s in UniFi instead. 1000 and 10000 set from UniFi were confirmed on that switch; auto as it is now has run on a
+simulated switch only.
 
 **Spanning tree.** UniFi shows what the switch does; it sets it only with `DELLOS6_STP=1`. The bridge priority is `spanning-tree priority`, a port that
 takes no part `spanning-tree disable`, an edge port `spanning-tree portfast` (auto: `auto-portfast`, disabled: neither). BPDU guard is one setting here

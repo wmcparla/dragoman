@@ -999,12 +999,15 @@ class DellOs6Backend(CliWriteBackend):
         """Port i with a speed and limits it can have. The uplink keeps its own: a wrong one cuts the agent off, and only once it is
         saved, so that a restart of the switch would not bring it back."""
         has = config([self.ports[i - 1]], {self.ports[i - 1]: s}, None, False, self.features).ports[1]
-        # UniFi's default is to negotiate, that of an SFP+ port may be not to: only where UniFi had asked for the speed is that a change.
-        asked = set(self._note.get("asked_speed", ()))
-        if p.speed == (int(plan.FIXED), True) and i not in asked:
-            self._write_note(asked_speed=sorted(asked | {i}))
-        elif p.speed is None and has.speed and self.ports[i - 1] in self._fixed and (lifeline or i not in asked):
-            p = p._replace(speed=has.speed)
+        # UniFi's auto is the switch's default. On an SFP+ port that may be a speed without negotiation, and with `speed auto` the link of
+        # such a port did not renegotiate (N1124T-ON, #292). Which ports have it shows only while they are at it, so it is remembered.
+        port, default = self.ports[i - 1], set(self._note.get("fixed_speed", ()))
+        if port in self._fixed and port not in default:
+            default.add(port)
+            self._write_note(fixed_speed=sorted(default))
+        back = p.speed is None and has.speed and port in default
+        if back:
+            p = p._replace(speed=(int(plan.FIXED), True))
         for field, words in (("speed", "a speed"), ("storm", "storm control"), ("egress", "an egress limit"), ("loop", "loop protection"), ("isolated", "port isolation")):
             if lifeline and getattr(p, field) != getattr(has, field):
                 notes.append(f"port {i}: {words} is NOT changed, as this is the uplink and it could cut the agent off: set it on the switch")
@@ -1013,7 +1016,7 @@ class DellOs6Backend(CliWriteBackend):
             if p.speed[0] not in plan.SPEEDS.get(self.ports[i - 1][:2], ()) or not p.speed[1]:
                 notes.append(f"port {i}: speed {p.speed[0]} Mbit/s {'full' if p.speed[1] else 'half'} duplex is not one this port has; left as it is")
                 p = p._replace(speed=has.speed)
-            else:
+            elif not back:
                 notes.append(f"port {i}: WARNING: held to {p.speed[0]} Mbit/s. The link goes down if the cable or the other end cannot do it")
         if 0 < p.egress < plan.SHAPE_MIN:
             notes.append(f"port {i}: egress limit {p.egress} kbit/s is set as {plan.SHAPE_MIN}, the least the switch has")

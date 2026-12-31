@@ -1439,21 +1439,41 @@ class Dell6(unittest.TestCase):
     def test_the_speeds_of_an_sfp_port(self):
         self.sw.fixed = True
         b = self.ready()
-        for change, line in (({"autoneg": "disabled", "speed": "1000"}, "speed 1000"), ({}, "speed auto"),
-                             ({"autoneg": "disabled", "speed": "10000"}, "speed 10000"), ({}, "speed auto")):
-            with self.subTest(line):
+        slow, fast = {"autoneg": "disabled", "speed": "1000"}, {"autoneg": "disabled", "speed": "10000"}
+        for change, line in ((slow, "speed 1000"), (fast, "speed 10000"), (slow, "speed 1000"), ({}, "speed 10000")):
+            with self.subTest(change):
                 self.assertTrue(self.sfp(b, **change))
                 self.assertIn(line, self.lines("Te1/0/1"))
                 self.assertEqual(self.sw.flash, self.sw.run)
+        self.assertNotIn("speed auto", self.sw.typed)
+
+    def test_auto_is_the_default_after_a_restart_too(self):
+        """The link of an N1124T-ON's SFP+ port did not renegotiate with `speed auto` (#292)."""
+        self.sw.fixed = True
+        self.assertTrue(self.sfp(self.ready(), autoneg="disabled", speed="1000"))
+        self.assertTrue(self.sfp(self.backend()))
+        self.assertIn("speed 10000", self.lines("Te1/0/1"))
+
+    def test_an_sfp_port_never_seen_at_its_default_negotiates(self):
+        self.sw.fixed = True
+        self.port("Te1/0/1")["lines"].append("speed 1000")
+        b = self.backend()
+        self.assertTrue(self.sfp(b, autoneg="disabled", speed="1000"))
+        self.assertTrue(self.sfp(b))
+        self.assertIn("speed auto", self.lines("Te1/0/1"))
+
+    def test_speed_auto_set_by_hand_stays(self):
+        self.sw.fixed = True
+        self.port("Te1/0/1")["lines"].append("speed auto")
+        self.assertTrue(self.sfp(self.ready()))
+        self.assertFalse([x for x in self.sw.typed if "speed" in x])
 
     def test_auto_after_ten_gigabit_that_was_there_already(self):
         self.sw.fixed = True
         b = self.ready()
         self.assertTrue(self.sfp(b, autoneg="disabled", speed="10000"))
-        self.assertEqual(self.sw.typed, [])
-        b = self.backend()          # it is remembered
         self.assertTrue(self.sfp(b))
-        self.assertIn("speed auto", self.lines("Te1/0/1"))
+        self.assertEqual(self.sw.typed, [])
 
     def test_an_sfp_uplink_keeps_the_default(self):
         self.sw.fixed = True

@@ -45,7 +45,7 @@ EDGE = {"enabled": ["spanning-tree portfast"], "auto": ["no spanning-tree portfa
         "disabled": ["no spanning-tree portfast", "no spanning-tree auto-portfast"]}
 SPEEDS = {"Gi": {10: "auto 10", 100: "auto 100", 1000: "auto 1000"}, "Te": {1000: "1000", 10000: "10000"}}
 FIXED = "10000"                 # what an SFP+ port runs at without a `speed` line, when it does not negotiate (N1124T-ON, 6.7.1.10)
-NEGOTIATED = {"Te": "auto"}     # there `no speed` goes back to FIXED
+NEGOTIATED = {"Te": "auto"}     # for one that was never seen at its default: `no speed` may go back to FIXED
 
 
 OTHER_KEY = " and another key"
