@@ -1,4 +1,4 @@
-"""MikroTik full SwOS backend: a CRS3xx or CSS3xx behind the UniFi controller, read-only unless SWOS_APPLY=1
+"""MikroTik full SwOS backend: a CRS3xx, CSS3xx or CSS106 behind the UniFi controller, read-only unless SWOS_APPLY=1
 (docs/swos_full.md).
 
   read     link.b, rstp.b, stats.b, !dhost.b, sys.b, sfp.b and poe.b: ports, spanning tree, counters, MAC table,
@@ -138,10 +138,13 @@ def config(fwd, vlan, link, rstp, lacp, power=None):
             odd.append(f"VLAN {default} leaves untagged but is not taken in untagged")
         if lacp["grp"][i]:
             odd.append("in a link aggregation, which the agent does not manage")
+        for v in vlan if "fct" in link else ():      # a CSS106 has the tag of each VLAN set per port
+            if v["prt"][i] == (plan.ADD if v["vid"] == default else plan.STRIP):
+                odd.append(f"VLAN {v['vid']} leaves {'tagged' if v['vid'] == default else 'without its tag'}")
         name = text(link["nm"][i])
         out[i + 1] = portcfg.Port(
             enabled=bit(link["en"], i), native=native, tagged=tagged, stp=bit(rstp["ena"], i),
-            name=None if name == swos.default_name(i, count, len(sfp)) else portcfg.clean_name(name), odd="; ".join(odd),
+            name=None if name == plan.default_name(i, link) else portcfg.clean_name(name), odd="; ".join(odd),
             poe={POE_AUTO: True, POE_OFF: False}.get(power["poe"][i]) if power and i < len(power["poe"]) else None)
     return portcfg.Config(out)
 
@@ -271,7 +274,8 @@ class SwosFullBackend(PolledBackend):
         if not count:
             return ()
         try:
-            return optics(self.api("sfp.b"), count)
+            page = self.api("sfp.b")
+            return optics({k: v if isinstance(v, list) else [v] for k, v in page.items()}, count)     # a CSS106 has one cage
         except (PermissionError, TimeoutError):
             raise
         except (*polled.ERRORS, AttributeError, TypeError) as exc:
@@ -282,6 +286,9 @@ class SwosFullBackend(PolledBackend):
 
     def read_state(self):
         link, rstp, hosts, sys = (self.api(p) for p in ("link.b", "rstp.b", "!dhost.b", "sys.b"))
+        if plan.layout(link) is plan.CSS106:
+            link, default = plan.full_link(link), self.api("fwd.b")["dvid"]
+            hosts = [{**h, "vid": h["vid"] or default[h["prt"]]} for h in hosts]     # 0: one table for all VLANs
         stats, power = self._read_stats(), self.api("poe.b") if self.budget else None
         try:
             rows = table(link, rstp, stats, hosts, self._read_optics(len(cages(link)[1])))
@@ -305,7 +312,12 @@ class SwosFullBackend(PolledBackend):
 
     def read_config(self):
         try:
-            pages = [self.api(p) for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b")]
+            pages = [self.api(p) for p in ("fwd.b", "vlan.b", "link.b", "rstp.b")]
+            if plan.layout(pages[2]) is plan.CSS106:
+                pages[1:3] = plan.full_vlan(pages[1]), plan.full_link(pages[2])
+                pages.append({"mode": [0] * pages[2]["prt"], "grp": [0] * pages[2]["prt"]})    # it has no link aggregation
+            else:
+                pages.append(self.api("lacp.b"))
             if self.apply_enabled:
                 pages += [text(self.api("sys.b")["brd"]), self.api("poe.b") if self.budget else None]
             found = config(*pages[:5], *pages[6:])
@@ -342,7 +354,7 @@ class SwosFullBackend(PolledBackend):
             if p.name and len(p.name) > plan.NAME_MAX:
                 notes.append(f"port {i}: name cut to {plan.NAME_MAX} characters")
                 p = p._replace(name=p.name[:plan.NAME_MAX].rstrip())
-            if p.name == swos.default_name(i - 1, len(want.ports), self._raw.sfp):
+            if p.name == plan.default_name(i - 1, self._raw.link):
                 p = p._replace(name=None)
             default, receive = (self._raw.fwd[k][i - 1] for k in ("dvid", "vlni"))
             if p.native == 1 == default and have.native is None and receive != ONLY_TAGGED:
@@ -505,7 +517,8 @@ class SwosFullBackend(PolledBackend):
                 log.info("  %s %s", page, swos.encode(value))
                 sent.append(page)
                 self.api.post(page, value)
-            left = self._unlike(want, {page: value for page, value in ops if page == "fwd.b"})
+            left = self._unlike(want, {page: value for page, value in ops if page == "fwd.b" or
+                                       page == "vlan.b" and raw.layout is plan.CSS106})
         except polled.ERRORS as exc:
             left = f"a write failed: {exc}"
         if not left:

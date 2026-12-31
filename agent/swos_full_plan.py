@@ -1,7 +1,8 @@
 """What to send to a MikroTik on full SwOS so that it runs the controller's config (docs/swos_full.md, "Changing the switch").
 
 Every page is sent with the fields, and in the order, that the switch's own web page sends (index.html of SwOS 2.20 for the
-CSS328 and CRS328-24P-4S+). Only ports that differ are changed: for every other port the values go back as they were read.
+CSS328 and CRS328-24P-4S+, and of SwOS 2.16 for the CSS106-5G-1S). Only ports that differ are changed: for every other port the
+values go back as they were read.
 No connection is made here.
 """
 
@@ -25,7 +26,43 @@ RSTP = ("ena",)
 POE = ("poe", "prio", "lvl", "lldp")
 PAGES = ("vlan.b", "fwd.b", "link.b", "rstp.b", "poe.b")
 NEW_VLAN = {"nm": "", "piso": 1, "lrn": 1, "mrr": 0, "igmp": 0}   # what the web page fills a new row with
-LISTS = {"nm", "spdc", "sfpr", "vlan", "vlni", "dvid", "poe", "prio", "lvl"}
+LISTS = {"nm", "spdc", "sfpr", "vlan", "vlni", "dvid", "vlnh", "poe", "prio", "lvl"}
+AS_IS, STRIP, ADD, OUT = 0, 1, 2, 3     # vlan.b prt on a CSS106: what a port does with the tag of frames that leave in the VLAN
+
+
+class Layout(NamedTuple):
+    """The fields one kind of switch has on the pages the agent writes."""
+    models: tuple
+    link: tuple
+    fwd: tuple
+    vlan: tuple
+    new_vlan: dict
+
+
+FULL = Layout(MODELS, LINK, FWD, VLAN, NEW_VLAN)
+# An older switch chip: a VLAN has a value per port (prt) in place of a mask of members, and there is no lacp.b.
+CSS106 = Layout(("CSS106-5G-1S",), ("en", "nm", "an", "spdc", "dpxc", "fct"), (*FWD, "vlnh"), ("vid", "ivl", "igmp", "prt"),
+                {"ivl": 0, "igmp": 0})
+
+
+def layout(link):
+    return CSS106 if "prt" not in link and "fct" in link else FULL
+
+
+def full_link(link):
+    """A CSS106's link.b with what the others say of their ports: how many there are, and which one is the cage."""
+    count = len(link["nm"])
+    return {**link, "prt": count, "sfp": 1, "sfpo": count - 1}
+
+
+def full_vlan(rows):
+    """A CSS106's vlan.b with the mask of members the others have."""
+    return [{**v, "mbr": swos.mask_of(i for i, how in enumerate(v["prt"]) if how != OUT)} for v in rows]
+
+
+def default_name(i, link):
+    """SwOS's own name of port index `i`. The CSS106 does not number its one cage."""
+    return "SFP" if "fct" in link and i == link["sfpo"] else swos.default_name(i, link["prt"], link["sfp"])
 
 
 class Raw(NamedTuple):
@@ -47,22 +84,28 @@ class Raw(NamedTuple):
     def sfp(self):
         return self.link["sfp"]
 
+    @property
+    def layout(self):
+        return CSS106 if "fct" in self.link else FULL     # full_link() has given it a "prt"
+
 
 def unknown(raw):
     """Why nothing can be written to a switch with these pages, in words; empty when it can."""
-    if raw.model not in MODELS:
-        return [f"writing is known for {' and '.join(MODELS)} only, and this is {raw.model or 'an unknown model'}"]
+    kind = raw.layout
+    if raw.model not in kind.models:
+        return [f"writing is known for {', '.join(FULL.models + CSS106.models)} only, and this is {raw.model or 'an unknown model'}"]
     if raw.link.get("comb") or raw.link.get("qsfp"):
         return ["the switch has combo or QSFP ports, whose settings the agent does not know"]
     out = []
-    for page, value, fields, count in (("link.b", raw.link, LINK, raw.count), ("fwd.b", raw.fwd, FWD, raw.count),
+    for page, value, fields, count in (("link.b", raw.link, kind.link, raw.count), ("fwd.b", raw.fwd, kind.fwd, raw.count),
                                        ("rstp.b", raw.rstp, RSTP, raw.count), ("lacp.b", raw.lacp, ("mode", "grp"), raw.count),
                                        ("poe.b", raw.poe, POE, raw.count - raw.sfp)):
         for name in fields if value is not None else ():
             v = value.get(name)
             if not (isinstance(v, list) and len(v) == count if name in LISTS | {"mode", "grp"} else isinstance(v, int)):
                 out.append(f"{page}: {name} is not as expected")
-    if any(set(v) != set(VLAN) for v in raw.vlan):
+    if any(set(v) != {*kind.vlan, "mbr"} for v in raw.vlan) or kind is CSS106 and any(
+            len(v["prt"]) != raw.count or not set(v["prt"]) <= {AS_IS, STRIP, ADD, OUT} for v in raw.vlan):
         out.append("vlan.b: a VLAN has other settings than expected")
     return out
 
@@ -140,10 +183,30 @@ def _posted(page, fields):
     return {k: page[k] for k in fields}
 
 
-def _table(members, raw):
-    """vlan.b with these members. A VLAN that loses its last port keeps its row, name and settings."""
-    rows = {v["vid"]: v for v in raw.vlan}
-    return [_posted({**rows.get(vid, NEW_VLAN), "vid": vid, "mbr": mbr}, VLAN) for vid, mbr in sorted(members.items())]
+def _table(members, raw, fwd=None, ports=()):
+    """vlan.b with these members. A VLAN that loses its last port keeps its row, name and settings. `ports` are the ones that
+    change, and `fwd` is the fwd.b that goes with them."""
+    rows, kind = {v["vid"]: v for v in raw.vlan}, raw.layout
+    full = [{**rows.get(vid, kind.new_vlan), "vid": vid, "mbr": mbr} for vid, mbr in sorted(members.items())]
+    if kind is CSS106:
+        full = [{**v, "prt": _egress(v, rows.get(v["vid"]), raw, fwd or raw.fwd, ports)} for v in full]
+    return [_posted(v, kind.vlan) for v in full]
+
+
+def _egress(row, was, raw, fwd, ports):
+    """A CSS106's prt for this row: without a tag where it is the port's default VLAN, with one elsewhere. A port that does not
+    change keeps its value, and so does one that is in the VLAN as before: "leave as is" does the same (docs/swos_full.md, "CSS106")."""
+    out = []
+    for i in range(raw.count):
+        native, had = fwd["dvid"][i] == row["vid"], was["prt"][i] if was else OUT
+        wanted = STRIP if native else ADD
+        if not bit(row["mbr"], i):
+            out.append(OUT)
+        elif had != OUT and (i + 1 not in ports or had == wanted or had == AS_IS and native == (raw.fwd["dvid"][i] == row["vid"])):
+            out.append(had)
+        else:
+            out.append(wanted)
+    return out
 
 
 def added(want, live, raw):
@@ -154,7 +217,7 @@ def added(want, live, raw):
 def unused(raw, gone):
     """The VLANs of `gone` that no port uses and whose row is still as the agent made it."""
     return {v["vid"] for v in raw.vlan if v["vid"] in gone and not v["mbr"] and v["vid"] not in raw.fwd["dvid"]
-            and all(v[k] == x for k, x in NEW_VLAN.items())}
+            and all(v[k] == x for k, x in raw.layout.new_vlan.items())}
 
 
 def without(vids, raw):
@@ -165,7 +228,7 @@ def without(vids, raw):
 def _pages(want, live, raw):
     """{page: value} that make the switch run `want`, for the pages that hold one value per port."""
     fwd, link = ({k: list(v) if isinstance(v, list) else v for k, v in _posted(page, fields).items()}
-                 for page, fields in ((raw.fwd, FWD), (raw.link, LINK)))
+                 for page, fields in ((raw.fwd, raw.layout.fwd), (raw.link, raw.layout.link)))
     for idx in moved(want, live):
         i, p, have = idx - 1, want.ports[idx], live.ports[idx]
         if p.native != have.native:
@@ -178,13 +241,15 @@ def _pages(want, live, raw):
                 fwd["vlni"][i] = ONLY_UNTAGGED
         elif fwd["vlni"][i] == ONLY_UNTAGGED:
             fwd["vlni"][i] = ANY
+        if raw.layout is CSS106 and idx in raw.closed and p.native == have.native:
+            continue        # it comes with no port strict: the uplink takes a new VLAN as it is, and what it carried is not touched
         fwd["vlan"][i] = STRICT
         fwd["fvid"] &= ~(1 << i)
     rstp, poe = _posted(raw.rstp, RSTP), None if raw.poe is None else {**_posted(raw.poe, POE), "poe": list(raw.poe["poe"])}
     for idx, p in want.ports.items():
         i, have = idx - 1, live.ports[idx]
         if p.name != have.name:
-            link["nm"][i] = (p.name or swos.default_name(i, raw.count, raw.sfp)).encode("ascii").hex()
+            link["nm"][i] = (p.name or default_name(i, raw.link)).encode("ascii").hex()
         if p.enabled != have.enabled:
             link["en"] ^= 1 << i
         if p.stp != have.stp:
@@ -197,23 +262,26 @@ def _pages(want, live, raw):
 def before(page, raw):
     """What puts the settings of `page` back as they were read."""
     if page == "vlan.b":
-        return _table({v["vid"]: v["mbr"] for v in raw.vlan}, raw)
-    value, fields = {"fwd.b": (raw.fwd, FWD), "link.b": (raw.link, LINK), "rstp.b": (raw.rstp, RSTP), "poe.b": (raw.poe, POE)}[page]
+        return [_posted(v, raw.layout.vlan) for v in sorted(raw.vlan, key=lambda v: v["vid"])]
+    value, fields = {"fwd.b": (raw.fwd, raw.layout.fwd), "link.b": (raw.link, raw.layout.link), "rstp.b": (raw.rstp, RSTP),
+                     "poe.b": (raw.poe, POE)}[page]
     return _posted(value, fields)
 
 
 def operations(want, live, raw):
     """[(page, value)] in an order that never leaves a port in a VLAN it is not a member of: the VLANs are widened before
     the ports move and narrowed after."""
-    pages, now, goal, ops = _pages(want, live, raw), {v["vid"]: v["mbr"] for v in raw.vlan}, _members(want, live, raw), []
+    pages, have, ops, ports = _pages(want, live, raw), before("vlan.b", raw), [], moved(want, live)
+    goal = _members(want, live, raw)
     if pages["fwd.b"] != before("fwd.b", raw):
-        wide = swos.merged(now, goal)
-        if wide != now:
-            ops.append(("vlan.b", _table(wide, raw)))
-            now = wide
+        wide = _table(swos.merged({v["vid"]: v["mbr"] for v in raw.vlan}, goal), raw, pages["fwd.b"], ports)
+        if wide != have:
+            ops.append(("vlan.b", wide))
+            have = wide
         ops.append(("fwd.b", pages["fwd.b"]))
-    if goal != now:
-        ops.append(("vlan.b", _table(goal, raw)))
+    narrow = _table(goal, raw, pages["fwd.b"], ports)
+    if narrow != have:
+        ops.append(("vlan.b", narrow))
     return ops + [(p, v) for p, v in pages.items() if p != "fwd.b" and v != before(p, raw)]
 
 
@@ -222,7 +290,8 @@ def restore(sent, want, live, raw):
     members, until the last step takes it out."""
     out = []
     if "fwd.b" in sent:
-        out = [("vlan.b", _table(swos.merged({v["vid"]: v["mbr"] for v in raw.vlan}, _members(want, live, raw)), raw)),
+        out = [("vlan.b", _table(swos.merged({v["vid"]: v["mbr"] for v in raw.vlan}, _members(want, live, raw)), raw,
+                                   _pages(want, live, raw)["fwd.b"], moved(want, live))),
                ("fwd.b", before("fwd.b", raw))]
     if "vlan.b" in sent or out:
         out.append(("vlan.b", before("vlan.b", raw)))

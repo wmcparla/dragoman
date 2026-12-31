@@ -1,9 +1,9 @@
 # MikroTik full SwOS backend
 
 > **Showing and changing work on a CRS328-24P-4S+** with SwOS 2.20 that carries its owner's home network (#171), adopted by a UniFi
-> Cloud Gateway Fiber. It is the only switch we have a report of. Start in dry run.
+> Cloud Gateway Fiber. A CSS106-5G-1S has been read and changed too, but not yet from a controller ([CSS106](#css106)). Start in dry run.
 
-`DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
+`DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx, CSS106) in the controller, over the API its own web page
 uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before
 it opens a connection. For
 SwOS Lite see `docs/swos.md`, for RouterOS `docs/routeros.md`.
@@ -109,6 +109,23 @@ A page is posted with exactly the fields and the order the switch's own web page
 serves on a CRS328-24P-4S+. That page is made for each model, so the agent writes to a CRS328-24P-4S+ or CSS328-24P-4S+ only, and
 only while every setting on it looks as expected. Pages other than `vlan.b`, `fwd.b`, `link.b`, `rstp.b` and `poe.b` are never posted.
 
+## CSS106
+
+A CSS106-5G-1S (RB260GS) has the pages of the bigger switches with other fields, and is found by them: nothing has to be set. `DEVICE_BACKEND=swos_full`,
+`SWOS_HOST`, `SWOS_USER`, `SWOS_PW` and `SWOS_UPLINK` are enough. All of "Changing the switch" holds for it as well, with these differences:
+
+- **Tags are set per VLAN and port.** Each VLAN has "leave as is", "always strip", "add if missing" or "not a member" for every port. The agent
+  writes "always strip" for the port's untagged VLAN and "add if missing" for its tagged ones. A port that keeps a VLAN keeps "leave as is" there.
+  MikroTik's manual says that a VLAN's own setting counts, and "VLAN Header" on the VLAN page does not: the agent sends that one back as it was read.
+- **The uplink's VLAN mode is not changed.** The switch comes with every port on "optional". A new network is added to the uplink and to the ports in
+  `SWOS_PROTECT` without making them strict; every other port becomes strict once its VLANs change.
+- **Leave VLAN 1 in the VLAN table.** Says MikroTik's manual: with a strict port, the switch itself is only reached untagged while it is there.
+- A new VLAN has "IVL" off, as "Independent VLAN Lookup" on the System page is by default. Both stay as they are on the switch.
+- It has no link aggregation, and this model no PoE and no temperature: leave `SWOS_POE_BUDGET` out. Its gigabit cage is shown as SFP+.
+- The CSS106-1G-4P-1S (RB260GSP) is only shown: its web page sends PoE settings with the ports, which nobody has tried.
+
+What it sends was recorded from the switch's own web page (SwOS 2.16) when "Apply All" is pressed.
+
 ## What differs from SwOS Lite
 
 - VLAN mode "strict" is 3, not 2 (0 disabled, 1 optional, 2 enabled).
@@ -129,3 +146,12 @@ switched off and on again have run there. A device on a port moved to another VL
 were taken from and added to an access point's port, and its other VLANs kept their devices. A network added to the controller came
 to the uplink and three other ports, and left them and the VLAN table when it was deleted. Not proven: link aggregation, other models
 and versions. Speed codes above 10G are taken from SwOS Lite.
+
+On a CSS106-5G-1S with SwOS 2.16, by the agent's own code and without a controller: links, speeds, counters, MAC addresses, the SFP module and the VLANs
+were read. On a port with nothing plugged in, these were written, read back and put back, after which every setting was as before: a name of 16
+characters, spanning tree off, port off, an access VLAN that was new to the switch (tagged on the uplink at once), a trunk, and its two VLANs
+changing places. A push took at most 1.4 s, and the switch missed 2 of 250 pings. With a device on that port, pinged from elsewhere in VLAN 1: no
+answer with the port in another VLAN, neither as an access port nor with VLAN 1 tagged on it; every answer with VLAN 1 untagged, on a strict access port
+and with a tagged VLAN next to it; none with the port off, and every one again after it was switched on. From a Network
+controller, with the same device on the port: a new name, spanning tree off and on, and the port off and on again, each on the switch within 35 s.
+Not proven there: a device that uses a tagged VLAN, and a VLAN change made in UniFi.

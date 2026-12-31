@@ -989,7 +989,7 @@ def validate(env):
         if env.get("ZYXEL_READ_ONLY") == "1":
             errors.append("ZYXEL_APPLY=1: not possible with ZYXEL_READ_ONLY=1")
     if backend == "swos_full" and env.get("SWOS_APPLY") == "1":
-        warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tried on one switch (docs/swos_full.md)")
+        warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tried on two switches (docs/swos_full.md)")
     if backend == "netgear_nsdp":
         chassis = bool(env.get("NETGEAR_NSDP_UPLINK_CHASSIS_MAC"))
         port_id = bool(env.get("NETGEAR_NSDP_UPLINK_PORT_ID"))

@@ -332,7 +332,7 @@ class SwosFullTest(unittest.TestCase):
         self.assertEqual(settings.validate(env), ([], []))
         errors, warnings = settings.validate({**env, "SWOS_APPLY": "1", "SWOS_PROTECT": "2-28"})
         self.assertEqual((errors, len(warnings)), ([], 1))
-        self.assertIn("only tried on one switch", warnings[0])
+        self.assertIn("only tried on two switches", warnings[0])
         self.assertIn("SWOS_UPLINK", settings.validate({**env, "SWOS_APPLY": "1", "SWOS_UPLINK": "0"})[0][0])
         errors, warnings = settings.validate({**env, "SWOS_PW": ""})
         self.assertEqual((errors, len(warnings)), ([], 1))

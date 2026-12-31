@@ -41,6 +41,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **Linux bridge** | Early | No | [linuxbridge](docs/linuxbridge.md) |
 | **MikroTik** with RouterOS 7 | Yes | Early | [routeros](docs/routeros.md) |
 | **MikroTik** with SwOS (CRS3xx, CSS3xx) | Yes | Yes | [swos_full](docs/swos_full.md) |
+| **MikroTik** CSS106-5G-1S (RB260GS) with SwOS *(next release)* | Early | Early | [swos_full](docs/swos_full.md#css106) |
 | **MikroTik** with SwOS Lite | Yes | Early | [swos](docs/swos.md) |
 | **MokerLink** POE-2G040210GSM, with RTLPlayground firmware | Yes | Not tried on this model yet | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** GS108PEv2, GS116Ev2 | Yes | Early | [netgear-nsdp](docs/netgear-nsdp.md) |

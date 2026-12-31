@@ -33,7 +33,7 @@ TIMEOUT = 10
 # (what it is called, DEVICE_BACKEND, its guide, settings to begin with). Not here: netgear_nsdp (it answers one source port only,
 # which a container's network may change), and what logs in another way.
 SWITCHES = (("MikroTik on RouterOS 7", "routeros", "routeros", {}),
-            ("MikroTik on SwOS (CRS3xx, CSS3xx)", "swos_full", "swos_full", {}),
+            ("MikroTik on SwOS (CRS3xx, CSS3xx, CSS106)", "swos_full", "swos_full", {}),
             ("MikroTik on SwOS Lite (CSS610 and the like)", "swos", "swos", {}),
             ("TP-Link Easy Smart (TL-SG108E and the like)", "tplink", "tplink", {}),
             ("Zyxel GS1200", "zyxel", "zyxel", {}),
