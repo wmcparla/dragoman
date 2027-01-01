@@ -53,7 +53,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **OpenWrt** on another switch | Early | Early | [switch](docs/switch.md#using-it-on-another-switch) |
 | **RTLPlayground** firmware (RTL8372, RTL8373) | Yes | Yes | [rtlplayground](docs/rtlplayground.md) |
 | **TP-Link** Easy Smart | Yes | Early | [tplink](docs/tplink.md) |
-| **TP-Link** TL-SG1024DE v2, build 20151221 | Yes | Early | [tplink](docs/tplink.md), [v2 monitoring and changes on an unused port](docs/tplink-v2.md) |
+| **TP-Link** TL-SG1024DE v2, build 20151221 *(next release)* | Yes | Early | [tplink](docs/tplink.md), [v2 monitoring and changes on an unused port](docs/tplink-v2.md) |
 | **TP-Link** Omada, JetStream | Early | No | [snmp](docs/snmp.md) |
 | **TP-Link** TL-SG108 (unmanaged), with an ESP32 wired to its board | Yes | Yes | [esp32](docs/esp32.md) |
 | **Ubiquiti** EdgeRouter Lite, EdgeOS, shown as a UniFi gateway | Early | No | [edgeos](docs/edgeos.md) |
