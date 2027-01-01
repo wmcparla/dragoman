@@ -20,11 +20,12 @@ import capabilities
 import discover
 import edgeos_flags
 import envfile
+import iosxe_sfp
 import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_", "WEB_")
+PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "IOSXE_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_", "WEB_")
 
 
 class Setting(NamedTuple):
@@ -768,6 +769,9 @@ SPEC = [
     Setting("SNMP_PORTS", "auto", "snmp", index_list,
             "`auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 "
             "first, e.g. `1-24,49-52`. The agent logs the map it uses."),
+    Setting("IOSXE_SFP_PORTS", "", "snmp", iosxe_sfp.names,
+            "Catalyst 3850 four-cage ifNames in physical order, e.g. `Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4`. "
+            "List all 24 or 48 copper ifIndexes then four optics in `SNMP_PORTS` (`docs/snmp.md`).", empty_ok=True),
     Setting("SNMP_UPLINK", None, "snmp", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
     Setting("SNMP_POE", "0", "snmp", flag,
@@ -1110,6 +1114,10 @@ def validate(env):
             errors.append(f"DEVICE_FEATURES_OFF: this backend cannot withhold {', '.join(off)}; it can withhold "
                           f"{', '.join(sorted(can)) or 'nothing'}")
     if backend == "snmp":
+        try:
+            iosxe_sfp.from_env(env)
+        except ValueError as exc:
+            errors.append(f"IOSXE_SFP_PORTS: {exc}")
         for name in ("GS348T", "CATALYST", "ARUBA1930"):
             if env.get(f"{name}_APPLY") == "1":
                 if env.get(f"{name}_CONTROL") != "1":

@@ -453,6 +453,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_PORT` | `161` | snmp | Its SNMP port. |
 | `SNMP_COMMUNITY` | required | snmp | Its read-only SNMPv2c community. It travels in clear text; keep it in an env file. |
 | `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
+| `IOSXE_SFP_PORTS` | unset | snmp | Catalyst 3850 four-cage ifNames in physical order, e.g. `Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4`. List all 24 or 48 copper ifIndexes then four optics in `SNMP_PORTS` (`docs/snmp.md`). |
 | `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `SNMP_POE` | `0` | snmp | `1` shows PoE. UniFi then also offers PoE Off and Power Cycle, which work only on a Catalyst with `CATALYST_APPLY=1` or an Aruba Instant On 1930 with `ARUBA1930_APPLY=1` (`docs/snmp.md`, "PoE"). |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |

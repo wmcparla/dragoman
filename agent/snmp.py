@@ -20,6 +20,7 @@ import socket
 import time
 
 import backend
+import iosxe_sfp
 import polled
 import portcfg
 import uplink
@@ -374,6 +375,7 @@ class SnmpBackend(PolledBackend):
 
     def __init__(self, state_dir, mac=None, apply=False):
         self.spec = os.environ.get("SNMP_PORTS", "auto")
+        self.sfp = iosxe_sfp.from_env(os.environ)
         super().__init__(state_dir, mac, os.environ["SNMP_HOST"], [], int(os.environ.get("SNMP_UPLINK", "0") or 0),
                          apply, False, "")
         self.client = Client(self.host, int(os.environ.get("SNMP_PORT", "161")), os.environ["SNMP_COMMUNITY"])
@@ -415,12 +417,19 @@ class SnmpBackend(PolledBackend):
 
     @in_time
     def _ports(self):
-        """The interface table; the port map is made from it once, and logged so it can be checked."""
+        """Log the map once. Recheck an explicit IOS XE map on every read."""
         ifs = {k: self.client.walk(oid) for k, oid in PORT_COLUMNS.items()}
         if not ifs["type"]:
             raise SnmpError("no interface table (IF-MIB)")
+        if self.sfp:
+            try:
+                self.sfp.validate(ifs)
+            except ValueError as exc:
+                raise SnmpError(str(exc)) from None
+            if self.ports and tuple(self.ports) != self.sfp.indices:
+                raise SnmpError("SNMP_PORTS: changed IOS XE map")
         if not self.ports:
-            found = [i for i in pick(ifs, self.spec) if i in ifs["type"]]
+            found = list(self.sfp.indices) if self.sfp else [i for i in pick(ifs, self.spec) if i in ifs["type"]]
             if not found:
                 raise SnmpError(f"no interface matches SNMP_PORTS={self.spec}")
             self.ports = found
@@ -452,7 +461,7 @@ class SnmpBackend(PolledBackend):
         for idx, i in enumerate(self.ports, start=1):
             up, name = ifs["oper"].get(i) == 1, label(ifs["name"].get(i)) or label(ifs["descr"].get(i))
             mbps, p = ifs["speed"].get(i, 0), port_of.get(i) or port_of.get(in_channel.get(idx), 0)    # its spanning tree is the channel's
-            sfp = mbps >= 10000 or bool(re.search(r"sfp|ten|xg|10g", name, re.I))
+            sfp = idx > self.sfp.copper if self.sfp else mbps >= 10000 or bool(re.search(r"sfp|ten|xg|10g", name, re.I))
             c = {k: t[i] for k, t in counters.items() if i in t}
             for way in ("rx", "tx"):
                 if f"{way}_unicast" in c:
@@ -461,8 +470,11 @@ class SnmpBackend(PolledBackend):
             s = STP_STATES.get(state.get(str(p)))
             role = None if s in (None, "disabled") else "root" if p == root else "designated" if s == "forwarding" \
                 else "alternate"
-            rows.append(polled.row(idx, name, up, mbps, sfp, True, ifs["admin"].get(i) != 2, macs.get(i, []), c,
-                                   **polled.stp_fields(role, s, cost.get(str(p), 0), False, up)))
+            row = polled.row(idx, name, up, mbps, sfp, True, ifs["admin"].get(i) != 2, macs.get(i, []), c,
+                             **polled.stp_fields(role, s, cost.get(str(p), 0), False, up))
+            if self.sfp and sfp and name.startswith("Gi"):
+                row.update(media="SFP", speed_caps=iosxe_sfp.SFP_1G_CAPS)
+            rows.append(row)
         self._show_channels(rows, channels)
         if self.poe:
             self._read_poe(base)
@@ -534,6 +546,8 @@ class SnmpBackend(PolledBackend):
                 if oid.startswith(f"{IF}.1."):
                     entities[int(key.split(".")[0])] = oid.rpartition(".")[2]
         found = poe_rows(tables, self.ports, base, entities)
+        if self.sfp:
+            found = {n: key for n, key in found.items() if n <= self.sfp.copper}
         said = "the switch reports no PoE ports" if not keys else \
             f"{len(found)} of the switch's {len(keys)} PoE ports matched to UniFi ports"
         if said != self._poe_said:
@@ -654,7 +668,7 @@ class SnmpBackend(PolledBackend):
             log.info("snmp: cannot read the switch's default route (%s)", exc)
 
     def _neighbours(self, ifs, base):
-        """LLDP numbers its ports itself: matched by the interface name it gives, else as an ifIndex or bridge port."""
+        """Match LLDP by local interface name. Only generic maps fall back to ifIndex or bridge port."""
         self.uplink_remote_port = None
         chassis = self.client.walk(f"{LLDP}.4.1.1.5")
         enabled, self.kinds = self._extra(f"{LLDP}.4.1.1.12") if chassis and not self.uplink else {}, {}
@@ -666,7 +680,9 @@ class SnmpBackend(PolledBackend):
         out = []
         for key, raw in chassis.items():
             number = key.split(".")[1]
-            i = named.get(label(local.get(number))) or (number if number in self.ports else base.get(int(number)))
+            i = named.get(label(local.get(number)))
+            if not i and not self.sfp:    # an unmapped IOS XE name may be a management port or the unused alias of a cage
+                i = number if number in self.ports else base.get(int(number))
             if i in self.ports and (found := uplink.kind(enabled.get(key))):
                 self.kinds[self.ports.index(i) + 1] = found
             chassis_id = chassis_mac(kinds.get(key), raw)
