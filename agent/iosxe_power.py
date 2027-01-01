@@ -120,18 +120,18 @@ class PowerCLI:
         # fingerprint matches, so the authenticated connection always uses known_hosts.
         ident = f"ssh {self.host}:{self.port}"
         if self.pins.repin:
-            raise PowerError("automatic repinning is not allowed for power control")
+            raise PowerError("automatic repinning is not allowed for IOS XE control")
         saved = self.pins.expected(ident)
         if saved:
             key = asyncssh.import_public_key(saved)
         else:
             key = await asyncssh.get_server_host_key(self.host, self.port, config=None)
         if not key or key.get_fingerprint("sha256") != self.fingerprint:
-            self.pins.mismatch(ident, "inline power: refusing an unexpected SSH host key")
+            self.pins.mismatch(ident, "IOS XE: refusing an unexpected SSH host key")
             raise PowerError("SSH host key fingerprint mismatch")
         self.pins.check(ident, key.export_public_key("openssh").decode().strip(), self.fingerprint)
 
-    async def _session(self, name, match, expected, desired, before_write):
+    async def _session(self, name, match, expected, desired, before_write, guard):
         await self._pin()
         async with self.pins.ssh(self.host, self.port, username=self.user, password=self.password, config=None,
                                  agent_path=None, client_keys=None, preferred_auth="password") as conn:
@@ -149,6 +149,8 @@ class PowerCLI:
             await _run(session, "interface " + name, "config-if")
             # Arm recovery only after the preflight and prompts agree. If persisting
             # the journal fails, close the session without touching power.
+            if guard is not None:
+                guard()
             if before_write is not None:
                 before_write()
             await _run(session, _COMMAND[desired], "config-if")
@@ -156,12 +158,12 @@ class PowerCLI:
             if await _inspect(session, name, confirming=True) != desired:
                 raise PowerError("inline power readback did not confirm the change")
 
-    def _call(self, name, expected=None, desired=None, before_write=None):
+    def _call(self, name, expected=None, desired=None, before_write=None, guard=None):
         match = _PORT.fullmatch(name) if isinstance(name, str) else None
         if not match:
             raise PowerError("expected a canonical built-in GigabitEthernet port")
         try:
-            operation = self._session(name, match, expected, desired, before_write)
+            operation = self._session(name, match, expected, desired, before_write, guard)
             return asyncio.run(asyncio.wait_for(operation, 35))
         except (cisco_session.SessionError, asyncssh.Error, OSError, ValueError) as exc:
             raise PowerError(f"SSH power operation failed ({type(exc).__name__})") from None
@@ -169,7 +171,7 @@ class PowerCLI:
     def read(self, ifname: str) -> str:
         return self._call(ifname)
 
-    def set_mode(self, ifname: str, expected: str, desired: str, before_write=None) -> None:
+    def set_mode(self, ifname: str, expected: str, desired: str, before_write=None, *, guard=None) -> None:
         if (expected, desired) not in (("auto", "off"), ("off", "auto")):
             raise PowerError("expected a transition between auto and off")
-        self._call(ifname, expected, desired, before_write)
+        self._call(ifname, expected, desired, before_write, guard)

@@ -7,9 +7,10 @@ The integrated agent and unattended fault recovery still need hardware testing. 
 [Catalyst backend](cisco.md) is unchanged.
 
 Start with [read-only SNMP](snmp.md). Set `SNMP_POE=1` to see watts. Stop there for monitoring.
-With this option the same agent can change Auto and Off, or cycle power on one permitted copper port.
-SNMP stays read-only. All changes use SSH and affect the running configuration only. No link bounce, VLAN change,
-reload or save is sent. A later save by an operator will persist the current mode, including Off.
+With this option the same agent can change Auto and Off, or cycle power on one permitted copper port at a time.
+SNMP stays read-only. All changes use SSH and affect the running configuration only. The power writer sends
+no link bounce, VLAN change, reload or save. A later save by an operator will persist the current mode, including Off.
+`IOSXE_PROTECT` excludes critical ports. Never add them to a write list.
 
 ## Before trying a change
 
@@ -22,7 +23,7 @@ Losing management or the agent between them can leave a device off.
 * Confirm the actual member, front-panel number, ifIndex and PSE row for each permitted port. Map every displayed
   port in order with `SNMP_PORTS`, one positive ifIndex each, without spaces or ranges. A permitted UniFi port N must
   map to `GigabitEthernet<member>/0/N`. The member is the physical Cisco stack number even for a standalone switch.
-  The designated uplink is a UniFi port number. Extra SFP ports may be shown but cannot be controlled.
+  The designated uplink is a UniFi port number. The power writer always excludes SFP cages.
 * The read view must include IF-MIB names, descriptions, type and administrative state, ENTITY-MIB aliases,
   POWER-ETHERNET-MIB port administration and detection, and Cisco's [extended PSE table](https://raw.githubusercontent.com/cisco/cisco-mibs/main/v2/CISCO-POWER-ETHERNET-EXT-MIB.my)
   for the entity and mode. The write decision requires a single matching chain. A watt reading alone is insufficient.
@@ -75,7 +76,8 @@ By default, after a restart or adoption a fresh controller configuration must ma
 skips the saved configuration. Align the allowed ports in the controller before requesting a change. The first
 matching push records the baseline without changing power. A missing or duplicate mode, a changed mapping,
 an unexpected mode on the switch or multiple mode changes block the request. Realign after a refusal. There is
-no drift repair. The [single-device option](#cycle-only-with-one-pinned-device) below can handle an omitted mode.
+no drift repair. Pinning [one device](#cycle-only-with-one-pinned-device) or
+[several devices](#cycle-only-with-several-pinned-devices) allows a controller to omit the mode.
 
 * **Mode.** A change on one allowed port from `switch.port.N.poe=auto` to `shutdown` sends `power inline never`.
   Changing it back sends `power inline auto`. Each operation checks the CLI and then the SNMP mode.
@@ -111,8 +113,10 @@ The read view also needs operational link state, Cisco's actual power draw, `dot
 With that pin, the agent can accept a fresh command without waiting for another configuration push. A saved or
 incoming configuration can block the request. It can never initiate a power change. An explicit Shutdown,
 an unrecognised target profile, a change to the observed profile or a new adoption disarms this option.
-Review the controller and switch settings before restarting the agent. Leave the pin unset for preview,
-multiple permitted ports or any mode changes.
+The pinned port accepts only `name`, `flowctrl`, `opmode`, `status`, `poe` and `pvid` fields.
+Some controller templates also send STP or port security fields. Such templates keep the pin disarmed.
+Review the controller and switch settings before restarting the agent. Leave both pin settings unset for
+preview or any mode changes.
 
 Both `time` and `server_time_in_utc` must be newer than the start of monitoring, no older than 60 seconds
 and at most five seconds ahead of the agent. A fresh SNMP read must identify the exact powered copper port,
@@ -120,6 +124,27 @@ with both its link and the designated uplink up, Auto enabled, delivery reported
 zero and at most 30 W. Exactly one learned address must be present on that bridge port and match the pin.
 An absent, ambiguous or late reading prevents the cut. The MAC check guards against a moved cable.
 Keep the management network and switch-side authorisation restricted.
+
+## Cycle only with several pinned devices
+
+Keep the cycle-only settings and checks above. For two lab devices on ports 3 and 4, remove
+`IOSXE_POE_CYCLE_TARGET` and replace the port list and target with the two lines below.
+This option has been tested with synthetic tables and simulated SSH only.
+
+```ini
+IOSXE_POE_PORTS=3,4
+IOSXE_POE_CYCLE_TARGETS=3=409/1.7/02:00:00:00:00:0a,4=412/1.2/02:00:00:00:00:0b
+```
+
+Each comma-separated entry starts with the UniFi port number and an equals sign. Give every allowed
+port exactly one pin. Order is immaterial. Duplicate ports, entities, PSE rows or MACs, extra or missing
+ports, spaces, ranges and setting both target options prevent startup.
+
+One command selects one port. Before a cut, the agent checks that port's physical mapping, measured
+power and sole learned client against its own pin. A rejected saved or incoming profile on any pinned
+port disarms all pins until review and restart. The switch shares one journal, command history and
+60-second cooldown. A pending cycle blocks every other request. Recovery uses the recorded port's
+original mapping and client even if the list is reordered. Keep those pins unchanged during recovery.
 
 ## Switch-owned cycle
 
@@ -131,8 +156,10 @@ command, `dgmcyclepN`, with the physical panel number in place of N. The only su
 the echoed command, a line containing `DG` followed by the panel number and `AUTO` (for example, `DG3AUTO` for port 3),
 and the same prompt. No enable secret or generic configuration command is sent.
 
-The switch owner must configure and verify a single exact trigger. Match the authenticated user and
-source, enforce a cooldown and independently confirm the permitted interface, connected device,
+The switch owner must configure and verify one exact trigger per permitted port. For example, port 4
+requires `dgmcyclep4` and `DG4AUTO`. An acknowledgement for another allowed port leaves the cycle
+pending for manual review. Match the authenticated user and source, enforce a cooldown and
+independently confirm the permitted interface, connected device,
 access mode and simple Auto power profile before any change. Never interpolate operator input into
 configuration commands. The switch must own both transitions, including the delay and Auto readback.
 Test these checks first with a policy that has no power actions. Check independent recovery access.
@@ -165,8 +192,9 @@ changes. A missing or unreadable state directory can defeat recovery.
 If a cycle stalls, stop competing changes. Verify the original port and power profile from the console.
 If intervention is necessary, stop the writer, inspect the running configuration and restore the recorded
 mode manually on that port. Confirm power, the connected device and the running configuration before saving
-anything. Keep the journal for diagnosis. For read-only operation, unset `IOSXE_POE_CYCLE_TARGET`,
-disable `IOSXE_POE_EEM`, `IOSXE_POE_APPLY` and `IOSXE_POE_CONTROL`, remove the SSH credentials and restart only the agent.
+anything. Keep the journal for diagnosis. For read-only operation, unset `IOSXE_POE_CYCLE_TARGET` and
+`IOSXE_POE_CYCLE_TARGETS`, disable `IOSXE_POE_EEM`, `IOSXE_POE_APPLY` and `IOSXE_POE_CONTROL`, remove
+the SSH credentials and restart only the agent.
 Disabling the feature does not undo an existing Off or recover an unfinished cycle.
 
 ## Hardware test

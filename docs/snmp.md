@@ -60,12 +60,45 @@ only about the first 20,000 are read, and the log says so. The tables of one rea
 gets no more than half of that: what is not read by then is left out, and said in the log. A switch that takes longer for the
 rest counts as one that does not answer. Temperature and duplex are not read; on Cisco switches the CPU (5-minute
 average from `cpmCPUTotal5minRev`) and the "Processor" memory pool (`ciscoMemoryPoolUsed` + `ciscoMemoryPoolFree`)
-are read when those tables exist, and the controller's system statistics show them. A port counts as
-SFP+ when it runs at 10G or its name says so.
+are read when those tables exist, and the controller's system statistics show them. By default a port counts as
+SFP+ when it runs at 10G or its name says so. A 3850 can instead use the explicit map below.
 
 **Spanning tree shows "-" on a TP-Link?** Its web interface has two settings: one for the switch (Spanning Tree, STP Config) and a Status for
 each port (Port Config). A port whose Status is off takes no part, and the switch reports it as disabled. Turning it on can interrupt the
 network for up to about a minute.
+
+## Catalyst 3850 with four SFP cages
+
+**Experimental, tested on a simulated switch only.** For one IOS XE member with 24 or 48 gigabit copper ports,
+check the installed module and its native interface names against Cisco's [network module guide](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/hardware/installation/guide/b_c3850_hig/m_install_netmod.html).
+For member 1 the supported layouts are
+
+| Module | `IOSXE_SFP_PORTS` in cage order |
+|---|---|
+| C3850-NM-4-1G | `Gi1/1/1,Gi1/1/2,Gi1/1/3,Gi1/1/4` |
+| C3850-NM-2-10G | `Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4` |
+| C3850-NM-4-10G | `Te1/1/1,Te1/1/2,Te1/1/3,Te1/1/4` |
+
+Match each `ifName` and `ifDescr` in IF-MIB to its actual `ifIndex`. For example, `Te1/1/3` must pair with
+`TenGigabitEthernet1/1/3` even with a 1G optic. IOS XE can expose both Gi and Te names for one cage.
+Select only its native interface. Leave out the management port, VLANs, port channels and other members.
+
+List each ifIndex separately in `SNMP_PORTS`, first `Gi1/0/1` through `Gi1/0/24` or `Gi1/0/48`, then the four cages.
+Use the same member number (1–8) throughout. Here are example indices for a 24-port switch with the fourth cage as uplink.
+Replace them with your measurements. Choose a UniFi model that covers the whole port map. The agent ignores
+settings for ports beyond the model’s port count.
+
+    SNMP_PORTS=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,707,603,802,701
+    IOSXE_SFP_PORTS=Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4
+    SNMP_UPLINK=28
+
+The agent reports the cages as UniFi ports 25–28 or 49–52, with media SFP for Gi and SFP+ for Te even when down.
+Link speed comes from IF-MIB. Module presence follows link state, so a down port cannot tell you whether a module
+is inserted. LLDP neighbours need a matching local interface name or description. Cages never receive PoE controls.
+
+The agent rechecks the entire mapping on every read. A missing or duplicate name, an ifIndex change, or a second
+active interface on the same cage fails the read. Check the log and verify the map again after a module or member
+change. Leave `IOSXE_SFP_PORTS` unset for ordinary SNMP discovery. Setting it alone enables no writes.
 
 ## Classic IOS
 

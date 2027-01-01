@@ -233,7 +233,7 @@ class DocsMatchCode(unittest.TestCase):
         self.assertEqual(block, settings.markdown_table(), "run python3 tools/env-table.py")
 
     def test_docs_name_only_real_settings(self):
-        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|DELLOS6|SG200|SG350|SNMP|ARUBA1930|IOSXE_POE|MOBILITYEXPRESS|LINUXBRIDGE|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
+        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|DELLOS6|SG200|SG350|SNMP|ARUBA1930|IOSXE|MOBILITYEXPRESS|LINUXBRIDGE|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
         paths = [os.path.join(DOCS, fn) for fn in os.listdir(DOCS) if fn.endswith(".md")]
         paths.append(os.path.join(tests.util.ROOT, "README.md"))
         for path in paths:

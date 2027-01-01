@@ -452,6 +452,8 @@ the two differ or when the code reads a variable that is not in it.
 | `SNMP_PORTS` | `auto` | snmp | `auto` (every Ethernet interface but a Catalyst's `Fa0` and VLAN interfaces, in the switch's order) or interface numbers (ifIndex), UniFi port 1 first, e.g. `1-24,49-52`. The agent logs the map it uses. |
 | `SNMP_UPLINK` | unset | snmp | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `SNMP_POE` | `0` | snmp | `1` shows PoE. PoE Off and Power Cycle require `CATALYST_APPLY=1` on classic IOS, `ARUBA1930_APPLY=1` on an Aruba Instant On 1930 or `IOSXE_POE_APPLY=1` on supported IOS XE ports. |
+| `IOSXE_SFP_PORTS` | unset | snmp | Catalyst 3850 four-cage ifNames in physical order, e.g. `Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4`. List all 24 or 48 copper ifIndexes then four optics in `SNMP_PORTS` (`docs/snmp.md`). |
+| `IOSXE_PROTECT` | unset | snmp | Ports excluded from both IOS XE writers, e.g. `1,4-6`. The explicit uplink is always protected. |
 | `GS348T_CONTROL` | `0` | snmp | `1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`). |
 | `GS348T_APPLY` | `0` | snmp | `0` only logs what would change; `1` changes the switch. Needs `GS348T_CONTROL=1`. |
 | `GS348T_WRITE_COMMUNITY` | unset | snmp | Its read-write SNMPv2c community. Required with `GS348T_APPLY=1`; keep it in an env file. |
@@ -468,7 +470,8 @@ the two differ or when the code reads a variable that is not in it.
 | `IOSXE_POE_APPLY` | `0` | snmp | `1` allows PoE changes over SSH on the listed ports after a fresh baseline. Requires `IOSXE_POE_CONTROL=1`. |
 | `IOSXE_POE_ACTIONS` | unset | snmp | Required with `IOSXE_POE_APPLY=1`. Allow `mode` (Auto and Off), `cycle` (restart power) or `both`. |
 | `IOSXE_POE_CYCLE_TARGET` | unset | snmp | Pin one powered device by `entity/group.port/unicast-MAC` when UniFi omits its PoE mode. Requires `IOSXE_POE_APPLY=1`, `IOSXE_POE_ACTIONS=cycle` and one allowed port. Use the measured PSE group and port from SNMP (`docs/iosxe-poe.md`). |
-| `IOSXE_POE_EEM` | `0` | snmp | `1` sends a fixed trigger over SSH to a switch-side EEM applet. Requires `IOSXE_POE_CYCLE_TARGET`, a dedicated privilege level 1 login and a pinned SSH host key (`docs/iosxe-poe.md`). |
+| `IOSXE_POE_CYCLE_TARGETS` | unset | snmp | Comma-separated `port=entity/group.port/unicast-MAC` entries, one unique device for every port in `IOSXE_POE_PORTS`. Requires `IOSXE_POE_APPLY=1`, `IOSXE_POE_ACTIONS=cycle` and `IOSXE_POE_CYCLE_TARGET` unset. |
+| `IOSXE_POE_EEM` | `0` | snmp | `1` sends a fixed trigger over SSH to a switch-side EEM applet. Requires `IOSXE_POE_CYCLE_TARGET` or `IOSXE_POE_CYCLE_TARGETS`, a dedicated privilege level 1 login and a pinned SSH host key (`docs/iosxe-poe.md`). |
 | `IOSXE_POE_PORTS` | unset | snmp | Required with `IOSXE_POE_CONTROL=1`. List each permitted UniFi port, e.g. `2,5`. Exclude the uplink. |
 | `IOSXE_POE_MEMBER` | unset | snmp | Physical stack member (1-8) for `Gi<member>/0/<UniFi port>`. Required with `IOSXE_POE_CONTROL=1`. |
 | `IOSXE_POE_USER` | unset | snmp | Dedicated SSH login on `SNMP_HOST`. Required with `IOSXE_POE_APPLY=1`. |

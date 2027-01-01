@@ -2,7 +2,7 @@
 
 Unlike a VLAN backend there is no drift repair. Mode changes require a fresh
 controller config matching the switch. A cycle-only operator can pin one endpoint
-instead, for controllers that omit PoE mode. Only a cycle leaves work for a later tick.
+per allowed port for controllers that omit PoE mode. Only a cycle leaves work for a later tick.
 """
 
 import json
@@ -121,13 +121,30 @@ class CycleTarget(NamedTuple):
     mac: str
 
     @classmethod
-    def parse(cls, spec):
+    def parse(cls, spec, setting="IOSXE_POE_CYCLE_TARGET"):
         match = re.fullmatch(r"([1-9][0-9]{0,9})/([1-9][0-9]{0,4}\.[1-9][0-9]{0,4})/"
                              r"([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})", spec)
         if (not match or int(match[1]) > 2147483647 or max(map(int, match[2].split("."))) > 65535
                 or int(match[3][:2], 16) & 1 or match[3] == "00:00:00:00:00:00"):
-            raise ValueError("expected entity/group.port/unicast-MAC for IOSXE_POE_CYCLE_TARGET")
+            raise ValueError(f"expected entity/group.port/unicast-MAC for {setting}")
         return cls(int(match[1]), match[2], match[3].lower())
+
+    @classmethod
+    def parse_many(cls, spec, allowed):
+        """Pin every allowed port explicitly. A partial map must never enable unpinned cycles."""
+        targets = {}
+        for entry in spec.split(","):
+            port, sep, value = entry.partition("=")
+            if not sep or not re.fullmatch(r"[1-9][0-9]?", port) or int(port) > 48:
+                raise ValueError("IOSXE_POE_CYCLE_TARGETS expects port=entity/group.port/unicast-MAC entries")
+            n, target = int(port), cls.parse(value, "IOSXE_POE_CYCLE_TARGETS")
+            if n in targets or any(t.entity == target.entity or t.pse == target.pse or t.mac == target.mac
+                                   for t in targets.values()):
+                raise ValueError("IOSXE_POE_CYCLE_TARGETS requires distinct ports, entities, PSE rows and MACs")
+            targets[n] = target
+        if targets.keys() != allowed:
+            raise ValueError("IOSXE_POE_CYCLE_TARGETS must cover exactly IOSXE_POE_PORTS")
+        return targets
 
     def verify(self, client, p, ifs, uplink_index):
         """The default bridge table only. Never fall back to matching a bridge
@@ -187,7 +204,7 @@ class PinnedCycle:
             raise Refused("unexpected or changed pinned port profile")
         self.profile, self.blocked = profile, False
 
-    def authorize(self, client, reply, last_server_ms, last_seen_ids, last_cycle_seconds):
+    def authorize(self, client, reply, last_server_ms, last_seen_ids, last_cycle_seconds, *, sfp=None):
         """Return the uniquely verified Port. Never use the cached inform table."""
         after = max(self.armed_ms, last_server_ms)
         n, token, _ = cycle_request(reply, after)
@@ -199,6 +216,8 @@ class PinnedCycle:
             ifs = {k: client.walk(snmp.PORT_COLUMNS[k]) for k in ("type", "admin", "oper", "name", "descr")}
             if not set(self.indices) <= ifs["type"].keys():
                 raise Refused("incomplete pinned port map")
+            if sfp is not None:
+                sfp.validate(ifs)
             aliases = client.walk(snmp.ALIAS)
             poe = {k: client.walk(snmp.POE_COLUMNS[k]) for k in ("admin", "enable", "detect", "entity")}
             p = physical(n, self.member, self.indices[n - 1], ifs, aliases, poe)
@@ -211,16 +230,39 @@ class PinnedCycle:
             client.end = None
 
 
-class IosXePoeBackend(snmp.SnmpBackend):
+class ControllerGuard:
+    """SSH adoption can invalidate a push while the switch is answering a preflight."""
+    _owner = None
+
+    def adopted(self):
+        self._owner = object()
+        super().adopted()
+
+    def forgotten(self):
+        self._owner = object()
+        super().forgotten()
+
+    def _guard(self):
+        owner = self._owner
+
+        def check():
+            if self._owner is not owner:
+                raise Refused("controller changed during preflight")
+
+        return check
+
+
+class IosXePoeBackend(ControllerGuard, snmp.SnmpBackend):
     label, docs = "iosxe_poe", "docs/iosxe-poe.md"
     read_only, skip_saved_config = False, True
-    pinned = None
 
     def __init__(self, state_dir, mac=None):
         super().__init__(state_dir, mac, os.environ.get("IOSXE_POE_APPLY") == "1")
         self.member = os.environ.get("IOSXE_POE_MEMBER", "")
         spec = os.environ.get("IOSXE_POE_PORTS", "")
         self.allowed = portcfg.port_numbers(spec)
+        if self.allowed & portcfg.port_numbers(os.environ.get("IOSXE_PROTECT", "")):
+            raise ValueError("IOSXE_PROTECT overlaps IOSXE_POE_PORTS")
         self.indices = self.spec.split(",")
         if (os.environ.get("IOSXE_POE_CONTROL") != "1" or not self.poe or not re.fullmatch("[1-8]", self.member)
                 or not self.uplink or self.uplink in self.allowed or not 1 <= self.uplink <= len(self.indices)
@@ -233,24 +275,34 @@ class IosXePoeBackend(snmp.SnmpBackend):
         self.actions = os.environ.get("IOSXE_POE_ACTIONS")
         if self.apply_enabled and self.actions not in ("mode", "cycle", "both"):
             raise ValueError("choose the permitted IOSXE_POE_ACTIONS before enabling writes")
-        if "IOSXE_POE_CYCLE_TARGET" in os.environ:
-            if (not self.apply_enabled or self.actions != "cycle" or len(self.allowed) != 1
-                    or os.environ.get("FIRST_PUSH", "hold") != "hold"):
-                raise ValueError("IOSXE_POE_CYCLE_TARGET requires cycle only, APPLY=1, FIRST_PUSH=hold and one port")
-            target = CycleTarget.parse(os.environ["IOSXE_POE_CYCLE_TARGET"])
-            self.pinned = PinnedCycle(self.member, self.indices, int(spec), self.uplink, target)
+        self.pinned = {}
+        if "IOSXE_POE_CYCLE_TARGET" in os.environ or "IOSXE_POE_CYCLE_TARGETS" in os.environ:
+            if not self.apply_enabled or self.actions != "cycle" or os.environ.get("FIRST_PUSH", "hold") != "hold":
+                raise ValueError("pinned cycles require cycle only, APPLY=1 and FIRST_PUSH=hold")
+            if "IOSXE_POE_CYCLE_TARGETS" in os.environ:
+                if "IOSXE_POE_CYCLE_TARGET" in os.environ:
+                    raise ValueError("set only one of IOSXE_POE_CYCLE_TARGET and IOSXE_POE_CYCLE_TARGETS")
+                targets = CycleTarget.parse_many(os.environ["IOSXE_POE_CYCLE_TARGETS"], self.allowed)
+            else:
+                if len(self.allowed) != 1:
+                    raise ValueError("IOSXE_POE_CYCLE_TARGET requires one port")
+                targets = {int(spec): CycleTarget.parse(os.environ["IOSXE_POE_CYCLE_TARGET"])}
+            self.pinned = {n: PinnedCycle(self.member, self.indices, n, self.uplink, target)
+                           for n, target in targets.items()}
             # The saved config is never a source of commands. A previous shutdown
             # or an unrecognised profile must still block cycles after restarting.
             try:
                 with open(os.path.join(state_dir, "system_cfg.txt"), newline="") as saved:
-                    self.apply(saved.read())
+                    IosXePoeBackend.apply(self, saved.read())
             except FileNotFoundError:
                 pass
+        if os.environ.get("IOSXE_POE_EEM", "0") not in ("0", "1"):
+            raise ValueError("IOSXE_POE_EEM must be 0 or 1")
         self.eem = os.environ.get("IOSXE_POE_EEM") == "1"
         transport = PowerCLI
         if self.eem:
             if not self.pinned:
-                raise ValueError("IOSXE_POE_EEM requires a single pinned cycle-only target")
+                raise ValueError("IOSXE_POE_EEM requires pinned cycle-only targets")
             from iosxe_trigger import CycleTrigger
             transport = CycleTrigger
         self.cli = transport(self.host, os.environ.get("IOSXE_POE_USER"), os.environ.get("IOSXE_POE_PASSWORD"),
@@ -263,16 +315,17 @@ class IosXePoeBackend(snmp.SnmpBackend):
     def offers(self):
         return self.features | {"poe"}
 
-    def adopted(self):
+    def _disarm(self):
         self._baseline = self._unmanaged = None
-        if self.pinned:
-            self.pinned.blocked = True
+        for guard in self.pinned.values():
+            guard.blocked = True
+
+    def adopted(self):
+        self._disarm()
         super().adopted()
 
     def forgotten(self):
-        self._baseline = self._unmanaged = None
-        if self.pinned:
-            self.pinned.blocked = True
+        self._disarm()
         super().forgotten()
 
     @snmp.in_time
@@ -305,9 +358,12 @@ class IosXePoeBackend(snmp.SnmpBackend):
     def apply(self, system_cfg):
         """Only a fresh edge from a matching baseline. A rejected change disarms further attempts:
         the controller retries the same config, even after a partial or uncertain write."""
+        guard = self._guard()
         try:
             if self.pinned:
-                self.pinned.observe(system_cfg)
+                for pin in self.pinned.values():
+                    pin.observe(system_cfg)
+                guard()
                 return True
             wanted = modes(system_cfg)
             if not self.allowed <= wanted.keys() or self._stale_since or self._pending():
@@ -316,6 +372,7 @@ class IosXePoeBackend(snmp.SnmpBackend):
             if self._unmanaged is not None and self._unmanaged != unmanaged:
                 raise Refused("change outside IOSXE_POE_PORTS")
             live = self._live()
+            guard()
             current = {n: p.mode for n, p in live.items()}
             target = {n: wanted[n] for n in self.allowed}
             if self._baseline is None:
@@ -340,13 +397,18 @@ class IosXePoeBackend(snmp.SnmpBackend):
                         return True
                     if self.actions not in ("mode", "both"):
                         raise Refused("mode changes disabled by IOSXE_POE_ACTIONS")
-                    self.cli.set_mode(live[n].name, current[n], target[n])
+                    self.cli.set_mode(live[n].name, current[n], target[n], guard=guard)
                     self._check(n, live[n], target[n])
                     log.info("IOS XE PoE port %d: %s verified", n, target[n])
+            guard()
             self._baseline = wanted, {n: p.identity for n, p in live.items()}
             return True
         except Exception as exc:
-            self._baseline = None
+            if self.pinned:
+                # The rejected profile may also affect ports we have yet to inspect.
+                self._disarm()
+            else:
+                self._baseline = None
             log.warning("IOS XE PoE config held: %s", reason(exc))
             return False
 
@@ -405,6 +467,7 @@ class IosXePoeBackend(snmp.SnmpBackend):
 
     def _cycle(self, port, token, reply=None):
         """Journal the intent before removing power. Never replay the off step."""
+        check_owner = self._guard()
         if (type(port) is not int or port not in self.allowed or not self.cli or self._stale_since
                 or not (self._baseline or self.pinned)):
             return
@@ -416,8 +479,9 @@ class IosXePoeBackend(snmp.SnmpBackend):
             if token in seen:
                 raise Refused("power cycle command already processed")
             p = self._live(port)[port]
-            if self.pinned:
-                pinned = self.pinned.authorize(self.client, reply, 0, seen, last["time"] if last else 0)
+            guard = self.pinned[port] if self.pinned else None
+            if guard:
+                pinned = guard.authorize(self.client, reply, 0, seen, last["time"] if last else 0, sfp=self.sfp)
                 if p != pinned:
                     raise Refused("pinned snapshot changed")
             else:
@@ -430,20 +494,20 @@ class IosXePoeBackend(snmp.SnmpBackend):
 
             def remember():
                 nonlocal prepared
+                check_owner()
                 if prepared is not None:
                     raise Refused("cycle request already journalled")
                 if self.eem:
                     before, uptime = self._link_clock(p.index)
-                if self.pinned:
-                    cycle_request(reply, self.pinned.armed_ms)
-                    if self.pinned.blocked:
-                        raise Refused("pinned port disarmed")
+                check_owner()
+                if guard and (guard.blocked or cycle_request(reply, guard.armed_ms)[:2] != (port, token)):
+                    raise Refused("pinned port disarmed or request changed")
                 # Only after the SSH preflight succeeds. A concurrent manual shutdown
                 # that fails the preflight must never be "recovered" by this agent.
                 note = dict(phase="down", time=time.time(), host=self.host, pin=self.pin, port=port,
                             identity=p.identity, seen=seen)
-                if self.pinned:
-                    note["client"] = self.pinned.target.mac
+                if guard:
+                    note["client"] = guard.target.mac
                 if self.eem:
                     # The switch owns both transitions. From this point a
                     # timeout or process restart only permits observation.
@@ -453,8 +517,8 @@ class IosXePoeBackend(snmp.SnmpBackend):
                 if self.eem:
                     # A slow fsync can outlive the command or race a new adoption.
                     # Keep the intent pending on failure. Never resend it.
-                    if (self._pending() != note or self.pinned.blocked or self._stale_since
-                            or cycle_request(reply, self.pinned.armed_ms)[:2] != (port, token)):
+                    if (self._pending() != note or guard.blocked or self._stale_since
+                            or cycle_request(reply, guard.armed_ms)[:2] != (port, token)):
                         raise Refused("EEM request changed before transmission")
 
             if self.eem:
@@ -490,14 +554,14 @@ class IosXePoeBackend(snmp.SnmpBackend):
         n = note["port"]
         if n not in self.allowed or note.get("host") != self.host or note.get("pin") != self.pin:
             raise Refused("unfinished cycle belongs to another switch or port")
-        if note.get("client") != (self.pinned.target.mac if self.pinned else None):
+        target = self.pinned[n].target if self.pinned else None
+        if note.get("client") != (target.mac if target else None):
             raise Refused("unfinished cycle belongs to another endpoint")
         if note.get("eem", False) is not self.eem or self.eem and note["phase"] != "checking":
             raise Refused("unfinished cycle belongs to another transport")
         if self.eem and (note.get("ack") is not True or time.time() - note["time"] > EEM_WINDOW):
             raise Refused("unconfirmed or expired EEM cycle needs manual review")
-        if self.pinned:
-            target = self.pinned.target
+        if target:
             expected = Port(f"GigabitEthernet{self.member}/0/{n}", self.indices[n - 1], target.entity,
                             target.pse, "auto", False)
             if expected.identity != note.get("identity"):
@@ -516,7 +580,7 @@ class IosXePoeBackend(snmp.SnmpBackend):
             note["phase"] = "checking"
             self._save(note)
             self._read_t = 0
-        if self.pinned:
+        if target:
             # The watt meter and learned MAC can lag Auto by several polls. From
             # checking onwards, even after restart, use only a fresh SNMP read.
             if not confirm_delivery(self.client, expected, target, self.indices[self.uplink - 1]):

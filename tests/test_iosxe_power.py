@@ -99,6 +99,15 @@ class TestPowerCLI(unittest.TestCase):
         return iosxe_power.PowerCLI("127.0.0.1", "operator", "test", self.pins,
                                     key.get_fingerprint("sha256"), port=self.switch.port)
 
+    def test_recheck_owner_after_ssh_preflight(self):
+        def changed():
+            raise iosxe_power.PowerError("controller changed")
+
+        with self.assertRaisesRegex(iosxe_power.PowerError, "controller changed"):
+            self.cli.set_mode(PORT, "auto", "off", guard=changed)
+        self.assertIn("interface " + PORT, self.switch.lines)
+        self.assertNotIn("power inline never", self.switch.lines)
+
     def test_change_and_restore(self):
         self.assertEqual(self.cli.read(PORT), "auto")
         self.assertTrue(self.pins.expected(f"ssh 127.0.0.1:{self.switch.port}"))

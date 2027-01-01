@@ -67,7 +67,9 @@ class Switch:
             raise ConnectionError
         return "auto" if self.poe("enable")[self.keys[name]] == 1 else "off"
 
-    def set_mode(self, name, expected, desired, before_write=None):
+    def set_mode(self, name, expected, desired, before_write=None, *, guard=None):
+        if guard:
+            guard()
         if self.read(name) != expected:
             raise iosxe_poe.PowerError("stale precondition")
         if before_write:

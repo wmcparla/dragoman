@@ -19,11 +19,12 @@ from typing import Callable, NamedTuple, Optional
 import capabilities
 import discover
 import envfile
+import iosxe_sfp
 import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "IOSXE_POE_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "IOSXE_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
 
 
 class Setting(NamedTuple):
@@ -780,6 +781,12 @@ SPEC = [
             "`1` shows PoE. PoE Off and Power Cycle require `CATALYST_APPLY=1` on classic IOS, `ARUBA1930_APPLY=1` "
             "on an Aruba Instant On 1930 or `IOSXE_POE_APPLY=1` "
             "on supported IOS XE ports."),
+    Setting("IOSXE_SFP_PORTS", "", "snmp", iosxe_sfp.names,
+            "Catalyst 3850 four-cage ifNames in physical order, e.g. `Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4`. "
+            "List all 24 or 48 copper ifIndexes then four optics in `SNMP_PORTS` (`docs/snmp.md`).", empty_ok=True),
+    Setting("IOSXE_PROTECT", "", "snmp", portcfg.port_numbers,
+            "Ports excluded from both IOS XE writers, e.g. `1,4-6`. The explicit uplink is always protected.",
+            empty_ok=True),
     # Changing a Netgear GS348T, on top of the SNMP backend
     Setting("GS348T_CONTROL", "0", "snmp", choice("0", "1"),
             "`1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`)."),
@@ -821,8 +828,11 @@ SPEC = [
             "Pin one powered device by `entity/group.port/unicast-MAC` when UniFi omits its PoE mode. "
             "Requires `IOSXE_POE_APPLY=1`, `IOSXE_POE_ACTIONS=cycle` and one allowed port. "
             "Use the measured PSE group and port from SNMP (`docs/iosxe-poe.md`)."),
+    Setting("IOSXE_POE_CYCLE_TARGETS", None, "snmp", None,
+            "Comma-separated `port=entity/group.port/unicast-MAC` entries, one unique device for every port in "
+            "`IOSXE_POE_PORTS`. Requires `IOSXE_POE_APPLY=1`, `IOSXE_POE_ACTIONS=cycle` and `IOSXE_POE_CYCLE_TARGET` unset."),
     Setting("IOSXE_POE_EEM", "0", "snmp", flag,
-            "`1` sends a fixed trigger over SSH to a switch-side EEM applet. Requires `IOSXE_POE_CYCLE_TARGET`, "
+            "`1` sends a fixed trigger over SSH to a switch-side EEM applet. Requires `IOSXE_POE_CYCLE_TARGET` or `IOSXE_POE_CYCLE_TARGETS`, "
             "a dedicated privilege level 1 login and a pinned SSH host key (`docs/iosxe-poe.md`)."),
     Setting("IOSXE_POE_PORTS", None, "snmp", iosxe_poe_ports,
             "Required with `IOSXE_POE_CONTROL=1`. List each permitted UniFi port, e.g. `2,5`. Exclude the uplink."),
@@ -954,15 +964,26 @@ def _check_iosxe_poe(env, errors):
     # envfile.general has already mapped SWITCH_PASSWORD to SNMP_COMMUNITY. SNMPv2c sends it in clear text.
     if env.get("IOSXE_POE_PASSWORD") and env["IOSXE_POE_PASSWORD"] == env.get("SNMP_COMMUNITY"):
         errors.append("IOSXE_POE_PASSWORD: choose a separate SSH password from SNMP_COMMUNITY (SWITCH_PASSWORD)")
-    if env.get("IOSXE_POE_EEM") == "1" and not env.get("IOSXE_POE_CYCLE_TARGET"):
-        errors.append("IOSXE_POE_EEM=1 requires IOSXE_POE_CYCLE_TARGET")
-    if env.get("IOSXE_POE_CYCLE_TARGET"):
+    single, many = "IOSXE_POE_CYCLE_TARGET", "IOSXE_POE_CYCLE_TARGETS"
+    if env.get(single) and env.get(many):
+        errors.append(f"set only one of {single} and {many}")
+    if env.get(single) or env.get(many):
+        setting = many if env.get(many) else single
         for name, required in (("IOSXE_POE_CONTROL", "1"), ("IOSXE_POE_APPLY", "1"), ("IOSXE_POE_ACTIONS", "cycle")):
             if env.get(name) != required:
-                errors.append(f"IOSXE_POE_CYCLE_TARGET requires {name}={required}")
+                errors.append(f"{setting} requires {name}={required}")
         # PSE indexes can differ from the stack member and front-panel port. The backend checks the live mapping.
-        if len(portcfg.port_numbers(env.get("IOSXE_POE_PORTS") or "")) != 1:
+        allowed = portcfg.port_numbers(env.get("IOSXE_POE_PORTS") or "")
+        if env.get(many):
+            from iosxe_poe import CycleTarget
+            try:
+                CycleTarget.parse_many(env[many], allowed)
+            except ValueError as exc:
+                errors.append(str(exc))
+        elif len(allowed) != 1:
             errors.append("IOSXE_POE_CYCLE_TARGET requires exactly one port in IOSXE_POE_PORTS")
+    elif env.get("IOSXE_POE_EEM") == "1":
+        errors.append(f"IOSXE_POE_EEM=1 requires {single} or {many}")
     if env.get("IOSXE_POE_CONTROL") != "1":
         if env.get("IOSXE_POE_APPLY") == "1":
             errors.append("IOSXE_POE_APPLY=1: not possible without IOSXE_POE_CONTROL=1")
@@ -1179,6 +1200,13 @@ def validate(env):
         if sum(env.get(f"{name}_CONTROL") == "1" for name in ("GS348T", "CATALYST", "ARUBA1930")) > 1:
             errors.append("GS348T_CONTROL, CATALYST_CONTROL and ARUBA1930_CONTROL: set only one")
         _check_iosxe_poe(env, errors)
+        if any(k.startswith("IOSXE_") for k in env):
+            try:
+                iosxe_sfp.from_env(env)
+                if portcfg.port_numbers(env.get("IOSXE_PROTECT", "")) & portcfg.port_numbers(env.get("IOSXE_POE_PORTS", "")):
+                    errors.append("IOSXE_PROTECT overlaps IOSXE_POE_PORTS")
+            except ValueError as exc:
+                errors.append(str(exc))
     if backend == "mobilityexpress":
         import identity
         model = env.get("DEVICE_MODEL", BY_NAME["DEVICE_MODEL"].default)
