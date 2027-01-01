@@ -37,7 +37,7 @@ class Check(Case):
     def test_all_is_well(self):
         code, out = self.say()
         self.assertEqual(code, 0, out)
-        for words in ("settings are right", "answers at 192.0.2.7", "is running", "reads the switch", "hears from it", "agree", "Changes are off", "Nothing to put right"):
+        for words in ("settings are right", "answers at 192.0.2.7", "is running", "can read the switch", "is connected to it", "the same settings", "Changes are off", "Nothing to put right"):
             self.assertIn(words, out)
         self.put("switch.env", self.get().replace("APPLY=0", "APPLY=1"))
         self.assertIn("Changes are on", self.say()[1])
@@ -90,7 +90,7 @@ class Check(Case):
 
     def test_only_shown(self):
         self.put("switch.env", self.get() + "TPLINK_READ_ONLY=1\n")
-        self.assertIn("only shown", self.say()[1])
+        self.assertIn("only shows", self.say()[1])
         self.put("switch.env", "DEVICE_BACKEND=snmp\nDEVICE_MAC=74:83:c2:00:00:31\nSNMP_HOST=192.0.2.7\nSNMP_COMMUNITY=s3cret\n")
         self.assertEqual(self.say()[0], 0)
 

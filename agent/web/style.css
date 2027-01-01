@@ -39,7 +39,7 @@ label { display: block; font-weight: 600; margin: .9rem 0 .25rem; }
 label .quiet { font-weight: 400; margin-left: .3rem; }
 label.tick { display: flex; gap: .6rem; font-weight: 400; align-items: flex-start; }
 label.tick input { margin-top: .3rem; flex: none; width: 1.1rem; height: 1.1rem; }
-input, select, textarea { font: inherit; color: inherit; background: var(--page); border: 1px solid var(--edge); border-radius: .4rem; padding: .5rem .6rem; width: 100%; max-width: 30rem; min-height: 2.75rem; }
+input, select, textarea { display: block; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--edge); border-radius: .4rem; padding: .5rem .6rem; width: 100%; max-width: 30rem; min-height: 2.75rem; }
 input[type=checkbox], input[type=radio] { width: auto; min-height: 0; }
 textarea { max-width: none; min-height: 5rem; }
 .hint { color: var(--quiet); font-size: .875rem; margin: .25rem 0 0; max-width: 44rem; overflow-wrap: anywhere; }
@@ -84,5 +84,8 @@ code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
 .steps li.done { border-color: #99c5ff; } .steps li[aria-current=step] { border-color: var(--blue); color: var(--ink); font-weight: 700; }
 .set { border-top: 1px solid var(--line); padding: .3rem 0 .9rem; }
 details > summary { cursor: pointer; padding: .6rem 0; font-weight: 600; min-height: 2.75rem; }
-@media (max-width: 34rem) { #bar { padding-top: .7rem; } ul.look li { grid-template-columns: 1fr; gap: 0; } button.main { width: 100%; justify-content: center; } }
+/* On a phone every tab is there at once: they share the width, and go to a second line before one is cut off. */
+@media (max-width: 34rem) { #bar { padding: .7rem .6rem 0; } #bar strong { margin-left: .4rem; }
+  nav { width: 100%; flex-wrap: wrap; justify-content: space-between; gap: 0; } nav button { padding: .6rem .35rem; min-height: 2.9rem; font-size: .9375rem; } }
+@media (max-width: 34rem) { ul.look li { grid-template-columns: 1fr; gap: 0; } button.main { width: 100%; justify-content: center; } }
 @media (prefers-reduced-motion: no-preference) { button { transition: border-color .12s; } }

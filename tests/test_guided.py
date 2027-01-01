@@ -52,9 +52,18 @@ class Which(Case):
                 self.test.start(port, ENV)
         self.assertIsNone(self.test.look())
 
+    def test_one_with_a_name_is_suggested_first(self):
+        """It can be put back whole."""
+        self.assertEqual(guided.suggested(self.dir, [4, 5]), 4)
+        self.switch(4, name="")
+        self.assertEqual(guided.suggested(self.dir, [4, 5]), 4)
+        self.switch(5, name="printer")
+        self.assertEqual(guided.suggested(self.dir, [4, 5]), 5)
+        self.assertIsNone(guided.suggested(self.dir, []))
+
     def test_why_there_is_none(self):
-        for change, word in ((lambda: self.switch(applies=False), "Changes are off"), (lambda: self.switch(age=999), "have not been read"), (lambda: self.put("state.json", {}), "not adopted"),
-                             (lambda: self.put(polled.PENDING, {"time": time.time(), "held": True, "differs": ["x"]}), "do not agree"),
+        for change, word in ((lambda: self.switch(applies=False), "Changes are off"), (lambda: self.switch(age=999), "hasn't read"), (lambda: self.put("state.json", {}), "hasn't adopted"),
+                             (lambda: self.put(polled.PENDING, {"time": time.time(), "held": True, "differs": ["x"]}), "different settings"),
                              (lambda: self.put(live.PORTS, {"time": time.time(), "ports": [{"n": 1, "up": True, "uplink": True}]}), "Unplug")):
             self.setUp()
             change()

@@ -40,7 +40,7 @@ def probe(ask):
     except subprocess.TimeoutExpired:
         raise ValueError("That took too long. Is the switch busy? Try again in a few minutes.") from None
     except ValueError:
-        raise ValueError("Something went wrong in dragoman itself; please open an issue.") from None
+        raise ValueError("Something went wrong in dragoman. Please open an issue on GitHub.") from None
 
 
 def port_22():
@@ -68,7 +68,7 @@ class Wizard:
         if do not in steps:
             raise ValueError("no such step")
         if not self.busy.acquire(blocking=False):
-            raise ValueError("dragoman is still busy with the step before. Wait a moment.")
+            raise ValueError("dragoman is still busy with the last step. Wait a moment.")
         try:
             if do != "start":
                 self.mine(body)
@@ -78,7 +78,7 @@ class Wizard:
 
     def mine(self, body):
         if not self.id or not hmac.compare_digest(text_of(body, "id").encode(errors="replace"), self.id.encode()) or time.monotonic() - self.begun > LASTS:
-            raise ValueError("This setup is over: it was started again, here or on another computer. Reload the page.")
+            raise ValueError("This setup has ended, because it was started again or took too long. Reload the page.")
 
     def ask(self, do, **more):
         """One probe. An error is told without the passwords that went in."""
@@ -141,7 +141,7 @@ class Wizard:
 
     def login(self, body):
         if not self.given:
-            raise ValueError("The address comes first.")
+            raise ValueError("Enter the address first.")
         password, enable, user = text_of(body, "password"), text_of(body, "enable"), text_of(body, "user").strip()
         if password or self.kind != "swos_full":      # SwOS ships without one
             onboard.secret(password)
@@ -164,7 +164,7 @@ class Wizard:
 
     def ready(self):
         if not self.env:
-            raise ValueError("The login comes first.")
+            raise ValueError("Log in to the switch first.")
 
     def ports(self, body):
         self.ready()
@@ -215,7 +215,7 @@ class Wizard:
         with self.busy:
             self.mine(body)
             if not self.env or not self.port or not self.inform:
-                raise ValueError("Not every step is done yet.")
+                raise ValueError("Some steps are not finished yet.")
             copied = self.copied if body.get("copy") is True else {}
             env = {**self.env, onboard.own(self.kind, "UPLINK"): self.port, "INFORM_URL": self.inform}
             try:
@@ -239,7 +239,7 @@ class Wizard:
         env = {**self.container, "STATE_DIR": self.state_dir}
         other = [n for n, v in values.items() if env.get(n) and env[n] != v]
         if other:
-            raise ValueError(f"{', '.join(other)}: set on the container itself, to something else, and that one counts. Clear it there, and go on here.")
+            raise ValueError(f"{', '.join(other)}: set to something else on the container, and that value is used. Clear it there, then try again.")
         envfile.merge(env, values, settings.BY_NAME.__contains__)
         if errors := envfile.general(env, settings.BY_NAME.__contains__):
-            raise ValueError(f"{'; '.join(errors)}. Clear the SWITCH_ settings on the container itself, and go on here.")
+            raise ValueError(f"{'; '.join(errors)}. Clear the SWITCH_ settings on the container, then try again.")

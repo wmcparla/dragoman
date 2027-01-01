@@ -1,6 +1,6 @@
 # The web page
 
-*Next release.* dragoman has a page of its own in the browser: set up the switch, see how it is doing, change its settings, turn changes on or off, try a change, and write a
+*Next release.* dragoman has a page of its own in the browser: set up the switch, see its status, change its settings, turn changes on or off, try a change, and write a
 report. You need no terminal for any of it.
 
 - **It is off until you turn it on,** with `WEB_PORT` on the container. An update alone never opens a port.
@@ -47,8 +47,8 @@ copy the switch's port settings into UniFi. It only reads from the switch, keeps
 | | |
 |---|---|
 | No switch set up yet | setup is open to everybody who can reach the page, so finish it when you start the container |
-| Afterwards, everybody who can reach the page | sees how it is doing, the ports, the log, the guided test and the report. Nothing can be changed, and passwords are taken out |
-| With the page's password | settings, changes on or off, a restart, starting the adoption over |
+| Afterwards, everybody who can reach the page | can see the status, the ports, the log, the guided test and the report. They can change nothing on the switch, and passwords are hidden |
+| With the page's password | settings, changes on or off, a restart, adopting again |
 
 - **A saved password never goes to the browser.** You can type a new one, not read the old one. When you change the address of the switch or the controller, you type its password again.
 - **After five wrong passwords** you wait, up to 30 seconds for each try.
@@ -56,10 +56,10 @@ copy the switch's port settings into UniFi. It only reads from the switch, keeps
   internet. For HTTPS put a reverse proxy in front, and its name into `WEB_HOSTS`.
 - **It answers to an IP address and to local names** (`nas`, `nas.local`, `nas.lan`) only, so that another website cannot reach it through your browser. Other names go into `WEB_HOSTS`.
 
-**Forgot the password?** "I forgot it" takes the switch's password, or its SNMP community, instead. A container from before it had a page gets its first password the same way. When the switch has no
+**Forgot the password?** Press **Forgot password?** and enter the switch's own password, or its SNMP community. A container from before it had a page gets its first password the same way. When the switch has no
 password, or its community is `public` or `private`, that proves nothing: delete `web.json` in the state folder, with your NAS's file manager for instance, and choose a new one.
 
-## How it is doing
+## Status
 
 What [`check.py`](check.md) says, and what to do about it. Below that are the switch's ports, and the log.
 
@@ -71,8 +71,8 @@ switches lock a login that is refused again and again.
 Every setting of your switch, [as in the table](deploy.md#settings). The page writes them to `switch.env` in the state folder, and starts the agent again. What is set on the container itself
 is shown, and can only be changed there.
 
-- **Accept its new certificate or key:** after the switch was replaced, reset or given a new one. It is the `..._REPIN=1` of the guides, for one start.
-- **Start the adoption over:** after the switch was removed in UniFi, or for another controller.
+- **Accept the switch's new certificate or key:** after the switch was replaced, reset or given a new one. It is the `..._REPIN=1` of the guides, for one start.
+- **Adopt again:** after the switch was removed in UniFi, or for another controller.
 
 ## Changes
 
@@ -80,16 +80,16 @@ The [same checks as `changes.py`](changes.md), and the list of what would change
 
 ## Trying a change
 
-"Test and report" takes you through one change, on a port without a link that is neither your uplink nor protected: another name and another VLAN in UniFi, and both put back. The page itself changes
-nothing. It watches what dragoman reads from the switch, so "Read back from the switch" means that it really is there. That takes up to two minutes for each step.
+**Test** takes you through one change, on a port without a link that is neither your uplink nor protected: another name and another VLAN in UniFi, and both put back. The page itself changes
+nothing. It watches what dragoman reads from the switch, so "it arrived on the switch" means that it really is there. That takes up to two minutes for each step.
 
-A port that had no name keeps the new one on most switches, as UniFi's own name ("Port 5") does not replace one there. Use a port that has a name, or skip the name, if you mind.
+A port that had no name keeps the new one on most switches, as UniFi's own name ("Port 5") does not replace one there. So dragoman suggests a port that has a name, if one is free. You can also skip the name step.
 
 It works for the switches whose settings dragoman compares with UniFi's, with changes on: not for a Catalyst 3850 or 3650, or a switch that is only shown. The result goes into the report, without the port's number or any name.
 
 ## The report
 
-What [`report.py`](report.md) writes. Nothing is sent: you read it, and a link opens it on GitHub, filled in. There you need an account, and press Create yourself.
+Under **Report**: what [`report.py`](report.md) writes. Nothing is sent: you read it, and a link opens it on GitHub, filled in. There you need an account, and press Create yourself.
 
 ## Tested
 

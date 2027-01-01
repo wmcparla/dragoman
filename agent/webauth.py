@@ -37,7 +37,7 @@ def good(password):
     try:
         password.encode()
     except UnicodeEncodeError:
-        raise ValueError("That password has a character that cannot be used.") from None
+        raise ValueError("That password has a character that can't be used.") from None
     return password
 
 
@@ -98,7 +98,7 @@ class Auth:
         right = self.proofs(passwords)
         if not right:
             if self.has_password():
-                raise ValueError("The switch has no password, or one that everybody knows, so it proves nothing. Delete web.json in the state folder, and open this page again.")
+                raise ValueError("The switch has no password, or a very common one, so it can't be used here. Delete web.json in the state folder, then reload this page.")
             self.set(new)
             return True
         ok = self._try(lambda: isinstance(given, str) and any([hmac.compare_digest(given.encode(errors="replace"), p.encode(errors="replace")) for p in right]))

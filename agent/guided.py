@@ -47,16 +47,26 @@ def candidates(folder, env, now=None):
     """(the ports a test may use, why there are none)"""
     config, table = fresh(folder, live.CONFIG, now), fresh(folder, live.PORTS, now)
     if changes.read(os.path.join(folder, "state.json")).get("adopted") is not True:
-        return [], "UniFi has not adopted the switch yet."
+        return [], "UniFi hasn't adopted the switch yet."
     if not config or not table:
-        return [], "The switch's settings have not been read in the last minutes. This kind of switch may not be compared; then say in the report what you changed."
+        return [], "dragoman hasn't read the switch's settings in the last few minutes. With some kinds of switch it never does. In that case, test a change yourself and describe it in the report."
     if not config.get("applies"):
-        return [], "Changes are off, so nothing you set in UniFi reaches the switch. Turn them on first."
+        return [], "Changes are off, so what you change in UniFi doesn't reach the switch. Turn them on first, under Changes."
     if (changes.pending(folder) or {}).get("held"):
-        return [], "UniFi and the switch do not agree yet, so nothing reaches the switch. \"How it is doing\" says about what."
+        return [], "UniFi and the switch have different settings, so dragoman doesn't change anything yet. Status shows the differences."
     no = protected(env) | uplinks(env)
     found = [r["n"] for r in table.get("ports") or [] if not r["up"] and not r["uplink"] and r["n"] not in no and str(r["n"]) in config["ports"]]
-    return found, "" if found else "Every port has a link, leads to your router or is protected. Unplug something you can miss, and wait a minute."
+    return found, "" if found else "There is no free port: each one is in use, protected, or leads to your router. Unplug something you can do without, and wait a minute."
+
+
+def named(folder, port):
+    """Whether the port has a name on the switch."""
+    return bool(((fresh(folder, live.CONFIG).get("ports") or {}).get(str(port)) or {}).get("name"))
+
+
+def suggested(folder, ports):
+    """Of these ports the first with a name on the switch, which can be put back whole; otherwise the first."""
+    return next((n for n in ports if named(folder, n)), ports[0] if ports else None)
 
 
 class Guided:
@@ -67,7 +77,7 @@ class Guided:
         """ValueError says why not."""
         ports, why = candidates(self.folder, env)
         if port not in ports:
-            raise ValueError(why or "That port cannot be used for the test.")
+            raise ValueError(why or "That port can't be used for the test.")
         with self.lock:
             was = fresh(self.folder, live.CONFIG)["ports"][str(port)]
             self.now = {"port": port, "was": was, "started": time.time(), "since": time.time(), "name": "", "vlan": "", "back": "", "left": False}

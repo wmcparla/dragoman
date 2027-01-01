@@ -145,9 +145,9 @@ class App:
             out, boss = PageReport(), self.boss
             beat = changes.read(os.path.join(self.folder, "heartbeat")).get("time", 0)
             if boss.state in ("waiting", "stopped"):
-                for error in boss.errors or [f"dragoman ended by itself (exit code {boss.code})."]:
+                for error in boss.errors or [f"dragoman stopped by itself (exit code {boss.code})."]:
                     out.bad(error, check.PAGE["settings"] if boss.errors else check.PAGE["log"])
-                out.note("dragoman is not running." + (" It tries again by itself." if boss.state == "waiting" else " It waits for Restart, under Settings."))
+                out.note("dragoman is not running." + (" It will try again by itself." if boss.state == "waiting" else " Restart it under Settings."))
             elif beat < boss.since and time.time() - boss.since < STARTING:
                 out.note("dragoman is starting. It reads the switch first, which can take a minute or two.")
             else:
@@ -169,9 +169,9 @@ class App:
         apply, only = setup.name("APPLY"), setup.name("READ_ONLY")
         guide = setup.guide
         if not apply:
-            why = "dragoman only shows this kind of switch."
+            why = "dragoman can show this kind of switch, but not change it."
             if setup.kind == "snmp":
-                why = "A switch over SNMP is only shown. A few can be changed all the same: the guide says which, and the settings for it are under Settings."
+                why = "Over SNMP, dragoman can show most switches but not change them. The guide says which ones it can change. You turn that on under Settings."
             return {"can": False, "why": why, "guide": guide}
         uplink = env.get(setup.name("UPLINK") or "")
         return {"can": True, "guide": guide, "on": env.get(apply) == "1", "shown": bool(only) and env.get(only) == "1", "uplink": uplink if uplink != "0" else "",
@@ -201,7 +201,8 @@ class App:
             "name": env.get("DEVICE_HOSTNAME") or "dragoman", "kind": next((w for w, k, _, _ in onboard.SWITCHES if k == kind), kind), "switch": facts.get("switch") or ["", ""],
             "shown": env.get("DEVICE_MODEL_DISPLAY") or "", "check": self.look(dict(env)),
             "ports": table.get("ports") or [], "read": table.get("time"), "changes": self.changing(env),
-            "test": {"now": self.guided.look(), "ports": usable, "why": why}, "report": bool(facts)}
+            "test": {"now": self.guided.look(), "ports": usable, "suggest": guided.suggested(self.folder, usable), "why": why,
+                     "named": [n for n in usable if guided.named(self.folder, n)]}, "report": bool(facts)}
 
     def log(self):
         hidden = self.secrets(self.env())
@@ -214,9 +215,9 @@ class App:
             answers = {name: report.answer(wizard.text_of(body, name, 4000)) for name, _ in report.questions(facts)}
             title, text = report.write(facts, answers, guided.result(self.folder, facts))
         except FileNotFoundError:
-            raise ValueError("Nothing to report yet: dragoman has not read a real switch. Wait a minute, and look at \"How it is doing\".") from None
+            raise ValueError("Nothing to report yet: dragoman hasn't read the switch. Wait a minute, or look at Status.") from None
         except (KeyError, TypeError, AttributeError):
-            raise ValueError("What dragoman knows about the switch cannot be read. Restart it, wait a minute and try again.") from None
+            raise ValueError("The facts about the switch can't be read. Restart dragoman, wait a minute and try again.") from None
         return {"title": title, "text": text, "link": report.link(title, text), "issues": report.ISSUES, "ask": report.questions(facts)}
 
     def test(self, body):
@@ -293,13 +294,13 @@ class App:
             group = [s for s in by_name.values() if s.secret and (s.name.startswith("CONTROLLER_") if name == "CONTROLLER_URL" else s.scope == by_name[name].scope)]
             again = [s.name for s in group if env.get(s.name) and s.name not in new]
             if again:
-                raise ValueError(f"{name}: with another address, type {' and '.join(again)} again, or clear it.")
+                raise ValueError(f"{name} has changed, so enter {' and '.join(again)} again, or remove it.")
 
     def put_changes(self, body):
         setup, do = self.setup(), body.get("do")
         apply, only = setup.name("APPLY"), setup.name("READ_ONLY")
         if not apply:
-            raise ValueError("dragoman only shows this kind of switch.")
+            raise ValueError("dragoman can show this kind of switch, but not change it.")
         if do == "off":
             self.save(setup, {apply: "0"})
         elif do == "dry":
@@ -308,20 +309,20 @@ class App:
             self.save(setup, {only: "0"})
         elif do == "on":
             if only and setup.env.get(only) == "1":
-                raise ValueError("The switch is only shown so far. Go to the dry run first.")
+                raise ValueError("Start with the dry run.")
             if changes.read(os.path.join(self.folder, "state.json")).get("adopted") is not True:
-                raise ValueError("UniFi has not adopted this switch yet. Do that first, and wait a minute.")
+                raise ValueError("UniFi hasn't adopted this switch yet. Do that first, then wait a minute.")
             if setup.env.get(setup.name("UPLINK") or "") in (None, "", "0"):
-                raise ValueError("First name the port that leads to your router, under Settings. dragoman protects it.")
+                raise ValueError("First enter the port that leads to your router, under Settings.")
             through, port = body.get("through_uplink"), body.get("port")
             if through is not True and (not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 99):
-                raise ValueError("Say by which port this computer reaches the switch.")
+                raise ValueError("Enter the port the computer that runs dragoman is plugged into.")
             seen = self.pending(self.env())
             # What somebody agreed to has to be what would happen now.
             if (seen is None or seen["differs"]) and (body.get("agreed") is not True or body.get("differs") != (seen and seen["differs"])):
-                raise ValueError("What would change is not what you agreed to, or you did not agree yet. Look at the list again.")
+                raise ValueError("The list of changes is not confirmed, or is different now. Reload the page and check it again.")
             if body.get("backup") is not True:
-                raise ValueError("First make a backup of the switch, and have another way in.")
+                raise ValueError("First make a backup of the switch, and make sure you have another way to reach it.")
             try:
                 more = {} if through is True else changes.protecting(setup, port)
             except changes.Quit as exc:
@@ -336,7 +337,7 @@ class App:
         if body.get("repin") is True:
             name = self.repin(self.env())
             if not name:
-                raise ValueError("This kind of switch shows no certificate or key.")
+                raise ValueError("This kind of switch has no certificate or key.")
             once = {name: "1"}
         self.boss.restart(once)
         return {}
@@ -400,7 +401,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def checked(self, change):
         hosts = self.headers.get_all("Host") or []
         if len(hosts) != 1 or not webauth.host_ok(hosts[0], self.names):
-            raise Refused(403, "This page is not known by that name. Open it by the computer's IP address, or put the name into WEB_HOSTS on the container.")
+            raise Refused(403, "This page can't be opened with that name. Use the computer's IP address, or add the name to WEB_HOSTS on the container.")
         if change and not webauth.origin_ok(self.headers.get("Origin"), hosts[0]):
             raise Refused(403, "That request did not come from this page.")
         if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site") and (change or self.path.startswith("/api/")):
@@ -421,7 +422,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.give({"error": f"The state folder cannot be read or written ({exc.strerror})."}, 500)
         except Exception as exc:
             self.app.boss.say(f"{self.command} {self.path.partition('?')[0][:80]!r} failed: {type(exc).__name__}")
-            self.give({"error": "Something went wrong in dragoman itself; please open an issue."}, 500)
+            self.give({"error": "Something went wrong in dragoman. Please open an issue on GitHub."}, 500)
 
     def do_GET(self):
         self.serve(self._get)
@@ -450,7 +451,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.app.boss.chosen():
             raise Refused(409, "This container is not set up yet.")
         if not self.known():
-            raise Refused(401, "This needs the page's password.", login=True)
+            raise Refused(401, "Log in first.", login=True)
 
     def body(self):
         if (self.headers.get("Content-Type") or "").partition(";")[0].strip().lower() != "application/json":
@@ -485,11 +486,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/login":
             token = app.auth.login(body.get("password"))
             if not token:
-                raise Refused(403, "That is not the password.")
+                raise Refused(403, "Wrong password.")
             return self.give({}, **self.cookie(token))
         if path == "/api/password":
             if not app.auth.reset(body.get("switch"), app.switch_passwords(app.env()), body.get("new")):
-                raise Refused(403, "That is not the switch's password.")
+                raise Refused(403, "That isn't the switch's password.")
             return self.give({}, **self.cookie(app.auth.session()))
         if path in CLOSED:
             with app.lock:          # one change of the settings file at a time
@@ -499,13 +500,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def set_up(self, body):        # not setup(): the base class has one
         app = self.app
         if app.boss.chosen():
-            raise Refused(409, "This container is set up already. Reload the page.")
+            raise Refused(409, "This container is already set up. Reload the page.")
         if body.get("do") != "finish":
             return self.give(app.wizard.handle(body.get("do"), body))
         password = webauth.good(body.get("password"))
         with app.lock:
             if app.boss.chosen():
-                raise Refused(409, "This container is set up already. Reload the page.")
+                raise Refused(409, "This container is already set up. Reload the page.")
             app.wizard.finish(body, lambda: app.auth.set(password))
             token = app.auth.session()
         app.boss.say("set up on the web page; starting the agent")

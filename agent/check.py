@@ -43,15 +43,15 @@ WORDS = {
     "on": " To turn them on: docker compose exec dragoman python changes.py",
     "log": "Read the log: `docker compose logs`."}
 PAGE = {
-    "settings": "Put that right under Settings.",
-    "repin": "choose \"Accept its new certificate\" under Settings",
-    "start": "The log on this page says why. When that is put right, choose Restart under Settings.",
-    "start later": "dragoman then tries again by itself. Restart, under Settings, does it at once.",
-    "inform": "Check the controller's address under Settings. Port 8080 has to be open from this computer to it.",
-    "forgotten": "It was removed there, or this is another controller. To adopt it again, choose \"Start the adoption over\" under Settings, "
+    "settings": "Fix this under Settings.",
+    "repin": "restart dragoman under Settings, with \"Accept the switch's new certificate\" ticked",
+    "start": "The log on this page says why. When you have fixed it, restart dragoman under Settings.",
+    "start later": "After that, dragoman tries again by itself. To try right away, restart it under Settings.",
+    "inform": "Check the controller's address under Settings. This computer must be able to reach port 8080 there.",
+    "forgotten": "The switch was removed in UniFi, or this is another controller. To adopt it again, choose \"Adopt again\" under Settings, "
                  "then press Adopt in UniFi.",
-    "on after read only": " To go on, open Changes.",
-    "waiting": "Wait a minute. If it stays so, the log on this page says why.",
+    "on after read only": " To change that, open Changes.",
+    "waiting": "Wait a minute. If it still says this, the log on this page says why.",
     "on": " To turn them on, open Changes.",
     "log": "The log on this page may say more."}
 
@@ -147,9 +147,9 @@ def look(folder, env, out):
     problem = beat.get("problem")       # after ten minutes, or before the first reading, this only says "unreachable"
     failing = problem if problem and "REFUSED" in problem else beat.get("switch") or problem
     if failing and not reached:
-        out.bad(f"It cannot read the switch: {failing}", plain_switch(failing, guide, out.words))
+        out.bad(f"dragoman cannot read the switch: {failing}", plain_switch(failing, guide, out.words))
     elif not failing:
-        out.ok("It reads the switch.")
+        out.ok("dragoman can read the switch.")
 
     # The controller
     url = env.get("INFORM_URL") or ""
@@ -160,42 +160,42 @@ def look(folder, env, out):
         out.bad(f"The controller at {url}: {why}.", out.words["inform"])
         return
     if inform.startswith("not informing"):
-        out.note(f"It tells UniFi nothing at the moment ({inform.partition(': ')[2]}), so UniFi shows the switch as offline.")
+        out.note(f"dragoman is not reporting to UniFi right now ({inform.partition(': ')[2]}), so UniFi shows the switch as offline.")
         return
     if not adopted:
-        out.bad("UniFi knows of the switch and has not adopted it." if inform.startswith("HTTP 4") or inform == "HTTP 200" else "UniFi has not adopted the switch.",
-                "Open UniFi, find the switch under Devices, and press Adopt. If it is not there: is this the right controller, and the right site?")
+        out.bad("UniFi sees the switch but has not adopted it yet." if inform.startswith("HTTP 4") or inform == "HTTP 200" else "UniFi has not adopted the switch yet.",
+                "Open UniFi, find the switch under Devices, and press Adopt. If it isn't there, check that this is the right controller and the right site.")
         return
     if inform == "HTTP 400":
         out.bad("UniFi does not know this switch any more.", out.words["forgotten"].format(folder=folder))
         return
-    out.ok("UniFi has adopted it and hears from it." if inform == "HTTP 200" else f"UniFi has adopted it. Its last answer: {inform}.")
+    out.ok("UniFi has adopted the switch and is connected to it." if inform == "HTTP 200" else f"UniFi has adopted the switch. Its last answer: {inform}.")
 
     # What UniFi wants
     apply = envfile.own_name(kind, "APPLY") if kind in envfile.PREFIX else ""
     only = env.get(envfile.own_name(kind, "READ_ONLY")) == "1" if kind in envfile.PREFIX else False
     if apply not in settings.BY_NAME or only:
-        out.note("The switch is only shown: what you set in UniFi does not reach it." + ("" if apply not in settings.BY_NAME else out.words["on after read only"]))
+        out.note("dragoman only shows this switch: what you change in UniFi does not reach it." + ("" if apply not in settings.BY_NAME else out.words["on after read only"]))
         return
     on, seen = env.get(apply) == "1", changes.read(os.path.join(folder, polled.PENDING))
     words = [changes.plain(str(w)) for w in seen.get("differs") or []]
     if words and (seen.get("held") or not on):
-        out.note("UniFi and the switch do not agree about:")
+        out.note("UniFi and the switch have different settings:")
         for w in words[:changes.SHOWN]:
             out.more(w)
         if len(words) > changes.SHOWN:
             out.more(f"and {len(words) - changes.SHOWN} more, in the log")
     if words and seen.get("held"):
-        out.todo.append(f"Set these ports in UniFi as the switch has them, or let dragoman copy them: {DOCS}/setup.md#copying-the-port-settings-into-unifi\n"
+        out.todo.append(f"Change these ports in UniFi to match the switch, or let dragoman copy them: {DOCS}/setup.md#copying-the-port-settings-into-unifi\n"
                         "      Until then nothing from UniFi reaches the switch.")
     elif words and on:
-        out.bad("UniFi wants something the switch did not take or has not taken yet.", out.words["waiting"])
+        out.bad("A change from UniFi has not reached the switch yet.", out.words["waiting"])
     elif seen and not words:
-        out.ok("UniFi and the switch agree.")
+        out.ok("UniFi and the switch have the same settings.")
     if on:
-        out.ok("Changes are on: what you set in UniFi is set on the switch.")
+        out.ok("Changes are on: what you change in UniFi is changed on the switch.")
     else:
-        out.note("Changes are off: what you set in UniFi is only logged." + out.words["on"])
+        out.note("Changes are off: what you change in UniFi does not reach the switch." + out.words["on"])
 
 
 def ago(seconds):

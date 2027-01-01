@@ -39,7 +39,7 @@ class Probe(unittest.TestCase):
 
     def test_an_odd_answer_is_an_error_in_words(self):
         self.assertIn("error", wizard.probe({"do": "nothing"}))
-        self.assertIn("dragoman itself", wizard.probe({})["error"])
+        self.assertIn("went wrong in dragoman", wizard.probe({})["error"])
         with mock.patch.object(wizard, "PROBE", ["/bin/echo", "x"]), self.assertRaises(ValueError):
             wizard.probe({"do": "read"})
         with mock.patch.object(wizard, "PROBE", ["/bin/sleep", "9"]), mock.patch.object(wizard, "PATIENCE", 0.1), self.assertRaises(ValueError):

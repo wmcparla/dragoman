@@ -63,7 +63,7 @@ def main():
     except OSError as exc:
         got = {"error": str(exc), "silent": True}
     except Exception as exc:
-        got = {"error": f"something went wrong in dragoman itself ({type(exc).__name__}); please open an issue"}
+        got = {"error": f"something went wrong in dragoman ({type(exc).__name__}); please open an issue"}
     json.dump(got, out)
     return 0
 

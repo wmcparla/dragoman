@@ -294,7 +294,7 @@ class Owner(Case):
         for values, word in (({"TPLINK_HOST": "192.0.2.66"}, "TPLINK_PW"), ({"CONTROLLER_URL": "https://192.0.2.66"}, "CONTROLLER_API_KEY")):
             status, got = self.ask("/api/settings", {"values": values})
             self.assertEqual(status, 400)
-            self.assertIn(f"type {word} again", got["error"])
+            self.assertIn(f"enter {word} again", got["error"])
         self.assertEqual(self.ask("/api/settings", {"values": {"TPLINK_HOST": "192.0.2.66", "TPLINK_PW": "s3cret-again"}})[0], 200)
 
     def test_restart_and_a_new_certificate(self):
@@ -391,8 +391,8 @@ class Changes(Case):
         self.assertEqual(self.ask("/api/state")[1]["changes"]["unsaved"], "EDGESWITCH_SAVE")
 
     def test_this_computers_own_port_is_protected(self):
-        self.refused({**self.ON, "through_uplink": False}, "by which port")
-        self.refused({**self.ON, "through_uplink": False, "port": "3"}, "by which port")
+        self.refused({**self.ON, "through_uplink": False}, "plugged into")
+        self.refused({**self.ON, "through_uplink": False, "port": "3"}, "plugged into")
         self.assertEqual(self.ask("/api/changes", {**self.ON, "through_uplink": False, "port": 3})[0], 200)
         self.assertEqual(envfile.parse(self.get())[0]["TPLINK_PROTECT"], "7,3")
 
@@ -400,22 +400,22 @@ class Changes(Case):
         self.pending("port 3: native 30, wanted 1")
         differs = self.ask("/api/state")[1]["changes"]["pending"]["differs"]
         self.assertEqual(differs, ["port 3: untagged VLAN 30; UniFi wants 1"])
-        self.refused({**self.ON, "agreed": False, "differs": differs}, "agree")
-        self.refused(self.ON, "agree")
+        self.refused({**self.ON, "agreed": False, "differs": differs}, "not confirmed")
+        self.refused(self.ON, "not confirmed")
         self.pending("port 3: native 30, wanted 1", "port 4: enabled True, wanted False")          # since the page was opened
-        self.refused({**self.ON, "differs": differs}, "agree")
+        self.refused({**self.ON, "differs": differs}, "not confirmed")
         self.assertEqual(self.ask("/api/changes", {**self.ON, "differs": self.ask("/api/state")[1]["changes"]["pending"]["differs"]})[0], 200)
 
     def test_what_is_not_known_has_to_be_accepted(self):
         self.pending(time=1)
-        self.refused({**self.ON, "agreed": False, "differs": None}, "agree")
+        self.refused({**self.ON, "agreed": False, "differs": None}, "not confirmed")
         self.assertEqual(self.ask("/api/changes", {**self.ON, "differs": None})[0], 200)
 
     def test_what_has_to_come_first(self):
         self.refused({**self.ON, "backup": False}, "backup")
         self.refused({"do": "everything"}, "no such step")
         self.put("state.json", {"adopted": False})
-        self.refused(self.ON, "has not adopted")
+        self.refused(self.ON, "hasn't adopted")
 
     def test_only_shown_goes_to_a_dry_run_first(self):
         self.put("switch.env", FILE + "TPLINK_READ_ONLY=1\n")
@@ -461,7 +461,7 @@ class Looking(Case):
         self.boss.state, self.boss.errors = "waiting", [f"the switch refused {SECRET}"]
         lines = self.state()["check"]["lines"]
         self.assertEqual(lines[0], ["bad", "the switch refused (hidden)"])
-        self.assertIn("tries again by itself", lines[1][1])
+        self.assertIn("try again by itself", lines[1][1])
 
     def test_it_is_starting(self):
         self.boss.since = time.time()
@@ -579,13 +579,13 @@ class Setup(Case):
         self.assertEqual(self.ask("/api/setup", {"do": "finish", "password": "stranger danger"})[0], 400)
         self.step("start", kind=self.kind)                  # somebody else begins again: the first one is told, and its passwords are gone
         self.id = mine
-        self.assertIn("is over", self.step("finish", password=PAGE)[1]["error"])
+        self.assertIn("has ended", self.step("finish", password=PAGE)[1]["error"])
         self.assertIsNone(self.app.wizard.env)
 
     def test_one_that_nobody_finishes_is_forgotten(self):
         self.all_but_the_last()
         self.app.wizard.begun -= wizard.LASTS + 1
-        self.assertIn("is over", self.step("finish", password=PAGE)[1]["error"])
+        self.assertIn("has ended", self.step("finish", password=PAGE)[1]["error"])
         self.ask("/api/state")
         self.assertEqual((self.app.wizard.env, self.app.wizard.copied, os.listdir(self.dir)), (None, {}, []))
 
