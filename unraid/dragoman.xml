@@ -9,22 +9,18 @@
   <Support>https://github.com/wmcparla/dragoman/issues</Support>
   <Project>https://github.com/wmcparla/dragoman</Project>
   <ReadMe>https://github.com/wmcparla/dragoman/blob/main/docs/unraid.md</ReadMe>
+  <WebUI>http://[IP]:[PORT:8480]/</WebUI>
   <Overview>Manage switches you already own from your UniFi Network controller. dragoman makes a Cisco, MikroTik, TP-Link, Zyxel, Juniper, Ruckus or other supported switch appear in UniFi as a UniFi switch.
 
-Choose your switch below and fill in its address, login and uplink port. dragoman finds out the rest. Everything else can go in a settings file in the state folder.
+Install it, click its icon and choose WebUI: you set the switch up in your browser, and see there how it is doing.
 
-One container manages one switch. It starts in dry run: it logs what it would change and changes nothing until you turn that on in the settings file. How well each switch is supported differs, so check the table on the project page first.
+One container manages one switch. It starts in dry run: it logs what it would change and changes nothing until you turn that on, on its web page. How well each switch is supported differs, so check the table on the project page first.
 
 Unofficial community project, not affiliated with or endorsed by Ubiquiti. A UniFi Network update can break it without notice. The code was written with AI (Claude); the project page says how it was tested.</Overview>
   <Category>Network:Management</Category>
   <Icon>https://raw.githubusercontent.com/wmcparla/dragoman/main/unraid/dragoman.png</Icon>
   <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --sysctl=net.ipv4.ip_unprivileged_port_start=0 --restart=on-failure:5</ExtraParams>
-  <Config Name="Controller inform URL" Target="INFORM_URL" Default="" Mode="" Description="Your UniFi controller, by IP address, for example http://192.168.1.1:8080/inform" Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Switch type" Target="SWITCH_TYPE" Default="file|cisco|routeros|swos|swos_full|tplink|zyxel|netgear_nsdp|netgear_web|horaco|rtlplayground|junos|fastiron|edgeswitch|dellos6|sg350|snmp" Mode="" Description="Which kind of switch it is; the Read Me lists them. Choose file if everything about the switch is in the settings file." Type="Variable" Display="always" Required="false" Mask="false">file</Config>
-  <Config Name="Switch address" Target="SWITCH_HOST" Default="" Mode="" Description="The switch&#039;s IP address." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="Switch user name" Target="SWITCH_USER" Default="" Mode="" Description="Leave empty for a switch that asks for a password only, and for snmp." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="Switch password" Target="SWITCH_PASSWORD" Default="" Mode="" Description="For snmp, the read-only community. Unraid keeps this as plain text on its USB stick, and Flash Backup may upload it. To avoid that, or if the password has a &lt; in it, leave it empty and put the password in the settings file." Type="Variable" Display="always" Required="false" Mask="true"/>
-  <Config Name="Uplink port" Target="SWITCH_UPLINK" Default="" Mode="" Description="The number of the port that leads to your router, counted as UniFi will: 1 is the first." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="Device MAC" Target="DEVICE_MAC" Default="" Mode="" Description="Leave it empty: dragoman makes one and keeps it. Only netgear_nsdp needs one from you: 74:83:c2: and three pairs of your own choice from 0-9 and a-f, unique on your network." Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="State folder" Target="/state" Default="/mnt/user/appdata/dragoman/state" Mode="rw" Description="Holds the adoption and, if you make one, the settings file switch.env. Keep it across updates, and back it up as a secret. Each switch needs its own folder." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Web page" Target="8480" Default="8480" Mode="tcp" Description="The port of its web page. A second switch needs another one. Anybody who reaches the page can set up a container that is not set up yet, so do that right after the installation." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Web page port in the container" Target="WEB_PORT" Default="8480" Mode="" Description="Turns the web page on. To change the port, change the one above, not this one." Type="Variable" Display="advanced" Required="true" Mask="false">8480</Config>
+  <Config Name="State folder" Target="/state" Default="/mnt/user/appdata/dragoman/state" Mode="rw" Description="Holds the settings with the switch&#039;s password, and the adoption. Keep it across updates, and back it up as a secret. Each switch needs its own folder." Type="Path" Display="always" Required="true" Mask="false"/>
 </Container>
