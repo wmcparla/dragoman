@@ -312,8 +312,8 @@ nothing sent.
 
 ### The write table
 
-What the controller's config becomes, and where it goes. The syntax is EdgeOS's documented one (this router's
-configuration has no static route to read it from), and none of it has been sent to a router.
+What the controller's config becomes, and where it goes. The syntax is EdgeOS's documented one, and a real
+EdgeRouter Lite took it (see "The honest state").
 
 | Controller | EdgeOS | Feature flag |
 |---|---|---|
