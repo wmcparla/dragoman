@@ -478,7 +478,8 @@ class FastIronBackend(CliWriteBackend):
                              self._version)
 
     def not_saved(self, said):
-        return not re.search(r"\bdone\b", said, re.I)
+        # An ICX7250 on 08.0.95q says nothing when it has saved; others say "Write startup-config done.".
+        return bool(said.strip()) and not re.search(r"\bdone\b", said, re.I)
 
     def _steps(self, now, to, make=(), drop=()):
         return plan.steps(now, to, make, drop, self._default)
