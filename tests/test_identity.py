@@ -5,8 +5,10 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 from tests import util
+import discover
 import dragoman
 import identity
 
@@ -90,6 +92,31 @@ class Identity(unittest.TestCase):
         with open(os.path.join(util.ROOT, "switch/internal/identity/models.json")) as fh:
             self.assertEqual(json.load(fh), {m: identity.fields(m) for m in [*identity.MODELS, ""]},
                              "run python3 tools/identity-json.py")
+
+        with open(os.path.join(util.ROOT, "switch/internal/identity/ports.json")) as fh:
+            self.assertEqual(json.load(fh), identity._COUNT, "run python3 tools/identity-json.py")
+
+    def test_lines_about_ports_the_model_does_not_have(self):
+        cfg = ("switch.vlan.2.mode=tagged\nswitch.port.26.name=a\rb\nswitch.port.27.name=b\nswitch.vlan.2.port.27.mode=exclude\n"
+               "switch.stp.status=enabled\n")
+        cut = "switch.vlan.2.mode=tagged\nswitch.port.26.name=a\rb\nswitch.stp.status=enabled\n"
+        for model, sysid, want in (("US24PRO2", None, cut), ("made up", 60215, cut), ("US24PRO2", 60263, cfg), ("US48PRO", None, cfg),
+                                   ("made up", None, cfg), ("made up", 1, cfg)):
+            with self.subTest(model=model, sysid=sysid):
+                self.assertEqual(identity.of_the_model(cfg, model, sysid), want)
+
+    def test_a_backend_gets_the_config_of_its_model(self):
+        for model, want in (("US24PRO2", "switch.port.26.name=a"), ("US48PRO", "switch.port.26.name=a\nswitch.port.27.name=b")):
+            backend = mock.Mock(model=(model, "", 1))
+            with mock.patch.dict(os.environ), self.subTest(model=model):
+                for name in ("DEVICE_MODEL", "DEVICE_SYSID"):
+                    os.environ.pop(name, None)
+                self.assertIs(dragoman.apply_config(backend, "switch.port.26.name=a\nswitch.port.27.name=b"), backend.apply.return_value)
+            backend.apply.assert_called_once_with(want)
+
+    def test_the_models_setup_offers_have_these_ports(self):
+        for count, code, _, sysid in (*discover.MODELS, *discover.TWINS.values()):
+            self.assertEqual(identity.port_count(code, sysid), count, code)
 
     def test_every_unit_has_a_family(self):
         self.assertEqual(set(identity._UNITS) - set(identity._FAMILY_OF), set())

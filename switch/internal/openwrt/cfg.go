@@ -198,8 +198,8 @@ func (c Cfg) portIndexes() []int {
 	return out
 }
 
-// Silent is the ports 1 to n the config has no line about. The controller has lines for every port of the model it shows, so
-// these are ports the model does not have, and nothing is asked of them. None when the config names no port at all.
+// Silent is the ports 1 to n the config has no line about. Those are the ports the UniFi model does not
+// have (identity.OfTheModel takes their lines out), and nothing is asked of them. None when the config names no port at all.
 func (c Cfg) Silent(n int) []int {
 	var out []int
 	for i := 1; i <= n && len(c.Ports) > 0; i++ {

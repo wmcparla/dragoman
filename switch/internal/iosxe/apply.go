@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wmcparla/dragoman/switch/internal/exchange"
+	"github.com/wmcparla/dragoman/switch/internal/identity"
 )
 
 // What the agent does with a config (the setting mode).
@@ -174,6 +175,7 @@ func (a *Agent) work(ctx context.Context) {
 		return
 	}
 	a.w.checked, a.w.checkedAt = version, a.now()
+	text = identity.OfTheModel(text, a.set.Model, a.set.SysID)
 	running, vlans, err := a.readConfig(ctx)
 	if err != nil {
 		a.logOnce("config", "config %s: the switch's config was not read: %v", version, err)

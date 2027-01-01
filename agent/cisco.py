@@ -234,8 +234,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
         lag = member_of[uplink]
         trusted = {port_names[i - 1] for i, l in member_of.items() if l == lag} | {lagmirror.channel_block(lag)}
         uplinks = {i for i, l in member_of.items() if l == lag}
-    # The controller has lines for every port of the model it shows. A port without any is one the model does not have, and
-    # nothing is asked of it: no block, so it is neither compared nor written (portcfg.left_alone()).
+    # A port without any line is one the UniFi model does not have (identity.of_the_model()), and nothing is asked of it: no block, so it is neither compared nor written (portcfg.left_alone()).
     silent = [i for i in range(1, len(port_names) + 1) if i not in cfg["ports"]] if cfg["ports"] else []
     if silent:
         notes.append(f"UniFi has no settings for ports {portcfg.ranges(silent)}, which its model does not have; they stay as they are "

@@ -13,7 +13,8 @@ def fixture(name):
 
 
 def every_port(n):
-    """A line for each of the ports 1 to n, as every system_cfg of a controller has: a port without any is one the model does not have."""
+    """A line for each of the ports 1 to n, as a system_cfg has for every port the switch reports. One without any is a port the model does not have
+    (identity.of_the_model())."""
     return "\n".join(f"switch.port.{i}.opmode=switch" for i in range(1, n + 1)) + "\n"
 
 

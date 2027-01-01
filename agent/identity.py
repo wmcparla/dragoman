@@ -8,12 +8,13 @@ board_rev and manufacturer_id belong to one unit, not to the model: two real USW
 makers 2, 61 and 86. Those below are one real unit's.
 
 common() is what every real switch sends whatever its model. The on-switch agent has the same table as
-switch/internal/identity/models.json, written by tools/identity-json.py.
+switch/internal/identity/models.json and ports.json, written by tools/identity-json.py.
 """
 import datetime
 import hashlib
 import ipaddress
 import os
+import re
 import secrets
 import uuid
 
@@ -93,6 +94,38 @@ _BOARDS = {"USL8A": 3138, "USXG": 2376}
 
 _FAMILY_OF = {model: family for family, models in _MODELS.items() for model in models.split()}
 MODELS = sorted(set(_FAMILY_OF) | set(_RELATIVE_OF))   # every model code fields() knows something of
+# {ports: the models with that many, each with its system id}, read from UniFi Network 10.6.109 (docs/protocol.md, "Ports beyond
+# the model's").
+_PORTS = {
+    4: "USWED74:60788 USWED75:60789",
+    5: "USF5P:60688 USFXG:60736 USMINI:60720 USMINI2:60721 USWED35:60725",
+    6: "US6XG150:60195",
+    8: "US8:60185 US8P60:60184 USC8:60673 USC8P60:60674 USL8A:60717 USL8LP:60714 USL8LPB:60757 USM8P:60722 USM8P210:60724 "
+        "USM8P60:60723",
+    9: "USL8MP:60716",
+    10: "S28150:60177 US68P:60737 US8P150:60176 USC8P150:60675 USC8P450:60676 USLP8P:60762 USWED05:60677 USWED36:60726 "
+        "USWED37:60727 USWED76:60790 USWED97:60823 USWED98:60824 USWED99:60825",
+    12: "USWED77:60791",
+    15: "USWF008:61448",
+    16: "USL16LP:60710 USL16LPB:60756 USWED06:60678 USXG:60192",
+    18: "S216150:60194 US16P150:60193 USL16P:60704 USL16PB:60718 USPM16:60785 USPM16P:60784",
+    23: "USWF002:61442",
+    26: "S224250:60212 S224500:60213 US24:60208 US24P250:60209 US24P500:60210 US24PL2:60211 US24PRO:60214 US24PRO2:60215 "
+        "US624P:60216 USL24:60708 USL24B:60753 USL24P:60705 USL24PB:60752 USLP24P:60758 USPM24:60764 USPM24P:60763 "
+        "USWED08:60680 USWED44:60740 USWED45:60741 USWF067:61543 USWF068:61544 USXG24:60201",
+    28: "USWED72:60786 USWED73:60787",
+    29: "USWF001:61441",
+    31: "USWF004:61444 USWF005:61445",
+    32: "USAGGPRO:60199 USWF003:61443",
+    33: "USWF07D:61565",
+    52: "S248500:60260 S248750:60261 US48:60256 US48P500:60258 US48P750:60259 US48PL2:60262 US48PRO:60263 US48PRO2:60264 "
+        "US648P:60200 USL48:60709 USL48B:60755 USL48P:60706 USL48PB:60754 USLP48P:60760 USPM48:60766 USPM48P:60765 "
+        "USWED42:60738 USWED43:60739 USWF069:61545 USWF070:61552",
+    54: "UDC48X6:61536 USWF066:61542",
+    55: "USWF006:61446 USWF007:61447",
+    56: "USWF064:61540",
+}
+_COUNT = {key: count for count, models in _PORTS.items() for entry in models.split() for key in entry.split(":")}   # by code and by id
 ACCESS_POINTS = ("U7HD", "U7PG2")   # adopted as one (docs/mobilityexpress.md); fields() has nothing of their hardware
 
 
@@ -118,6 +151,23 @@ def fields(model):
     slow = out.get("architecture") == "armv7l"
     out["reboot_duration"], out["upgrade_duration"] = (90, 230) if slow else (80, 190)
     return out
+
+
+def port_count(model, sysid=None):
+    """How many ports the controller takes settings for, or None for a model not in _PORTS. It knows a switch by its system id
+    first, and by its model code when it has none or an unknown one."""
+    return _COUNT.get(str(sysid)) or _COUNT.get(model)
+
+
+def of_the_model(system_cfg, model, sysid=None):
+    """`system_cfg` without the lines about ports the model does not have. The controller sends lines for every port the switch
+    reports, but lets nobody set more ports than the model has: what it says of the others is its defaults, every network
+    tagged, and not what anybody chose. A port without lines stays as it is on the switch (portcfg.left_alone())."""
+    count = port_count(model, sysid)
+    if not count:
+        return system_cfg
+    return "\n".join(line for line in system_cfg.split("\n")
+                     if not (m := re.match(r"\s*switch\.(?:vlan\.[0-9]+\.)?port\.([0-9]+)\.", line)) or len(m[1]) < 6 and int(m[1]) <= count)
 
 
 BOOT_ID = str(uuid.uuid4())              # new with every start, as a real switch's is with every boot

@@ -393,6 +393,12 @@ def model_identity(ports):
             int(os.environ.get("DEVICE_SYSID") or sysid))
 
 
+def apply_config(ports, system_cfg):
+    """Backend.apply() for the ports the UniFi model has."""
+    model, _, sysid = model_identity(ports)
+    return ports.apply(identity.of_the_model(system_cfg, model, sysid))
+
+
 def stack_inform(body, ports):
     """Turn a simulated stack's inform into UniFi's stack format: one inform, a stack_table row per unit, and every
     port row's unit_id with port_idx from 1 on each unit (docs/protocol.md, "Stacking": an experiment). Unit 1 is the
@@ -809,7 +815,7 @@ def handle(reply, state, backend, sent=None, lock=None):
             # answer, and it is retried when its pause is over (lifecycle.ConfigApply).
             if cfg.due(version):
                 try:
-                    ok, error = lifecycle.apply_result(backend.apply(reply["system_cfg"]))
+                    ok, error = lifecycle.apply_result(apply_config(backend, reply["system_cfg"]))
                 except Exception as exc:   # a failed push must not stop the informs
                     log.info("backend apply failed: %s", exc)
                     ok, error = False, f"backend error: {exc}"
@@ -983,7 +989,7 @@ def main():
                 state.pop("pending_cfg", None)
                 save_state(state)
             else:
-                result = ports.apply(text)
+                result = apply_config(ports, text)
                 ok, error = lifecycle.apply_result(result)
                 if result == lifecycle.HELD and not state.get("pending_cfg"):
                     # Reported as applied by a dry run, and held now that changes are on: the controller must say so. Network 11

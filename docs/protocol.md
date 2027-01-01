@@ -280,6 +280,18 @@ and the override fields `stp_root_guard` and `stp_loopback_detection` (present i
 for a USW Pro Aggregation, so nothing reaches the device. In the port table the web app knows three `stp_state`
 values, `forwarding`, `discarding` (drawn as Blocked) and `disabled`.
 
+## Ports beyond the model's
+
+Each model has a number of ports in the controller (`_PORTS` in `agent/identity.py`, read from Network 10.6.109). Seen with a switch that reports
+32 ports as a `US24PRO2`, which has 26:
+
+- Port settings are refused when one of them is for port 27 or higher (`api.err.Invalid`).
+- `system_cfg` has lines for **every port the switch reports**, 27 to 32 too, with the controller's defaults: `opmode=switch`, and no
+  `switch.vlan.N.port.P.mode`, so the default `mode` of each network applies, which is `tagged`.
+
+Nobody chose those settings and nobody can change them. dragoman takes the lines about such ports out before it reads the config, and leaves the
+ports as they are. For a model that is not in `_PORTS` every line counts.
+
 ## Disabling a port
 
 On Network 10.6 a port override with `forward: disabled` is stored as `forward: all`, and a port profile with

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wmcparla/dragoman/switch/internal/identity"
 	"github.com/wmcparla/dragoman/switch/internal/openwrt"
 )
 
@@ -76,7 +77,7 @@ func (a *Agent) blocked() []string {
 
 // parse reads a system_cfg without what this switch does not do (openwrt.Cfg.Limit).
 func (a *Agent) parse(systemCfg string, notes *[]string) openwrt.Cfg {
-	cfg := openwrt.ParseCfg(systemCfg)
+	cfg := openwrt.ParseCfg(identity.OfTheModel(systemCfg, a.cfg.Model, a.cfg.SysID))
 	cfg.L3Processor = !a.cfg.L3Offload
 	return cfg.Limit(a.features, notes).OpenDot1X(a.layout, a.cfg.Uplinks(), notes)
 }

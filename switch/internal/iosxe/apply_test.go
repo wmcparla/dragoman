@@ -25,6 +25,20 @@ func TestPortsTheModelDoesNotHave(t *testing.T) {
 	}
 }
 
+// The controller has lines for every port the switch reports, with its defaults for those beyond the model's (docs/protocol.md).
+func TestPortsBeyondTheModels(t *testing.T) {
+	r := newRig(t, ModeApply)
+	r.set.Model = "USMINI" // five ports
+	r.restart()
+	before := ParseRunning(r.read("running.txt"))
+	r.c.set("v2", unifi(with(1, "30 other")...)+"switch.port.6.name=beyond\nswitch.port.6.pvid=30\n")
+	r.cycles(6)
+	now := ParseRunning(r.read("running.txt"))
+	r.want(now["Gi1/0/1"].Access == 30, "port 1: %+v", now["Gi1/0/1"])
+	r.want(now[r.a.ports[5]].Name == before[r.a.ports[5]].Name && now[r.a.ports[5]].Access == before[r.a.ports[5]].Access, "port 6 was changed: %+v", now[r.a.ports[5]])
+	r.want(strings.Contains(r.out.String(), "no settings for ports 6"), "not in the log")
+}
+
 func unifi(ports ...string) string {
 	ids := []int{1, 20, 30}
 	var b strings.Builder
