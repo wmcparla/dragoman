@@ -1,8 +1,5 @@
 # On Unraid
 
-*Next release:* dragoman has [a web page](web.md) for setup, settings and changes, so you need neither the fields nor the terminal. On a container you have: **Edit**, **Add another Path, Port, Variable**,
-a Variable `WEB_PORT` with the value `8480` and a Port `8480`, and **Apply**. Then open `http://<your server>:8480`.
-
 The template is [`unraid/dragoman.xml`](../unraid/dragoman.xml), and `ca_profile.xml` in the repository's root is what Unraid's Community
 Applications asks of a publisher. Both are read from the `main` branch.
 
@@ -12,31 +9,21 @@ Not affiliated with or endorsed by Lime Technology, Inc. Unraid® is a trademark
 
 One container manages one switch.
 
-1. Read [your switch's guide](../README.md#does-it-work-with-my-switch). It says how to prepare the
-   switch and take a backup, and how well that switch is supported.
+1. Prepare the switch and take a backup of it, as [its guide](../README.md#does-it-work-with-my-switch) says. It also says how well that switch is supported.
 
-2. Install dragoman from the Apps page and fill in the fields. **Switch type** is the word your guide gives for `DEVICE_BACKEND`.
-   Leave **Switch user name** empty where the guide has no such setting. Press Apply.
+2. Install dragoman from the Apps page. The defaults will do; for a second switch, another name, another port and another state folder. Press Apply.
 
-3. Read the container's log. It says which port got which number: compare that with your switch. If a setting is missing or wrong, the container stops and the log
-   names it.
+3. Click its icon, choose **WebUI**, and [set the switch up](web.md#setting-up). Do it right away: until then the page is open to everybody on your network.
 
-4. Adopt the switch in UniFi. Set its ports there to match how the switch is configured now.
+4. Adopt the switch in UniFi.
 
-5. When the log shows only changes you expect, put your switch's `..._APPLY=1` in the settings file and restart the container. Until then
-   it is a dry run.
+5. When it looks right there, turn changes on, on the page under [Changes](web.md#changes). Until then it is a dry run.
+
+Is your switch not in the list on the page? Then it starts from [an example file](../examples), as the next part says.
 
 ## The settings file
 
-Most switches need none: dragoman [finds the ports and the UniFi model, and makes a MAC](setup.md#what-dragoman-finds-itself), and says in the log what it found. `switch.env`
-in the state folder holds what the page has no field for:
-
-- **turning changes on**: your switch's `..._APPLY=1`
-- **a setting you want yourself**, such as another UniFi model or port list
-- **a switch that is not in the Switch type list**: choose `file` there, and put all of its settings in the file, from [its example](../examples)
-- **`netgear_nsdp`**: `DEVICE_MODEL`, `DEVICE_MODEL_DISPLAY` and `DEVICE_SYSID`, from its example. It also needs a **Device MAC**, under the page's advanced fields
-
-In Unraid's terminal:
+The page keeps the settings in `switch.env`, in the state folder. You can write that file yourself as well, in Unraid's terminal:
 
 ```sh
 cd /mnt/user/appdata/dragoman/state
@@ -44,22 +31,23 @@ nano switch.env
 chown 99:100 switch.env && chmod 600 switch.env
 ```
 
-Then **restart the container**: it reads the file at every start. Write values without quotes. What you fill in on the page counts before the
-file, and the log says so where they differ.
-
-**The password.** Unraid keeps what you type on the page as plain text on its USB stick, and its Flash Backup may upload it. To avoid that, leave the field empty and
-put the password in the file, under the name your guide gives, such as `ROUTEROS_PW=...`. Do that for a password with a `<` in it too: Unraid removes
-what looks like an HTML tag.
+Then restart the container: it reads the file at every start. Write values without quotes.
 
 ## A second switch
 
-Add the container again with another name, and give it a **State folder** of its own: `/mnt/user/appdata/dragoman-2/state`.
+Add the container again with another name, another port for the web page, and a **State folder** of its own: `/mnt/user/appdata/dragoman-2/state`.
 
-## Installed before this page had the switch's fields?
+## Installed before it had a web page?
 
-Nothing changes for you: your container keeps its `--env-file` in Extra Parameters, and Unraid does not change installed containers. After an edit of that
-file, choose **Edit**, change any field and change it back, and press **Apply**; a restart does not read it again. To be able to restart instead,
-move the file into the state folder, give it to `99:100` as above, and take the `--env-file=...` out of Extra Parameters (Advanced View).
+Nothing changes for you: Unraid does not change installed containers, and what you filled in on its page still counts before the settings file.
+
+**To get the web page,** choose **Edit**, then **Add another Path, Port, Variable, Label or Device** twice: a Variable with the key `WEB_PORT` and the value `8480`, and a Port with container and host port `8480`. Press **Apply** and
+open `http://<your server>:8480`. Its first password you set with the switch's password.
+
+**The password.** What you typed on Unraid's own page is plain text on its USB stick, and its Flash Backup may upload it. To avoid that, move it to the settings file, under the name your guide gives, such as `ROUTEROS_PW=...`, and empty the field.
+
+**With an `--env-file` in Extra Parameters,** a restart does not read that file again: choose **Edit**, change any field and change it back, and press **Apply**. To be able to restart instead,
+move the file into the state folder as `switch.env`, give it to `99:100` as above, and take the `--env-file=...` out of Extra Parameters (Advanced View).
 
 ## Networks
 
@@ -75,6 +63,8 @@ container, so nothing is published and Unraid's own SSH is not involved.
 `22`, press **Apply**, then remove the switch in UniFi and adopt it again.
 
 ## What was tested
+
+This page's web page field: not on an Unraid server yet, only the same options in Docker. Before it:
 
 On Unraid 7.4.1, with the code behind the Docker page, not by clicking in a browser:
 
