@@ -91,12 +91,17 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 
 On an ICX7150-C12P running 08.0.95sT213, `show lldp local-info` gave the same chassis MAC on all 16 ports.
 The agent sends it as `service_mac` so UniFi can match what neighbours report without changing `DEVICE_MAC`.
-If the command is refused or the IDs disagree, it keeps the last unambiguous MAC from this run, if any.
+The agent asks until it gets one unambiguous MAC, then stops asking. Restart the agent if the chassis MAC changes.
+It still reads neighbours on every poll.
 
 On a UDM Pro running Network 11.1.65 with a development build of the agent, the controller's `service_mac`
 matched that ICX's advertised chassis MAC. The topology showed one switch under the UDM Pro with wired clients
 beneath it. The device panel showed the uplink to port 11 of the UDM Pro.
 
+The agent leaves out MACs learned on `FASTIRON_UPLINK` (including other members of its link aggregation).
+Otherwise, clients elsewhere on the network, including Wi-Fi clients, can appear wired to that port in UniFi.
+A guessed uplink still shows its clients. LLDP neighbours are reported separately, including a UDM Pro that
+advertises its chassis MAC as a locally assigned ID. The port ID can be a different MAC.
 The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
 empty and is logged once. Temperature, CPU, memory, the spanning-tree root port and aggregations as such are not read. It
 reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the

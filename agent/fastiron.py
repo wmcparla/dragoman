@@ -119,7 +119,7 @@ def brief(text):
     return out
 
 
-def macs(text, trunks):
+def macs(text, trunks, upstream=()):
     """{port: MAC table entries}. The columns moved between releases, so the heading says which is which. `trunks`
     is {trunk number: a member}: newer releases name a LAG ("lg3"), not a port."""
     out, heads = {}, None
@@ -134,7 +134,7 @@ def macs(text, trunks):
         where, vid = row.get("port", ""), row.get("vlan", "")
         lag, port = re.fullmatch(r"lg(\d+)", where), re.match(PORT, where)
         port = trunks.get(int(lag[1])) if lag else port[0] if port else None
-        if port and vid.isdigit():
+        if port and port not in upstream and vid.isdigit():
             out.setdefault(port, []).append({"mac": mac(f[0]), "vlan": int(vid), "age": 0,
                                              "static": row.get("type", "").lower().startswith("static")})
     return out
@@ -157,14 +157,25 @@ def neighbours(text, ports):
         if port not in ports:
             continue
         for n in re.split(r"^  Neighbor: ", part, flags=re.M)[1:]:
-            chassis = re.search(r"Chassis ID \(MAC address\): (\S+)", n)
+            # A UDM Pro advertises its chassis MAC as text (subtype 7), not the port's MAC.
+            chassis = re.search(r"^ +\+ Chassis ID \(([^)\n]+)\): (.+)$", n, re.M)
             if not chassis:
+                continue
+            kind, value = chassis.groups()
+            if kind == "MAC address" and re.fullmatch(r"(?:[0-9a-fA-F]{4}\.){2}[0-9a-fA-F]{4}", value):
+                address = mac(value).upper()
+            elif kind == "locally assigned" and re.fullmatch(r'"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"', value):
+                address = value[1:-1].upper()
+                if address == "00:00:00:00:00:00" or int(address[:2], 16) & 1:
+                    continue
+            else:
                 continue
             pid = re.search(r"Port ID \([^)\n]*\): (.*)$", n, re.M)
             pid = pid[1].strip().strip('"') if pid else ""
+            descr = re.search(r"^[ \t]*\+ Port description[ \t]*:[ \t]*(.*)$", n, re.M)
             idx = ports.index(port) + 1
-            out.append({"chassis_id": mac(chassis[1]).upper(), "is_wired": True, "local_port_idx": idx,
-                        "local_port_name": f"Port {idx}", "port_descr": "",
+            out.append({"chassis_id": address, "is_wired": True, "local_port_idx": idx,
+                        "local_port_name": f"Port {idx}", "port_descr": descr[1].strip().strip('"') if descr else "",
                         "port_id": mac(pid) if re.fullmatch(r"(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}", pid) else pid})
     return out
 
@@ -337,20 +348,30 @@ class FastIronBackend(CliWriteBackend):
         self._check_map()
 
     def read_state(self):
-        a = self._get(STATE + (POE,) * self.poe + (LOCAL, LLDP), STATE[:2])   # neighbours last: clishell._ask
-        self.chassis = local_chassis(a[LOCAL]) or self.chassis
+        local = (LOCAL,) if self.chassis is None else ()
+        a = self._get(STATE + (POE,) * self.poe + local + (LLDP,), STATE[:2])   # neighbours last: clishell._ask
+        if local:
+            self.chassis = local_chassis(a[LOCAL])
         found, short = interfaces(a[STATE[0]]), brief(a[STATE[1]])
         self._map(found)
         trunks = {}
+        # The router's other clients (including Wi-Fi stations) are learned on the uplink.
+        # Don't hide clients on a guessed uplink: it may lead to an access point.
+        uplink = self.ports[self.uplink - 1] if self.uplink else None
+        upstream = {uplink} if uplink else set()
+        uplink_trunk = short.get(uplink, (None, None))[1]
         for p in self.ports:             # a LAG's clients are shown on its lowest port that is up
             trunk = short.get(p, (None, None))[1]
+            if trunk and trunk == uplink_trunk:
+                upstream.add(p)
             if trunk and (trunk not in trunks or not found[trunks[trunk]]["up"] and p in found and found[p]["up"]):
                 trunks[trunk] = p
         self._power(a.get(POE, ""))
         up = uptime(a["show version"])
         m = re.search(r"^\s*HW: (?:Stackable )?(\S+)", a["show version"], re.M)
         self._hardware = m[1] if m else "", version(a["show version"])
-        return rows(self.ports, found, macs(a["show mac-address"], trunks)), {} if up is None else {"uptime": up}, \
+        clients = macs(a["show mac-address"], trunks, upstream)
+        return rows(self.ports, found, clients), {} if up is None else {"uptime": up}, \
             neighbours(a[LLDP], self.ports), {}
 
     # --- PoE (FASTIRON_POE) ----------------------------------------------------------------------------------------

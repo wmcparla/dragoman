@@ -64,6 +64,19 @@ class Parsing(unittest.TestCase):
         self.assertEqual([(n["chassis_id"], n["local_port_idx"], n["port_id"]) for n in got],
                          [("02:00:00:00:0B:00", 2, "02:00:00:00:0b:31"), ("02:00:00:00:0C:00", 5, "Port 24")])
 
+    def test_gateway_advertises_a_local_chassis_id_distinct_from_its_port(self):
+        reply = '''Local port: 1/3/2
+  Neighbor: 0200.0000.0a11, TTL 99 seconds
+    + Chassis ID (locally assigned): "02:00:00:00:0a:01"
+    + Port ID (MAC address): 0200.0000.0a11
+    + Port description    : "eth10"
+'''
+        peer, = fastiron.neighbours(reply, ["1/3/1", "1/3/2"])
+        self.assertEqual((peer["local_port_idx"], peer["chassis_id"], peer["port_id"], peer["port_descr"]),
+                         (2, "02:00:00:00:0A:01", "02:00:00:00:0a:11", "eth10"))
+        for other in ("gateway", "02:00:00:00:0a:01:ff", "00:00:00:00:00:00", "03:00:00:00:00:01"):
+            self.assertEqual(fastiron.neighbours(reply.replace("02:00:00:00:0a:01", other), ["1/3/2"]), [])
+
     def test_config(self):
         got = fastiron.config(PORTS + ["9/9/9"], fastiron.interfaces(text("interfaces")), fastiron.brief(text("brief")),
                               *fastiron.vlans(text("vlan")))
@@ -296,21 +309,42 @@ class Reading(unittest.TestCase):
         with mock.patch.object(dragoman, "MAC", "02:00:00:00:00:01"):
             report = dragoman.payload(state, b, "192.0.2.2")
         self.assertEqual((report["mac"], report["service_mac"]), ("02:00:00:00:00:01", "02:00:00:00:00:ab"))
-        s.refuse = ("show lldp local-info",)
+        s.typed.clear()
         b.read_state()
+        self.assertNotIn(fastiron.LOCAL, s.typed)
+        self.assertIn(fastiron.LLDP, s.typed)
         self.assertEqual(b.chassis, "02:00:00:00:00:ab")
 
-    def test_conflicting_chassis_ids_do_not_replace_the_last_good_reading(self):
+    def test_conflicting_chassis_ids_are_retried_until_the_ports_agree(self):
         s = Switch()
         b = self.backend(s)
         answers = {cmd: text(name) for cmd, name in s.answers.items()}
         first = answers[fastiron.LOCAL]
         second = first.replace("00ab", "00cd")
         with mock.patch.object(b, "_get", return_value=answers):
-            for local, expected in [(first, "ab"), (first + second, "ab"), (second, "cd")]:
-                answers[fastiron.LOCAL] = local
-                b.read_state()
-                self.assertEqual(b.chassis, "02:00:00:00:00:" + expected)
+            answers[fastiron.LOCAL] = first + second
+            b.read_state()
+            self.assertIsNone(b.chassis)
+            answers[fastiron.LOCAL] = second
+            b.read_state()
+            self.assertEqual(b.chassis, "02:00:00:00:00:cd")
+
+    def test_uplink_keeps_its_neighbour_but_not_the_routers_clients(self):
+        b = self.backend(Switch(), FASTIRON_PORTS="1/1/3,1/1/2", FASTIRON_UPLINK="2")
+        b.tick()
+        down, up = b.table()
+        self.assertEqual((up["is_uplink"], up["speed"], up["mac_table_count"], up["mac_table"]), (True, 100, 0, []))
+        self.assertEqual(b.lldp()[0]["local_port_idx"], 2)
+        self.assertEqual([(m["mac"], m["vlan"]) for m in down["mac_table"]], [("02:00:00:00:0a:02", 20)])
+
+    def test_uplink_lag_omits_clients_even_on_another_member(self):
+        for layout in ("mac-0830", "mac-0890"):
+            with self.subTest(layout):
+                s = Switch()
+                s.answers["show mac-address"] = layout
+                b = self.backend(s, FASTIRON_UPLINK="4")
+                b.tick()
+                self.assertEqual([r["mac_table_count"] for r in b.table()[1:4]], [1, 0, 0])
 
     def test_enable_with_a_password_and_a_pager(self):
         s = Switch(privileged=False, enable="topsecret", pages=True, refuse=("skip-page-display",))
