@@ -7,8 +7,11 @@ from unittest import mock
 
 import tests.util  # noqa: F401
 import iosxe_poe
+import iosxe_ports
 import iosxe_sfp
+import settings
 import snmp
+from iosxe_port_cli import Profile
 from tests.test_snmp import Agent, cisco_poe
 
 MIXED = "Gi3/1/1,Gi3/1/2,Te3/1/3,Te3/1/4"
@@ -147,3 +150,25 @@ class Cages(unittest.TestCase):
         self.assertEqual(b.allowed, {24})
         with self.assertRaisesRegex(ValueError, "IOSXE_POE_PORTS"):
             self.backend(dict(env, IOSXE_POE_PORTS="25"), iosxe_poe.IosXePoeBackend)
+
+    def test_settings_and_combined_writer_recheck_the_same_map(self):
+        self.assertEqual(settings.validate(config()), ([], []))
+        env = dict(config(), IOSXE_POE_CONTROL="1", IOSXE_POE_MEMBER="3", IOSXE_POE_PORTS="24",
+                   IOSXE_PORT_CONTROL="1", IOSXE_PORT_MEMBER="3", IOSXE_PORT_PROFILES="edge:11",
+                   IOSXE_PORT_RULES="25:edge,27:edge")
+        self.assertEqual(settings.validate(env), ([], []))
+        for changes in (dict(IOSXE_PORT_MEMBER="4", IOSXE_POE_MEMBER="4"), dict(SNMP_PORTS="auto"),
+                        dict(IOSXE_SFP_PORTS="Gi3/1/1-4"), dict(IOSXE_POE_PORTS="26")):
+            with self.subTest(changes=changes):
+                self.assertTrue(settings.validate({**env, **changes})[0])
+        b = self.backend(env, iosxe_ports.IosXePortsWithPower)
+        self.assertEqual(b._interface(25), "GigabitEthernet3/1/1")
+        self.assertEqual(b._interface(27), "TenGigabitEthernet3/1/3")
+        ifs = interfaces(env)
+        columns = {oid: ifs[k] for k, oid in snmp.PORT_COLUMNS.items()}
+        profiles = {n: Profile(True, 11, frozenset()) for n in (25, 27)}
+        with mock.patch.object(b.client, "walk", side_effect=lambda oid: columns.get(oid, {})):
+            b._verify_map(profiles)
+            ifs["oper"]["903"] = 1
+            with self.assertRaises(snmp.SnmpError):
+                b._verify_map(profiles)

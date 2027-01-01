@@ -10,7 +10,8 @@ Start with [read-only SNMP](snmp.md). Set `SNMP_POE=1` to see watts. Stop there 
 With this option the same agent can change Auto and Off, or cycle power on one permitted copper port at a time.
 SNMP stays read-only. All changes use SSH and affect the running configuration only. The power writer sends
 no link bounce, VLAN change, reload or save. A later save by an operator will persist the current mode, including Off.
-`IOSXE_PROTECT` excludes critical ports. Never add them to a write list.
+The separate [port profile option](iosxe-ports.md) can manage disjoint ports. `IOSXE_PROTECT` excludes
+critical ports from both options. Never add them to a write list.
 
 ## Before trying a change
 

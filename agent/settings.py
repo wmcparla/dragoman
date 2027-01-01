@@ -269,7 +269,7 @@ SPEC = [
             "`edgeswitch` (a Ubiquiti EdgeSwitch, `docs/edgeswitch.md`), `dellos6` (a Dell N-Series, `docs/dellos6.md`), `sg200` (an eight-port Cisco SG200, read-only, "
             "`docs/sg200.md`), `sg350` (a Cisco of the 350 and 550 series, "
             "`docs/sg350.md`), `sg300` (a Cisco 300 series on firmware 1.x over SSH, read-only, `docs/sg300.md`), `linuxbridge` (a Linux bridge, read-only, `docs/linuxbridge.md`), `snmp` (TP-Link Omada, Netgear "
-            "and others, read-only but for the GS348T and older Catalysts, `docs/snmp.md`), `netgear_nsdp` (a Netgear "
+            "and others, read-only by default, `docs/snmp.md`), `netgear_nsdp` (a Netgear "
             "ProSAFE Plus over NSDP, `docs/netgear-nsdp.md`) or `mobilityexpress` (an access point of a Cisco Mobility Express, "
             "`docs/mobilityexpress.md`), `edgeos` (an EdgeRouter, presented to the controller as a UniFi gateway, read-only, `docs/edgeos.md`)."),
     Setting("SWITCH_TYPE", None, "general", None,
@@ -787,6 +787,24 @@ SPEC = [
     Setting("IOSXE_PROTECT", "", "snmp", portcfg.port_numbers,
             "Ports excluded from both IOS XE writers, e.g. `1,4-6`. The explicit uplink is always protected.",
             empty_ok=True),
+    Setting("IOSXE_PORT_CONTROL", "0", "snmp", flag,
+            "Preview explicitly allowed 3850 port profiles (`docs/iosxe-ports.md`). Requires `FIRST_PUSH=hold`."),
+    Setting("IOSXE_PORT_APPLY", "0", "snmp", flag,
+            "Enable one verified port change per push over SSH. Requires `IOSXE_PORT_CONTROL=1`."),
+    Setting("IOSXE_PORT_MEMBER", None, "snmp", choice(*"12345678"),
+            "Physical 3850 stack member for port profiles. Match the PoE and optical maps if set."),
+    Setting("IOSXE_PORT_PROFILES", None, "snmp", None,
+            "Approved profiles as name:native followed by explicit tagged VLANs, e.g. `desk:10,lab:10+20+30`."),
+    Setting("IOSXE_PORT_RULES", None, "snmp", None,
+            "Permitted profiles per UniFi port, e.g. `3:desk+lab,4:desk`. Never include a PoE-managed port."),
+    Setting("IOSXE_PORT_ADMIN", "", "snmp", portcfg.port_numbers,
+            "Subset of the above ports allowed to change administrative state, e.g. `3-4`.", empty_ok=True),
+    Setting("IOSXE_PORT_USER", None, "snmp", ssh_login_field,
+            "Dedicated scoped SSH login for port profiles. Required with `IOSXE_PORT_APPLY=1`."),
+    Setting("IOSXE_PORT_PASSWORD", None, "snmp", ssh_login_field,
+            "Dedicated SSH password, distinct from the SNMP community and any PoE login password.", secret=True),
+    Setting("IOSXE_PORT_HOST_KEY", None, "snmp", ssh_fingerprint,
+            "Independently verified OpenSSH SHA256 fingerprint. Required with `IOSXE_PORT_APPLY=1`."),
     # Changing a Netgear GS348T, on top of the SNMP backend
     Setting("GS348T_CONTROL", "0", "snmp", choice("0", "1"),
             "`1` lets the controller change a Netgear GS348T: VLANs, port on or off, port names (`docs/gs348t.md`)."),
@@ -1201,12 +1219,14 @@ def validate(env):
             errors.append("GS348T_CONTROL, CATALYST_CONTROL and ARUBA1930_CONTROL: set only one")
         _check_iosxe_poe(env, errors)
         if any(k.startswith("IOSXE_") for k in env):
+            import iosxe_profiles
             try:
-                iosxe_sfp.from_env(env)
-                if portcfg.port_numbers(env.get("IOSXE_PROTECT", "")) & portcfg.port_numbers(env.get("IOSXE_POE_PORTS", "")):
-                    errors.append("IOSXE_PROTECT overlaps IOSXE_POE_PORTS")
+                sfp = iosxe_sfp.from_env(env)
+                policy = iosxe_profiles.from_env(env)
+                if policy and sfp and policy.member != sfp.member:
+                    errors.append("IOSXE_PORT_MEMBER must match IOSXE_SFP_PORTS")
             except ValueError as exc:
-                errors.append(str(exc))
+                errors.append(f"IOSXE_PORT_CONTROL / IOSXE_SFP_PORTS: {exc}")
     if backend == "mobilityexpress":
         import identity
         model = env.get("DEVICE_MODEL", BY_NAME["DEVICE_MODEL"].default)

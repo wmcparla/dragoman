@@ -173,7 +173,8 @@ there is nothing to update. This worked on a Catalyst 3560V2 (issue #139).
 
 Three options write through SNMP, the [Netgear GS348T](gs348t.md), [older Cisco Catalysts](catalyst-snmp.md) and
 the [HPE Aruba Instant On 1930](aruba1930.md).
-The [3850 PoE option](iosxe-poe.md) uses SSH for inline power alone. Separate tools [tested power cycling on a 3850](iosxe-poe.md#hardware-test)
+On IOS XE the [3850 PoE option](iosxe-poe.md) and [port profiles](iosxe-ports.md) use SSH with distinct permissions.
+SNMP remains read-only. Separate tools [tested power cycling on a 3850](iosxe-poe.md#hardware-test)
 under supervision. The integrated agent has run only in simulation.
 
 Q-BRIDGE-MIB defines writable VLAN tables, but whether a model accepts writes, in which order, and whether it keeps

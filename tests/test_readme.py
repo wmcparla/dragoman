@@ -12,7 +12,8 @@ COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "Sw
            "EdgeSwitch": "edgeswitch", "Dell": "dellos6", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350",
            "Netgear NSDP": "netgear_nsdp"}
 # Switches the snmp backend changes only when a setting of their own is on.
-OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t", "Aruba 1930": "aruba1930", "3850 PoE": "iosxe_poe"}
+OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t", "Aruba 1930": "aruba1930", "3850 PoE": "iosxe_poe",
+           "3850 ports": "iosxe_ports"}
 # What a backend claims on some of its switches only: "some" in the table.
 SOME = {"horaco": horaco_more.FEATURES}
 # Table row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
@@ -57,7 +58,8 @@ def features(backend):
     module = importlib.import_module(backend)
     found = [c.features for c in vars(module).values()
              if isinstance(c, type) and c.__module__ == backend and getattr(c, "features", None)]
-    assert len(found) == 1, backend
+    # The profile-only and combined 3850 variants must make the same static claims.
+    assert len(found) == (2 if backend == "iosxe_ports" else 1) and all(f == found[0] for f in found), backend
     return found[0]
 
 

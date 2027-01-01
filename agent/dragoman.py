@@ -988,7 +988,7 @@ def main():
             if ports.keep(text) != text:
                 save_text("system_cfg.txt", ports.keep(text))   # kept by an agent that saved more
             AUTH.configure(text)
-            # An old PoE mode must never count as the first push after a restart.
+            # A saved profile must never count as a fresh push after a restart.
             if getattr(ports, "skip_saved_config", False) or lifecycle.outdated(text, ports.offers, state.get("offers")):
                 log.info("skipping saved config; asking the controller for a fresh one")
                 state["cfgversion"] = "?"
