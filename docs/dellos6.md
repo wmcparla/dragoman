@@ -1,10 +1,11 @@
 # Dell N-Series backend (DNOS 6)
 
-> **Little proven yet.** It has run on one N2048P (6.7.1.28) with UniFi Network 11.1.69 on a Cloud Gateway Ultra. Showing it works, and once the controller's
+> **Works on two switches, and much of it is not proven yet.** It runs on an N2048P (6.7.1.28) with UniFi Network 11.1.69 on a Cloud Gateway Ultra. Showing it works, and once the controller's
 > config was edited to match the switch, there was nothing to change. These changes ran on it and were taken off again, on two ports with nothing plugged in and a spare VLAN,
 > without saving: name, VLANs, isolation, PoE, edge port, speed, storm control, egress limit, port off and on, link aggregation, mirroring, loop protection, port security, ACL rules
 > by IP and by MAC address, a blocked client, voice VLAN, a QoS profile, IGMP snooping with its querier, and routing with a DHCP server and a route. The switch took them and listed them as asked;
 > no traffic went through them. One change that failed was taken back by the agent. Everything else, 802.1X, DHCP snooping, jumbo frames, spanning tree priority and restart among it, has only run against a simulated switch.
+> With 0.27.1 that N2048P was changed from UniFi itself (#286): name, VLAN, PoE off and 100 Mbit/s on an empty copper port and back, and the speed of an SFP+ port in use.
 > An N1124T-ON (6.7.1.10, UniFi Network 11.2.51) was changed from UniFi too, in a test of half an hour (#292): names, ports off and on, VLANs, copper speeds and an egress limit that held a client's download.
 > It changes nothing until you set `DELLOS6_APPLY=1`. Read "Trying it safely" before you do.
 
@@ -75,11 +76,11 @@ counts in the table the agent reads, so UniFi shows no traffic graph. No tempera
 | QoS profile | `class-map` and `policy-map` `UNIFI-Q<n>`, and `service-policy in` on the port. Queue 7 is the switch's own, so UniFi's 7 becomes 6. The N1500 has none of this: withhold `qos-profile` there |
 | 802.1X | see below |
 
-**Speed of SFP+ ports.** On an N1124T-ON such a port runs at 10000 Mbit/s without negotiation unless told otherwise, and its running config does not say so.
+**Speed of SFP+ ports.** On an N1124T-ON and an N2048P such a port runs at 10000 Mbit/s without negotiation unless told otherwise, and its running config does not say so.
 There UniFi's auto means that default: after 1 Gbit/s, auto brings the port back to 10000. `speed auto` is not used for it, as the link did not renegotiate with it (#292).
 A port that has `speed auto` on the switch keeps it until UniFi asks for a speed. The agent has to have seen a port at its default to know it. One that was at another
-speed from the start gets `speed auto`: set it to 10 Gbit/s in UniFi instead. 1000 and 10000 set from UniFi were confirmed on that switch; auto as it is now has run on a
-simulated switch only.
+speed from the start gets `speed auto`: set it to 10 Gbit/s in UniFi instead. 1000 and 10000 set from UniFi were confirmed on the N1124T-ON, and
+auto after 1000 on the N2048P: the link came back at 10000 by itself. At 1000 that link was down; whether its cable and the other end can do 1000 is not known.
 
 **Spanning tree.** UniFi shows what the switch does; it sets it only with `DELLOS6_STP=1`. The bridge priority is `spanning-tree priority`, a port that
 takes no part `spanning-tree disable`, an edge port `spanning-tree portfast` (auto: `auto-portfast`, disabled: neither). BPDU guard is one setting here

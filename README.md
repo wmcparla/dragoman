@@ -31,7 +31,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **Cisco** SG300 series, firmware 1.x, over SSH, read-only | Yes | No | [sg300](docs/sg300.md) |
 | **Cisco** SG350, 350 and 550 series | Early | Early | [sg350](docs/sg350.md) |
 | **Cisco** Mobility Express access points | Yes | Early, radios only | [mobilityexpress](docs/mobilityexpress.md) |
-| **Dell** N-Series on DNOS 6 | Early | Early | [dellos6](docs/dellos6.md) |
+| **Dell** N-Series on DNOS 6 | Yes | Yes | [dellos6](docs/dellos6.md) |
 | **EnGenius** access points (Private Cloud) | Yes | No | [engenius](docs/engenius.md) |
 | **GoodTop** GT-ST018M | Yes | Yes | [horaco](docs/horaco.md) |
 | **HomePlug** powerline pair | Early | No | [homeplug](docs/homeplug.md) |
