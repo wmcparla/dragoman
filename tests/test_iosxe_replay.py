@@ -32,7 +32,8 @@ class PowerReplay(unittest.TestCase):
             for k, v in info.items():
                 tables.columns[snmp.PORT_COLUMNS[k]][idx] = v
 
-        env = dict(ENV, USER="lab", SNMP_PORTS=",".join(indexes), SNMP_UPLINK="52", SNMP_HOST="127.0.0.1",
+        env = dict(ENV, USER="lab", DEVICE_MODEL="US48PRO", DEVICE_SYSID="60263",
+                   SNMP_PORTS=",".join(indexes), SNMP_UPLINK="52", SNMP_HOST="127.0.0.1",
                    IOSXE_POE_PORTS="31", IOSXE_POE_HOST_KEY=shell.key.get_fingerprint("sha256"))
         with tempfile.TemporaryDirectory() as state, \
                 mock.patch.dict(os.environ, dict(env, HOME=state, USERPROFILE=state), clear=True):

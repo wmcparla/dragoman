@@ -67,6 +67,11 @@ Set `IOSXE_POE_HOST_KEY` to the OpenSSH SHA256 fingerprint verified independentl
 The agent checks it before authentication, including the first connection. SSH uses TCP 22 on `SNMP_HOST`.
 Choose `IOSXE_POE_ACTIONS` explicitly and set `IOSXE_POE_APPLY=1` only when ready.
 
+Choose a UniFi model that covers every port in `IOSXE_POE_PORTS`. The agent filters port settings
+to the model's capacity, while cycle commands arrive separately. A smaller model could hide a shutdown
+that should block a cycle. Writes therefore require a known port count, even for pinned cycle-only
+control. A recognised `DEVICE_SYSID` takes precedence over `DEVICE_MODEL`. Preview remains available.
+
 | Value | Permitted actions |
 |---|---|
 | `mode` | Auto and Off only |

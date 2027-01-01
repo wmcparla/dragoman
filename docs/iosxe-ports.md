@@ -75,7 +75,11 @@ is limited to the approved subset of `shutdown`, `switchport mode access`, `swit
 `no` forms. See Cisco's [3850 command reference](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/software/release/16-12/command_reference/b_1612_3850_cr/interface_and_hardware_commands.html)
 and [trunk guide](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/software/release/16-12/configuration_guide/vlan/b_1612_vlan_3850_cg/configuring_vlan_trunks.html).
 
-Set `IOSXE_PORT_APPLY=1` only after preview. A fresh controller push must match all the permitted ports
+Set `IOSXE_PORT_APPLY=1` only after preview. The agent must know the UniFi model's port count and
+every port in `IOSXE_PORT_RULES` must fit within it. A recognised `DEVICE_SYSID` takes precedence over
+`DEVICE_MODEL`. Ports beyond that limit can still be shown over SNMP.
+
+A fresh controller push must match all the permitted ports
 on the switch. A saved configuration cannot arm changes. Keep the rule list small. Each push checks each
 managed interface via a separate SSH session, then repeats the changed interface checks in its write
 session. A final new SSH connection and fresh SNMP admin-state check verify the result. Only supported

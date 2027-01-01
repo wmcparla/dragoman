@@ -141,6 +141,39 @@ class Ports(unittest.TestCase):
             self.assertTrue(b.first.held)
             self.assertFalse(b.apply(DESK + "\nswitch.port.3.status=disabled"))
 
+    def test_cycle_cannot_target_a_port_hidden_by_the_model(self):
+        env = dict(ENV | config(48), IOSXE_POE_ACTIONS="cycle", IOSXE_POE_PORTS="31",
+                   IOSXE_POE_CYCLE_TARGET=multi.TARGET)
+        for change in ({}, {"DEVICE_MODEL": "unknown"}, {"DEVICE_MODEL": "US48PRO", "DEVICE_SYSID": "60214"}):
+            with self.subTest(change=change), mock.patch.dict(os.environ, env | change, clear=True):
+                self.assertIn("IOSXE_POE_PORTS needs a known DEVICE_MODEL", " ".join(settings.validate(os.environ)[0]))
+                with self.assertRaisesRegex(ValueError, "DEVICE_MODEL"):
+                    backends.make("snmp", self.tmp.name)
+        # As for identity.of_the_model, a known system id takes precedence over the model code.
+        self.assertEqual(settings.validate(dict(env, DEVICE_MODEL="US24PRO", DEVICE_SYSID="060263")), ([], []))
+        self.assertEqual(settings.validate(dict(env, DEVICE_MODEL="US48PRO")), ([], []))
+
+    def test_model_limit_applies_to_each_writer_but_leaves_read_only_ports_alone(self):
+        env = dict(LIVE | config(48), IOSXE_PORT_RULES="26:desk+lab", IOSXE_PORT_ADMIN="26")
+        self.assertEqual(settings.validate(env), ([], []))
+        self.assertTrue(self.make(env).apply_enabled)
+        for invalid in (dict(env, IOSXE_PORT_RULES="26:desk+lab,27:desk"), dict(env, DEVICE_MODEL="unknown"),
+                        dict(BOTH | config(48), IOSXE_POE_PORTS="27"),
+                        dict(BOTH | config(48), IOSXE_PORT_RULES="1:desk+lab,51:desk")):
+            with self.subTest(ports=invalid["IOSXE_PORT_RULES"]):
+                self.assertIn("DEVICE_MODEL", " ".join(settings.validate(invalid)[0]))
+                with self.assertRaisesRegex(ValueError, "DEVICE_MODEL"):
+                    self.make(invalid)
+
+    def test_unknown_model_keeps_preview_and_plain_snmp_available(self):
+        for opts in ({}, BASE, dict(BOTH, IOSXE_PORT_APPLY="0", IOSXE_POE_APPLY="0")):
+            env = dict(opts | config(48), DEVICE_MODEL="unknown")
+            self.assertEqual(settings.validate(env), ([], []))
+            with mock.patch.dict(os.environ, env, clear=True):
+                b = backends.make("snmp", self.tmp.name)
+            self.assertFalse(b.apply_enabled)
+            self.assertEqual(b.sfp.copper, 48)
+
     def test_baseline_and_undo(self):
         b = self.make()
         self.assertIs(b.apply(LAB), lifecycle.HELD)
@@ -258,7 +291,7 @@ class Ports(unittest.TestCase):
         self.assertEqual([n for n, _ in self.writes], ["GigabitEthernet3/0/3"])
 
     def test_optical_identity_at_write_time(self):
-        env = LIVE | config(copper=48) | dict(IOSXE_PORT_RULES="51:desk+lab", IOSXE_PORT_ADMIN="51")
+        env = LIVE | config(copper=48) | dict(DEVICE_MODEL="US48PRO", IOSXE_PORT_RULES="51:desk+lab", IOSXE_PORT_ADMIN="51")
         for key, entries in interfaces(env).items():
             self.tables.columns[snmp.PORT_COLUMNS[key]] = entries
         b = self.make(env)

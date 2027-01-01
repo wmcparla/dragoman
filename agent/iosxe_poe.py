@@ -12,6 +12,7 @@ import re
 import time
 from typing import NamedTuple
 
+import identity
 import lifecycle
 import portcfg
 import snmp
@@ -29,6 +30,16 @@ COMMAND_KEYS = {"_type", "cmd", "port", "port_idx", "device_id", "time", "dateti
 
 class Refused(ValueError):
     """A check before or after a change failed."""
+
+
+def require_model_ports(env, ports, setting):
+    """Use the same port limit as dragoman.apply_config. A cycle command arrives
+    separately and must never target a port whose configuration was filtered out."""
+    model = env.get("DEVICE_MODEL", "US24PRO")
+    sysid = int(env.get("DEVICE_SYSID", "0")) or None
+    count = identity.port_count(model, sysid)
+    if count is None or any(n > count for n in ports):
+        raise ValueError(f"{setting} needs a known DEVICE_MODEL or DEVICE_SYSID covering every permitted port")
 
 
 class Port(NamedTuple):
@@ -274,6 +285,8 @@ class IosXePoeBackend(ControllerGuard, snmp.SnmpBackend):
             raise ValueError("IOSXE_POE_CONTROL needs SNMP_POE, explicit mappings, member, uplink and allowed copper ports")
         self.pin = os.environ.get("IOSXE_POE_HOST_KEY")
         self.actions = os.environ.get("IOSXE_POE_ACTIONS")
+        if self.apply_enabled:
+            require_model_ports(os.environ, self.allowed, "IOSXE_POE_PORTS")
         if self.apply_enabled and self.actions not in ("mode", "cycle", "both"):
             raise ValueError("choose the permitted IOSXE_POE_ACTIONS before enabling writes")
         self.pinned = {}

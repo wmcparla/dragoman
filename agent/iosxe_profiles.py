@@ -6,6 +6,7 @@ import re
 from typing import NamedTuple
 
 import portcfg
+from iosxe_poe import require_model_ports
 from iosxe_port_cli import Profile
 from iosxe_power import PowerError
 
@@ -50,6 +51,8 @@ def from_env(env):
         _require(env["IOSXE_PORT_PASSWORD"] != env.get("SNMP_COMMUNITY"), "use a separate password for SSH")
     power = env.get("IOSXE_POE_CONTROL") == "1"
     poe = portcfg.port_numbers(env.get("IOSXE_POE_PORTS", "")) if power else set()
+    if power and env.get("IOSXE_POE_APPLY") == "1":
+        require_model_ports(env, poe, "IOSXE_POE_PORTS")
     _require(not protect & poe, "IOSXE_PROTECT overlaps IOSXE_POE_PORTS")
     _require(not protect or max(protect) <= len(env.get("SNMP_PORTS", "").split(",")),
              "IOSXE_PROTECT contains an unmapped port")
@@ -109,6 +112,8 @@ def from_env(env):
         rules[n] = {profiles[name]: name for name in names}
     admin = portcfg.port_numbers(env.get("IOSXE_PORT_ADMIN", ""))
     _require(admin <= rules.keys(), "IOSXE_PORT_ADMIN needs a rule for each port")
+    if apply:
+        require_model_ports(env, rules, "IOSXE_PORT_RULES")
     return Policy(member, indices, rules, admin)
 
 
