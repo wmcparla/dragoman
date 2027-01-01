@@ -160,6 +160,17 @@ class OverrideTest(unittest.TestCase):
         self.assertIn("77", why)
         self.assertIsNone(seed.override(seed.port_state(native=77), NETS)[0])
 
+    def test_tagged_subset_with_unknown_vlan_seeds_known_vlans_and_notes_unknown(self):
+        nets = {1: "n1", 30: "n30", 40: "n40"}
+        fields, why = seed.override(seed.port_state(native=1, tagged=frozenset({30, 4094})), nets)
+        self.assertEqual((fields["forward"], fields["tagged_vlan_mgmt"], fields["excluded_networkconf_ids"]),
+                         ("customize", "custom", ["n40"]))
+        self.assertIn("4094", why)
+        fields, why = seed.override(seed.port_state(native=1, tagged=frozenset({30, 40, 4094})), nets)
+        self.assertEqual((fields["forward"], fields["tagged_vlan_mgmt"]), ("all", "auto"))
+        self.assertIn("4094", why)
+        self.assertIsNone(seed.override(seed.port_state(native=4094, tagged=frozenset({30})), nets)[0])
+
     def test_trunk_without_a_native_vlan(self):
         nets = {1: "n1", 30: "n30", 40: "n40"}
         for tagged, mgmt, excluded in ((seed.ALL, "auto", None), (frozenset({1, 30, 40}), "auto", None),
@@ -245,6 +256,38 @@ class SeederTest(unittest.TestCase):
         done, notes = s.seed({4: seed.port_state(native=77)})
         self.assertEqual((done, c.puts), ([], []))
         self.assertIn("port 4: native VLAN 77", notes[0])
+
+    def test_left_out_tagged_vlan_is_noted_once(self):
+        s, c = self.seeder()
+        ports = {3: seed.port_state(native=1, tagged=frozenset({30, 4094}))}
+        done, notes = s.seed(ports)
+        self.assertEqual(done, ["ports 3"])
+        self.assertEqual(
+            (c.puts[0]["port_overrides"][0]["forward"], c.puts[0]["port_overrides"][0]["tagged_vlan_mgmt"]),
+            ("all", "auto"),
+        )
+        self.assertEqual(len(notes), 1)
+        self.assertIn("port 3:", notes[0])
+        self.assertIn("4094", notes[0])
+        self.assertEqual(s.seed(ports), ([], []))
+        self.assertEqual(len(c.puts), 1)
+
+    def test_left_out_tagged_vlan_note_retries_when_update_fails(self):
+        s, c = self.seeder()
+        ports = {3: seed.port_state(native=1, tagged=frozenset({30, 4094}))}
+        real_update = c.update_device
+
+        def fail_once(device_id, fields):
+            c.update_device = real_update
+            raise controller_api.APIError("transient")
+
+        c.update_device = fail_once
+        self.assertRaises(controller_api.APIError, s.seed, ports)
+        done, notes = s.seed(ports)
+        self.assertEqual(done, ["ports 3"])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("4094", notes[0])
+        self.assertEqual(s.seed(ports), ([], []))
 
     def test_device_not_adopted_or_missing(self):
         s, _ = self.seeder(adopted=False)

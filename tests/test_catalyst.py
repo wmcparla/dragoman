@@ -97,6 +97,31 @@ class CatalystTest(unittest.TestCase):
         self.assertIs(b.apply(config({3: {"trunk": (1, [3, 4, 30])}}, (1, 3, 4, 30))), True)
         self.assertEqual(self.ports(b)[3], Port(tagged=ALL))
 
+    def test_switch_only_vlan_on_non_uplink_trunk_is_never_removed(self):
+        m = catalyst_sim.mib()
+        m[f"{catalyst.snmp.VTP_VLANS}.2.1.4094"] = 1
+        m[f"{catalyst.snmp.VTP_VLANS}.3.1.4094"] = 1
+        bits = catalyst.bitmaps((1, 3, 4094))
+        for k, c in enumerate(catalyst.TRUNK_VLANS):
+            m[f"{TRUNK}.{c}.10103"] = bits[k]
+        b = self.make(m)
+        with self.assertLogs("dragoman.switch") as logs:
+            self.assertIs(b.apply(config({3: {"trunk": (1, [3])}}, (1, 3, 4))), True)
+        self.assertEqual(self.sw.sets, [])
+        self.assertEqual(self.ports(b)[3], Port(native=1, tagged=frozenset({3, 4094})))
+        self.assertIn("4094", "\n".join(logs.output))
+
+    def test_trunk_with_switch_only_vlan_becomes_access_when_unifi_says_access(self):
+        m = catalyst_sim.mib()
+        m[f"{catalyst.snmp.VTP_VLANS}.2.1.4094"] = 1
+        m[f"{catalyst.snmp.VTP_VLANS}.3.1.4094"] = 1
+        bits = catalyst.bitmaps((1, 3, 4094))
+        for k, c in enumerate(catalyst.TRUNK_VLANS):
+            m[f"{TRUNK}.{c}.10103"] = bits[k]
+        b = self.make(m)
+        self.assertIs(b.apply(config({3: {"access": 4}}, (1, 3, 4))), True)
+        self.assertEqual(self.ports(b)[3], Port(native=4))
+
     def test_name_and_state(self):
         b = self.make()
         self.assertIs(b.apply(config({5: {"access": 1, "name": "Printer", "status": "disabled"}})), True)

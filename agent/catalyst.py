@@ -232,8 +232,9 @@ class CatalystBackend(GS348TBackend):
 
     def fit(self, want, notes):
         """What a push must not touch is taken from the switch, each with a note: ports in an aggregation, VLANs the switch does not
-        have, and the VLANs its uplink carries, one of which may lead to the agent."""
-        want, live, ports, left = SnmpBackend.fit(self, want, notes), self._live, {}, []
+        have, switch-only VLANs already carried on a port, and the VLANs its uplink carries, one of which may lead to the agent."""
+        want, live, ports, left, kept = SnmpBackend.fit(self, want, notes), self._live, {}, [], {}
+        local = live.vlans - want.vlans if want.vlans else frozenset()
         asked = dict(line.partition("=")[::2] for line in (self._cfg or "").split("\n"))
         modes = backend.poe_modes(asked, [n for n, p in live.ports.items() if p.poe is not None and f"switch.port.{n}.poe" in asked])
         for n, p in want.ports.items():
@@ -248,12 +249,21 @@ class CatalystBackend(GS348TBackend):
             tagged = p.tagged & live.vlans
             if n == self.uplink and have.tagged and have.tagged != portcfg.ALL:
                 tagged |= have.tagged - {p.native}
+            elif n != self.uplink and local and have.tagged and p.tagged:
+                have_tagged = live.vlans if have.tagged == portcfg.ALL else have.tagged
+                keep = (have_tagged & local) - {p.native}
+                if keep - tagged:
+                    kept[n] = keep - tagged
+                    tagged |= keep
             if have.tagged == portcfg.ALL and n == self.uplink or self._raw.trunk[n] and tagged >= live.vlans - {p.native} and \
                     snmp.every_vlan(snmp.allowed_on(self._raw.ports[n].allowed) | live.vlans, live.vlans):
                 tagged = portcfg.ALL        # how read_config() will read it
             ports[n] = p._replace(tagged=tagged)
         if left:
             notes.append(f"ports {left} are in a link aggregation, or routed: left as they are on the switch")
+        if kept:
+            vlans = frozenset().union(*kept.values())
+            notes.append(f"ports {sorted(kept)} carry VLANs {portcfg.ranges(vlans)} that UniFi does not have: left on those ports")
         if missing := want.vlans - live.vlans:
             notes.append(f"VLANs {portcfg.ranges(missing)} do not exist on the switch, so no port carries them: make them there first")
         self._want = want._replace(ports=ports, vlans=want.vlans & live.vlans)

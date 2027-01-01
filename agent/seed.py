@@ -142,8 +142,9 @@ def port_state(enabled=True, name=None, native=1, tagged=frozenset(), speed=None
 
 
 def override(state, networks):
-    """(override fields, None) for one port's state, or (None, why) when the controller cannot express it.
-    `networks` maps VLAN id -> network record id."""
+    """(override fields, note) for one port's state (`note` when unknown tagged VLANs were left out, else None),
+    or (None, why) when the controller cannot express it. `networks` maps VLAN id -> network record id."""
+    note = None
     fields = {"name": state["name"]} if state["name"] else {}
     if state.get("poe") is not None:
         fields["poe_mode"] = "auto" if state["poe"] else "off"
@@ -166,10 +167,13 @@ def override(state, networks):
         fields.update(forward="native", tagged_vlan_mgmt="block_all")
     else:
         fields["forward"] = "customize"
+        known = {v for v in tagged if v in networks}
         unknown = sorted(v for v in tagged if v not in networks)
-        if unknown:
+        if unknown and not known:
             return None, f"tagged VLANs {','.join(map(str, unknown))} are not networks in the controller"
-        excluded = [nid for vid, nid in sorted(networks.items()) if vid != native and vid not in tagged]
+        if unknown:
+            note = f"tagged VLANs {','.join(map(str, unknown))} are not networks in the controller (left out)"
+        excluded = [nid for vid, nid in sorted(networks.items()) if vid != native and vid not in known]
         if excluded:
             fields.update(tagged_vlan_mgmt="custom", excluded_networkconf_ids=excluded)
         else:   # nothing left out: "Allow All" in the UI
@@ -193,7 +197,8 @@ def override(state, networks):
         fields.update(stormctrl_bcast_enabled=False, stormctrl_mcast_enabled=False)
     macs = state["secure_macs"]
     fields.update(port_security_enabled=bool(macs), port_security_mac_address=list(macs or []))
-    return edge_fields(fields, state, networks)
+    fields, why = edge_fields(fields, state, networks)
+    return (fields, note) if fields is not None else (None, why)
 
 
 def edge_fields(fields, state, networks):
@@ -243,6 +248,7 @@ class Seeder:
     def __init__(self, controller, mac):
         self.c, self.mac = controller, mac.lower()
         self.written = {}   # what each port (and "device") was last seeded with: never written twice in a row
+        self.noted = set()  # (port idx, note) already returned for left-out tagged VLANs
 
     def seed(self, ports, device=None):
         """`ports` {port idx: port_state}, `device` {"name": ..., "stp_priority": ...} (only what differs). Returns
@@ -253,17 +259,20 @@ class Seeder:
             raise LookupError(f"the controller has no device {self.mac} on its site")
         if not rec.get("_id") or not rec.get("adopted"):
             raise LookupError(f"device {self.mac} is not adopted in the controller yet")
-        notes, seeds = [], {}
+        notes, noted, seeds = [], set(), {}
         nets = self.c.networks() if ports else {}
         for idx, state in sorted(ports.items()):
             fields, why = override(state, nets)
             if fields is None:
                 notes.append(f"port {idx}: {why}; not seeded (create the network, or set the port by hand)")
-            elif self.written.get(idx) == fields:
-                # Seeded with exactly this already and still different: the difference is one seeding cannot
-                # express (the notes say which). Writing it again would only make the controller send a new config.
-                continue
             else:
+                if why and (idx, why) not in self.noted:
+                    noted.add((idx, why))
+                    notes.append(f"port {idx}: {why}")
+                if self.written.get(idx) == fields:
+                    # Seeded with exactly this already and still different: the difference is one seeding cannot
+                    # express (the notes say which). Writing it again would only make the controller send a new config.
+                    continue
                 seeds[idx] = fields
         overrides, changed = merged(rec.get("port_overrides"), seeds)
         body, done = {}, []
@@ -276,6 +285,7 @@ class Seeder:
                 done.append(f"{key} {value}")
         if body:
             self.c.update_device(rec["_id"], body)
+        self.noted.update(noted)
         self.written.update(seeds)
         self.written.update({k: body[k] for k in (device or {}) if k in body})
         return done, notes

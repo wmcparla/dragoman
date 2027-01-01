@@ -132,7 +132,9 @@ adopted device's defaults (`docs/cisco.md`, "Multicast and blocked clients").
 
 Not seeded, so the push stays held until the operator decides (the notes say why, per port):
 
-- a VLAN that is not a network in the controller (native or tagged): create the network, the next check seeds it;
+- a VLAN that is not a network in the controller (native, or the only tagged VLAN): create the network, the next check
+  seeds it (when a port carries other tagged VLANs that are networks, those are seeded and the missing ones are left out
+  and named once in the log);
 - a trunk without a native VLAN, from a backend that does not claim `vlan-tagging`: the controller answers
   `api.err.VlanManagementOptionsUnsupportedByDevice`, and would refuse the other ports of that write with it;
 - site-wide settings: jumbo frames (`system mtu`), DHCP snooping, IGMP snooping, the spanning-tree mode, 802.1X
