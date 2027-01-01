@@ -19,17 +19,18 @@ clients next to your UniFi gear, and on [many switches](#does-it-work-with-my-sw
 
 **Yes** means it works on a real switch, so far on the models named in the guide. **Early** means little or no use on a real one yet:
 don't rely on it. Where **Change it** says No, UniFi still lets you change a setting, but the switch never gets it.
+*(next release)* means it is not in the latest image yet.
 
 | Your switch | See it in UniFi | Change it from UniFi | Guide |
 |---|---|---|---|
 | **Brocade, Ruckus** ICX | Yes | Yes | [fastiron](docs/fastiron.md) |
 | **Cisco** Catalyst 3850 | Yes | Yes | [cisco](docs/cisco.md) |
 | **Cisco** Catalyst 3650 | Early | Early | [cisco](docs/cisco.md#catalyst-3650) |
-| **Cisco** Catalyst 3750G, classic IOS 12.2, over SSH, read-only | Yes | No | [cisco12](docs/cisco12.md) |
-| **Cisco** Catalyst 2960, 3560, 3750 (classic IOS) | Yes | Early, as an option | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
+| **Cisco** Catalyst 3750G (classic IOS 12.2), over SSH | Yes | No | [cisco12](docs/cisco12.md) |
+| **Cisco** Catalyst 2960, 3560, 3750 (classic IOS), over SNMP | Yes | Early, as an option | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
 | **Cisco** SG200-08, SG200-08P | Early | No | [sg200](docs/sg200.md) |
-| **Cisco** SG300 series, firmware 1.x, over SSH, read-only | Yes | No | [sg300](docs/sg300.md) |
-| **Cisco** SG350, 350 and 550 series | Early | Early | [sg350](docs/sg350.md) |
+| **Cisco** SG300 series, firmware 1.x | Yes | No | [sg300](docs/sg300.md) |
+| **Cisco** 350 and 550 series, such as the SG350 | Early | Early | [sg350](docs/sg350.md) |
 | **Cisco** Mobility Express access points | Yes | Early, radios only | [mobilityexpress](docs/mobilityexpress.md) |
 | **Dell** N-Series on DNOS 6 | Yes | Yes | [dellos6](docs/dellos6.md) |
 | **EnGenius** access points (Private Cloud) | Yes | No | [engenius](docs/engenius.md) |
@@ -43,7 +44,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **MikroTik** with SwOS (CRS3xx, CSS3xx) | Yes | Yes | [swos_full](docs/swos_full.md) |
 | **MikroTik** CSS106-5G-1S (RB260GS) with SwOS *(next release)* | Early | Early | [swos_full](docs/swos_full.md#css106) |
 | **MikroTik** with SwOS Lite | Yes | Early | [swos](docs/swos.md) |
-| **MokerLink** POE-2G040210GSM, with RTLPlayground firmware | Yes | Not tried on this model yet | [rtlplayground](docs/rtlplayground.md) |
+| **MokerLink** POE-2G040210GSM, with RTLPlayground firmware | Yes | Early | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** GS108PEv2, GS116Ev2 | Yes | Early | [netgear-nsdp](docs/netgear-nsdp.md) |
 | **Netgear** JGS516PE | Early | Early | [netgear-nsdp](docs/netgear-nsdp.md) |
 | **Netgear** GS308Ev4 | Yes | Early, as an option | [netgear_web](docs/netgear_web.md) |
@@ -53,17 +54,17 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **OpenWrt** on another switch | Early | Early | [switch](docs/switch.md#using-it-on-another-switch) |
 | **RTLPlayground** firmware (RTL8372, RTL8373) | Yes | Yes | [rtlplayground](docs/rtlplayground.md) |
 | **TP-Link** Easy Smart | Yes | Early | [tplink](docs/tplink.md) |
-| **TP-Link** TL-SG1024DE v2, build 20151221 *(next release)* | Yes | Early | [tplink](docs/tplink.md), [v2 monitoring and changes on an unused port](docs/tplink-v2.md) |
+| **TP-Link** TL-SG1024DE v2, build 20151221 *(next release)* | Yes | Early | [tplink](docs/tplink.md), [v2](docs/tplink-v2.md) |
 | **TP-Link** Omada, JetStream | Early | No | [snmp](docs/snmp.md) |
 | **TP-Link** TL-SG108 (unmanaged), with an ESP32 wired to its board | Yes | Yes | [esp32](docs/esp32.md) |
-| **Ubiquiti** EdgeRouter Lite, EdgeOS, shown as a UniFi gateway | Early | No | [edgeos](docs/edgeos.md) |
+| **Ubiquiti** EdgeRouter Lite, shown as a UniFi gateway | Early | No | [edgeos](docs/edgeos.md) |
 | **Ubiquiti** EdgeSwitch | Yes | Yes | [edgeswitch](docs/edgeswitch.md) |
 | **Zyxel** GS1200 | Yes | Early | [zyxel](docs/zyxel.md) |
 | **Any other** managed switch with SNMP | Early | No | [snmp](docs/snmp.md) |
 
 [What you can change on each](docs/features.md): VLANs on every switch that can be changed, and on some also PoE, spanning tree, link aggregation and more.
 
-**Yours isn't listed?** This list isn't exhaustive: other models will likely work with some tinkering.
+**Yours isn't listed?** Other models will likely work with some tinkering.
 [Open an issue](https://github.com/wmcparla/dragoman/issues/new/choose) with your model, and we'll help you promptly.
 
 ## Before you start
@@ -74,13 +75,15 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
   wrong VLAN can lock you out, and only some switches undo it by themselves. The guide says which.
 - **It holds your switch's password**, and a key to your controller if you give it one. Run it on a computer only you can reach.
 
-Tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro).
+Tested with UniFi Network 10.6 and 11.1 (self-hosted) and 11.2 (UDM Pro).
 
 ## Quick start
 
-You need a computer that is always on and runs Docker, such as a NAS or a small server. **On Unraid**, install dragoman from the Apps page instead: [the Unraid guide](docs/unraid.md).
-**On a Synology** the commands differ a little: [the Synology guide](docs/synology.md).
-Only if **the switch itself runs OpenWrt**, dragoman runs on the switch, without Docker: [the OpenWrt guide](docs/switch.md#installing).
+You need a computer that is always on and runs Docker, such as a NAS or a small server. Three setups have a guide of their own:
+
+- **Unraid:** install dragoman from the Apps page, as [the Unraid guide](docs/unraid.md) says.
+- **Synology:** the commands differ a little, see [the Synology guide](docs/synology.md).
+- **A switch that runs OpenWrt:** dragoman runs on the switch itself, without Docker. See [the OpenWrt guide](docs/switch.md#installing).
 
 **1. Set it up.** Find your switch in [the table](#does-it-work-with-my-switch), and prepare it as its guide says. Then, in a new folder for this switch:
 
@@ -122,7 +125,7 @@ docker compose exec dragoman python changes.py
 One container manages one switch: for another, do it again in another folder. A few switches are not in setup yet, and start from
 [an example file](docs/deploy.md#setting-up-by-hand). [`docs/deploy.md`](docs/deploy.md) also has every setting, networking, health checks and upgrades.
 
-Setup is new, and has run on virtual and emulated switches only so far. [Tell us](https://github.com/wmcparla/dragoman/issues) how it went on yours, right or wrong.
+Setup is new, and has run on [only a few real switches](docs/setup.md#tested) so far. [Tell us](https://github.com/wmcparla/dragoman/issues) how it went on yours, right or wrong.
 
 ## Help wanted
 
