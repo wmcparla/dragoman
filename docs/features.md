@@ -44,22 +44,29 @@ Catalyst is the 3850 and 3650, with IOS XE. The Dell sets spanning tree, edge po
 
 ## Switches with a web page or SNMP
 
-| | SwOS | SwOS Lite | TP-Link | Zyxel | Horaco | RTLPlayground | Netgear NSDP | Older Catalysts | GS348T | Aruba 1930 |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port on or off | ✅ | ✅ | ✅ | – | ✅ | ✅ | GS116Ev2, JGS516PE | ✅ | ✅ | ✅ |
-| Port names | ✅ | ✅ | – | – | – | ✅ | – | ✅ | ✅ | ✅ |
-| Port speed | – | – | – | – | some | – | – | – | – | – |
-| Spanning tree | ✅ | ✅ | – | – | some | – | – | – | – | – |
-| Link aggregation (LACP) | – | – | – | – | some | – | – | – | – | – |
-| IGMP snooping | – | – | – | – | some | – | – | – | – | – |
-| Port isolation | – | – | – | – | some | – | – | – | – | – |
-| Port mirroring | – | – | – | – | some | – | – | – | – | – |
-| Storm control | – | – | – | – | some | – | – | – | – | – |
-| Egress rate limits | – | – | – | – | some | – | – | – | – | – |
-| PoE | ✅ | – | – | – | – | untested | – | opt-in | – | opt-in |
-| Reset port counters | – | – | – | – | some | – | – | – | – | – |
-| Restart the switch | – | – | – | – | some | – | – | – | – | – |
+| | SwOS | SwOS Lite | TP-Link | Zyxel | Horaco | RTLPlayground | Netgear NSDP | Older Catalysts | GS348T | Aruba 1930 | 3850 PoE | 3850 ports |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | – | ✅ |
+| Port on or off | ✅ | ✅ | ✅ | – | ✅ | ✅ | GS116Ev2, JGS516PE | ✅ | ✅ | ✅ | – | ✅ |
+| Port names | ✅ | ✅ | – | – | – | ✅ | – | ✅ | ✅ | ✅ | – | – |
+| Port speed | – | – | – | – | some | – | – | – | – | – | – | – |
+| Spanning tree | ✅ | ✅ | – | – | some | – | – | – | – | – | – | – |
+| Link aggregation (LACP) | – | – | – | – | some | – | – | – | – | – | – | – |
+| IGMP snooping | – | – | – | – | some | – | – | – | – | – | – | – |
+| Port isolation | – | – | – | – | some | – | – | – | – | – | – | – |
+| Port mirroring | – | – | – | – | some | – | – | – | – | – | – | – |
+| Storm control | – | – | – | – | some | – | – | – | – | – | – | – |
+| Egress rate limits | – | – | – | – | some | – | – | – | – | – | – | – |
+| PoE | ✅ | – | – | – | – | untested | – | opt-in | – | opt-in | untested | – |
+| Reset port counters | – | – | – | – | some | – | – | – | – | – | – | – |
+| Restart the switch | – | – | – | – | some | – | – | – | – | – | – | – |
+
+The [3850 PoE option](iosxe-poe.md) reads over SNMP and changes power over SSH only on explicitly allowed copper ports.
+The [3850 ports option](iosxe-ports.md) handles selected administrative states and approved access or trunk profiles
+on existing VLANs. Both options are experimental for the next release. The new port and optical paths have
+run on simulated switches only.
+Here **untested** applies to the integrated agent on hardware. Separate tools [cycled power on one port](iosxe-poe.md#hardware-test)
+under supervision.
 
 Older Catalysts (2960, 3560, 3750 with classic IOS), the Netgear GS348T and the HPE Aruba Instant On 1930 are only shown until you set
 `CATALYST_CONTROL=1` ([`catalyst-snmp.md`](catalyst-snmp.md)), `GS348T_CONTROL=1` ([`gs348t.md`](gs348t.md)) or `ARUBA1930_CONTROL=1`

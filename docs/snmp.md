@@ -1,9 +1,8 @@
 # SNMP backend: TP-Link Omada, Netgear and others
 
-> **Read-only by default. Showing works on older Cisco Catalysts with classic IOS; on every other switch it is a starting point.** It shows a switch in the UniFi controller; it changes one only as an option, on three kinds of switch ("Why it does not write"). It has
-> shown two real Netgear GS348T (issue #109), an Aruba Instant On 1930 JL686A (`docs/aruba1930.md`), a Cisco Catalyst 3560V2 (issue #139), a 2960-X (issue #146) and a TP-Link T1500G-8T (issue #195). **We have no report from another TP-Link or Netgear
-> model yet**: it is built on the standard tables their documents list. Try it and report what you see; with a read-only community it cannot harm the
-> switch.
+> **Read-only by default.** Showing works on older Cisco Catalysts with classic IOS. Other switches are a starting point. This backend has
+> shown two real Netgear GS348T (issue #109), an Aruba Instant On 1930 JL686A ([guide](aruba1930.md)), a Cisco Catalyst 3560V2 (issue #139), a 2960-X (issue #146) and a TP-Link T1500G-8T (issue #195). **We have no report from another TP-Link or Netgear
+> model yet**. Start with a read-only community and all control options off.
 
 `DEVICE_BACKEND=snmp` reads any managed switch that answers SNMPv2c with the standard MIBs: TP-Link Omada and JetStream,
 Netgear smart and fully managed models, and most others. Switches without SNMP do not work, Netgear's Plus series
@@ -61,12 +60,45 @@ only about the first 20,000 are read, and the log says so. The tables of one rea
 gets no more than half of that: what is not read by then is left out, and said in the log. A switch that takes longer for the
 rest counts as one that does not answer. Temperature and duplex are not read; on Cisco switches the CPU (5-minute
 average from `cpmCPUTotal5minRev`) and the "Processor" memory pool (`ciscoMemoryPoolUsed` + `ciscoMemoryPoolFree`)
-are read when those tables exist, and the controller's system statistics show them. A port counts as
-SFP+ when it runs at 10G or its name says so.
+are read when those tables exist, and the controller's system statistics show them. By default a port counts as
+SFP+ when it runs at 10G or its name says so. A 3850 can instead use the explicit map below.
 
 **Spanning tree shows "-" on a TP-Link?** Its web interface has two settings: one for the switch (Spanning Tree, STP Config) and a Status for
 each port (Port Config). A port whose Status is off takes no part, and the switch reports it as disabled. Turning it on can interrupt the
 network for up to about a minute.
+
+## Catalyst 3850 with four SFP cages
+
+**Experimental, tested on a simulated switch only.** For one IOS XE member with 24 or 48 gigabit copper ports,
+check the installed module and its native interface names against Cisco's [network module guide](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/hardware/installation/guide/b_c3850_hig/m_install_netmod.html).
+For member 1 the supported layouts are
+
+| Module | `IOSXE_SFP_PORTS` in cage order |
+|---|---|
+| C3850-NM-4-1G | `Gi1/1/1,Gi1/1/2,Gi1/1/3,Gi1/1/4` |
+| C3850-NM-2-10G | `Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4` |
+| C3850-NM-4-10G | `Te1/1/1,Te1/1/2,Te1/1/3,Te1/1/4` |
+
+Match each `ifName` and `ifDescr` in IF-MIB to its actual `ifIndex`. For example, `Te1/1/3` must pair with
+`TenGigabitEthernet1/1/3` even with a 1G optic. IOS XE can expose both Gi and Te names for one cage.
+Select only its native interface. Leave out the management port, VLANs, port channels and other members.
+
+List each ifIndex separately in `SNMP_PORTS`, first `Gi1/0/1` through `Gi1/0/24` or `Gi1/0/48`, then the four cages.
+Use the same member number (1–8) throughout. Here are example indices for a 24-port switch with the fourth cage as uplink.
+Replace them with your measurements. Choose a UniFi model that covers the whole port map. The agent ignores
+settings for ports beyond the model’s port count.
+
+    SNMP_PORTS=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,707,603,802,701
+    IOSXE_SFP_PORTS=Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4
+    SNMP_UPLINK=28
+
+The agent reports the cages as UniFi ports 25–28 or 49–52, with media SFP for Gi and SFP+ for Te even when down.
+Link speed comes from IF-MIB. Module presence follows link state, so a down port cannot tell you whether a module
+is inserted. LLDP neighbours need a matching local interface name or description. Cages never receive PoE controls.
+
+The agent rechecks the entire mapping on every read. A missing or duplicate name, an ifIndex change, or a second
+active interface on the same cage fails the read. Check the log and verify the map again after a module or member
+change. Leave `IOSXE_SFP_PORTS` unset for ordinary SNMP discovery. Setting it alone enables no writes.
 
 ## Classic IOS
 
@@ -107,8 +139,9 @@ port 46 (issue #234). A neighbour that names its port in another form, none on t
 
 ## PoE
 
-`SNMP_POE=1` shows which ports have PoE, which of them power a device, and the switch's budget. UniFi then also offers PoE Off and
-Power Cycle, and cannot leave them out. **They do nothing**, though the controller accepts them, except on an older Catalyst (`docs/catalyst-snmp.md`, "PoE") or an Aruba Instant On 1930 (`docs/aruba1930.md`) that UniFi may change: that is why it is off by default.
+`SNMP_POE=1` shows port power, delivery and budget. UniFi may also offer Off and Power Cycle even in read-only mode.
+The buttons have no effect unless you separately enable writes for [classic IOS](catalyst-snmp.md), [Aruba 1930](aruba1930.md) or the experimental
+[3850 PoE option](iosxe-poe.md). The latter sends changes over SSH and keeps the SNMP community read-only.
 
 The watts of each port come from Cisco's own table or (on an Aruba Instant On 1930) the re-rooted RADLAN table; the standard one does not have them, so other brands show 0 W. Ports are shown as
 802.3af, or as PoE+ when either table names more than 15.4 W for any port.
@@ -127,18 +160,22 @@ Also on a Catalyst WS-C2960X-48LPD-L (issue #150): the watts per port and the 37
 
 ## The controller's settings
 
-Nothing the controller sends reaches the switch. The agent compares it with the switch's port names and disabled ports, and
-logs the differences. VLANs and spanning tree are compared only if the config mentions them: this backend does not claim
-them, and Network 10.6.109 then sends nothing about them. With `CONTROLLER_URL` set it writes the switch's own settings into the controller
-(`docs/seed.md`), so that the controller shows the ports as they are; a change made there has no effect on the switch.
-The controller still offers settings such as VLANs, and shows them as applied: remember that they are not.
+In the default read-only mode, controller changes leave the switch untouched. The agent compares the controller's
+port names and disabled ports with the switch's settings and logs the differences. It compares VLANs and spanning
+tree only if the config mentions them. This backend does not advertise them, so Network 10.6.109 omits them.
+With `CONTROLLER_URL` set, the agent copies the switch's settings into the controller ([seed](seed.md)).
+The controller can still show changes such as VLAN edits as applied even when the switch has kept its old settings.
 
 **To get rid of UniFi's Update button,** set `DEVICE_VERSION` to exactly the version it offers, e.g. `7.6.11.17272`. There is no UniFi firmware on the switch, so
 there is nothing to update. This worked on a Catalyst 3560V2 (issue #139).
 
 ## Why it does not write
 
-Three are an exception, as an option: a Netgear GS348T (`docs/gs348t.md`), older Cisco Catalysts (`docs/catalyst-snmp.md`), and an HPE Aruba Instant On 1930 (`docs/aruba1930.md`).
+Three options write through SNMP, the [Netgear GS348T](gs348t.md), [older Cisco Catalysts](catalyst-snmp.md) and
+the [HPE Aruba Instant On 1930](aruba1930.md).
+On IOS XE the [3850 PoE option](iosxe-poe.md) and [port profiles](iosxe-ports.md) use SSH with distinct permissions.
+SNMP remains read-only. Separate tools [tested power cycling on a 3850](iosxe-poe.md#hardware-test)
+under supervision. The integrated agent has run only in simulation.
 
 Q-BRIDGE-MIB defines writable VLAN tables, but whether a model accepts writes, in which order, and whether it keeps
 them differs, and neither brand's documents say. There is also nothing like Junos's `commit confirmed` to undo a change

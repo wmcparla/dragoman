@@ -104,11 +104,98 @@ class OtherBackends(unittest.TestCase):
             self.assertNotIn("s3cret", errors[0])
 
 
+class IosXePoeSettings(unittest.TestCase):
+    preview = dict(SNMP, IOSXE_POE_CONTROL="1", IOSXE_POE_PORTS="2,4", IOSXE_POE_MEMBER="2",
+                   SNMP_PORTS="10101,10102,10103,10104,10105", SNMP_UPLINK="5", SNMP_POE="1")
+    apply = dict(preview, IOSXE_POE_APPLY="1", IOSXE_POE_ACTIONS="cycle", IOSXE_POE_USER="poe", IOSXE_POE_PASSWORD="example",
+                 IOSXE_POE_HOST_KEY="SHA256:" + "A" * 43)
+
+    def test_explicit_opt_in_for_preview_and_again_for_writes(self):
+        for name in ("IOSXE_POE_CONTROL", "IOSXE_POE_APPLY"):
+            self.assertEqual(settings.BY_NAME[name].default, "0")
+        self.assertEqual(settings.validate(self.preview), ([], []))
+        self.assertEqual(settings.validate(self.apply), ([], []))
+        for key in ("IOSXE_POE_CONTROL", "IOSXE_POE_MEMBER", "IOSXE_POE_PORTS", "SNMP_POE", "SNMP_PORTS",
+                    "SNMP_UPLINK", "IOSXE_POE_ACTIONS", "IOSXE_POE_USER", "IOSXE_POE_PASSWORD", "IOSXE_POE_HOST_KEY"):
+            with self.subTest(key):
+                env = self.apply.copy()
+                del env[key]
+                self.assertIn(key, " ".join(settings.validate(env)[0]))
+
+    def test_allowlist_map_and_pinning(self):
+        bad = {"IOSXE_POE_PORTS": ("", "0", "1-3", "2,2", "02", "1, 2", "2,", "50"),
+               "IOSXE_POE_MEMBER": ("0", "9", "02", "+1"), "IOSXE_POE_ACTIONS": ("all", "1", "auto"),
+               "SNMP_PORTS": ("auto", "1-5", "0,2,3,4,5", "01,2,3,4,5", "1,2,3,4,4", "1,2,3,4,2147483648"),
+               "SNMP_UPLINK": ("0", "53", "4"), "SNMP_POE": ("0",), "FIRST_PUSH": ("apply",),
+               "IOSXE_POE_HOST_KEY": ("SHA256:" + "A" * 42, "a" * 43, "SHA256:" + "B" * 43,
+                                      "SHA256:" + "A" * 43 + "=", "SHA256:" + "_" * 42 + "A"),
+               "IOSXE_POE_REPIN": ("1",), "CISCO_REPIN": ("1",), "CATALYST_CONTROL": ("1",),
+               "ARUBA1930_CONTROL": ("1",), "ARUBA1930_SAVE": ("1",), "ARUBA1930_WRITE_COMMUNITY": ("private",),
+               "GS348T_CONTROL": ("1",), "CATALYST_SAVE": ("1",),
+               "CATALYST_WRITE_COMMUNITY": ("private",), "GS348T_WRITE_COMMUNITY": ("private",)}
+        for key, values in bad.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    errors, _ = settings.validate(dict(self.apply, **{key: value}))
+                    self.assertIn(key, " ".join(errors))
+        env = dict(self.apply, SNMP_PORTS="201,202,203", SNMP_UPLINK="1")
+        self.assertIn("IOSXE_POE_PORTS", " ".join(settings.validate(env)[0]))
+
+    def test_password_is_never_printed(self):
+        for value in (" example", "example\rsecret"):
+            errors, _ = settings.validate(dict(self.apply, IOSXE_POE_PASSWORD=value))
+            self.assertIn("IOSXE_POE_PASSWORD", " ".join(errors))
+            self.assertNotIn("example", " ".join(errors))
+
+    def test_ssh_password_cannot_be_the_cleartext_community_even_via_the_general_alias(self):
+        for name in ("SNMP_COMMUNITY", "SWITCH_PASSWORD"):
+            with self.subTest(name):
+                env = self.apply.copy()
+                del env["SNMP_COMMUNITY"]
+                env[name] = env["IOSXE_POE_PASSWORD"]
+                self.assertEqual(settings.envfile.general(env, settings.BY_NAME.__contains__), [])
+                errors, warnings = settings.validate(env)
+                self.assertIn("IOSXE_POE_PASSWORD", " ".join(errors))
+                self.assertIn(name, " ".join(errors))
+                self.assertNotIn(env["IOSXE_POE_PASSWORD"], " ".join(errors + warnings))
+
+    def test_only_the_fresh_config_reaches_the_backend_after_a_restart(self):
+        import iosxe_poe
+        from tests import replay
+        with mock.patch.object(replay.Backend, "skip_saved_config", iosxe_poe.IosXePoeBackend.skip_saved_config, create=True):
+            result = replay.replay("config-change.jsonl", self)
+        self.assertEqual([r["cfgversion"] for r in result.informs[:3]], ["?", "?", "6ae7eaa5899d21f6"])
+        self.assertEqual(len(result.backend.applied), 1)
+        self.assertIn("switch.port.8.name=Office AP", result.backend.applied[0])
+
+    def test_snmp_factory_discards_a_pending_saved_config(self):
+        import iosxe_poe
+        state = {"adopted": True, "cfgversion": "old", "pending_cfg": {"cfgversion": "pending"}}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, self.apply, clear=True), \
+                mock.patch.multiple(dragoman, STATE_DIR=directory, AUTH=mock.Mock(), LEARN=mock.Mock(),
+                                    load_state=lambda: state, save_state=mock.Mock(), logging=mock.MagicMock()), \
+                mock.patch.object(os, "umask"), \
+                mock.patch.object(iosxe_poe, "IosXePoeBackend", autospec=True) as factory, \
+                mock.patch.object(dragoman.sshd, "start", side_effect=SystemExit):
+            dragoman.save_text("system_cfg.txt", "old")
+            backend = factory.return_value
+            backend.keep.return_value = "old"
+            backend.skip_saved_config = True
+            with self.assertRaises(SystemExit):
+                dragoman.main()
+            factory.assert_called_once_with(directory, mac=dragoman.MAC)
+            backend.apply.assert_not_called()
+            self.assertEqual(state["cfgversion"], "?")
+            self.assertNotIn("pending_cfg", state)
+
+
 class Withholding(unittest.TestCase):
     CLASSES = {"routeros": "RouterOSBackend", "swos": "SwosBackend", "swos_full": "SwosFullBackend", "tplink": "TplinkBackend", "zyxel": "ZyxelBackend", "netgear_web": "NetgearWebBackend", "horaco": "HoracoBackend",
                "rtlplayground": "RtlPlaygroundBackend", "junos": "JunosBackend", "fastiron": "FastIronBackend", "dellos6": "DellOs6Backend",
                "edgeswitch": "EdgeSwitchBackend", "sg350": "SG350Backend", "snmp": "SnmpBackend", "gs348t": "GS348TBackend",
-               "catalyst": "CatalystBackend", "aruba1930": "Aruba1930Backend", "sg200": "SG200Backend", "linuxbridge": "LinuxBridgeBackend"}
+               "catalyst": "CatalystBackend", "aruba1930": "Aruba1930Backend", "iosxe_poe": "IosXePoeBackend", "sg200": "SG200Backend",
+               "linuxbridge": "LinuxBridgeBackend"}
 
     def test_the_check_allows_what_each_backend_can_withhold(self):
         for name, cls in self.CLASSES.items():
@@ -146,7 +233,7 @@ class DocsMatchCode(unittest.TestCase):
         self.assertEqual(block, settings.markdown_table(), "run python3 tools/env-table.py")
 
     def test_docs_name_only_real_settings(self):
-        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|DELLOS6|SG200|SG350|SNMP|ARUBA1930|MOBILITYEXPRESS|LINUXBRIDGE|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
+        pattern = re.compile(r"`((?:FAKE|CISCO|ROUTEROS|HORACO|RTLP|JUNOS|FASTIRON|EDGESWITCH|DELLOS6|SG200|SG350|SNMP|ARUBA1930|IOSXE|MOBILITYEXPRESS|LINUXBRIDGE|CONTROLLER|HEARTBEAT)_[A-Z0-9_]+)")
         paths = [os.path.join(DOCS, fn) for fn in os.listdir(DOCS) if fn.endswith(".md")]
         paths.append(os.path.join(tests.util.ROOT, "README.md"))
         for path in paths:
@@ -329,7 +416,7 @@ class CheckOrExit(unittest.TestCase):
                 os.umask(old)
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(tmp, "new", "state")).st_mode), 0o700)
 
-    @unittest.skipIf(os.getuid() == 0, "root writes anywhere")
+    @unittest.skipIf(not hasattr(os, "getuid") or os.getuid() == 0, "needs a non-root POSIX user")
     def test_an_unwritable_state_dir_stops_the_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp, 0o500)
