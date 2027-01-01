@@ -192,7 +192,8 @@ UniFi's defaults cannot replace settings that were made on the switch. The log n
 - VLANs are made first, and a port that is disabled goes off first. **A port that changes its untagged VLAN is in the default VLAN for a
   moment**, as an ICX refuses a second untagged VLAN.
 - After the last command everything is read back over a new login. Only when it is right is it saved (`write memory`), unless
-  `FASTIRON_SAVE=0`. Saving stores everything the switch runs, including changes made by hand and not saved.
+  `FASTIRON_SAVE=0`. Saving stores everything the switch runs, including changes made by hand and not saved. No answer, or one with
+  "done" in it, counts as saved; any other is logged as a warning to save by hand.
 - When it is not right, or the switch refused a command, the ports are put back as they were, the VLANs just made are deleted, and
   nothing is saved. The same config is not sent again until it is changed in UniFi.
 - When the switch cannot be reached, nothing is saved and the log says that turning it off and on brings its saved settings back. The
@@ -226,6 +227,9 @@ other VLAN changed. Nothing was saved on the switch.
 They then tagged three existing VLANs on its uplink, a copper port, from UniFi, also with `FASTIRON_SAVE=0`. dragoman read the change back as
 right, `show running-config vlan` shows the three on that port and nothing else changed, and the switch stayed reachable.
 
+As a USW Pro 48 PoE the same switch shows all 32 ports. They moved an empty SFP+ port, 1/2/8, to another VLAN and back from UniFi, and gave it a
+name with saving on: the name was still there after a restart of the switch. `write memory` prints nothing on it.
+
 Everything else that changes a switch has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
@@ -235,7 +239,7 @@ controller. The same went well for a switch adopted read-only on an earlier conf
 
 The USW Pro 48 PoE and the change to it from a USW Pro 24 ran against the simulated ICX7250-24P, with Network 10.6.109: the switch's VLANs stayed as they were until a
 VLAN was changed on 1/2/8, and then only that changed. On Network 11.1.65, dragoman's simulated switch with the same 32 ports took a name on every one, a VLAN on the last
-and PoE Off as that model. No real ICX has run as one yet.
+and PoE Off as that model.
 
-Not proven on a real switch: taking a tagged VLAN off a port, new networks, saving (`write memory`), PoE and the other settings in the table, any other model, and
+Not proven on a real switch: taking a tagged VLAN off a port, new networks, PoE and the other settings in the table, any other model, and
 FastIron 09 and 10.

@@ -410,6 +410,19 @@ class Writing(unittest.TestCase):
             self.assertTrue(b.apply(config(CHANGE)))
         self.assertIn("save them by hand", "\n".join(logs.output))
 
+    def test_a_save_that_says_nothing_or_done_is_saved(self):
+        b = self.ready()
+        for answer, change in ((None, CHANGE), ("Write startup-config done.\n", {9: {"status": "disabled"}})):
+            with self.subTest(answer):
+                if answer:
+                    self.sw.strike["write memory"] = lambda: answer
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    self.assertTrue(b.apply(config(change)))
+                said = "\n".join(logs.output)
+                self.assertIn("translator: saved on", said)
+                self.assertNotIn("save them by hand", said)
+        self.assertEqual(self.sw.saves, 1)       # the second answer is scripted
+
     def test_only_its_own_commands_can_be_sent(self):
         w = fastiron.Writer(mock.Mock())
         for good in ("inline power priority 1 power-limit 15400", "no spanning-tree", "spanning-tree 802-1w priority 4096"):

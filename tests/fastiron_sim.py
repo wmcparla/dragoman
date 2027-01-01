@@ -136,7 +136,7 @@ class Icx:
                 return ""
             if cmd == "write memory":
                 self.flash, self.saves = copy.deepcopy(self.run), self.saves + 1
-                return "Write startup-config done.\n"
+                return ""            # as an ICX7250 on 08.0.95q
             if m := re.fullmatch(r"clear statistics(?: ethernet (\S+))?", cmd):
                 self.cleared.append(m[1])
                 return ""
