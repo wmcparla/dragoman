@@ -60,6 +60,7 @@ and take a backup. This example is for MikroTik RouterOS.
 | Filesystem | everything the agent writes is under `STATE_DIR` (default `/state`): the root filesystem can be read-only (`read_only: true`) and the container needs no capabilities (`cap_drop: [ALL]`) |
 | Platforms | `linux/amd64`, `linux/arm64` |
 | Labels | `org.opencontainers.image.version`, `.revision` and `.source`, from the build arguments `VERSION`, `REVISION` and `SOURCE` (CI sets them from the tag, the commit and the repository) |
+| Start | `supervise.py`. Without `WEB_PORT` it becomes the agent (`dragoman.py`), as if that had been started. With it, it serves [the web page](web.md) and runs the agent as a child: the log is still the container's, a stop is passed on, and the container does not end when the agent does |
 | Stop | the agent exits at once on SIGTERM (0.3 s in a test), so `docker stop` does not wait out its timeout; only in the first moments after a start, before Python has set that up, is it killed after the timeout |
 
 ## State
@@ -221,6 +222,8 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_UPGRADE_SILENCE` | `90` | all | Seconds of silence for an accepted upgrade (the heartbeat goes on meanwhile). |
 | `DEVICE_CFG_HISTORY` | `0` | all | How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for comparing versions; `0` keeps none (older copies are deleted at start). The current config is always kept, whole, in `system_cfg.txt` (an access point's without the Wi-Fi passwords). |
 | `HEARTBEAT_MAX_AGE` | `300` | health check | The health check fails when the agent's loop has not written its heartbeat for this many seconds. |
+| `WEB_PORT` | unset | web page | The port of the web page (`docs/web.md`): setup, how it is doing, settings, changes. Set it on the container, not in the settings file. Without it there is no page, and no port is opened. |
+| `WEB_HOSTS` | unset | web page | Names the web page may be opened by, beside IP addresses and local names, like `dragoman.example.com`; several with commas. For a reverse proxy. Set it on the container. |
 | `CONTROLLER_URL` | unset | all but sim | Optional REST access to the controller, to write the switch's own port settings into its device record after an adoption (`docs/seed.md`): `https://<console>` or a self-hosted controller's `https://<host>:8443`. |
 | `CONTROLLER_API_KEY` | unset | all but sim | A UniFi OS console's API key; or `CONTROLLER_USER` + `CONTROLLER_PASS`. Keep it in an env file. |
 | `CONTROLLER_USER` | unset | all but sim | A self-hosted controller's local admin. |
@@ -514,6 +517,8 @@ after a 120 s start period) fails when
 - the switch behind the agent is not served: RESTCONF reads have failed for `CISCO_STALE_MAX` (600 s), or the
   switch's pinned TLS certificate or SSH host key was refused (`docs/cisco.md`, "Identity pinning");
 - no inform can be made from what the switch answered. The log says why, once an hour; the agent tries again every 15 s.
+
+With [the web page](web.md) and no switch set up yet, the container is healthy while the page answers.
 
 A controller that does not answer leaves the container healthy, because restarting the agent would not fix it. The
 check's output says how the last inform went, and the problem when there is one:

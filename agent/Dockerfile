@@ -18,13 +18,17 @@ WORKDIR /app
 # Every module of the agent; a module left out only shows as an ImportError at start. Compiled here, as root, so a
 # read-only root filesystem costs nothing at start.
 COPY --chmod=0644 *.py ./
+# The folder first: COPY would make it with the mode of the files.
+RUN install -d -m 0755 web
+COPY --chmod=0644 web/index.html web/app.js web/style.css web/icon.svg ./web/
 RUN python -m compileall -q /app /usr/local/lib/python3.13/site-packages
 
 # All state is in STATE_DIR (a volume); the root filesystem can be mounted read-only.
 USER 1000:1000
 # Healthy while the inform loop runs (healthcheck.py); a controller that does not answer is not a failure here.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 CMD ["python", "healthcheck.py"]
-CMD ["python", "dragoman.py"]
+# The agent; with WEB_PORT its web page too (docs/web.md).
+CMD ["python", "supervise.py"]
 
 ARG VERSION=dev
 ARG REVISION=unknown

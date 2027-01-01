@@ -5,7 +5,7 @@
 
 `run` and not `exec`, so that it works when the agent does not start. It changes nothing. It does not log in to the switch, as some take
 one login at a time: what it says about the switch comes from the agent. It opens one connection to the switch's address and
-one to the controller, and sends neither a password.
+one to the controller, and sends neither a password. The web page (web.py) shows the same, with PAGE for what to do.
 """
 
 import errno
@@ -30,6 +30,32 @@ WHY = {errno.ECONNREFUSED: "something is at that address, but it refuses the con
        errno.ENETUNREACH: "this computer has no way to that network"}
 
 
+# What to do, for somebody at a terminal and for somebody at the web page.
+WORDS = {
+    "settings": "Put that right in {file} (or on the container), and restart it.",
+    "repin": "start once with its ..._REPIN=1",
+    "start": "Start it with `docker compose up -d`, and read why it stops: `docker compose logs`.",
+    "start later": "Then start it again: `docker compose up -d`.",
+    "inform": "Check the controller's address in INFORM_URL. Port 8080 has to be open from this computer to it.",
+    "forgotten": "It was removed there, or this is another controller. To adopt it again, delete {folder}/state.json, restart and adopt it.",
+    "on after read only": " To go on: python changes.py",
+    "waiting": "Wait a minute. If it stays so, the log says why: `docker compose logs`.",
+    "on": " To turn them on: docker compose exec dragoman python changes.py",
+    "log": "Read the log: `docker compose logs`."}
+PAGE = {
+    "settings": "Put that right under Settings.",
+    "repin": "choose \"Accept its new certificate\" under Settings",
+    "start": "The log on this page says why. When that is put right, choose Restart under Settings.",
+    "start later": "dragoman then tries again by itself. Restart, under Settings, does it at once.",
+    "inform": "Check the controller's address under Settings. Port 8080 has to be open from this computer to it.",
+    "forgotten": "It was removed there, or this is another controller. To adopt it again, choose \"Start the adoption over\" under Settings, "
+                 "then press Adopt in UniFi.",
+    "on after read only": " To go on, open Changes.",
+    "waiting": "Wait a minute. If it stays so, the log on this page says why.",
+    "on": " To turn them on, open Changes.",
+    "log": "The log on this page may say more."}
+
+
 def reach(host, port, timeout=5):
     """None when a connection opens, or why not, in plain words."""
     try:
@@ -43,12 +69,12 @@ def reach(host, port, timeout=5):
         return WHY.get(exc.errno, str(exc))
 
 
-def plain_switch(text, guide):
+def plain_switch(text, guide, words=WORDS):
     """What to do about the agent's own words for a failed reading."""
     low = text.lower()
     if "pin" in low and "refused" in low:
-        return ("The switch shows another certificate or key than before. If you replaced it, reset it or gave it a new certificate, start once with its "
-                "..._REPIN=1. If not, somebody may be in between.")
+        return ("The switch shows another certificate or key than before. If you replaced it, reset it or gave it a new certificate, "
+                f"{words['repin']}. If not, somebody may be in between.")
     if "before its prompt" in low or "no matching" in low:
         return ("The switch answers, but not in a way dragoman knows. Open an issue with the text above, so that it can be added: "
                 "https://github.com/wmcparla/dragoman/issues/new/choose")
@@ -62,6 +88,8 @@ def plain_switch(text, guide):
 
 
 class Report:
+    words = WORDS
+
     def __init__(self):
         self.todo = []
 
@@ -74,6 +102,9 @@ class Report:
 
     def note(self, text):
         configure.show(f"  --  {text}")
+
+    def more(self, text):
+        configure.show(f"        {text}")
 
 
 def look(folder, env, out):
@@ -88,7 +119,7 @@ def look(folder, env, out):
     first = bool(errors) and all(re.match(r"(DEVICE_MAC|\w+_PORTS): required", e) for e in errors)
     if errors and not first:
         for e in errors:
-            out.bad(f"Settings: {e}", f"Put that right in {os.path.join(folder, envfile.NAME)} (or on the container), and restart it.")
+            out.bad(f"Settings: {e}", out.words["settings"].format(file=os.path.join(folder, envfile.NAME)))
         return
     out.ok("The settings can be read." if first else "The settings are right.")
     kind = env.get("DEVICE_BACKEND", "sim")
@@ -101,7 +132,7 @@ def look(folder, env, out):
         port = int(env.get(envfile.own_name(kind, "PORT")) or PORTS.get(kind, 80))
         reached = reach(host, port)
         if reached:
-            out.bad(f"The switch at {host} (port {port}): {reached}.", plain_switch(reached, guide))
+            out.bad(f"The switch at {host} (port {port}): {reached}.", plain_switch(reached, guide, out.words))
         else:
             out.ok(f"The switch answers at {host}.")
 
@@ -110,13 +141,13 @@ def look(folder, env, out):
     age = time.time() - beat.get("time", 0)
     if not beat or age > LATE:
         out.bad("dragoman is not running." if not beat else f"dragoman has not run for {ago(age)}.",
-                "Start it with `docker compose up -d`, and read why it stops: `docker compose logs`." if not reached else "Then start it again: `docker compose up -d`.")
+                out.words["start later" if reached else "start"])
         return
     out.ok("dragoman is running.")
     problem = beat.get("problem")       # after ten minutes, or before the first reading, this only says "unreachable"
     failing = problem if problem and "REFUSED" in problem else beat.get("switch") or problem
     if failing and not reached:
-        out.bad(f"It cannot read the switch: {failing}", plain_switch(failing, guide))
+        out.bad(f"It cannot read the switch: {failing}", plain_switch(failing, guide, out.words))
     elif not failing:
         out.ok("It reads the switch.")
 
@@ -126,7 +157,7 @@ def look(folder, env, out):
     inform, adopted = str(beat.get("inform")), changes.read(os.path.join(folder, "state.json")).get("adopted") is True
     if inform == "no answer":
         why = reach(parts.hostname, parts.port or 80) or "it did not answer the last time"
-        out.bad(f"The controller at {url}: {why}.", "Check the controller's address in INFORM_URL. Port 8080 has to be open from this computer to it.")
+        out.bad(f"The controller at {url}: {why}.", out.words["inform"])
         return
     if inform.startswith("not informing"):
         out.note(f"It tells UniFi nothing at the moment ({inform.partition(': ')[2]}), so UniFi shows the switch as offline.")
@@ -136,7 +167,7 @@ def look(folder, env, out):
                 "Open UniFi, find the switch under Devices, and press Adopt. If it is not there: is this the right controller, and the right site?")
         return
     if inform == "HTTP 400":
-        out.bad("UniFi does not know this switch any more.", f"It was removed there, or this is another controller. To adopt it again, delete {folder}/state.json, restart and adopt it.")
+        out.bad("UniFi does not know this switch any more.", out.words["forgotten"].format(folder=folder))
         return
     out.ok("UniFi has adopted it and hears from it." if inform == "HTTP 200" else f"UniFi has adopted it. Its last answer: {inform}.")
 
@@ -144,27 +175,27 @@ def look(folder, env, out):
     apply = envfile.own_name(kind, "APPLY") if kind in envfile.PREFIX else ""
     only = env.get(envfile.own_name(kind, "READ_ONLY")) == "1" if kind in envfile.PREFIX else False
     if apply not in settings.BY_NAME or only:
-        out.note("The switch is only shown: what you set in UniFi does not reach it." + ("" if apply not in settings.BY_NAME else " To go on: python changes.py"))
+        out.note("The switch is only shown: what you set in UniFi does not reach it." + ("" if apply not in settings.BY_NAME else out.words["on after read only"]))
         return
     on, seen = env.get(apply) == "1", changes.read(os.path.join(folder, polled.PENDING))
     words = [changes.plain(str(w)) for w in seen.get("differs") or []]
     if words and (seen.get("held") or not on):
         out.note("UniFi and the switch do not agree about:")
         for w in words[:changes.SHOWN]:
-            configure.show(f"        {w}")
+            out.more(w)
         if len(words) > changes.SHOWN:
-            configure.show(f"        and {len(words) - changes.SHOWN} more, in the log")
+            out.more(f"and {len(words) - changes.SHOWN} more, in the log")
     if words and seen.get("held"):
         out.todo.append(f"Set these ports in UniFi as the switch has them, or let dragoman copy them: {DOCS}/setup.md#copying-the-port-settings-into-unifi\n"
                         "      Until then nothing from UniFi reaches the switch.")
     elif words and on:
-        out.bad("UniFi wants something the switch did not take or has not taken yet.", "Wait a minute. If it stays so, the log says why: `docker compose logs`.")
+        out.bad("UniFi wants something the switch did not take or has not taken yet.", out.words["waiting"])
     elif seen and not words:
         out.ok("UniFi and the switch agree.")
     if on:
         out.ok("Changes are on: what you set in UniFi is set on the switch.")
     else:
-        out.note("Changes are off: what you set in UniFi is only logged. To turn them on: docker compose exec dragoman python changes.py")
+        out.note("Changes are off: what you set in UniFi is only logged." + out.words["on"])
 
 
 def ago(seconds):
@@ -178,7 +209,7 @@ def main():
     try:
         look(folder, env, out)
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        out.bad(f"This could not be checked ({type(exc).__name__}).", "Read the log: `docker compose logs`.")
+        out.bad(f"This could not be checked ({type(exc).__name__}).", out.words["log"])
     if not out.todo:
         configure.show("\nNothing to put right.")
         return 0

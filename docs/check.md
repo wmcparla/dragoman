@@ -1,5 +1,7 @@
 # When something is not right
 
+*Next release:* [the web page](web.md#how-it-is-doing) shows the same, and keeps saying why when the agent cannot start.
+
 ```sh
 docker compose run --rm dragoman python check.py
 ```

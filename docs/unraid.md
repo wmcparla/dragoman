@@ -1,5 +1,8 @@
 # On Unraid
 
+*Next release:* dragoman has [a web page](web.md) for setup, settings and changes, so you need neither the fields nor the terminal. On a container you have: **Edit**, **Add another Path, Port, Variable**,
+a Variable `WEB_PORT` with the value `8480` and a Port `8480`, and **Apply**. Then open `http://<your server>:8480`.
+
 The template is [`unraid/dragoman.xml`](../unraid/dragoman.xml), and `ca_profile.xml` in the repository's root is what Unraid's Community
 Applications asks of a publisher. Both are read from the `main` branch.
 

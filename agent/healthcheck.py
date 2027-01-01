@@ -7,11 +7,12 @@ fails (exit 1) when the file is missing or older than HEARTBEAT_MAX_AGE seconds 
 the agent never got past its start; and when the heartbeat names a problem with the switch behind the agent (out of
 reach for longer than CISCO_STALE_MAX, its pinned identity refused). A controller that does not answer leaves the
 container healthy; the printed line (shown by `docker inspect`) says how the last inform went and when one was last
-answered.
+answered. With a web page (WEB_PORT) and no switch chosen yet there is no loop: healthy while the page answers.
 """
 
 import json
 import os
+import socket
 import sys
 import time
 
@@ -21,6 +22,15 @@ import envfile
 def main():
     state = os.environ.get("STATE_DIR", "/state")
     path = os.path.join(state, "heartbeat")
+    port = os.environ.get("WEB_PORT")
+    if port and not envfile.chosen(os.environ):
+        try:
+            socket.create_connection(("127.0.0.1", int(port)), 5).close()
+        except (OSError, ValueError, OverflowError) as exc:
+            print(f"waiting for setup, and the web page does not answer ({exc.__class__.__name__})")
+            return 1
+        print(f"waiting for setup on the web page, port {port}")
+        return 0
     # A process of its own, so the agent's settings file is read here too.
     in_file = envfile.read(os.path.join(state, envfile.NAME))[0].get("HEARTBEAT_MAX_AGE")
     try:

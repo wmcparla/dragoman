@@ -52,7 +52,16 @@ def change_lines(f):
     return ["- none: changes are " + ("on, and none was needed yet" if f.get("applies") else "off")]
 
 
-def write(f, answers):
+def test_lines(test):
+    """What the guided test on the web page saw (guided.py), or nothing without one."""
+    if not test:
+        return []
+    words = {"worked": "read back from the switch as right", "skipped": "not tried", "no": "did not arrive on the switch"}
+    return ["", "**Guided test on a port without a link:**",
+            *(f"- {what}: {words.get(test.get(key), 'not tried')}" for key, what in (("name", "the port's name"), ("vlan", "its VLANs"), ("back", "its VLANs put back; a port without a name keeps the new one" if test.get("left") else "both put back")))]
+
+
+def write(f, answers, test=None):
     """(title, body) in Markdown. The words from the switch went through facts.clean()."""
     model, firmware = (f.get("switch") or ["", ""])[:2]
     model, firmware = answers.get("model") or model or "(model?)", answers.get("firmware") or firmware or "(firmware?)"
@@ -73,12 +82,13 @@ def write(f, answers):
         "",
         "**Changes from UniFi that worked:**",
         *change_lines(f),
+        *test_lines(test),
         "",
         f"**Looks right in UniFi?** {answers.get('right') or '(not answered)'}",
         "",
         f"**Anything else:** {answers.get('odd') or '(not answered)'}",
         "",
-        "*Written by `report.py`.*"]
+        "*Written by dragoman (docs/report.md).*"]
     # Markdown joins lines that follow each other; two spaces at the end keep them apart.
     return f"Hardware report: {model} on {firmware}, {f['backend']} backend", "\n".join(
         l + "  " if l.startswith("**") else l for l in lines) + "\n"
@@ -90,14 +100,15 @@ def link(title, body):
     return url if len(url) <= LINK_MAX else None
 
 
+def questions(f):
+    """[(name, words)] to ask: what the switch does not say of itself, and what only its owner knows."""
+    return [(name, f"The switch's {name}") for i, name in enumerate(("model", "firmware")) if not (f.get("switch") or ["", ""])[i]] + list(QUESTIONS)
+
+
 def ask(f):
     out = {}
-    questions = list(QUESTIONS)
-    for i, name in reversed(list(enumerate(("model", "firmware")))):
-        if not (f.get("switch") or ["", ""])[i]:
-            questions.insert(0, (name, f"The switch's {name}"))
     print("Press Enter to skip a question. Leave out names, addresses and passwords: the report is public.\n")
-    for name, words in questions:
+    for name, words in questions(f):
         try:
             out[name] = answer(input(f"{words}:\n> "))
         except EOFError:

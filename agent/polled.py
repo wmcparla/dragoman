@@ -19,6 +19,7 @@ import time
 from backend import Backend
 import controller_api
 import lifecycle
+import live as page
 import pin
 import portcfg
 import seed
@@ -199,6 +200,7 @@ class PolledBackend(Backend, abc.ABC):
                     log.info("%s: cannot read the config of %s (%s); nothing sent", self.label, self.host, exc)
             self._said = str(exc)
             return None
+        page.config(os.path.dirname(self._pending_path), live, self.apply_enabled)
         want, notes = portcfg.parse(self._cfg, len(self.ports))
         want, silent = portcfg.left_alone(portcfg.limit(want, self.features, notes), live, self._cfg, spell_out=True)
         want, _ = portcfg.left_alone(self.fit(want, notes), live, self._cfg)     # again: fit() has defaults of its own

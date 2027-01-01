@@ -99,8 +99,9 @@ class Facts:
         ports.proven.clear()
         if not self.kept["reminded"] and (self.kept["changes"] or self.kept["clean"] >= REMIND_AFTER):
             self.kept["reminded"] = news = True
-            log.info("this switch works with dragoman so far. If you like, tell the project: `python report.py` in this container writes "
-                     "the report and shows it to you. Nothing is sent by itself (docs/report.md)")
+            log.info("this switch works with dragoman so far. If you like, tell the project: %s writes "
+                     "the report and shows it to you. Nothing is sent by itself (docs/report.md)",
+                     "the web page" if os.environ.get("WEB_PORT") else "`python report.py` in this container")
         if news or self._saved is None or now - self._saved >= SAVE_EVERY:
             self._save({**self.now, **self.kept, "adopted": body.get("default") is False,
                         "ports": ports_of(body.get("port_table") or []), "readings": readings_of(ports, body),

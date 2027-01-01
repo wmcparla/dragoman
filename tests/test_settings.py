@@ -399,7 +399,7 @@ class Image(unittest.TestCase):
     def test_dockerfile_runs_the_agent_and_its_health_check(self):
         with open(os.path.join(AGENT, "Dockerfile")) as fh:
             text = fh.read()
-        self.assertIn('CMD ["python", "dragoman.py"]', text)
+        self.assertIn('CMD ["python", "supervise.py"]', text)
         self.assertIn('CMD ["python", "healthcheck.py"]', text)
         self.assertRegex(text, r"FROM python:[\d.]+-slim-\w+@sha256:[0-9a-f]{64}")
         self.assertIn("USER 1000:1000", text)

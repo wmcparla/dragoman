@@ -7,6 +7,8 @@ Not affiliated with or endorsed by Synology Inc.
 
 One container manages one switch.
 
+*Next release:* with [the web page](web.md#starting-it) you need no terminal and no SSH: Container Manager > Project > Create, paste the Compose file from there, and set the switch up in the browser.
+
 ## Install
 
 1. **Prepare the switch** as [its guide](../README.md#does-it-work-with-my-switch) says, and take a backup of it. For an EdgeSwitch that is turning on SSH.

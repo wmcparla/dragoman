@@ -68,6 +68,8 @@ def merge(env, values, known):
     for name, value in values.items():
         if name == "STATE_DIR":
             errors.append("STATE_DIR: set it on the container; this file is in that folder")
+        elif name in ("WEB_PORT", "WEB_HOSTS"):
+            warnings.append(f"{name}: set it on the container; here it does nothing")
         elif not known(name):
             warnings.append(f"{name}: not a setting of this agent, ignored")
         elif env.get(name):
@@ -113,6 +115,12 @@ def general(env, known):
         else:
             env[own] = value
     return errors
+
+
+def chosen(env):
+    """Whether somebody has set this container up: a switch is named on it, or there is a settings file. `env` is the container's own."""
+    return bool(env.get("DEVICE_BACKEND") or env.get("SWITCH_TYPE") not in (None, "", "file") or
+                os.path.lexists(os.path.join(env.get("STATE_DIR") or "/state", NAME)))
 
 
 def own_name(kind, part):

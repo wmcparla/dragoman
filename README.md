@@ -13,7 +13,7 @@ clients next to your UniFi gear, and on [many switches](#does-it-work-with-my-sw
 > or code ([`NOTICE`](NOTICE)).
 
 [Does it work with my switch?](#does-it-work-with-my-switch) · [Before you start](#before-you-start) · [Quick start](#quick-start) ·
-[Unraid](docs/unraid.md) · [Synology](docs/synology.md) · [OpenWrt](docs/switch.md#installing) · [Features](docs/features.md) · [Help wanted](#help-wanted)
+[Unraid](docs/unraid.md) · [Synology](docs/synology.md) · [Web page](docs/web.md) · [OpenWrt](docs/switch.md#installing) · [Features](docs/features.md) · [Help wanted](#help-wanted)
 
 ## Does it work with my switch?
 
@@ -78,6 +78,8 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 Tested with UniFi Network 10.6 and 11.1 (self-hosted) and 11.2 (UDM Pro).
 
 ## Quick start
+
+*Next release:* set the switch up [in your browser](docs/web.md), without a terminal. Until then:
 
 You need a computer that is always on and runs Docker, such as a NAS or a small server. Three setups have a guide of their own:
 

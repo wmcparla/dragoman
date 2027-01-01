@@ -23,13 +23,13 @@ import portcfg
 
 EX_CONFIG = 78   # sysexits.h: configuration error
 # A variable with one of these prefixes that is not in SPEC is a typo or a leftover, never ignored silently.
-PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_")
+PREFIXES = ("DEVICE_", "SWITCH_", "PLC_", "CISCO_", "CISCO12_", "ROUTEROS_", "SWOS_", "TPLINK_", "ZYXEL_", "HORACO_", "RTLP_", "JUNOS_", "FASTIRON_", "EDGESWITCH_", "DELLOS6_", "SG200_", "SG300_", "SG350_", "SNMP_", "EDGEOS_", "GS348T_", "CATALYST_", "ARUBA1930_", "EPC_", "NETGEAR_", "MOBILITYEXPRESS_", "LINUXBRIDGE_", "CONTROLLER_", "HEARTBEAT_", "WEB_")
 
 
 class Setting(NamedTuple):
     name: str
     default: Optional[str]      # None: no default (unset means off, or required for its backend)
-    scope: str                  # "all", "real" (all but sim), a backend's name, or "image" (its health check)
+    scope: str                  # "all", "real" (all but sim), a backend's name, "image" (its health check) or "web" (the page)
     check: Optional[Callable]   # value -> None, or raises ValueError with the reason; None: any non-empty text
     doc: str
     secret: bool = False
@@ -222,6 +222,12 @@ def readable_file(v):
         raise ValueError("is not a readable file in the container (mount it)")
 
 
+def web_hosts(v):
+    for name in v.split(","):
+        if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?", name):
+            raise ValueError("must be host names with commas, like dragoman.example.com")
+
+
 # --- the settings ------------------------------------------------------------------------------------------------
 
 SPEC = [
@@ -305,6 +311,12 @@ SPEC = [
             "kept, whole, in `system_cfg.txt` (an access point's without the Wi-Fi passwords)."),
     Setting("HEARTBEAT_MAX_AGE", "300", "image", integer(30),
             "The health check fails when the agent's loop has not written its heartbeat for this many seconds."),
+    Setting("WEB_PORT", None, "web", integer(1, 65535),
+            "The port of the web page (`docs/web.md`): setup, how it is doing, settings, changes. Set it on the container, not in the "
+            "settings file. Without it there is no page, and no port is opened."),
+    Setting("WEB_HOSTS", None, "web", web_hosts,
+            "Names the web page may be opened by, beside IP addresses and local names, like `dragoman.example.com`; several with commas. "
+            "For a reverse proxy. Set it on the container.", empty_ok=True),
     # Controller REST access (seeding)
     Setting("CONTROLLER_URL", None, "real", None,
             "Optional REST access to the controller, to write the switch's own port settings into its device record "
@@ -876,7 +888,7 @@ BY_NAME = {s.name: s for s in SPEC}
 SCOPES = {"all": "all", "general": "most", "real": "all but sim", "sim": "sim", "cisco": "cisco", "routeros": "routeros",
           "swos": "swos", "swos_full": "swos_full", "swos_any": "swos, swos_full", "tplink": "tplink", "zyxel": "zyxel", "netgear_web": "netgear_web", "horaco": "horaco", "rtlplayground": "rtlplayground", "junos": "junos", "fastiron": "fastiron", "edgeswitch": "edgeswitch", "dellos6": "dellos6", "sg350": "sg350",
           "sg200": "sg200", "sg300": "sg300", "netgear_nsdp": "netgear_nsdp", "snmp": "snmp", "cisco12": "cisco12", "edgeos": "edgeos", "engenius": "engenius",
-          "mobilityexpress": "mobilityexpress", "linuxbridge": "linuxbridge", "homeplug": "homeplug", "image": "health check"}
+          "mobilityexpress": "mobilityexpress", "linuxbridge": "linuxbridge", "homeplug": "homeplug", "image": "health check", "web": "web page"}
 
 
 # --- checking ----------------------------------------------------------------------------------------------------
@@ -910,7 +922,7 @@ def validate(env):
 
     for s in SPEC:
         value = env.get(s.name)
-        runs = s.scope in ("all", "image", backend) or (s.scope == "real" and backend != "sim") \
+        runs = s.scope in ("all", "image", "web", backend) or (s.scope == "real" and backend != "sim") \
             or (s.scope == "swos_any" and backend in ("swos", "swos_full"))
         if value is None:
             if s.name in ("TPLINK_USER", "TPLINK_PW") and env.get("TPLINK_LOGIN_FILE"):

@@ -45,6 +45,7 @@ import cisco_lagmirror as lagmirror
 import identity
 import inform
 import lifecycle
+import live
 import mactimes
 import oneoff
 import rates
@@ -1052,6 +1053,7 @@ def main():
                 continue
             unbuilt.built()
             known.seen(ports, told)
+            live.ports(STATE_DIR, told)
             packet = inform.encode(body, MAC, snap["authkey"], FLAGS)
             url = snap["inform_url"]
             status, raw = post(url, packet)

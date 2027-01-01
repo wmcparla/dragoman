@@ -4,8 +4,8 @@
     docker compose exec dragoman python changes.py          # on, by questions
     docker compose exec dragoman python changes.py off
 
-It edits the settings file in the state folder and nothing else: it does not talk to the switch or to UniFi. What differs
-between the two comes from the agent, which writes it to pending.json (polled.py). A restart of the container puts it into effect.
+The web page (web.py) does the same with Setup, pending() and protecting(). It edits the settings file in the state folder and nothing
+else: it does not talk to the switch or to UniFi. What differs between the two comes from the agent, which writes it to pending.json (polled.py). A restart of the container puts it into effect.
 """
 
 import json
@@ -50,28 +50,32 @@ def read(path):
 
 
 def edit(text, values):
-    """The settings file with these settings, everything else as it was."""
+    """The settings file with these settings, everything else as it was. A value of None takes the setting out."""
     lines, left = text.split("\n"), dict(values)
     for i, line in enumerate(lines):
         name = line.lstrip().partition("=")[0]
         if name in values and not line.lstrip().startswith("#"):
-            lines[i] = f"{name}={values[name]}"
+            lines[i] = None if values[name] is None else f"{name}={values[name]}"
             left.pop(name, None)
+    lines = [line for line in lines if line is not None]
     while lines and not lines[-1]:
         lines.pop()
-    return "\n".join(lines + [f"{k}={v}" for k, v in left.items()]) + "\n"
+    return "\n".join(lines + [f"{k}={v}" for k, v in left.items() if v is not None]) + "\n"
 
 
 class Setup:
     """The settings file of this container."""
 
-    def __init__(self, folder, container):
+    def __init__(self, folder, container, page=False):
+        """For the `page`, a file that is not there yet is an empty one, which save() makes, and every kind of switch will do."""
         self.folder, self.path, self.container = folder, os.path.join(folder, envfile.NAME), container
         try:
             with open(self.path, encoding="utf-8", newline="") as fh:
                 self.text = fh.read()
         except FileNotFoundError:
-            raise Quit(f"There is no {self.path}. The settings are on the container itself: set the ..._APPLY setting there, as the guide says.") from None
+            if not page:
+                raise Quit(f"There is no {self.path}. The settings are on the container itself: set the ..._APPLY setting there, as the guide says.") from None
+            self.text = ""
         except (OSError, UnicodeDecodeError) as exc:
             raise Quit(f"{self.path} cannot be read ({type(exc).__name__}).") from None
         self.env = envfile.parse(self.text)[0]
@@ -80,19 +84,25 @@ class Setup:
                 self.env[name] = value
         errors = envfile.general(self.env, settings.BY_NAME.__contains__)
         self.kind = self.env.get("DEVICE_BACKEND")
-        if errors or self.kind not in envfile.PREFIX:
+        if page and not errors:
+            self.kind = self.kind or "sim"
+        elif errors or self.kind not in envfile.PREFIX:
             raise Quit("This command does not know this kind of switch. Its guide says how to turn changes on.")
-        self.guide = f"{configure.DOCS}/{next((s[2] for s in configure.SWITCHES if s[1] == self.kind), self.kind)}.md"
+        self.guide = f"{configure.DOCS}/{next((s[2] for s in configure.SWITCHES if s[1] == self.kind), self.kind if self.kind in envfile.PREFIX else 'deploy')}.md"
 
     def name(self, part):
-        name = envfile.own_name(self.kind, part)
+        name = envfile.own_name(self.kind, part) if self.kind in envfile.PREFIX else None
         return name if name in settings.BY_NAME else None
 
     def save(self, values):
         for name in values:
-            if self.container.get(name) and self.container[name] != values[name]:
+            there = self.container.get(name) or self.container.get(envfile.general_name(self.kind, name) or "")
+            if there and there != values[name]:
                 raise Quit(f"{name} is set on the container itself, and that one counts. Change it there.")
         text = edit(self.text, values)
+        bad = [name for name, value in values.items() if value is not None and not str(value).isprintable()]
+        if bad:          # a line break would make a setting of its own
+            raise Quit(f"{', '.join(bad)}: a value cannot have a line break or a control character")
         found = {**read(os.path.join(self.folder, "device.json")).get("settings", {}), **self.env, **values}
         errors = settings.validate({k: v for k, v in found.items() if isinstance(v, str)})[0]
         if errors:
@@ -102,25 +112,34 @@ class Setup:
         os.replace(self.path + ".tmp", self.path)
 
 
+def pending(folder):
+    """{"differs": in plain words, "held", "refused"} as the agent compared them last, or None when that is not known."""
+    seen = read(os.path.join(folder, polled.PENDING))
+    if not isinstance(seen.get("time"), (int, float)) or time.time() - seen["time"] > FRESH:
+        return None
+    return {"differs": [plain(str(w)) for w in seen.get("differs") or []], "held": bool(seen.get("held")),
+            "refused": [str(w) for w in seen.get("refused") or []]}
+
+
 def differences(setup):
     """Say what turning changes on would do at once, and stop where it should wait."""
-    seen = read(os.path.join(setup.folder, polled.PENDING))
-    if not seen or time.time() - seen.get("time", 0) > FRESH:
+    seen = pending(setup.folder)
+    if seen is None:
         show("  ?  What differs between UniFi and the switch is not known. Look in the log for lines with \"wanted\" or \"would send\".")
         if not yes("     Go on without", "n"):
             raise Quit("Nothing was changed.")
         return
-    words = [plain(str(w)) for w in seen.get("differs") or []]
+    words = seen["differs"]
     if not words:
         show("  ok UniFi and the switch agree. Nothing is changed until you change something in UniFi.")
         return
-    held = seen.get("held")
+    held = seen["held"]
     show("  !  UniFi and the switch do not agree yet:" if held else "  !  These would be changed on the switch at once:")
     for w in words[:SHOWN]:
         show(f"       {w}")
     if len(words) > SHOWN:
         show(f"       and {len(words) - SHOWN} more, in the log")
-    for w in seen.get("refused") or []:
+    for w in seen["refused"]:
         show(f"     It would refuse them all: {w}")
     if held:
         show("     Until they agree, dragoman changes nothing, and UniFi says that it is waiting for the switch. Set these ports in UniFi as the\n"
@@ -129,23 +148,34 @@ def differences(setup):
         raise Quit("Nothing was changed.")
 
 
-def way_in(setup):
-    """The ports that must never change, for a setting that has them."""
+def uplink_of(setup):
     uplink = setup.env.get(setup.name("UPLINK") or "")
     if not uplink or uplink == "0":
         raise Quit(f"First name the port that leads to your router: {setup.name('UPLINK')} in {setup.path}. dragoman protects it.")
-    show(f"  ok The port to your router is {uplink}. dragoman never cuts it off.")
+    return uplink
+
+
+def protecting(setup, port):
+    """The setting that protects `port` too, by which this computer reaches the switch; empty when it is protected already."""
     protect = setup.name("PROTECT")
-    if yes(f"  ?  Does the computer that runs dragoman reach the switch through port {uplink}", "y"):
-        return {}
-    show("     Then a change to its own port could cut it off for good.")
     if not protect:
         raise Quit(f"Nothing was changed. Read first: {setup.guide}")
-    port = ask("     Which port is it plugged into", configure.number(999))
     have = setup.env.get(protect) or ""
     if port in portcfg.port_numbers(have):
         return {}
     return {protect: f"{have},{port}" if have else str(port)}
+
+
+def way_in(setup):
+    """The ports that must never change, for a setting that has them."""
+    uplink = uplink_of(setup)
+    show(f"  ok The port to your router is {uplink}. dragoman never cuts it off.")
+    if yes(f"  ?  Does the computer that runs dragoman reach the switch through port {uplink}", "y"):
+        return {}
+    show("     Then a change to its own port could cut it off for good.")
+    if not setup.name("PROTECT"):
+        protecting(setup, 0)     # says so
+    return protecting(setup, ask("     Which port is it plugged into", configure.number(999)))
 
 
 def turn_on(setup):
