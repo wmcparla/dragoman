@@ -21,6 +21,7 @@ from iosxe_power import PowerCLI, PowerError
 log = logging.getLogger("dragoman.iosxe_poe")
 
 CYCLE, COOLDOWN = 5, 60     # seconds without power, minimum interval after a cycle
+DIRECT_WINDOW = 120        # seconds from direct cycle intent to verified delivery, including restarts
 EEM_WINDOW = 120           # seconds from intent to verified delivery, across agent restarts
 EEM_CLOCK_SLOP = 5         # seconds allowed for sampling the switch clock
 COMMAND_KEYS = {"_type", "cmd", "port", "port_idx", "device_id", "time", "datetime", "_id", "server_time_in_utc"}
@@ -512,6 +513,9 @@ class IosXePoeBackend(ControllerGuard, snmp.SnmpBackend):
                     # The switch owns both transitions. From this point a
                     # timeout or process restart only permits observation.
                     note.update(phase="checking", eem=True, before=before, uptime=uptime, ack=False)
+                else:
+                    # Older down records cannot prove that Auto was never sent.
+                    note["restore_once"] = True
                 self._save(note)
                 prepared = note
                 if self.eem:
@@ -543,6 +547,38 @@ class IosXePoeBackend(ControllerGuard, snmp.SnmpBackend):
         except Exception as exc:
             log.warning("IOS XE power cycle port %d: %s", port, reason(exc))
 
+    def _direct_check(self, note):
+        if self._pending() != note or not 0 <= time.time() - note["time"] <= DIRECT_WINDOW:
+            raise Refused("changed or expired direct cycle needs manual review")
+
+    def _direct_restore(self, note, waited):
+        """Only a new down record can authorise one Auto. Consume that permission
+        durably before transmission, even if the SSH reply never reaches us."""
+        if note.get("restore_once") is not True:
+            raise Refused("unconfirmed previous recovery needs manual review")
+        if not waited:
+            remaining = CYCLE - (time.time() - note["time"])
+            if remaining > 0:
+                time.sleep(remaining)
+        self._direct_check(note)
+        n = note["port"]
+        p = self._live(n)[n]
+        if p.identity != note.get("identity") or self.cli.read(p.name) != p.mode:
+            raise Refused("cannot verify the port for power recovery")
+        checking = dict(note, phase="checking", restore_once=False)
+
+        def consume():
+            self._direct_check(note)
+            self._save(checking)
+            self._read_t = 0
+            self._direct_check(checking)   # A slow fsync may outlive the permission.
+
+        if p.mode == "off":
+            self.cli.set_mode(p.name, "off", "auto", guard=consume)
+        else:
+            consume()
+        return checking
+
     def _restore(self, waited=False):
         """If the previous connection broke after switching off, only restore the very same port.
         After auto reads back, wait for delivery without overriding a subsequent manual change."""
@@ -566,20 +602,10 @@ class IosXePoeBackend(ControllerGuard, snmp.SnmpBackend):
                             target.pse, "auto", False)
             if expected.identity != note.get("identity"):
                 raise Refused("pinned mapping changed during recovery")
-        if not waited and note["phase"] == "down":
-            # A restart can fall between the SSH write and the normal pause.
-            remaining = CYCLE - (time.time() - note["time"])
-            if remaining > 0:
-                time.sleep(remaining)
         if note["phase"] == "down":
-            p = self._live(n)[n]
-            if p.identity != note.get("identity") or self.cli.read(p.name) != p.mode:
-                raise Refused("cannot verify the port for power recovery")
-            if p.mode == "off":
-                self.cli.set_mode(p.name, "off", "auto")
-            note["phase"] = "checking"
-            self._save(note)
-            self._read_t = 0
+            note = self._direct_restore(note, waited)
+        if not self.eem:
+            self._direct_check(note)
         if target:
             # The watt meter and learned MAC can lag Auto by several polls. From
             # checking onwards, even after restart, use only a fresh SNMP read.
@@ -607,7 +633,9 @@ class IosXePoeBackend(ControllerGuard, snmp.SnmpBackend):
             if p.identity != note.get("identity") or not confirm_delivery(self.client, p):
                 return
             self._read_t = 0
-        if self._pending() != note:
+        if not self.eem:
+            self._direct_check(note)
+        elif self._pending() != note:
             raise Refused("cycle record changed during delivery check")
         self._save(dict(note, phase="done", time=time.time()))
         log.info("IOS XE PoE port %d: power delivery verified", n)

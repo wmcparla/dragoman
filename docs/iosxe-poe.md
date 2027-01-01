@@ -182,13 +182,17 @@ and the port before intervening. A stalled or unreachable switch can still preve
 ## Interruption and rollback
 
 Keep the state directory private, writable and persistent. Before a cycle cuts power, the agent records the
-pinned target in `iosxe-poe-cycle.json`. During recovery the direct CLI transport can restore Auto only with cycle permission on
-the same host, key and physical port. A pinned cycle also requires the original endpoint pin and mapping.
-After Auto is observed the agent checks delivery without repeating the write. With a pinned device,
-the journal stays in `checking` until the watt reading is positive, the links are up and the switch has
-relearned the original MAC as the port's only client. Later agent ticks repeat only SNMP reads for this check.
-A slow meter or a device still booting does not trigger another cut. A pending cycle blocks further
-changes. A missing or unreadable state directory can defeat recovery.
+target in `iosxe-poe-cycle.json`. The direct CLI transport has 120 seconds from that record to restore
+Auto and verify delivery, including time spent restarting. Recovery requires cycle permission on the same
+host, key and physical port. A pinned cycle also requires the original endpoint pin and mapping.
+
+The direct transport records a single permission to restore Auto in the `down` phase. If the port is
+still Off, the agent saves `checking` before sending Auto. A crash at that point or a lost reply leaves
+only SNMP checks, so the device may need manual recovery. The agent also enters `checking` if the port is
+already on Auto. A pinned device must draw positive power, both links must be up and the switch must
+relearn the original MAC as the port's only client. A slow meter or a device still booting never triggers
+another cut. An expired cycle or an older `down` record without a single-use permission requires manual
+review. A pending cycle blocks further changes. A missing or unreadable state directory can defeat recovery.
 
 If a cycle stalls, stop competing changes. Verify the original port and power profile from the console.
 If intervention is necessary, stop the writer, inspect the running configuration and restore the recorded

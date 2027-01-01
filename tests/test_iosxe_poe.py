@@ -316,6 +316,85 @@ class PowerTest(unittest.TestCase):
         self.assertIsNone(self.b._pending())
         self.assertEqual(len(self.sw.writes), 2)
 
+    def test_direct_restore_lost_reply_and_later_manual_off_never_resend_auto(self):
+        self.assertIs(self.b.apply(ON), True)
+        write = self.sw.set_mode
+
+        def lost(name, expected, desired, **kwargs):
+            write(name, expected, desired, **kwargs)
+            if desired == "auto":
+                self.assertEqual(self.b._pending()["phase"], "checking")
+                self.sw.mode(name, "off")   # The operator turns it off again before the next poll.
+                raise TimeoutError
+
+        with mock.patch.object(self.sw, "set_mode", side_effect=lost):
+            self.b.command(cycle())
+        b = self.make()
+        b.tick()
+        b.tick()
+        self.assertEqual(self.sw.writes, [(NAME, "auto", "off"), (NAME, "off", "auto")])
+        self.assertEqual(b._pending()["phase"], "checking")
+        self.sw.mode(NAME, "auto")
+        b.tick()
+        self.assertIsNone(b._pending())
+
+    def test_direct_restore_crash_after_journal_before_send_is_observe_only(self):
+        self.assertIs(self.b.apply(ON), True)
+        write = self.sw.set_mode
+
+        def interrupted(name, expected, desired, **kwargs):
+            if desired == "auto":
+                kwargs["guard"]()
+                raise ConnectionError
+            write(name, expected, desired, **kwargs)
+
+        with mock.patch.object(self.sw, "set_mode", side_effect=interrupted):
+            self.b.command(cycle())
+        b = self.make()
+        b.tick()
+        self.assertEqual(b._pending()["phase"], "checking")
+        self.assertEqual(self.sw.writes, [(NAME, "auto", "off")])
+
+    def test_direct_restore_checks_durable_permission_and_deadline_before_sending(self):
+        clock = self.patch("iosxe_poe.time.time", return_value=1900000000)
+        self.assertIs(self.b.apply(ON), True)
+        save = self.b._save
+
+        def slow(note):
+            save(note)
+            if note["phase"] == "checking":
+                clock.return_value += iosxe_poe.DIRECT_WINDOW + 1
+
+        with mock.patch.object(self.b, "_save", side_effect=slow):
+            self.b.command(cycle())
+        b = self.make()
+        b.tick()
+        self.assertIn("manual review", b.problem())
+        self.assertEqual(b._pending()["phase"], "checking")
+        self.assertEqual(self.sw.writes, [(NAME, "auto", "off")])
+
+    def test_direct_restore_rejects_legacy_down_and_expired_permission(self):
+        clock = self.patch("iosxe_poe.time.time", return_value=1900000000)
+        self.assertIs(self.b.apply(ON), True)
+        self.sleep.side_effect = lambda _: setattr(self.sw, "down", True)
+        self.b.command(cycle())
+        self.sw.down, self.sleep.side_effect = False, None
+        down = self.b._pending()
+        self.assertEqual(down["phase"], "down")
+        legacy = down.copy()
+        del legacy["restore_once"]
+        self.b._save(legacy)
+        b = self.make()
+        b.tick()
+        self.assertIn("manual review", b.problem())
+        self.b._save(down)
+        clock.return_value += iosxe_poe.DIRECT_WINDOW + 1
+        b = self.make()
+        b.tick()
+        self.assertIn("manual review", b.problem())
+        self.assertEqual(b._pending(), down)
+        self.assertEqual(self.sw.writes, [(NAME, "auto", "off")])
+
     def test_idle_cannot_restore_or_cut_power_over_the_direct_transport(self):
         self.assertTrue(self.b.apply(ON))
         self.sleep.side_effect = lambda _: setattr(self.sw, "down", True)
