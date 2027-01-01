@@ -192,6 +192,19 @@ class PushTest(unittest.TestCase):
         self.assertEqual(self.sent[-1], "<commit-configuration/>")
         self.assertIs(self.b.apply(cfg()), True)
 
+    def test_a_dry_run_ends_the_hold_and_says_what_that_means(self):
+        self.now = self.after
+        for apply, words in (("0", "whatever differs by then is sent at once"), ("1", "applying from now on")):
+            with self.subTest(apply=apply), tempfile.TemporaryDirectory() as folder, \
+                    mock.patch.dict(os.environ, {"JUNOS_APPLY": apply, "FIRST_PUSH": "hold"}):
+                b = junos.JunosBackend(folder)
+                b._session = lambda: FakeSession(self.answers, self.sent)
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    self.assertIs(b.apply(cfg()), True)
+                self.assertIn(words, "\n".join(logs.output))
+                self.assertFalse(b.first.held)
+        self.assertFalse([x for x in self.sent if "load-configuration" in x])
+
     def test_a_refused_commit_is_discarded(self):
         self.answers["<confirmed/>"] = junos.RpcError("no")
         self.assertIs(self.b.apply(cfg()), False)

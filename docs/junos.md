@@ -1,8 +1,8 @@
 # Juniper backend
 
-> **Showing works on two real EX2300-C-12P and one EX3400-24P. Changing is a starting point, done on a virtual Juniper only.** Reading and configuring ran against a vQFX (Junos 19.4R1) with
-> working ports, the configuration side also through a UniFi Network 10.6.109 lab controller. The two EX2300-C-12P ran in dry run
-> and the EX3400-24P read-only (below). Field names may differ on other models and releases. Start in dry run, on a switch whose
+> **Showing works on two real EX2300-C-12P and one EX3400-24P. Of the changes, VLANs have been set on the two EX2300-C-12P; the
+> rest was done on a virtual Juniper only** (a vQFX, Junos 19.4R1), and the EX3400-24P ran read-only
+> ([what is proven](#proven-and-not)). Field names may differ on other models and releases. Start in dry run, on a switch whose
 > loss you can afford and that you can reach over its console, and report what you see.
 
 `DEVICE_BACKEND=junos` puts a Juniper EX or QFX behind the controller, over NETCONF. It needs the ELS command line
@@ -16,6 +16,16 @@ A login for the agent, and NETCONF:
     set system services netconf ssh
     set system login user dragoman class super-user authentication plain-text-password
     commit
+
+`super-user` may do everything. A narrower class was enough on two EX2300-C-12P (Junos 18.2 and 20.4) for all readings but PoE, which
+was not tried, and for VLAN changes:
+
+    set system login class dragoman-write permissions [ view view-configuration configure ]
+    set system login class dragoman-write allow-configuration-regexps [ "interfaces .*" "vlans .*" "protocols rstp .*" "protocols layer2-control .*" ]
+    set system login user dragoman class dragoman-write
+
+The switch then refuses anything else, such as a change to its routes or host name. Reset Stats and Restart were not tried with it
+and probably need more permissions. For a dry run, a class with `permissions [ view view-configuration ]` is enough.
 
 Manage the switch through its management port (`me0`, `em0` or `vme`) if you can: then nothing the agent changes on a
 port can cut off its own access.
@@ -64,6 +74,12 @@ VLAN has no equivalent in UniFi and must be set by hand on one side.
 A port BPDU guard shut opens again when guard is turned off for it in the controller, or with `clear error bpdu interface`
 on the switch. The controller's Re-enable does not reach it: that needs loop protection, which this backend does not have.
 A switch-wide `protocols rstp bpdu-block-on-edge` is not read, so its ports look unguarded here.
+
+**A trunk with `vlan members all` gets a list instead.** UniFi has no "all": a port that allows every network is sent as the list of
+your networks. When that leaves out no VLAN the switch has, it counts as harmless and is sent with the first change, the uplink
+included, even with `FIRST_PUSH=hold`. Nothing is cut off by it, but a VLAN you make on the switch later is not carried
+on that trunk until it is a network in UniFi too, and adding it to the trunk by hand is put back (Drift, below). Make the network in
+UniFi first. No setting leaves one port's VLANs alone.
 
 Setting something back to its default in the controller undoes it on the switch; a VLAN the agent made stays defined.
 The rest of the configuration stays as it is. The factory's DHCP client on a port is removed when the port becomes a
@@ -147,10 +163,17 @@ UniFi Network 11.2.51, each behind a UniFi switch: adoption; reading the ports (
 seeding the controller from the switch; the switch drawn on its parent's port once `service_mac` was sent; and each UniFi
 neighbour's port ID (`Port N`) read from `get-lldp-interface-neighbors`.
 
+On the same two switches with `JUNOS_APPLY=1` (dragoman 0.26.0), managed over their own uplink with the narrower login class above:
+the VLANs they lacked were made, the uplink's `vlan members all` became a list (31 lines on the 20.4 one, and management stayed up), and the
+VLAN of an access port was changed on copper ports (18.2) and on an SFP+ port (20.4). Every change was confirmed on
+the switch, and the next comparisons found nothing to change. From sending to confirmed, two lines took 22 s on 18.2 and 54 s on 20.4, and 31 lines took 48 s on 20.4.
+If a change on your switch is not confirmed in time, raise `JUNOS_ROLLBACK`.
+
 On a physical EX3400-24P, Junos 24.4R1-S3.6, with `JUNOS_READ_ONLY=1` and `JUNOS_POE=1`, through UniFi OS Server 6.0.24 with
 UniFi Network 11.1.65: PoE and watts per port; port speeds; and the members of link aggregations marked. The VLAN columns showed
 UniFi's defaults, as expected when it is offered no VLANs.
 
-Not proven: any change on a physical switch; static aggregations on a physical switch; that BPDU guard cuts the link (the vQFX reported the error and left the port up);
-half duplex, and changes on copper ports or on Junos releases other than 19.4. Versions up to 0.12.0 showed no spanning-tree role or state on
+Not proven: on a physical switch, any change but those above (port names, ports turned off, spanning tree, BPDU guard, Reset Stats, Restart) and Junos undoing one that was
+not confirmed; static aggregations on a physical switch; that BPDU guard cuts the link (the vQFX reported the error and left the port up);
+half duplex, and changes on Junos releases other than 18.2, 19.4 and 20.4. Versions up to 0.12.0 showed no spanning-tree role or state on
 any port, because this Junos names those fields differently.

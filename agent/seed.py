@@ -48,6 +48,12 @@ def policy():
     return value
 
 
+def released(applying):
+    """What the end of the hold means, for the log: a dry run ends it too, and sends nothing."""
+    return "applying from now on" if applying else \
+        "nothing is sent in a dry run, but once changes are on, whatever differs by then is sent at once"
+
+
 def same_controller(url, inform_url):
     """True when two inform URLs reach the same controller: same port, and host names that resolve to a common
     address ("controller" and the controller's own address both name it)."""

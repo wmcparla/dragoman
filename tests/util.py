@@ -4,6 +4,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "agent"))
+
+import settings  # noqa: E402
+
+# The tests set what they need. Where a configured agent's settings are in the environment, they would count too.
+for _name in settings.BY_NAME:
+    os.environ.pop(_name, None)
+
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 
 

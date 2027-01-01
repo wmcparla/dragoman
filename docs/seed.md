@@ -35,6 +35,11 @@ In a dry run (`_APPLY=0`) the config counts as taken, held or not: nothing is se
 Provisioning, "Getting Ready" in the app, for good. The log still says what differs. When changes are turned on, the agent no longer reports that config:
 Network 11.1.65 then shows Provisioning until it matches, 10.6.109 as soon as something is changed on the switch in UniFi.
 
+**A dry run ends the hold too**, once the controller's config matches the switch. From then on you can change a port in UniFi
+and see in the log what would be sent; while held, seeding would set it back to what the switch has. So when changes are turned on,
+whatever differs by then is sent at once. `python changes.py` ([`changes.md`](changes.md)) lists it and asks first; if you set `_APPLY=1` by
+hand, look for "nothing to change" in the log before you do.
+
 Once a config passes, the hold ends for good (`first-push.json` in the state directory) and the harmless lines are
 pushed; from then on the controller's configs are applied as always. That push is worked out from the running
 config alone, not from the applied record of an earlier adoption: the record names VLANs, port-channels and SPAN

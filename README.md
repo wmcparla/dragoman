@@ -128,7 +128,7 @@ Setup is new, and has run on virtual and emulated switches only so far. [Tell us
 
 **Does yours work, or not?** [Tell us](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md): that is how an Early
 becomes a Yes. [`report.py`](docs/report.md) writes the report for you. We most want to hear from owners of a Cisco SG350 or a Catalyst 3650,
-and of a Juniper that UniFi may change.
+and of a Juniper on which you change more than VLANs.
 
 **Want to add a switch, or finish one?** [`CONTRIBUTING.md`](CONTRIBUTING.md) lists what each one needs. Report security problems
 [privately](SECURITY.md), not in an issue.

@@ -975,8 +975,8 @@ class CiscoBackend(Backend):
             self.first.release()
             self._held_seen = self._seed_notes = None
             n = sum(map(len, found.values()))
-            log.info("first push: the controller's config matches %s (harmless differences: %d); applying from now "
-                     "on", self.host, n)
+            log.info("first push: the controller's config matches %s (harmless differences: %d); %s", self.host, n,
+                     seed.released(self.apply_enabled))
             # Pushed against the live config alone: the applied record from an earlier adoption would add removals
             # (VLANs, port-channels and SPAN sessions it made) that the check above never saw.
             return self._reconcile(desired, (running, vlans), record={})
