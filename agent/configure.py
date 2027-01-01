@@ -283,7 +283,7 @@ Done: compose.yaml, and state/ with the settings and the password. Keep state/ p
 """
      dragoman then copies its port settings there. The log says what it wrote, and what it could not.""" if copied else ""}
 
-Its web page is at port {PAGE_PORT} of this computer: how it is doing, its settings, and changes on or off. The commands do the same.
+Its web page is at port {PAGE_PORT} of this computer: its status, its settings, and changes on or off. The commands do the same.
 
 Nothing on the switch is changed until you turn changes on, once it looks right in UniFi{":  docker compose exec dragoman python changes.py" if envfile.own_name(kind, "APPLY") in settings.BY_NAME else "; this kind is only shown"}
 When something is not right:  docker compose run --rm dragoman python check.py

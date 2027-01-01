@@ -222,7 +222,7 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_UPGRADE_SILENCE` | `90` | all | Seconds of silence for an accepted upgrade (the heartbeat goes on meanwhile). |
 | `DEVICE_CFG_HISTORY` | `0` | all | How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for comparing versions; `0` keeps none (older copies are deleted at start). The current config is always kept, whole, in `system_cfg.txt` (an access point's without the Wi-Fi passwords). |
 | `HEARTBEAT_MAX_AGE` | `300` | health check | The health check fails when the agent's loop has not written its heartbeat for this many seconds. |
-| `WEB_PORT` | unset | web page | The port of the web page (`docs/web.md`): setup, how it is doing, settings, changes. Set it on the container, not in the settings file. Without it there is no page, and no port is opened. |
+| `WEB_PORT` | unset | web page | The port of the web page (`docs/web.md`): setup, status, settings, changes. Set it on the container, not in the settings file. Without it there is no page, and no port is opened. |
 | `WEB_HOSTS` | unset | web page | Names the web page may be opened by, beside IP addresses and local names, like `dragoman.example.com`; several with commas. For a reverse proxy. Set it on the container. |
 | `CONTROLLER_URL` | unset | all but sim | Optional REST access to the controller, to write the switch's own port settings into its device record after an adoption (`docs/seed.md`): `https://<console>` or a self-hosted controller's `https://<host>:8443`. |
 | `CONTROLLER_API_KEY` | unset | all but sim | A UniFi OS console's API key; or `CONTROLLER_USER` + `CONTROLLER_PASS`. Keep it in an env file. |

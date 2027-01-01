@@ -312,7 +312,7 @@ SPEC = [
     Setting("HEARTBEAT_MAX_AGE", "300", "image", integer(30),
             "The health check fails when the agent's loop has not written its heartbeat for this many seconds."),
     Setting("WEB_PORT", None, "web", integer(1, 65535),
-            "The port of the web page (`docs/web.md`): setup, how it is doing, settings, changes. Set it on the container, not in the "
+            "The port of the web page (`docs/web.md`): setup, status, settings, changes. Set it on the container, not in the "
             "settings file. Without it there is no page, and no port is opened."),
     Setting("WEB_HOSTS", None, "web", web_hosts,
             "Names the web page may be opened by, beside IP addresses and local names, like `dragoman.example.com`; several with commas. "
