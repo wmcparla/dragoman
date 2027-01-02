@@ -26,8 +26,8 @@ others):
 To see what the agent makes of a switch before installing anything, copy the binary to `/tmp` (RAM: gone after a reboot)
 and run `/tmp/dragoman-switch -probe`, which changes nothing.
 
-**Room.** The binary takes about 1.5 MB of an image. On a board with 16 MB of flash or less check the image's size, or the
-free space `-probe` prints, first.
+**Room.** The binary takes about 1.8 MB of an image, or about 3 MB of the overlay when copied onto a running
+switch. On a board with 16 MB of flash or less check the image's size, or the free space `-probe` prints, first.
 
 With the OpenWrt build system or the Image Builder, put the files under the build's `files/` directory, which is
 copied onto the image's root as it is:

@@ -68,7 +68,8 @@ For a switch that already runs OpenWrt:
    in the controller. The SKS8300-8X runs as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
    ("Adoption", below). `uplink` is the port toward the controller: it must be right, as it is what the agent protects,
    and with DHCP snooping (on by default in UniFi) the only port DHCP servers are heard on.
-3. **Room.** The binary takes about 1.5 MB of an image. Many of these boards have 16 MB of flash in all or less.
+3. **Room.** The binary takes about 1.8 MB of an image, or about 3 MB of the overlay when copied on. Many of these
+   boards have 16 MB of flash in all or less.
 4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
    interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
    and have to be changed first. A section that clashes and is not in the agent's takeover list ("Takeover", below) makes it refuse the config and name the section.
@@ -898,9 +899,9 @@ From `switch/`, with Go 1.27:
 
 For another processor change `GOARCH`: `mips` and `mipsle` with `GOMIPS=softfloat`, `arm` with `GOARM=7`
 (`GOARM=7,softfloat` without an FPU), `arm64`. OpenWrt builds
-all four Realtek families as big-endian MIPS (`mips`). The stripped binary is 4.5 to 5.4 MB; in an image's compressed
-root file system it takes about 1.5 MB, copied onto a running switch about the same of the overlay (JFFS2 compresses less
-well: 2 to 2.5 MB). Many boards have 16 MB of flash in all, 7 to 15.5 MB of it for OpenWrt and its settings: `-probe` prints what is free.
+all four Realtek families as big-endian MIPS (`mips`). The stripped binary is 6.4 MB (v0.30.0); by
+estimate it takes about 1.8 MB in an image's compressed root file system, and about 3 MB of the overlay when copied onto a running
+switch (JFFS2 compresses less well). Many boards have 16 MB of flash in all, 7 to 15.5 MB of it for OpenWrt and its settings: `-probe` prints what is free.
 
 CI runs the same (`.github/workflows/ci.yml`, job `switch`). The tests need no
 switch: ports and features are found on fake `/sys` trees and a model of the driver, the first switch's inform and
@@ -1031,6 +1032,14 @@ Reddit on 2026-12-31, with v0.26.0 on an OpenWrt snapshot (r39946-396cb9911d, ke
 - The driver took `isolation`, `storm_control`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`,
   `loop_protection`, `port_security`, `dot1x` and `acl`; `igmp_snooping` and `jumbo` (MTU up to 12258) were on too. **None of them was measured.**
 - `storm_multicast`, `storm_unicast`, `mac_acl`, `edge_ports` and `port_stp` were off, as expected without our driver and ustpd patches.
+
+**GoodTop GT-SWTXG8F3M**: RTL9303 rev B, eight SFP+ cages, 16 MB flash, 128 MB RAM. OpenWrt has no image of its own for it: its owner runs
+the one for the GT-SWTXG8FM (`goodtop_gt-swtxg8fm`), a nearly identical switch. **Probed only, not adopted yet** (issue #337, 2027-01-02):
+`-probe -test-features` of v0.30.0 on the same OpenWrt snapshot, without our patches.
+
+- The ports, their speeds, the bridge and the temperature were right.
+- The driver took and refused the same features as on the SKS8300-8X. None of them was measured.
+- 5.4 MB of the overlay was free, with LuCI in the image.
 
 ## Checked in a virtual machine
 
