@@ -1,6 +1,6 @@
 # Setting up by questions
 
-*Next release:* [the web page](web.md#setting-up) asks the same in the browser, without a terminal.
+[The web page](web.md#setting-up) asks the same in the browser, without a terminal.
 
 Make a new, empty folder for the switch, and run this in it:
 
@@ -19,7 +19,7 @@ First prepare the switch as [its guide](../README.md#does-it-work-with-my-switch
 4. **your controller's address**, and checks that a UniFi controller answers there
 5. **whether dragoman may copy the switch's port settings into UniFi**, below
 
-Then it writes `compose.yaml` and the folder `state`, and says how to start. From the next release on the container has [a web page](web.md) at port 8480; for another switch on the
+Then it writes `compose.yaml` and the folder `state`, and says how to start. The container has [a web page](web.md) at port 8480; for another switch on the
 same computer, change the first 8480 in its `compose.yaml`, or delete the lines with `WEB_PORT` and `ports` to have none. It only reads from the switch, writes nothing until every question is
 answered, and never touches a setup that is already in the folder. Changes are off: the container shows the switch, and logs what it would do. [Turning them on](changes.md) is a command too, and [another](check.md) says what is
 wrong when something is.
