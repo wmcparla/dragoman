@@ -301,7 +301,7 @@ SPEC = [
             "and `igmp-snooping`; a Dell those of `docs/dellos6.md`, \"What it sets\"; the others nothing.",
             empty_ok=True),
     Setting("DEVICE_VLANS_OFF", None, "real", vlan_list,
-            "VLAN ids or ranges the agent leaves alone on switch backends (`cisco` and `PolledBackend` switches; not `edgeos` or `homeplug`) (e.g. `4094`, `100,4090-4094`): not copied into UniFi, never removed from a port, and any port whose native VLAN is one of them is left as it is on the switch (`docs/seed.md`).",
+            "VLAN ids or ranges the agent leaves alone on all switch backends except `edgeos` and `homeplug` (e.g. `4094`, `100,4090-4094`): not copied into UniFi, never removed from a port, and any port whose native VLAN is one of them is left as it is on the switch (`docs/seed.md`).",
             empty_ok=True),
     Setting("FIRST_PUSH", "hold", "real", choice("hold", "apply"),
             "`hold`: the controller's first config after an adoption is applied only once it matches the switch; "

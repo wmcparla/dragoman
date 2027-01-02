@@ -424,8 +424,10 @@ def live_base(desired, running_text, vlan_text, record, found=None, off=frozense
     ours += [l for l in top if (m := igmp(l)) and m.group(2) in mine]
     if ours:
         base["global"] = list(base.get("global", [])) + ours
+    left = {f"switchport {k} vlan {v}" for v in off for k in ("access", "trunk native")}
     for block in record:
-        if is_interface(block) and block not in desired and f"interface {block}" in sections:
+        if is_interface(block) and block not in desired and f"interface {block}" in sections \
+                and not left & {l.strip() for l in sections[f"interface {block}"]}:
             base[block] = list(sections[f"interface {block}"])   # a port-channel or SVI the agent made: removed
     for key in cisco_objects.KEYS:   # the objects of these keys that the agent made are removed when unwanted
         if key in desired:            # (a key render() left out is a withheld feature: left alone)

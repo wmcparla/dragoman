@@ -304,7 +304,7 @@ def leave_vlans(desired, running, switch_vlans, port_names, off, notes=None):
                 desired[ifname] = _replace_switchport(
                     lines, ["switchport mode trunk", "switchport nonegotiate", "no switchport access vlan",
                             f"switchport trunk native vlan {want_native}",
-                            f"switchport trunk allowed vlan {','.join(map(str, sorted(new_allowed)))}"], trunk=True)
+                            f"switchport trunk allowed vlan {portcfg.ranges(new_allowed)}"], trunk=True)
             if have_off and idx is not None:
                 off_tagged.append(idx)
         elif "switchport mode access" in lines:
@@ -322,7 +322,7 @@ def leave_vlans(desired, running, switch_vlans, port_names, off, notes=None):
                 out = _replace_switchport(
                     lines, ["switchport mode trunk", "switchport nonegotiate", "no switchport access vlan",
                             f"switchport trunk native vlan {want_native}",
-                            f"switchport trunk allowed vlan {','.join(map(str, sorted(allowed_set)))}"],
+                            f"switchport trunk allowed vlan {portcfg.ranges(allowed_set)}"],
                     trunk=True)
                 if want_voice:
                     out = ["no switchport voice vlan" if l.startswith("switchport voice vlan ") else l for l in out]
