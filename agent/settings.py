@@ -297,7 +297,8 @@ SPEC = [
             "controller then offers and sends nothing for them, and the switch's own setting is left alone. The "
             "Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, "
             "`acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, \"Withheld features\"); the "
-            "MikroTik, ICX and EdgeSwitch `igmp-snooping`; a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` "
+            "MikroTik and EdgeSwitch `igmp-snooping`; an ICX `igmp-snooping`, `storm-control` and `egress-rate-limit`; "
+            "a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` "
             "and `igmp-snooping`; a Dell those of `docs/dellos6.md`, \"What it sets\"; the others nothing.",
             empty_ok=True),
     Setting("DEVICE_VLANS_OFF", None, "real", vlan_list,
@@ -951,7 +952,7 @@ def _shown(setting, value):
 # importing one reads its settings before they are checked.
 OPTIONAL = {
     "routeros": frozenset({"igmp-snooping"}),
-    "fastiron": frozenset({"igmp-snooping"}),
+    "fastiron": frozenset({"igmp-snooping", "storm-control", "egress-rate-limit"}),
     "edgeswitch": frozenset({"igmp-snooping"}),
     "horaco": frozenset({"lacp", "isolation", "storm-control", "egress-rate-limit", "igmp-snooping"}),
     "dellos6": frozenset({"acl-mac", "igmp-snooping", "igmp-snooping-advanced", "l3-routing", "lacp", "isolation", "storm-control", "storm-control-percent", "port-speed", "egress-rate-limit", "mirror",

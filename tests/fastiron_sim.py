@@ -206,6 +206,22 @@ class Icx:
                 if cmd != "no speed-duplex":
                     p["lines"].add(cmd)
                 return ""
+            if m := re.fullmatch(r"(no )?((?:unknown-unicast|broadcast|multicast) limit|rate-limit output shaping) (\d+)", cmd):
+                rate = int(m[3])
+                if m[2].startswith("rate-limit"):
+                    step, maximum = (128, 10000000) if name.startswith(self.sfp) else (8, 999936)
+                    if not 0 < rate <= maximum or rate % step:
+                        return no
+                elif not self.compact or not 1 <= rate <= 8388607:
+                    return no
+                old = next((x for x in p["lines"] if x.startswith(m[2] + " ")), None)
+                if old != (cmd[3:] if m[1] else None):
+                    return no
+                if old:
+                    p["lines"].remove(old)
+                else:
+                    p["lines"].add(cmd)
+                return ""
             if cmd in FLAGS or cmd == "spanning-tree" or cmd.removeprefix("no ") in FLAGS:
                 (p["lines"].add if cmd in FLAGS else p["lines"].discard)(
                     cmd if cmd in FLAGS else "no spanning-tree" if cmd == "spanning-tree" else cmd.removeprefix("no "))

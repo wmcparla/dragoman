@@ -5,6 +5,7 @@ import re
 import unittest
 
 import tests.util
+import fastiron_limits
 import horaco_more
 import settings
 
@@ -14,7 +15,7 @@ COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "Sw
 # Switches the snmp backend changes only when a setting of their own is on.
 OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t", "Aruba 1930": "aruba1930"}
 # What a backend claims on some of its switches only: "some" in the table.
-SOME = {"horaco": horaco_more.FEATURES}
+SOME = {"horaco": horaco_more.FEATURES, "fastiron": fastiron_limits.FEATURES}
 # Table row: the capabilities.FEATURES names behind it. Rows without one (port names, mirroring) are not in here.
 ROWS = {
     "VLANs, tagged and untagged": {"vlan-access", "vlan-tagging"},

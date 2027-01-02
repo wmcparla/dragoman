@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
+import capabilities
 import cliwrite
 import fastiron
 import fastiron_plan as plan
@@ -21,6 +22,8 @@ NETS = [(1, "untagged"), (20, "exclude"), (30, "exclude")]
 IN20 = {"pvid": 20, "@1": "exclude", "@2": "untagged"}
 CHANGE = {5: {**IN20, "@3": "tagged", "name": "Bob's desk!"}, 7: {"status": "disabled"}}
 SPEED = {"autoneg": "disabled", "speed": 100, "duplex": "disabled"}
+LIMITS = {"stormctrl.status": "enabled", "stormctrl.type": "rate", "stormctrl.bcast": 300, "stormctrl.ucast": 1200,
+          "egress_rate_limit_kbps": 8000}
 
 
 PLAIN = {"on": True, "name": "", "plain": None, "tag": set(), "lines": set(), "poe": ""}     # a port after a factory reset
@@ -67,6 +70,96 @@ class SwitchTest(unittest.TestCase):
 
 class Compact(SwitchTest):
     model = "ICX7150-C12P"
+
+    def test_traffic_limits_are_read_back_undone_and_withheld(self):
+        b = self.ready(FASTIRON_UPLINK="16", FASTIRON_PROTECT="6")
+        self.assertTrue({"storm-control", "egress-rate-limit"} <= b.features)
+        self.refused(b, config({16: LIMITS}), "uplink")
+        self.refused(b, config({6: LIMITS}), "FASTIRON_PROTECT")
+        self.assertTrue(b.apply(config({5: LIMITS})))
+        before = {"broadcast limit 300", "unknown-unicast limit 1200", "rate-limit output shaping 8000"}
+        self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], before)
+        self.sw.strike["rate-limit output shaping 4000"] = "refuse"
+        self.assertIs(b.apply(config({5: {**LIMITS, "stormctrl.bcast": 700, "egress_rate_limit_kbps": 4000}})), False)
+        self.assertEqual(self.sw.run, self.sw.flash)
+        b.withhold(["storm-control", "egress-rate-limit"])
+        self.assertTrue(b.apply(config({5: {"name": "Desk", "stormctrl.status": "disabled", "egress_rate_limit_kbps": 0}})))
+        self.assertFalse({"storm-control", "egress-rate-limit"} & b.features)
+        self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], before)
+
+    def test_refused_version_keeps_last_capabilities_but_does_not_authorize_writes(self):
+        b = self.backend(FASTIRON_UPLINK="16")
+        mask = capabilities.SW_STORM_CONTROL | capabilities.SW_EGRESS_RATE_LIMIT
+
+        def offered():
+            b.read_state()
+            return b.capabilities()["switch_caps"]["feature_caps"] & mask
+
+        self.sw.strike["show version"] = "refuse"
+        self.assertEqual(offered(), 0)
+        self.sw.strike.clear()
+        self.assertEqual(offered(), mask)
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.sw.strike["show version"] = "refuse"
+        self.assertEqual(offered(), mask)
+        self.refused(b, config({5: LIMITS}), "unknown version")
+        self.sw.strike.clear()
+        self.sw.release = "09.0.10"
+        self.assertEqual(offered(), 0)
+
+    def test_retained_manual_rates_are_explained(self):
+        self.sw.run["ports"]["1/1/5"]["lines"].update({"broadcast limit 300", "rate-limit output shaping 8000"})
+        self.sw.run["ports"]["1/1/6"]["lines"].add("multicast limit 100 kbps")
+        b = self.backend(FASTIRON_UPLINK="16")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({5: {"name": "Port 5"}, 6: {"name": "Port 6"}}, NETS[:1])))
+        said = "\n".join(logs.output)
+        self.assertIn("port 5: keeps broadcast rate 300 packets/s", said)
+        self.assertIn("port 5: keeps the egress limit of 8000 kbit/s", said)
+        self.assertIn("port 6: keeps storm control set on the switch", said)
+        self.assertEqual(self.sw.typed, [])
+
+    def test_unsupported_shaper_keeps_the_limit_and_another_port_can_change(self):
+        self.sw.run["ports"]["1/1/5"]["lines"].add("rate-limit output shaping 8000")
+        self.sw.strike["show interfaces"] = lambda: self.sw._show("show interfaces").replace(
+            "GigabitEthernet1/1/5 is", "2.5GigabitEthernet1/1/5 is")
+        b = self.ready(FASTIRON_UPLINK="16")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({5: {"egress_rate_limit_kbps": 4000}, 6: {"name": "Desk"}}, NETS[:1])))
+        self.assertIn("cannot shape traffic on 2.5GigabitEthernet", "\n".join(logs.output))
+        self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], {"rate-limit output shaping 8000"})
+        self.assertEqual(self.sw.run["ports"]["1/1/6"]["name"], "Desk")
+
+    def test_traffic_limits_hold_an_upgrade_and_are_not_offered_read_only(self):
+        b = self.ready(FASTIRON_UPLINK="16")
+        b._write_note(offers=sorted(b.offers - {"storm-control", "egress-rate-limit"}))
+        b = self.backend(FASTIRON_UPLINK="16")
+        self.assertIs(b.apply(config({5: LIMITS}, NETS[:1])), lifecycle.HELD)
+        self.assertEqual(self.sw.typed, [])
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        reader = self.backend(FASTIRON_UPLINK="16", FASTIRON_READ_ONLY="1")
+        reader.tick()
+        self.assertFalse({"storm-control", "egress-rate-limit"} & reader.features)
+
+    def test_limit_omission_after_restart_resets_only_what_we_changed(self):
+        manual = self.sw.run["ports"]["1/1/6"]["lines"]
+        manual.update({"broadcast limit 300", "rate-limit output shaping 8000"})
+        b = self.ready(FASTIRON_UPLINK="16")
+        with mock.patch.object(b, "_read_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.apply(config({5: LIMITS}))
+        b = self.backend(FASTIRON_UPLINK="16")
+        self.assertTrue(b.apply(config({5: {"name": "Port 5"}, 6: {"name": "Port 6"}})))
+        self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], set())
+        self.assertEqual(self.sw.run["ports"]["1/1/6"]["lines"], {"broadcast limit 300", "rate-limit output shaping 8000"})
+
+    def test_manual_policies_in_other_units_are_left_alone(self):
+        lines = {"broadcast limit 100 kbps", "rate-limit output shaping 8000 priority 7"}
+        self.sw.run["ports"]["1/1/6"]["lines"].update(lines)
+        b = self.ready(FASTIRON_UPLINK="16")
+        self.assertTrue(b.apply(config({5: LIMITS, 6: {"name": "Desk"}})))
+        self.assertEqual(self.sw.run["ports"]["1/1/6"]["lines"], lines)
+        self.refused(b, config({6: LIMITS}), "storm control the agent cannot restore")
+        self.refused(b, config({6: {"egress_rate_limit_kbps": 8000}}), "egress policy the agent cannot restore")
 
     def test_copper_uplink_slots_need_full_duplex_even_when_remapped(self):
         b = self.ready(FASTIRON_PORTS="1/1/1,1/2/1-2,1/1/5", FASTIRON_UPLINK="1")
@@ -278,6 +371,17 @@ class Writing(SwitchTest):
         ports = b.seeder.seed.call_args[0][0]
         self.assertEqual((set(ports), ports[11]["native"], ports[11]["tagged"]), ({11}, 1, {6}))
 
+    def test_7250_offers_only_shaping_and_rounds_up_by_port_type(self):
+        b = self.ready()
+        self.assertNotIn("storm-control", b.features)
+        self.assertIn("egress-rate-limit", b.features)
+        limit = {**LIMITS, "egress_rate_limit_kbps": 1300}
+        self.assertTrue(b.apply(config({5: limit, 25: limit})))
+        self.assertEqual(self.port("1/1/5")["lines"], {"rate-limit output shaping 1304"})
+        self.assertEqual(self.port("1/2/1")["lines"], {"rate-limit output shaping 1408"})
+        self.assertTrue(b.apply(config({5: {"name": "Port 5", "egress_rate_limit_kbps": 1000000}})))
+        self.assertEqual(self.port("1/1/5")["lines"], {"rate-limit output shaping 1304"})
+
     def test_port_speed_duplex_and_auto(self):
         b = self.ready(FASTIRON_PROTECT="6")
         self.sw.up.add("1/1/5")
@@ -350,7 +454,7 @@ class Writing(SwitchTest):
         for key in ("before", "goal"):
             for name, state in b._note[key].items():
                 if not name.startswith("vlan "):
-                    state.pop()
+                    del state[plan.State._fields.index("speed"):]
         b._write_note()
         self.port("1/1/6")["on"] = True
         self.assertFalse(self.backend().unsettled())

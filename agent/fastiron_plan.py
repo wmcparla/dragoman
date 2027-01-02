@@ -7,6 +7,7 @@ configured: a port that is untagged in no other VLAN is untagged there. Older re
 from typing import NamedTuple, Optional
 
 import cliwrite
+import fastiron_limits as limits
 import portcfg
 
 
@@ -28,6 +29,8 @@ class State(NamedTuple):
     isolated: bool = False          # protected-port
     poe: str = ""                   # the port's `inline power` line, which may hold a priority or a limit; "": the default, on
     speed: Optional[str] = None     # speed-duplex argument; "": default, None: older journal did not record it
+    storm: Optional[frozenset] = None    # None: not recorded, or in a form the agent cannot restore
+    egress: Optional[int] = None
 
     def settled(self):
         """The part to compare: a name may come back changed."""
@@ -61,7 +64,7 @@ def load(data):
             for k, v in cliwrite.load({k: v for k, v in data.items() if k.startswith("vlan ") == keep}, of).items()}
 
 
-def goal(mapped, want, live, now, default):
+def goal(mapped, want, live, now, default, features):
     """{port or VLAN: its state} with `want` on the mapped ports; every other port stays as it is. A new VLAN gets the spanning
     tree of the default one: without it, a second way to another switch would be a loop in that VLAN."""
     out = dict(now)
@@ -69,7 +72,9 @@ def goal(mapped, want, live, now, default):
         w, s = want.ports[idx], now[port]
         poe = s.poe if w.poe is None or w.poe == (s.poe != POE_OFF) else POE_ON if w.poe else POE_OFF
         out[port] = State(w.native, frozenset(w.tagged), w.enabled, w.name or "", w.edge == "enabled", w.guard, w.stp, w.loop,
-                          w.isolated, poe, s.speed if s.speed not in SPEEDS else FORCE[w.speed])
+                          w.isolated, poe, s.speed if s.speed not in SPEEDS else FORCE[w.speed],
+                          s.storm if w.storm is None else w.storm,
+                          w.egress if "egress-rate-limit" in features and s.egress is not None else s.egress)
     snoop = None if want.snoop is None else dict(want.snoop)
     for v in want.vlans | (live.vlans or frozenset()):
         s = now.get(f"vlan {v}") or Vlan(now.get(f"vlan {default}", Vlan()).stp)
@@ -108,6 +113,7 @@ def port_steps(a, b):
         out.append(b.poe or POE_ON)
     if a.speed != b.speed:
         out.append(f"speed-duplex {b.speed}" if b.speed else "no speed-duplex")
+    out += limits.steps(a, b)
     return out
 
 
@@ -173,6 +179,8 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
             out.append(f"port {uplink} is the uplink and would be disabled")
         if w.speed != l.speed:
             out.append(f"port {uplink} is the uplink and its speed or duplex would change")
+        if (w.storm, w.egress) != (l.storm, l.egress):
+            out.append(f"port {uplink} is the uplink and its traffic limits would change")
         if w.native != l.native:
             out.append(f"port {uplink} is the uplink and its untagged VLAN would change from {l.native} to {w.native}")
         for field, words in (("guard", "BPDU guard"), ("loop", "loop protection"), ("isolated", "port isolation")):
@@ -194,6 +202,10 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
             out.append(f"port {idx} ({port}) is {UNKNOWN_SPEED}: change its speed on the switch")
         elif l.odd and l.odd != UNKNOWN_SPEED:
             out.append(f"port {idx} ({port}) is {l.odd}, which the agent does not change: map the other ports with FASTIRON_PORTS")
+        elif s.storm is None and w.storm is not None:
+            out.append(f"port {idx} has storm control the agent cannot restore")
+        elif s.egress is None and w.egress:
+            out.append(f"port {idx} has an egress policy the agent cannot restore")
         elif w.native is None and not w.tagged:
             out.append(f"port {idx} would have no VLAN at all")
     return out

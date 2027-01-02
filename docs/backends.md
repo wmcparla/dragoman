@@ -21,7 +21,7 @@ These exist; each guide says what it has run on.
 | `horaco` | Horaco and the same under other brands | `horaco.py`, `horaco_more.py` | `docs/horaco.md` |
 | `rtlplayground` | RTL8372 and RTL8373 on RTLPlayground | `rtlplayground.py`, `rtlplayground_client.py` | `docs/rtlplayground.md` |
 | `junos` | Juniper EX and QFX | `junos.py` | `docs/junos.md` |
-| `fastiron` | Brocade and Ruckus ICX | `fastiron.py`, `fastiron_health.py`, `fastiron_plan.py` | `docs/fastiron.md` |
+| `fastiron` | Brocade and Ruckus ICX | `fastiron.py`, `fastiron_health.py`, `fastiron_limits.py`, `fastiron_plan.py` | `docs/fastiron.md` |
 | `edgeswitch` | Ubiquiti EdgeSwitch | `edgeswitch.py`, `edgeswitch_plan.py` | `docs/edgeswitch.md` |
 | `dellos6` | Dell N-Series on DNOS 6 | `dellos6.py`, `dellos6_plan.py`, `dellos6_l3.py` | `docs/dellos6.md` |
 | `linuxbridge` | Linux bridge with physical Ethernet ports, read-only over SSH | `linuxbridge.py` | `docs/linuxbridge.md` |

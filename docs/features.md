@@ -24,8 +24,8 @@ patched driver or extra packages ([`switch.md`](switch.md#which-features)).
 | IGMP snooping | ✅ | ✅ | ✅ | – | ✅ | ✅ | ✅ | – |
 | Port isolation | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | ✅ |
 | Port mirroring | ✅ | ✅ | – | – | – | ✅ | – | – |
-| Storm control | ✅ | ✅ | – | – | ✅ | ✅ | – | – |
-| Egress rate limits | ✅ | ✅ | – | – | ✅ | ✅ | – | – |
+| Storm control | ✅ | ✅ | – | – | ✅ | ✅ | some | – |
+| Egress rate limits | ✅ | ✅ | – | – | ✅ | ✅ | some | – |
 | Jumbo frames | ✅ | ✅ | – | – | – | ✅ | – | – |
 | DHCP snooping | ✅ | ✅ | – | – | – | ✅ | – | – |
 | Port security | ✅ | ✅ | – | – | – | ✅ | – | – |

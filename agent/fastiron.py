@@ -16,6 +16,7 @@ import backend
 import capabilities
 import clishell
 import fastiron_health as health
+import fastiron_limits as limits
 import fastiron_plan as plan
 import pin
 import polled
@@ -57,7 +58,7 @@ class Writer(Cli):
                          r"|(?:no )?(?:spanning-tree(?: 802-1w admin-edge-port)?|stp-bpdu-guard|loop-detection|protected-port|inline power)"
                          r"|spanning-tree 802-1w|spanning-tree (?:802-1w )?priority \d+|(?:no )?multicast (?:active|passive)"
                          r"|inline power(?: (?:priority|power-limit|power-by-class) \d+)+|clear statistics(?: ethernet [\d/]+)?"
-                         % (NAME_MAX, NAME_MAX))
+                         % (NAME_MAX, NAME_MAX) + "|" + limits.ALLOWED)
     enters = re.compile(r"configure terminal|interface .*|vlan \d+(?: by port)?")
 
     def _prompt(self, text):
@@ -321,8 +322,10 @@ def states(text, found, default, mine):
         flags = {field: command in lines for field, command in plan.FLAGS if field != "stp"}
         poe = next((x for x in lines if re.fullmatch(r"(no )?inline power\b.*", x)), "")
         speed = next((x.removeprefix("speed-duplex ").lower() for x in lines if x.startswith("speed-duplex ")), "")
+        storm, egress = limits.read(lines)
         out[p] = plan.State(plain.get(p, default), frozenset(v for v, members in tagged.items() if p in members), i["enabled"],
-                            i["name"], stp="no spanning-tree" not in lines, poe=poe, speed="" if speed == "auto" else speed, **flags)
+                            i["name"], stp="no spanning-tree" not in lines, poe=poe, speed="" if speed == "auto" else speed,
+                            storm=storm, egress=egress, **flags)
     return out
 
 
@@ -363,9 +366,9 @@ class FastIronBackend(CliWriteBackend):
     label, docs = "fastiron", "docs/fastiron.md"
     cli = Cli
     prefix, writer, plan, save_command = "FASTIRON", Writer, plan, "write memory"
-    features = CliWriteBackend.features | {"stp", "stp-bpdu-guard", "stp-auto-edge", "loop-protection", "isolation",
-                                           "igmp-snooping", "port-speed"}
-    optional = frozenset({"igmp-snooping"})
+    features = CliWriteBackend.features | limits.FEATURES | {
+        "stp", "stp-bpdu-guard", "stp-auto-edge", "loop-protection", "isolation", "igmp-snooping", "port-speed"}
+    optional = frozenset({"igmp-snooping"}) | limits.FEATURES
 
     def __init__(self, state_dir, mac=None):
         spec = os.environ.get("FASTIRON_PORTS", "auto")
@@ -378,24 +381,34 @@ class FastIronBackend(CliWriteBackend):
         self._default, self._addressed, self._version = None, set(), ""      # as read_config() found them
         self.poe, self._poe, self._budget = os.environ.get("FASTIRON_POE", "0") == "1", {}, 0
         self._modules = {}      # port: (media type, next detail read, fields)
+        self._offered = self.features
+        self.features -= limits.FEATURES    # until show version identifies the family
         if not self.read_only:
             self.hold_if_new({"device-ssh"})        # up to 0.17.1 it only read
 
+    def withhold(self, names):
+        super().withhold(names)
+        self._offered -= set(names)
+
     @property
     def offers(self):
-        return self.features | ({"poe"} if self.poe else set())
+        # Startup compares offers to the saved config before the first poll. Only capabilities depend on the model.
+        return self._offered | ({"poe"} if self.poe else set())
 
     def capabilities(self):
         # A sensor reading earns an inform bit, not a new config offer that would hold an upgrade.
         features = self.features | {"overheating"} if "overheating" in self._env else self.features
         return capabilities.inform_fields(features, **self.limits)
 
-    def _map(self, found):
+    def _map(self, found, about):
         """The port map of "auto", made once and logged so it can be checked: every port but the stacking ones."""
         if not self.ports:
             self.ports = [p for p, i in found.items() if not i["stacking"]]
             log.info("fastiron: UniFi ports 1 to %d are %s", len(self.ports), ", ".join(self.ports))
         self._check_map()
+        # A refused optional read doesn't change the model. Writes still need a fresh version in read_config().
+        if about.strip():
+            self.features = self._offered - (limits.FEATURES - limits.supported(about))
 
     def _inventory(self, table, text):
         found = modules(text)
@@ -436,7 +449,7 @@ class FastIronBackend(CliWriteBackend):
         if local:
             self.chassis = local_chassis(a[LOCAL])
         found, short = interfaces(a[STATE[0]]), brief(a[STATE[1]])
-        self._map(found)
+        self._map(found, a["show version"])
         trunks = {}
         # The router's other clients (including Wi-Fi stations) are learned on the uplink.
         # Don't hide clients on a guessed uplink: it may lead to an access point.
@@ -536,7 +549,7 @@ class FastIronBackend(CliWriteBackend):
             wanted += (INTERFACES,)
         a = self._get(wanted + ("show version",), wanted)
         found, vlan = interfaces(a[wanted[0]]), a[wanted[2]]
-        self._map(found)
+        self._map(found, a["show version"])
         live = config(self.ports, found, brief(a[wanted[1]]), *vlans(vlan))
         if self.read_only:
             return live
@@ -552,7 +565,8 @@ class FastIronBackend(CliWriteBackend):
             if s := self._now.get(self.ports[i - 1]):
                 p = p._replace(native=s.native, tagged=s.tagged - {s.native}, edge="enabled" if s.edge else "auto", guard=s.guard,
                                stp=s.stp, loop=s.loop, isolated=s.isolated, poe=s.poe != plan.POE_OFF if i in self._poe else None,
-                               speed=plan.SPEEDS.get(s.speed))
+                               speed=plan.SPEEDS.get(s.speed), storm=s.storm if "storm-control" in self.features else None,
+                               egress=(s.egress or 0) if "egress-rate-limit" in self.features else 0)
                 if s.speed not in plan.SPEEDS and not p.odd:
                     p = p._replace(odd=plan.UNKNOWN_SPEED)
             ports[i] = p
@@ -562,23 +576,60 @@ class FastIronBackend(CliWriteBackend):
             (int(k[5:]), s.multicast == "active") for k, s in self._now.items() if isinstance(s, plan.Vlan) and s.multicast))
 
     def _readable(self, states):
-        # A transaction from before speed support cannot have changed it, even on a port it touched.
+        # Older transactions cannot have changed a setting they didn't record, even on a port they touched.
         for port, s in states.items():
-            if isinstance(s, plan.State) and s.speed is None and port in self._now:
-                states[port] = s._replace(speed=self._now[port].speed)
+            if isinstance(s, plan.State) and port in self._now:
+                current = self._now[port]
+                missing = {k: getattr(current, k) for k in ("speed", "storm", "egress") if getattr(s, k) is None}
+                if missing:
+                    states[port] = s._replace(**missing)
         return states
 
     def adopted(self):
         super().adopted()
-        if "forced" in self._note:
-            self._write_note(forced=None)
+        if self._note.keys() & {"forced", "storm", "egress"}:
+            self._write_note(forced=None, storm=None, egress=None)
 
     def _confirmed(self, before):
-        # A matching speed already set by hand is not ours to clear on Auto.
-        forced = self._note.get("forced", {})
-        owned = {p: self._now[p].speed for p in self.ports if self._now[p].speed and before[p].speed is not None
-                 and (before[p].speed != self._now[p].speed or forced.get(p) == self._now[p].speed)}
-        super()._confirmed(before, forced=owned or None)
+        # Matching settings already present on the switch are not ours to clear on Auto or on omission.
+        changes = {}
+        for field, key in (("speed", "forced"), ("storm", "storm"), ("egress", "egress")):
+            previous, owned = self._note.get(key, {}), {}
+            for p in self.ports:
+                old, new = getattr(before[p], field), getattr(self._now[p], field)
+                if new and old is not None:
+                    value = sorted(new) if field == "storm" else new
+                    if old != new or previous.get(p) == value:
+                        owned[p] = value
+            changes[key] = owned or None
+        super()._confirmed(before, **changes)
+
+    def _limits(self, i, port, s, asked, notes):
+        name = self.ports[i - 1]
+        # Network omits disabled controls. Silence clears only a setting we made and which hasn't changed since.
+        prefix = f"switch.port.{i}."
+        clear = not self.first.held and prefix + "name" in asked
+        if "storm-control" in self.features:
+            ours = s.storm and sorted(s.storm) == self._note.get("storm", {}).get(name)
+            storm = limits.storm(asked, i, frozenset() if clear and ours else s.storm, notes)
+            if not ours and prefix + "stormctrl.status" not in asked:
+                if s.storm is None:
+                    notes.append(f"port {i}: keeps storm control set on the switch; only packet rates are supported, not kbit/s")
+                elif s.storm:
+                    notes.append(f"port {i}: keeps {', '.join(sorted(s.storm))} packets/s, set on the switch")
+            port = port._replace(storm=s.storm if storm is None else storm)
+        if "egress-rate-limit" in self.features:
+            ours = s.egress and s.egress == self._note.get("egress", {}).get(name)
+            kind = self._kinds[name]
+            egress = limits.shaping(asked, i, kind == "10GigabitEthernet", 0 if clear and ours else s.egress, notes)
+            if not ours and prefix + "egress_rate_limit_kbps" not in asked and s.egress != 0:
+                rate = f" of {s.egress} kbit/s" if s.egress else ""
+                notes.append(f"port {i}: keeps the egress limit{rate} set on the switch")
+            if egress != s.egress and egress is not None and kind not in ("GigabitEthernet", "10GigabitEthernet"):
+                notes.append(f"port {i}: cannot shape traffic on {kind}; kept the switch's setting")
+                egress = s.egress
+            port = port._replace(egress=(s.egress or 0) if egress is None else egress)
+        return port
 
     def fit(self, want, notes):
         """What an ICX cannot do, or the agent does not read, replaced by what the switch has."""
@@ -592,6 +643,7 @@ class FastIronBackend(CliWriteBackend):
         for i, p in want.ports.items():
             if s := self._now.get(self.ports[i - 1]):
                 name = re.sub(r"[!|]", "", p.name or "")[:NAME_MAX].strip()
+                p = self._limits(i, p, s, asked, notes)
                 # Network 10.6 omits autoneg on Auto. Only clear a speed we set on this physical port in this adoption.
                 prefix = f"switch.port.{i}."
                 if s.speed and not p.speed and asked.get(prefix + "autoneg") != "enabled":
@@ -638,7 +690,7 @@ class FastIronBackend(CliWriteBackend):
         return plan.steps(now, to, make, drop, self._default)
 
     def _plan(self, want, live):
-        return plan.goal(self.ports, want, live, self._now, self._default), want.vlans - live.vlans
+        return plan.goal(self.ports, want, live, self._now, self._default, self.features), want.vlans - live.vlans
 
     def _back(self, before, now):
         return before
