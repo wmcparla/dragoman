@@ -31,8 +31,9 @@ def interfaces(env):
             ifs[key][i] = value
 
     indices = env["SNMP_PORTS"].split(",")
+    member = env["IOSXE_SFP_PORTS"][2]
     for n, i in enumerate(indices[:-4], 1):
-        add(i, f"Gi3/0/{n}")
+        add(i, f"Gi{member}/0/{n}")
     for n, (i, name) in enumerate(zip(indices[-4:], env["IOSXE_SFP_PORTS"].split(",")), 1):
         add(i, name, 10000 if n == 4 and name.startswith("Te") else 1000, 2 if n == 2 else 1)
         add(str(900 + n), ("Gi" if name.startswith("Te") else "Te") + name[2:], 0, 6)
@@ -63,17 +64,40 @@ class Cages(unittest.TestCase):
         self.assertEqual(settings.validate(env), ([], []))
         for cages in ("Gi3/1/1", "Gi3/1/1-4", MIXED + ",Te3/1/5", MIXED.replace("Gi3/1/2", "Te3/1/1"),
                       MIXED.replace("Gi3/1/2", "Gi3/0/2"), MIXED.replace("Te3/1/3", "Te2/1/3"),
-                      MIXED.replace("Te3/1/3", "Gi3/1/3"), MIXED.replace("3/1/", "9/1/"),
+                      MIXED.replace("Te3/1/3", "Gi3/1/3"), MIXED.replace("3/1/", "0/1/"), MIXED.replace("3/1/", "10/1/"),
                       MIXED.replace("Te3/1/4", "Te3/1/4.1"), MIXED + "\n"):
             with self.subTest(cages=cages), self.assertRaises(ValueError):
                 iosxe_sfp.from_env(dict(env, IOSXE_SFP_PORTS=cages))
-        for indices in ("auto", "101-124,707,603,802,701", config(25)["SNMP_PORTS"],
+        for indices in ("auto", "101-112,112-123,707,603,802,701", "101-124,707,603,802,124",
+                        "101-124,124-121,707,603,802,701", "0101-124,707,603,802,701", "101-0124,707,603,802,701",
+                        "101-124,707,603,2147483647-2147483648", config(25)["SNMP_PORTS"],
                         *(env["SNMP_PORTS"].replace("603", bad) for bad in ("707", "01", "0", "2147483648"))):
             with self.subTest(indices=indices), self.assertRaisesRegex(ValueError, "SNMP_PORTS"):
                 iosxe_sfp.from_env(dict(env, SNMP_PORTS=indices))
         for overrides in (dict(SNMP_UPLINK="29"), dict(GS348T_CONTROL="1"), dict(CATALYST_CONTROL="1"), dict(ARUBA1930_CONTROL="1")):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 iosxe_sfp.from_env({**env, **overrides})
+
+    def test_ranges_on_member_nine(self):
+        env = config(cages=MIXED.replace("3/1/", "9/1/"))
+        ifs = interfaces(env)
+        ranged = dict(env, SNMP_PORTS="101-124,707,603,802,701")
+        self.assertEqual(settings.validate(ranged), ([], []))
+        b = self.backend(ranged)
+        columns = {oid: ifs[k] for k, oid in snmp.PORT_COLUMNS.items()}
+        with mock.patch.object(b.client, "walk", side_effect=columns.get):
+            b._ports()
+            self.assertEqual(b.ports, env["SNMP_PORTS"].split(","))
+            self.assertEqual(b.sfp.interface(28), "TenGigabitEthernet9/1/4")
+            ifs["name"]["124"] = b"Gi1/0/24"
+            with self.assertRaises(snmp.SnmpError):
+                b._ports()
+
+    def test_oversized_range_rejected_before_expansion(self):
+        with mock.patch.object(snmp, "pick") as pick:
+            with self.assertRaisesRegex(ValueError, "SNMP_PORTS"):
+                iosxe_sfp.from_env(dict(config(), SNMP_PORTS="1-2147483647"))
+            pick.assert_not_called()
 
     def test_all_native_profiles_over_snmp(self):
         for copper, cages in ((24, MIXED), (48, TEN), (48, GIGABIT)):

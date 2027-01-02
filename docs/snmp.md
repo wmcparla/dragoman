@@ -70,9 +70,8 @@ network for up to about a minute.
 
 ## Catalyst 3850 with four SFP cages
 
-**Read-only, next release.** The map was checked on a WS-C3850-48P running IOS XE 16.12.11 with UniFi Network
-11.1.65. It reported 48 copper ports and four Te cages. The Gi and mixed layouts were tested on a simulated
-SNMP switch only. This reports interfaces, not the identity of the optical modules.
+**Read-only, next release.** Each cage maps to one interface. The map does not identify the installed optic.
+Loopback tests cover the four Gi, mixed Gi/Te and four Te layouts, including duplicate interface aliases.
 
 For one IOS XE member with 24 or 48 gigabit copper ports,
 check the installed module and its native interface names against Cisco's [network module guide](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/hardware/installation/guide/b_c3850_hig/m_install_netmod.html).
@@ -88,11 +87,12 @@ Match each `ifName` and `ifDescr` in IF-MIB to its actual `ifIndex`. For example
 `TenGigabitEthernet1/1/3` even with a 1G optic. IOS XE can expose both Gi and Te names for one cage.
 Select only its native interface. Leave out the management port, VLANs, port channels and other members.
 
-List each ifIndex separately in `SNMP_PORTS`, first `Gi1/0/1` through `Gi1/0/24` or `Gi1/0/48`, then the four cages.
-Use the same member number (1–8) throughout. Here are example indices for a 24-port switch with the fourth cage as uplink.
+List the ifIndexes in `SNMP_PORTS` in physical order, first `Gi1/0/1` through `Gi1/0/24` or `Gi1/0/48`, then the four cages.
+Use the same member number (1–9) throughout. You can group consecutive ifIndexes into ranges. Each index must occur
+only once, and `auto` is unavailable for this map. Here are example indices for a 24-port switch with the fourth cage as uplink.
 Replace them with your measurements. Choose a UniFi model that covers the whole port map.
 
-    SNMP_PORTS=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,707,603,802,701
+    SNMP_PORTS=101-124,707,603,802,701
     IOSXE_SFP_PORTS=Gi1/1/1,Gi1/1/2,Te1/1/3,Te1/1/4
     SNMP_UPLINK=28
 
