@@ -1,4 +1,4 @@
-"""The SG300 against a scratch UniFi controller: the integration test (docs/testing.md).
+"""The SG300 against a scratch UniFi controller: the integration test (RULES.md, "Scratch controller").
 
 What it proves, when Docker is there:
 
@@ -137,7 +137,7 @@ class ScratchController(unittest.TestCase):
     URL = os.environ.get("SG300_LAB_URL", "https://localhost:8443")
     USER = os.environ.get("SG300_LAB_USER", "lab")
     PASSWORD = os.environ.get("SG300_LAB_PASSWORD", "lab")
-    MAC = os.environ.get("SG300_LAB_MAC", "02:00:00:00:00:08")
+    MAC = os.environ.get("SG300_LAB_MAC", "02:4e:49:43:00:1a")
 
     @classmethod
     def setUpClass(cls):

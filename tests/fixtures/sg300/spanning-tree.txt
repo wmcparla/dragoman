@@ -1,0 +1,37 @@
+$ show spanning-tree
+Spanning tree enabled mode RSTP
+Default port cost method:  long
+Loopback guard:   Disabled
+
+
+
+  Root ID    Priority    32768
+             Address     02:00:00:00:00:07
+             This switch is the root
+             Hello Time  2 sec  Max Age 20 sec  Forward Delay 15 sec
+
+  Number of topology changes 4 last change occurred 72:58:52 ago
+  Times:  hold 1, topology change 35, notification 2
+          hello 2, max age 20, forward delay 15
+
+Interfaces
+  Name     State   Prio.Nbr    Cost    Sts   Role PortFast       Type        
+--------- -------- --------- -------- ------ ---- -------- ----------------- 
+   gi1    enabled   128.49   2000000   Dsbl  Dsbl    No            -         
+   gi2    enabled   128.50    20000    Frw   Desg   Yes       P2P (RSTP)     
+   gi3    enabled   128.51   2000000   Dsbl  Dsbl    No            -         
+   gi4    enabled   128.52   2000000   Dsbl  Dsbl    No            -         
+   gi5    enabled   128.53   2000000   Dsbl  Dsbl    No            -         
+   gi6    enabled   128.54   2000000   Dsbl  Dsbl    No            -         
+   gi7    enabled   128.55    20000    Frw   Desg    No        P2P (STP)     
+   gi8    enabled   128.56   2000000   Dsbl  Dsbl    No            -         
+   gi9    enabled   128.57   2000000   Dsbl  Dsbl    No            -         
+  gi10    enabled   128.58   2000000   Dsbl  Dsbl    No            -         
+   Po1    enabled  128.1000   20000    Dsbl  Dsbl    No            -         
+   Po2    enabled  128.1001   20000    Dsbl  Dsbl    No            -         
+   Po3    enabled  128.1002   20000    Dsbl  Dsbl    No            -         
+   Po4    enabled  128.1003   20000    Dsbl  Dsbl    No            -         
+   Po5    enabled  128.1004   20000    Dsbl  Dsbl    No            -         
+   Po6    enabled  128.1005   20000    Dsbl  Dsbl    No            -         
+   Po7    enabled  128.1006   20000    Dsbl  Dsbl    No            -         
+   Po8    enabled  128.1007   20000    Dsbl  Dsbl    No            -         

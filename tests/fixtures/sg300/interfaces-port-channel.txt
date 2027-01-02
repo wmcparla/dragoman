@@ -1,0 +1,14 @@
+$ show interfaces port-channel
+Load balancing: src-dst-mac.
+
+Gathering information...
+Channel  Ports
+-------  -----
+Po1     
+Po2     
+Po3     
+Po4     
+Po5     
+Po6     
+Po7     
+Po8     

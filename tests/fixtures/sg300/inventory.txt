@@ -1,0 +1,3 @@
+$ show inventory
+NAME: "1"   DESCR: "SG300-10PP 10-Port Gigabit PoE+ Managed Switch"   
+PID: SG300-10PP-K9   VID: V01   SN: <SERIAL>   

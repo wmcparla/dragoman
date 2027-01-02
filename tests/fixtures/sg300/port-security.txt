@@ -1,0 +1,13 @@
+$ show port security
+Port        status      Learning     Action     Maximum   Trap     Frequency 
+---------  ---------  ------------ ----------- --------- --------  ----------
+gi1        Disabled       Lock              -        1          -          -
+gi2        Disabled       Lock              -        1          -          -
+gi3        Disabled       Lock              -        1          -          -
+gi4        Disabled       Lock              -        1          -          -
+gi5        Disabled       Lock              -        1          -          -
+gi6        Disabled       Lock              -        1          -          -
+gi7        Disabled       Lock              -        1          -          -
+gi8        Disabled       Lock              -        1          -          -
+gi9        Disabled       Lock              -        1          -          -
+gi10       Disabled       Lock              -        1          -          -

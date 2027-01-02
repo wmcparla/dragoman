@@ -1,0 +1,16 @@
+$ show power inline gigabitethernet 2
+  Port      Powered Device         State          Status    Priority   Class   
+-------- -------------------- ---------------- ------------ -------- --------- 
+  gi2                               Auto            On        low     class3   
+
+Time range:
+Power limit: 30.0  W
+Inrush Test: Enable
+Legacy Mode: Enable
+ 
+Port Status:               Port is on - valid capacitor/resistor detected
+Overload Counter:          0 
+Short Counter:             0 
+Denied Counter:            0 
+Absent Counter:            9 
+Invalid Signature Counter: 0 

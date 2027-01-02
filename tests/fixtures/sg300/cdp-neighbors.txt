@@ -1,0 +1,12 @@
+$ show cdp neighbors
+Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge
+                  S - Switch, H - Host, I - IGMP, r - Repeater, P - VoIP Phone
+                  M - Remotely-Managed Device, C - CAST Phone Port,
+                  W - Two-Port MAC Relay
+
+    Device ID       Local      Adv  Time To Capability   Platform     Port ID   
+                    Interface  Ver. Live                                        
+------------------ ----------- ---- ------- ---------- ------------ ----------- 
+SW3750.example.hom     gi7      2     167     R S I    cisco        GigabitEthe 
+e                                                      WS-C3750G-24 rnet1/0/23  
+                                                       T                        

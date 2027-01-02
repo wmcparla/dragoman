@@ -212,7 +212,9 @@ class SmallPacketTest(unittest.TestCase):
     def test_a_switch_that_opens_a_channel_with_128_byte_packets_is_accepted(self):
         # Found on a real SG300 (and read on a 3750G): it answers the channel open with a maximum packet size of 128
         # bytes, which asyncssh refuses ("Invalid maximum packet size") below 1 KiB and OpenSSH accepts.
+        # The limit is lowered by agent/sg300.py when that backend is loaded, and by no other module.
         import asyncssh.connection
+        import sg300  # noqa: F401
         self.assertLessEqual(asyncssh.connection._MIN_ACCEPTED_MAX_PKTSIZE, 128)
 
 

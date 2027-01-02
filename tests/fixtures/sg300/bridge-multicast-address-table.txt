@@ -1,0 +1,60 @@
+$ show bridge multicast address-table
+Multicast address table for VLANs in MAC-GROUP bridging mode:
+
+Vlan    Mac Address         Type                       Ports                  
+---- ----------------- -------------- --------------------------------------- 
+
+
+Forbidden ports for multicast addresses:
+
+Vlan    Mac Address                            Ports                          
+---- ----------------- ------------------------------------------------------ 
+
+
+Multicast address table for VLANs in IPv4-GROUP bridging mode:
+
+Vlan  IP/Mac Address        Type                       Ports                  
+---- ----------------- -------------- --------------------------------------- 
+
+
+Forbidden ports for multicast addresses:
+
+Vlan  IP/Mac Address                           Ports                          
+---- ----------------- ------------------------------------------------------ 
+
+
+Multicast address table for VLANs in IPv4-SRC-GROUP bridging mode:
+
+Vlan  Group Address  Source address       Type                Ports           
+---- --------------- --------------- -------------- ------------------------- 
+
+
+Forbidden ports for multicast addresses:
+
+Vlan  Group Address  Source address                   Ports                   
+---- --------------- --------------- ---------------------------------------- 
+
+
+Multicast address table for VLANs in IPv6-GROUP bridging mode:
+
+Vlan  IP/Mac Address        Type                       Ports                  
+---- ----------------- -------------- --------------------------------------- 
+1    ff02::1:ff8f:57d6 Dynamic                                                
+
+
+Forbidden ports for multicast addresses:
+
+Vlan  IP/Mac Address                           Ports                          
+---- ----------------- ------------------------------------------------------ 
+
+
+Multicast address table for VLANs in IPv6-SRC-GROUP bridging mode:
+
+Vlan  Group Address  Source address       Type                Ports           
+---- --------------- --------------- -------------- ------------------------- 
+
+
+Forbidden ports for multicast addresses:
+
+Vlan  Group Address  Source address                   Ports                   
+---- --------------- --------------- ---------------------------------------- 

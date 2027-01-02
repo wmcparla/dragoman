@@ -1,0 +1,13 @@
+$ show storm-control
+Port     State    Admin Rate Oper Rate [Kbits/Sec] Included
+-------- -------- ---------- --------------------- ------------------
+gi1      Disabled 100000     100000                BC                
+gi2      Disabled 100000     100000                BC                
+gi3      Disabled 100000     100000                BC                
+gi4      Disabled 100000     100000                BC                
+gi5      Disabled 100000     100000                BC                
+gi6      Disabled 100000     100000                BC                
+gi7      Disabled 100000     100000                BC                
+gi8      Disabled 100000     100000                BC                
+gi9      Disabled 100000     100000                BC                
+gi10     Disabled 100000     100000                BC                

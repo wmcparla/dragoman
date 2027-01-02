@@ -1,0 +1,29 @@
+$ show interfaces switchport gi10
+Added by: D-Default, S-Static, G-GVRP, R-Radius Assigned VLAN, T-Guest VLAN, V-Voice VLAN
+Port : gi10
+Port Mode: Trunk
+Gvrp Status: disabled
+Ingress Filtering: true
+Acceptable Frame Type: admitAll
+Ingress UnTagged VLAN ( NATIVE ): 1
+ 
+Port is member in: 
+ 
+Vlan               Name               Egress rule     Added by     
+---- -------------------------------- ----------- ---------------- 
+ 1                  1                  Untagged          V         
+ 20               Public                Tagged           S         
+ 30              Private2               Tagged           S         
+ 40              Testing                Tagged           S         
+
+ 
+Forbidden VLANS: 
+Vlan               Name               
+---- -------------------------------- 
+
+ 
+Classification rules: 
+ 
+Mac based VLANs: 
+  Group ID   Vlan ID 
+------------ ------- 

@@ -1,0 +1,197 @@
+$ show spanning-tree detail
+Spanning tree enabled mode RSTP
+Default port cost method:  long
+Loopback guard:   Disabled
+
+
+
+  Root ID    Priority    32768
+             Address     02:00:00:00:00:07
+             This switch is the root
+             Hello Time  2 sec  Max Age 20 sec  Forward Delay 15 sec
+
+  Number of topology changes 4 last change occurred 72:58:54 ago
+  Times:  hold 1, topology change 35, notification 2
+          hello 2, max age 20, forward delay 15
+
+Interfaces
+
+Port gi1 enabled
+State: disabled                                Role: disabled
+Port id: 128.49                                Port cost: 2000000
+Type: N/A (configured:Auto  ) STP              Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.49                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 1
+BPDU: sent 11865231, received 8
+
+Port gi2 enabled
+State: forwarding                              Role: designated
+Port id: 128.50                                Port cost: 20000
+Type: P2P    (configured:Auto  ) RSTP          Port Fast: Yes (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.50                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 1
+BPDU: sent 11970371, received 0
+
+Port gi3 enabled
+State: disabled                                Role: disabled
+Port id: 128.51                                Port cost: 2000000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.51                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port gi4 enabled
+State: disabled                                Role: disabled
+Port id: 128.52                                Port cost: 2000000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.52                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port gi5 enabled
+State: disabled                                Role: disabled
+Port id: 128.53                                Port cost: 2000000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.53                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 1
+BPDU: sent 91, received 0
+
+Port gi6 enabled
+State: disabled                                Role: disabled
+Port id: 128.54                                Port cost: 2000000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.54                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port gi7 enabled
+State: forwarding                              Role: designated
+Port id: 128.55                                Port cost: 20000
+Type: P2P    (configured:Auto  ) STP           Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.55                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 1
+BPDU: sent 127960, received 3
+
+Port gi8 enabled
+State: disabled                                Role: disabled
+Port id: 128.56                                Port cost: 2000000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.56                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port gi9 enabled
+State: disabled                                Role: disabled
+Port id: 128.57                                Port cost: 2000000
+Type: N/A (configured:Auto  ) STP              Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.57                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 1
+BPDU: sent 241, received 3
+
+Port gi10 enabled
+State: disabled                                Role: disabled
+Port id: 128.58                                Port cost: 2000000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.58                     Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po1 enabled
+State: disabled                                Role: disabled
+Port id: 128.1000                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1000                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po2 enabled
+State: disabled                                Role: disabled
+Port id: 128.1001                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1001                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po3 enabled
+State: disabled                                Role: disabled
+Port id: 128.1002                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1002                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po4 enabled
+State: disabled                                Role: disabled
+Port id: 128.1003                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1003                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po5 enabled
+State: disabled                                Role: disabled
+Port id: 128.1004                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1004                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po6 enabled
+State: disabled                                Role: disabled
+Port id: 128.1005                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1005                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po7 enabled
+State: disabled                                Role: disabled
+Port id: 128.1006                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1006                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0
+
+Port Po8 enabled
+State: disabled                                Role: disabled
+Port id: 128.1007                              Port cost: 20000
+Type: N/A (configured:Auto  ) RSTP             Port Fast: No (configured:Auto)
+Designated bridge Priority : 32768             Address: 02:00:00:00:00:07
+Designated port id: 128.1007                   Designated path cost: 0
+Guard root: Disabled                           BPDU guard: Disabled
+Number of transitions to forwarding state: 0
+BPDU: sent 0, received 0

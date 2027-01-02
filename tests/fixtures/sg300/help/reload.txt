@@ -1,0 +1,5 @@
+reload
+  at                   Reload at a specific time/date
+  cancel               Cancel pending reload
+  in                   Reload after a time interval
+   <CR>

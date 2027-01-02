@@ -886,6 +886,30 @@ SPEC = [
             "`1-8,9-10`. The agent logs the map it uses."),
     Setting("SG300_UPLINK", None, "sg300", integer(0),
             "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("SG300_APPLY", "0", "sg300", flag,
+            "`1` applies the translated config; `0` only logs the commands it would send."),
+    Setting("SG300_SAVE", "0", "sg300", flag,
+            "`1` writes the startup config after a change the agent confirmed; `0` leaves the startup config alone, "
+            "so a change that was not confirmed disappears at the next reload."),
+    Setting("SG300_GUARD_NATIVE", None, "sg300", sg300_ports,
+            "The ports whose untagged VLAN must never change (the trunk to the switch above). The agent refuses a "
+            "config that would change it, because the management address hangs on it.", empty_ok=True),
+    Setting("SG300_GUARD_PORTS", None, "sg300", sg300_ports,
+            "The ports whose VLAN membership must never change (the port the access point is on). The agent refuses "
+            "a config that would change it.", empty_ok=True),
+    Setting("SG300_WRITE_PORTS", None, "sg300", sg300_ports,
+            "The only ports a push may change, e.g. `3`. A config that would change any other port is refused whole, and "
+            "no VLAN is deleted while this is set. Unset: any port that the guard does not protect. Set it to one spare "
+            "port for the first change.", empty_ok=True),
+    Setting("SG300_ROLLBACK", "30", "sg300", integer(0, 900),
+            "Minutes the switch has to reload itself if a push cuts the agent off (`reload in <minutes>`), "
+            "which brings back the startup config that was not written (`docs/sg300.md`, \"Applying\"). "
+            "Required with `SG300_APPLY=1`: with `0` nothing is pushed."),
+    Setting("SG300_OVERRIDE", "0", "sg300", flag,
+            "`1` pushes over a change that was made on the switch by hand (drift); `0` reports the drift and "
+            "sends nothing."),
+    Setting("SG300_ALLOW_RELOAD", "0", "sg300", flag,
+            "`1` lets the controller's Restart reload the switch; `0` only logs the request."),
     Setting("SG300_POE_BUDGET", "0", "sg300", integer(0, 1000),
             "The switch's PoE budget in watts, for a switch that does not report it. 62 on an SG300-10PP."),
     Setting("SG300_REPIN", "0", "sg300", flag,
@@ -1135,6 +1159,25 @@ def validate(env):
         if model in identity.MODELS:
             errors.append(f"DEVICE_MODEL={model}: a switch; an access point needs an access point's model, such as U7HD "
                           "(docs/mobilityexpress.md)")
+    if backend == "sg300":
+        import sg300_cli
+        count = len(sg300_cli.expand_ports(env.get("SG300_PORTS", "auto"))) or 10
+        for name in ("SG300_UPLINK", "SG300_GUARD_NATIVE", "SG300_GUARD_PORTS", "SG300_WRITE_PORTS"):
+            value = env.get(name)
+            if not value:
+                continue
+            numbers = sg300_cli.expand_ports(value)
+            if numbers and max(numbers) > count:
+                errors.append(f"{name}={value}: not a port in SG300_PORTS (1-{count})")
+        if env.get("SG300_APPLY") == "1" and not int(env.get("SG300_ROLLBACK", "30") or 0):
+            errors.append("SG300_ROLLBACK: required with SG300_APPLY=1 (nothing on the switch undoes a change that "
+                          "cuts the agent off); a number of minutes, 30 by default")
+        if env.get("SG300_APPLY") == "1" and not env.get("SG300_WRITE_PORTS"):
+            warnings.append("SG300_WRITE_PORTS unset: a config may change any port the guard does not protect; name the "
+                            "one spare port for the first change")
+        if env.get("SG300_APPLY") == "1" and not env.get("SG300_GUARD_NATIVE"):
+            warnings.append("SG300_GUARD_NATIVE unset: a config may change the untagged VLAN of the uplink, which "
+                            "is where the management address hangs")
     if backend != "sim":
         import controller_api
         if env.get("CONTROLLER_URL"):

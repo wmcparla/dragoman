@@ -1,0 +1,3 @@
+$ show errdisable interfaces
+  Interface         Reason       
+------------- ------------------ 

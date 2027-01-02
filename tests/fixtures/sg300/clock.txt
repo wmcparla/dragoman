@@ -1,0 +1,4 @@
+$ show clock
+ 10:48:44 EST  Dec 24 2026
+Time source is sntp
+Time from Browser is disabled

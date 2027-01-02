@@ -32,8 +32,8 @@ no passwords complexity enable
 username cisco password <REDACTED>
 username dragoman password <REDACTED>
 ip ssh server
-clock timezone UTC 0
-clock summer-time UTC recurring usa
+clock timezone EST -5
+clock summer-time EDT recurring usa
 clock source sntp
 sntp unicast client enable
 sntp unicast client poll
@@ -65,12 +65,12 @@ interface gigabitethernet2
  no cdp log mismatch native
 !
 interface gigabitethernet3
- description HostA
+ description SBC
  switchport trunk allowed vlan add 30,40
  no cdp log mismatch native
 !
 interface gigabitethernet4
- description "Host B"
+ description "SBC IoT"
  switchport trunk allowed vlan add 20,30,40
  no cdp log mismatch native
 !

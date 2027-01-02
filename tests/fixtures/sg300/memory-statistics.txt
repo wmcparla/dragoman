@@ -1,0 +1,2 @@
+$ show memory statistics
+% Unrecognized command

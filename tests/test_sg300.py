@@ -91,13 +91,19 @@ class Parsing(unittest.TestCase):
         with self.assertRaises(sg300_cli.SwitchError):
             sg300_cli.interfaces_status("nothing here\n")
 
+    def test_interfaces_configuration(self):
+        got = sg300_cli.interfaces_configuration(text("interfaces-configuration"))
+        self.assertEqual(sorted(got), list(range(1, 11)))
+        # Every port is administratively up and set to auto-negotiation at 1000 Mbit/s, duplex full.
+        self.assertEqual(got[2], {"admin": True, "speed": 1000, "duplex": True, "autoneg": True})
+        self.assertEqual(got[10]["admin"], True)
 
     def test_descriptions(self):
         # This firmware has no `show interfaces description`: the descriptions are in the running config.
         got = sg300_cli.descriptions(text("running-config"))
         self.assertEqual(got[2], "AP A")
-        self.assertEqual(got[3], "HostA")
-        self.assertEqual(got[4], "Host B")
+        self.assertEqual(got[3], "SBC")
+        self.assertEqual(got[4], "SBC IoT")
         self.assertEqual(got[7], "Uplink to SW3750 Gi1/0/23")
         self.assertNotIn(1, got)                                # a port with no description
         self.assertNotIn(5, got)
@@ -108,9 +114,9 @@ class Parsing(unittest.TestCase):
                                      " description \"AP A\"\n"
                                      "!\n"
                                      "interface gigabitethernet3\n"
-                                     " description HostA\n"
+                                     " description SBC\n"
                                      "!\n")
-        self.assertEqual(got, {2: "AP A", 3: "HostA"})
+        self.assertEqual(got, {2: "AP A", 3: "SBC"})
 
     def test_counters(self):
         got = sg300_cli.counters(text("interfaces-counters-gi2"))
@@ -162,6 +168,13 @@ class Parsing(unittest.TestCase):
         self.assertIn("%", text("lldp-neighbors-detail"))
         self.assertEqual(sg300_cli.lldp_neighbours(text("lldp-neighbors-detail"), list(range(1, 11))), [])
 
+    def test_cdp_neighbours(self):
+        # The switch above answers CDP: its device id is a name, and the columns are wrapped.
+        self.assertEqual(sg300_cli.cdp_rows(text("cdp-neighbors")),
+                         [("SW3750.example.home", "gi7", "cisco WS-C3750G-24T", "GigabitEthernet1/0/23")])
+        # A neighbour whose device id is not a MAC address is not in the lldp_table: UniFi draws the
+        # topology from the chassis MAC, and there is none to give it.
+        self.assertEqual(sg300_cli.cdp_neighbours(text("cdp-neighbors"), list(range(1, 11))), [])
 
     def test_vlans(self):
         got = sg300_cli.vlans(text("vlan"))
@@ -176,6 +189,15 @@ class Parsing(unittest.TestCase):
         self.assertEqual(got[10]["tagged"], set())
         self.assertEqual(got[30]["tagged"], set(range(1, 11)))
 
+    def test_switchport(self):
+        got = sg300_cli.switchport(text("interfaces-switchport-gi2"))
+        self.assertEqual(got["port"], 2)
+        self.assertEqual(got["mode"], "trunk")
+        self.assertEqual(got["native"], 1)                      # the native VLAN is untagged
+        self.assertEqual(got["untagged"], {1})
+        self.assertEqual(got["tagged"], {20, 30, 40})
+        self.assertEqual(got["ingress_filtering"], True)
+        self.assertEqual(got["gvrp"], "disabled")
 
     def test_poe(self):
         ports, nominal, consumed = sg300_cli.poe(text("power-inline"))
@@ -189,12 +211,25 @@ class Parsing(unittest.TestCase):
         self.assertEqual(ports[1]["class"], "class4")           # the class it would give
         self.assertEqual(ports[1]["enabled"], True)             # the port may supply power
 
+    def test_poe_port(self):
+        got = sg300_cli.poe_port(text("power-inline-gi2"))
+        self.assertEqual(got["limit"], "30.0")                  # the port's own power limit
+        self.assertEqual(got["counters"]["absent"], 9)
+        self.assertEqual(got["counters"]["overload"], 0)
+        self.assertIn("valid capacitor/resistor", got["status"])
 
     def test_uptime(self):
         # "277,16:26:57": 277 days, 16 hours, 26 minutes and 57 seconds.
         self.assertEqual(sg300_cli.uptime(text("system")), 277 * 86400 + 16 * 3600 + 26 * 60 + 57)
         self.assertIsNone(sg300_cli.uptime("nothing"))
 
+    def test_system(self):
+        got = sg300_cli.system(text("system"))
+        self.assertEqual(got["name"], "switch000007")
+        self.assertEqual(got["description"], "SG300-10PP 10-Port Gigabit PoE+ Managed Switch")
+        self.assertEqual(got["mac"], "02:00:00:00:00:07")
+        self.assertEqual(got["object_id"], "1.3.6.1.4.1.9.6.1.83.10.2")
+        self.assertEqual(got["uptime"], 277 * 86400 + 16 * 3600 + 26 * 60 + 57)
 
     def test_chassis_mac(self):
         """The MAC the switch gives its neighbours is the one `show system` prints, in lower case."""
@@ -205,10 +240,80 @@ class Parsing(unittest.TestCase):
                     "System MAC Address:      02:00:00:00:00\n", "System MAC Address:      02:00:00:00:00:07:ff\n"):
             self.assertIsNone(sg300_cli.chassis_mac(bad), bad)
 
+    def test_version(self):
+        got = sg300_cli.version(text("version"))
+        self.assertEqual(got["version"], "1.4.11.4")
+        self.assertEqual(got["boot_version"], "1.3.5.06")
+        self.assertEqual(got["hw_version"], "V01")
+        self.assertEqual(got["built"], "02-Dec-2019")
+
+    def test_inventory(self):
+        got = sg300_cli.inventory(text("inventory"))
+        self.assertEqual(got["pid"], "SG300-10PP-K9")
+        self.assertEqual(got["vid"], "V01")
+        self.assertEqual(got["description"], "SG300-10PP 10-Port Gigabit PoE+ Managed Switch")
 
     def test_cpu_utilization(self):
         self.assertEqual(sg300_cli.cpu_utilization(text("cpu-utilization")), 53)
 
+    def test_spanning_tree(self):
+        got = sg300_cli.spanning_tree(text("spanning-tree"))
+        self.assertEqual(got["mode"], "rstp")
+        self.assertEqual(got["root_mac"], "02:00:00:00:00:07")
+        self.assertEqual(got["root_priority"], 32768)
+        self.assertTrue(got["is_root"])
+        # gi2 is the access point's port and is an edge port; gi7 is the uplink.
+        self.assertEqual(got["ports"][2], {"enabled": True, "state": "forwarding", "role": "designated",
+                                           "cost": 20000, "edge": True})
+        self.assertEqual(got["ports"][7]["state"], "forwarding")
+        self.assertEqual(got["ports"][7]["edge"], False)
+        self.assertEqual(got["ports"][1]["state"], "disabled")  # the port is not in the tree
+        self.assertNotIn(0, got["ports"])
+
+    def test_errdisable(self):
+        # No port is disabled on this switch: the table is empty.
+        self.assertEqual(sg300_cli.errdisable(text("errdisable-interfaces")), {})
+
+    def test_storm_control(self):
+        got = sg300_cli.storm_control(text("storm-control"))
+        self.assertEqual(sorted(got), list(range(1, 11)))
+        self.assertEqual(got[2], {"state": "disabled", "enabled": False, "admin_rate": 100000,
+                                  "oper_rate": 100000, "included": "BC", "kinds": frozenset({"broadcast"})})
+
+    def test_storm_control_words_that_are_not_known_are_not_read(self):
+        # "Included" words other than BC and MC were not seen on the switch: what cannot be read cannot be confirmed.
+        got = sg300_cli.storm_control(text("storm-control").replace("gi2      Disabled 100000     100000                BC",
+                                                                    "gi2      Enabled  5000       5000                  BC,UUC"))
+        self.assertTrue(got[2]["enabled"])
+        self.assertIsNone(got[2]["kinds"])
+        got = sg300_cli.storm_control(text("storm-control").replace("gi2      Disabled 100000     100000                BC",
+                                                                    "gi2      Enabled  5000       5000                  BC,MC"))
+        self.assertEqual(got[2]["kinds"], frozenset({"broadcast", "multicast"}))
+
+    def test_spanning_tree_detail(self):
+        got = sg300_cli.spanning_tree_detail(text("spanning-tree-detail"))
+        self.assertEqual(sorted(got), list(range(1, 11)))
+        self.assertEqual(got[2], {"enabled": True, "state": "forwarding", "role": "designated", "cost": 20000,
+                                  "portfast": True, "configured": "auto", "bpduguard": False})
+        self.assertEqual(got[1]["state"], "disabled")
+        self.assertFalse(got[1]["portfast"])
+
+    def test_spanning_tree_detail_words_that_are_not_known_are_not_read(self):
+        got = sg300_cli.spanning_tree_detail(
+            text("spanning-tree-detail").replace("Port Fast: Yes (configured:Auto)", "Port Fast: Yes (configured:Fast)", 1))
+        self.assertIsNone(got[2]["configured"])
+
+    def test_port_security(self):
+        got = sg300_cli.port_security(text("port-security"))
+        self.assertEqual(sorted(got), list(range(1, 11)))
+        self.assertEqual(got[2]["status"], "disabled")
+        self.assertEqual(got[2]["learning"], "lock")
+        self.assertEqual(got[2]["maximum"], 1)
+
+    def test_port_channels(self):
+        got = sg300_cli.port_channels(text("interfaces-port-channel"))
+        self.assertEqual(sorted(got), list(range(1, 9)))
+        self.assertEqual(got[1], set())                         # no port is in a channel
 
     def test_running_config(self):
         got = sg300_cli.running_config(text("running-config"))
@@ -257,11 +362,97 @@ class Configuration(unittest.TestCase):
         got = sg300.config([1, 2, 99], self.running, self.vlan_table)
         self.assertEqual(got.ports[99].odd, "not found on the switch")
 
+    def test_port_modes(self):
+        self.assertEqual(sg300.port_mode(self.running.ports[1]), "trunk")
+        self.assertIsNone(sg300.port_mode(None))
+
 
 # --- the commands to tell the switch -----------------------------------------------------------------------------
 
+class Commands(unittest.TestCase):
+    def test_a_trunk(self):
+        got = sg300_cli.config_port("gi1", {"mode": "trunk", "native": 1, "tagged": {20, 30, 40},
+                                            "untagged": set(), "name": "AP", "shutdown": False})
+        self.assertEqual(got, ["interface gi1", "switchport trunk native vlan 1",
+                               "switchport trunk allowed vlan add 20,30,40", 'description "AP"',
+                               "no shutdown", "exit"])
+
+    def test_a_trunk_that_must_let_a_vlan_go(self):
+        got = sg300_cli.config_port("gi1", {"mode": "trunk", "native": 1, "tagged": {20}, "untagged": set(),
+                                            "current": {20, 30, 40}, "name": None, "shutdown": False})
+        self.assertIn("switchport trunk allowed vlan remove 30,40", got)
+        self.assertIn("switchport trunk allowed vlan add 20", got)
+
+    def test_an_access_port(self):
+        got = sg300_cli.config_port("gi3", {"mode": "access", "native": 30, "tagged": set(), "untagged": set(),
+                                            "name": None, "shutdown": True})
+        # The mode and the admin state are set. The VLAN of an access port is not set here: this switch's
+        # capture holds no access-mode port (all ten are trunks), so the command it wants is not measured
+        # yet. Left to the write-path card, which must capture one first.
+        self.assertEqual(got[:2], ["interface gi3", "switchport mode access"])
+        self.assertIn("shutdown", got)
+        self.assertNotIn("no shutdown", got)
+
+    def test_a_vlan(self):
+        self.assertEqual(sg300_cli.config_vlan(50, "Lab"), ["vlan database", "vlan 50", 'name "Lab"', "exit"])
+
+    def test_poe(self):
+        self.assertEqual(sg300_cli.config_poe(2, enabled=False), ["interface gi2", "power inline never", "exit"])
+        self.assertEqual(sg300_cli.config_poe(2, enabled=True, priority="critical", limit=15400),
+                         ["interface gi2", "power inline auto", "power inline priority critical",
+                          "power inline limit 15400", "exit"])
+
+    def test_vlan_lists(self):
+        self.assertEqual(sg300_cli._vlan_text([20, 30, 40, 41]), "20,30,40-41")
+        self.assertEqual(sg300_cli._vlan_text([7]), "7")
+
 
 # --- the backend against the emulator ------------------------------------------------------------------------------
+
+class OnlyReads(unittest.TestCase):
+    """The session sends a list of what a read may be, not a list of what it may not; a command that changes the switch
+    goes only when the caller says so."""
+
+    class Proc:
+        def __init__(self):
+            self.sent = []
+            self.stdin = self
+            self.stdout = self
+
+        def write(self, text):
+            self.sent.append(text)
+
+    def refused(self, command, **kw):
+        import asyncio
+        proc = self.Proc()
+        cli = sg300.Cli(proc)
+        with self.assertRaises(sg300.CliError):
+            asyncio.run(cli.run(command, **kw))
+        self.assertEqual(proc.sent, [], f"{command!r} reached the switch")
+
+    def test_commands_that_change_the_switch_are_not_sent_by_a_read(self):
+        for command in ("vlan 99", "shutdown", "reload", "reload in 5", "configure terminal", "interface gi3",
+                        "clear counters", "copy running-config startup-config", "write memory", "no shutdown",
+                        "description x", "power inline never", "switchport mode trunk", "exit", "end", "login"):
+            with self.subTest(command=command):
+                self.refused(command)
+
+    def test_a_show_command_with_something_after_it_is_not_sent(self):
+        for command in ("show vlan\nreload", "show vlan; reload", "show vlan | reload", "show", "show ",
+                        " show vlan", "show vlan\n", "terminal length 0", "terminal datadump now"):
+            with self.subTest(command=command):
+                self.refused(command)
+
+    def test_a_line_break_is_refused_even_when_writing_is_allowed(self):
+        for command in ("description x\nreload", "description x\rreload", "show vlan\nreload"):
+            with self.subTest(command=command):
+                self.refused(command, allow_write=True)
+
+    def test_what_the_backend_reads_with_is_allowed(self):
+        for command in list(sg300.SHOW.values()) + ["terminal datadump", "show interfaces counters gigabitethernet 10"]:
+            with self.subTest(command=command):
+                self.assertTrue(sg300.READ.fullmatch(command), command)
+
 
 class Emulated(unittest.TestCase):
     """The backend against the emulator: the switch answers as the recorded one does."""
@@ -299,7 +490,7 @@ class Emulated(unittest.TestCase):
         self.assertEqual(b.chassis, "02:00:00:00:00:07")
         b.tick()
         state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
-        with mock.patch.object(dragoman, "MAC", "02:00:00:00:ff:47"):
+        with mock.patch.object(dragoman, "MAC", "02:00:00:00:ee:04"):
             self.assertEqual(dragoman.payload(state, b, "192.0.2.2")["service_mac"], "02:00:00:00:00:07")
 
     def test_the_real_mac_is_kept_when_a_read_does_not_have_it(self):
@@ -352,11 +543,11 @@ class Replay(unittest.TestCase):
     def test_every_captured_command_answers_the_capture(self):
         switch = Sg300()
         b = self.backend(switch)
-        # The read commands the emulator knows. Every one of them was captured, so every one of them has a file in
-        # the fixtures.
+        # The read commands the emulator knows, minus the ones that change the switch. Every one of them
+        # was captured, so every one of them has a file in the fixtures.
         answers = emulator_answers()
-        commands = [c for c, f in answers.items() if f]
-        self.assertGreaterEqual(len(commands), 10)
+        commands = [c for c, f in answers.items() if f and not c.startswith("copy ")]
+        self.assertGreaterEqual(len(commands), 30)
         for command in commands:
             with self.subTest(command=command):
                 name = answers[command]
@@ -390,47 +581,6 @@ class Replay(unittest.TestCase):
                             f"the read sent {command!r}")
 
 
-class OnlyReads(unittest.TestCase):
-    """The session sends a list of what a read may be, not a list of what it may not."""
-
-    class Proc:
-        def __init__(self):
-            self.sent = []
-            self.stdin = self
-            self.stdout = self
-
-        def write(self, text):
-            self.sent.append(text)
-
-    def refused(self, command):
-        import asyncio
-        proc = self.Proc()
-        cli = sg300.Cli(proc)
-        with self.assertRaises(sg300.CliError):
-            asyncio.run(cli.run(command))
-        self.assertEqual(proc.sent, [], f"{command!r} reached the switch")
-
-    def test_commands_that_change_the_switch_are_not_sent(self):
-        # Each of these would have passed the old check, which refused what was NOT in a list of writes.
-        for command in ("vlan 99", "shutdown", "reload", "reload in 5", "configure terminal", "interface gi3",
-                        "clear counters", "copy running-config startup-config", "write memory", "no shutdown",
-                        "description x", "power inline never", "switchport mode trunk", "exit", "end", "login"):
-            with self.subTest(command=command):
-                self.refused(command)
-
-    def test_a_show_command_with_something_after_it_is_not_sent(self):
-        for command in ("show vlan\nreload", "show vlan; reload", "show vlan | reload", "show", "show ",
-                        " show vlan", "show vlan\n", "terminal length 0", "terminal datadump now"):
-            with self.subTest(command=command):
-                self.refused(command)
-
-    def test_what_the_backend_sends_is_allowed(self):
-        for command in list(sg300.SHOW.values()) + ["terminal datadump", "show interfaces counters gigabitethernet 10"]:
-            with self.subTest(command=command):
-                self.assertTrue(sg300.READ.fullmatch(command), command)
-
-
-
 class CaptureTool(unittest.TestCase):
     """tools/sg300-captures.py hides what a capture says about the switch's own MAC address."""
 
@@ -460,7 +610,6 @@ class CaptureTool(unittest.TestCase):
             if name.endswith(".txt"):
                 for found in re.findall(r"\bswitch[0-9a-fA-F]{6}\b", text(name[:-4])):
                     self.assertEqual(found, "switch000007", name)
-
 
 
 class Garbled(unittest.TestCase):
@@ -530,3 +679,59 @@ class Garbled(unittest.TestCase):
             b.read_state()
 
 
+class NamedVlansTest(unittest.TestCase):
+    """The VLANs the controller's config names are the ids in `switch.vlan.<index>.id=<id>`, not the indexes."""
+
+    def named(self, cfg):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+                os.environ, {"SG300_HOST": "127.0.0.1", "SG300_USER": "u", "SG300_PW": "p"}):
+            b = sg300.Sg300Backend(d)
+        b._cfg = cfg
+        return b._named_vlans()
+
+    def test_the_id_is_taken_and_not_the_index(self):
+        # Found on a real SG300-10PP: indexes 2, 3 and 4 held VLANs 20, 30 and 40, and the plan was to delete the
+        # VLANs 20, 30 and 40 and to create 2, 3 and 4. The emulator's recordings had index and id alike.
+        cfg = "".join(f"switch.vlan.{i}.id={v}\nswitch.vlan.{i}.status=enabled\n"
+                      for i, v in ((1, 1), (2, 20), (3, 30), (4, 40)))
+        self.assertEqual(self.named(cfg), {1, 20, 30, 40})
+
+    def test_a_disabled_entry_and_an_id_out_of_range_are_left_out(self):
+        cfg = ("switch.vlan.1.id=1\nswitch.vlan.2.id=20\nswitch.vlan.2.status=disabled\n"
+               "switch.vlan.3.id=5000\nswitch.vlan.4.id=40\n")
+        self.assertEqual(self.named(cfg), {1, 40})
+
+    def test_a_config_with_no_vlans_names_none(self):
+        self.assertIsNone(self.named("switch.port.1.name=x\n"))
+
+
+class WritePortsSettingTest(unittest.TestCase):
+    base = {"DEVICE_BACKEND": "sg300", "DEVICE_MAC": "02:00:00:00:ee:02", "INFORM_URL": "http://198.18.1.1:8080/inform",
+            "SG300_HOST": "192.0.2.10", "SG300_USER": "u", "SG300_PW": "p"}
+
+    def check(self, **env):
+        import settings
+        return settings.validate({**self.base, **env})
+
+    def test_a_port_that_the_switch_does_not_have_is_an_error(self):
+        errors, _ = self.check(SG300_WRITE_PORTS="12")
+        self.assertTrue(any("SG300_WRITE_PORTS" in e for e in errors), errors)
+
+    def test_a_port_that_it_has_is_fine(self):
+        errors, _ = self.check(SG300_WRITE_PORTS="3")
+        self.assertEqual([e for e in errors if "SG300_WRITE_PORTS" in e], [])
+
+    def test_applying_without_write_ports_is_warned_about(self):
+        _, warnings = self.check(SG300_APPLY="1")
+        self.assertTrue(any("SG300_WRITE_PORTS" in w for w in warnings), warnings)
+        _, warnings = self.check(SG300_APPLY="1", SG300_WRITE_PORTS="3")
+        self.assertFalse(any("SG300_WRITE_PORTS" in w for w in warnings), warnings)
+
+    def test_applying_with_the_watchdog_off_is_an_error(self):
+        # The switch undoes a change that cuts the agent off only when the watchdog is armed.
+        errors, _ = self.check(SG300_APPLY="1", SG300_ROLLBACK="0")
+        self.assertTrue(any("SG300_ROLLBACK" in e for e in errors), errors)
+        errors, _ = self.check(SG300_APPLY="1")
+        self.assertFalse(any("SG300_ROLLBACK" in e for e in errors), errors)
+        errors, _ = self.check(SG300_ROLLBACK="0")
+        self.assertFalse(any("SG300_ROLLBACK" in e for e in errors), errors)

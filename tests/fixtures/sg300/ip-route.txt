@@ -1,0 +1,8 @@
+$ show ip route
+Maximum Parallel Paths: 1 (1 after reset)
+IP Forwarding: disabled
+Codes: > - best, C - connected, S - static
+
+
+S   0.0.0.0/0 [1/1] via 192.0.2.1, 6664:26:41, vlan 1                       
+C   192.0.2.0/27 is directly connected, vlan 1                              
