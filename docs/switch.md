@@ -65,8 +65,9 @@ For a switch that already runs OpenWrt:
    [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) even if you go no
    further.**
 2. **Settings.** Before the first start, set `model`, `model_display` and `sysid` to a UniFi model with the same ports. Left alone the
-   switch is listed as a USW Pro 24 PoE; if that has happened, correct them, restart the service, and remove the pending device
-   in the controller. The SKS8300-8X and the GT-SWTXG8F3M run as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
+   switch is listed as a USW Pro 24 PoE. `model` is the code (`US8P150`), not the name (`US-8-150W`): with a name there and no
+   `sysid` the controller answers 404 and never lists the switch (issue #340). To change the model later, correct all three, restart the
+   service, and remove the pending device in the controller. The SKS8300-8X and the GT-SWTXG8F3M run as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
    ("Adoption", below). `uplink` is the port toward the controller: it must be right, as it is what the agent protects,
    and with DHCP snooping (on by default in UniFi) the only port DHCP servers are heard on.
 3. **Room.** The binary takes about 1.8 MB of an image, or about 3 MB of the overlay when copied on. Many of these

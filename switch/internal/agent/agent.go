@@ -209,6 +209,10 @@ func New(cfg config.Config, layout openwrt.Layout, features openwrt.Features, ho
 	}
 	a.log.Printf("device %s (%s) informing %s, adopted=%v; %s", cfg.MAC, cfg.Model, a.session.InformURL(),
 		a.session.Adopted(), mode)
+	if !a.session.Adopted() && !identity.Known(cfg.Model, cfg.SysID) {
+		a.log.Printf("model %q is not a UniFi model code dragoman knows: the controller may not list this switch for adoption. "+
+			"Set model to the code (US8P150), not the name (US-8-150W)", cfg.Model)
+	}
 	if cfg.Apply && !a.session.Adopted() {
 		a.log.Printf("not adopted, and apply is 1: an adoption is refused until apply is 0")
 	}

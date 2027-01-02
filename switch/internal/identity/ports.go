@@ -31,6 +31,19 @@ func PortCount(model string, sysID int) int {
 	return portCounts[model]
 }
 
+// Known says whether a controller can be expected to know the switch: by its system id, or by its model code. The lists are
+// dragoman's own, so a newer model may be missing.
+func Known(model string, sysID int) bool {
+	if portCounts[fmt.Sprint(sysID)] > 0 {
+		return true
+	}
+	if _, err := strconv.Atoi(model); err == nil || model == "" {
+		return false // "" is the fallback entry of models.json, and ports.json has the system ids too
+	}
+	_, listed := models[model]
+	return listed || portCounts[model] > 0
+}
+
 var rePortLine = regexp.MustCompile(`^\s*switch\.(?:vlan\.[0-9]+\.)?port\.([0-9]+)\.`)
 
 // OfTheModel is a system_cfg without the lines about ports the model does not have (agent/identity.py, of_the_model).
