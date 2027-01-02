@@ -1033,8 +1033,9 @@ Reddit on 2026-12-31, with v0.26.0 on an OpenWrt snapshot (r39946-396cb9911d, ke
   `loop_protection`, `port_security`, `dot1x` and `acl`; `igmp_snooping` and `jumbo` (MTU up to 12258) were on too. **None of them was measured.**
 - `storm_multicast`, `storm_unicast`, `mac_acl`, `edge_ports` and `port_stp` were off, as expected without our driver and ustpd patches.
 
-**GoodTop GT-SWTXG8F3M** (OpenWrt's `goodtop_gt-swtxg8fm`): RTL9303 rev B, eight SFP+ cages, 16 MB flash, 128 MB RAM. **Probed only, not
-adopted yet** (issue #337, 2027-01-02): `-probe -test-features` of v0.30.0 on the same OpenWrt snapshot, without our patches.
+**GoodTop GT-SWTXG8F3M**: RTL9303 rev B, eight SFP+ cages, 16 MB flash, 128 MB RAM. OpenWrt has no image of its own for it: its owner runs
+the one for the GT-SWTXG8FM (`goodtop_gt-swtxg8fm`), a nearly identical switch. **Probed only, not adopted yet** (issue #337, 2027-01-02):
+`-probe -test-features` of v0.30.0 on the same OpenWrt snapshot, without our patches.
 
 - The ports, their speeds, the bridge and the temperature were right.
 - The driver took and refused the same features as on the SKS8300-8X. None of them was measured.
