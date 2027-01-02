@@ -912,14 +912,33 @@ class DeviceVlansOffCiscoTest(unittest.TestCase):
         self.assertEqual(notes, ["ports 1-2: VLANs in DEVICE_VLANS_OFF stay on those ports"])
 
     def test_cisco_prior_applied_off_vlan_not_deleted(self):
-        running = "vlan 1\nvlan 4094\n"
+        running = "vlan 1\nvlan 4094\n!\ninterface Port-channel2\n switchport mode access\n switchport access vlan 4094\n!\n"
         vlans = VLANS + "4094 VLAN4094                         active\n"
         desired = {"global": ["vlan 1"]}
-        record = {"global": ["vlan 1", "vlan 4094"]}
+        record = {"global": ["vlan 1", "vlan 4094"], "Port-channel2": ["switchport mode access", "switchport access vlan 4094"]}
         base = drift.live_base(desired, running, vlans, record, off=frozenset({4094}))
         self.assertNotIn("vlan 4094", base.get("global", []))
-        cmds = cisco.commands(desired, record, off=frozenset({4094}))
+        self.assertNotIn("Port-channel2", base)
+        cmds = cisco.commands(desired, base, off=frozenset({4094}))
         self.assertNotIn("no vlan 4094", cmds)
+        self.assertNotIn("no interface Port-channel2", cmds)
+
+    def test_cisco_leave_vlans_collapses_ranges(self):
+        running = "\n".join([
+            "interface TenGigabitEthernet2/0/1",
+            " switchport mode trunk",
+            " switchport trunk native vlan 1",
+            " switchport trunk allowed vlan 1-4094",
+            "!",
+        ])
+        desired = {
+            "TenGigabitEthernet2/0/1": [
+                "switchport mode trunk", "switchport nonegotiate", "no switchport access vlan",
+                "switchport trunk native vlan 1", "switchport trunk allowed vlan 1-4094",
+            ],
+        }
+        left = cisco_seed.leave_vlans(desired, running, set(range(1, 4095)), ["TenGigabitEthernet2/0/1"], frozenset({4094}))
+        self.assertIn("switchport trunk allowed vlan 1-4094", left["TenGigabitEthernet2/0/1"])
 
 
 if __name__ == "__main__":
