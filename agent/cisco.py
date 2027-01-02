@@ -1,7 +1,7 @@
 """Cisco backend for the agent: a real Catalyst behind the UniFi controller (docs/cisco.md).
 
 The agent keeps speaking UniFi's inform protocol; this backend supplies the truth behind it:
-  * read: port state, counters, MAC table, LLDP, uptime, CPU, temperature and modules over RESTCONF, spanning-tree
+  * read: RESTCONF by default, or SNMPv2c without module or environmental telemetry (cisco_snmp.py). Spanning-tree
     state, port alerts and 802.1X sessions over SSH (cisco_telemetry.py, cisco_stp.py, cisco_portstate.py,
     cisco_dot1x.py);
   * write: UniFi's system_cfg translated to IOS-XE commands, compared with the running config, and the difference
@@ -399,8 +399,7 @@ def split_late(cmds, late):
 
 HELD_RECHECK = 60   # seconds between checks of a held first push
 HELD_RELOG = 3600   # an unchanged HOLDING block is logged again after this many seconds
-# RESTCONF reads failing for this long: the last port table is still reported, but its byte rates no longer repeat
-# (they read as idle, so the controller's graphs show the gap) and a warning is logged (CISCO_STALE_MAX).
+# After this many seconds without a valid port table the backend stops informing until the next good read.
 STALE_MAX = int(os.environ.get("CISCO_STALE_MAX", "600"))
 
 
@@ -477,7 +476,8 @@ class CiscoBackend(Backend):
                        "max_static_routes": 256, "max_custom_ip_acls": cisco_acl.MAX_RULES}
         self.save = os.environ.get("CISCO_SAVE", "0") == "1"
         self.ssh_timeout = 15   # seconds to wait for any answer from the switch's CLI
-        self.boot = drift.BootWatch(state_dir)
+        self.reader = os.environ.get("CISCO_READ", "restconf")
+        self.boot = drift.BootWatch(state_dir, "cisco-snmp-boot.json" if self.reader == "snmp" else "cisco-boot.json")
         self.repairs = drift.Repairs()
         self._bad = ()   # of the last push: the blocks with an error and the commands IOS refused
         self.verify_every = drift.interval()
@@ -488,7 +488,17 @@ class CiscoBackend(Backend):
         self._auth, self._parsed = None, (None, None)   # authorized ports (show authentication sessions); parse cache
         self._stp, self._stp_t = {}, 0
         self.pins = pin.Pins(state_dir)   # the switch's TLS certificate and SSH host key, trusted on first use
-        self.rc = Restconf(self.host, self.user, self.password, self.pins)
+        if self.reader == "snmp":
+            import cisco_snmp
+            self.rc = None
+            self.features = self.features - {"overheating"}
+            community = os.environ["CISCO_SNMP_COMMUNITY"]
+            dot1x.remember(community)
+            self.tel = cisco_snmp.Telemetry(self.host, int(os.environ.get("CISCO_SNMP_PORT", "161")),
+                                            community, self.ports)
+        else:
+            self.rc = Restconf(self.host, self.user, self.password, self.pins)
+            self.tel = cisco_telemetry.Telemetry(self.rc)
         self.applied_file = os.path.join(state_dir, "cisco-applied.json")
         self.blocklist = blocklist.Blocklist(state_dir)   # the controller's blocked clients (blocked_sta)
         self._own = None   # the switch's own MAC addresses, read once when a client is blocked
@@ -499,7 +509,6 @@ class CiscoBackend(Backend):
         self._stale_since = 0
         self._psu = {}
         self.portstate = cisco_portstate.PortState()
-        self.tel = cisco_telemetry.Telemetry(self.rc)
         self.cmd = cisco_cmd.Commands(self)   # locate, power-cycle, reload, console
         self.first = seed.FirstPush(state_dir, os.path.exists(self.applied_file))
         api = controller_api.Controller.from_env()
@@ -535,7 +544,7 @@ class CiscoBackend(Backend):
             ifs = self.tel.interfaces()
         except Exception as exc:
             now = time.time()
-            missing = getattr(exc, "code", None) == 404 and not self._rows     # never answered: it is not there
+            missing = self.rc is not None and getattr(exc, "code", None) == 404 and not self._rows
             if missing and not self._stale_since:
                 log.info("WARNING: %s has no RESTCONF (%s), which this backend reads the switch with. A Catalyst with classic IOS (2960, "
                          "3560, 3750) has none: use DEVICE_BACKEND=snmp instead (docs/snmp.md). On IOS XE turn it on with `restconf`",
@@ -543,19 +552,21 @@ class CiscoBackend(Backend):
             self._stale_since = self._stale_since or now
             self.failing = str(exc) or type(exc).__name__
             if now - self._stale_since < STALE_MAX:
-                log.info("restconf read failed (%s); reporting the last port table", exc)
+                log.info("%s read failed (%s); reporting the last port table", self.reader, exc)
                 self.table_stale = True   # rates.py repeats the last rates instead of reading this as idle
             else:
                 # The last table may be hours old: the agent stops informing (offline()), so the controller shows
                 # the switch disconnected instead of its ports and clients as they once were.
                 if self.table_stale:
-                    log.info("WARNING: restconf reads of %s have failed for %d s (%s): not informing until a read "
-                             "works, so the controller shows the switch disconnected (%s)", self.host, int(now - self._stale_since), exc,
-                             "no RESTCONF: see the first warning" if missing else "a refused TLS pin needs CISCO_REPIN=1")
+                    hint = ("check the read view and CISCO_PORTS" if self.rc is None else
+                            "no RESTCONF: see the first warning" if missing else "a refused TLS pin needs CISCO_REPIN=1")
+                    log.info("WARNING: %s reads of %s have failed for %d s (%s): not informing until a read "
+                             "works, so the controller shows the switch disconnected (%s)",
+                             self.reader, self.host, int(now - self._stale_since), exc, hint)
                 self.table_stale = False
             return self._rows or []
         if self._stale_since:
-            log.info("restconf reads of %s work again after %d s%s", self.host, int(time.time() - self._stale_since),
+            log.info("%s reads of %s work again after %d s%s", self.reader, self.host, int(time.time() - self._stale_since),
                      "; informing again" if time.time() - self._stale_since >= STALE_MAX else "")
         self._stale_since, self.table_stale, self.failing = 0, False, None
         macs = self._macs()
@@ -595,7 +606,7 @@ class CiscoBackend(Backend):
                 "stp_state_change_count": [{"change_count": 0, "mst": 0}],
                 "mac_table": mt, "mac_table_count": len(mt),
                 # A cage with no module reports sfp_found false; a module's identity and DOM come from the switch.
-                **(modules.get(name) or ({"sfp_found": False} if sfp else {})),
+                **(modules.get(name) or ({"sfp_found": False} if sfp and self.rc is not None else {})),
             })
         # The uplink (the port toward the gateway, whose speed UniFi shows for the device): CISCO_UPLINK names the
         # UniFi port; otherwise the agent works it out (uplink.py).
@@ -648,7 +659,7 @@ class CiscoBackend(Backend):
             return self._stp
         self._stp_t = time.time()
         try:
-            oper = cisco_stp.parse_oper(self.rc.get("Cisco-IOS-XE-spanning-tree-oper:stp-details"))
+            oper = {} if self.rc is None else cisco_stp.parse_oper(self.rc.get("Cisco-IOS-XE-spanning-tree-oper:stp-details"))
         except (OSError, ValueError):   # 404, or 204 with no body: the model is empty on this platform
             oper = {}
         cmds = ([] if oper else ["show spanning-tree"]) + cisco_portstate.SHOWS + [dot1x.SESSIONS]
@@ -683,25 +694,29 @@ class CiscoBackend(Backend):
         """Dynamic MAC entries per interface from the switch's MAC table. A failed read hands back the last good
         table: an empty one would make every client look gone and, when it returns, newly connected (mactimes.py).
         The table has no learn time; the agent's tracker adds `uptime`."""
-        out = {}
         try:
-            data = self.rc.get("Cisco-IOS-XE-matm-oper:matm-oper-data")
-            for table in data.get("Cisco-IOS-XE-matm-oper:matm-oper-data", {}).get("matm-table", []):
-                for e in table.get("matm-mac-entry", []):
-                    # The MAC table names ports short ("Gi1/0/11"); the interface list names them long.
-                    port = re.sub(r"^Gi(?=\d)", "GigabitEthernet", re.sub(r"^Te(?=\d)", "TenGigabitEthernet", e.get("port", "")))
-                    m = re.fullmatch(r"Po(?:rt-channel)?(\d+)", port)
-                    if m and self._lags.get(int(m.group(1))):   # a channel's MACs count for its master port
-                        port = self.ports[min(self._lags[int(m.group(1))]) - 1]
-                    if "dynamic" in str(e.get("mat-addr-type", "")).lower():
-                        out.setdefault(port, []).append({"mac": e.get("mac", "").lower(), "vlan": int(table.get("vlan-id-number", 0) or 0),
-                                                         "static": False, "age": 0})
+            out = self.tel.macs() if self.rc is None else self._restconf_macs()
         except Exception as exc:
             if not self._mac_failed:
                 log.info("MAC table read failed (%s); reporting the last one until it reads again", exc)
             self._mac_failed = True
             return self._mac_last
         self._mac_last, self._mac_failed = out, False
+        return out
+
+    def _restconf_macs(self):
+        out = {}
+        data = self.rc.get("Cisco-IOS-XE-matm-oper:matm-oper-data")
+        for table in data.get("Cisco-IOS-XE-matm-oper:matm-oper-data", {}).get("matm-table", []):
+            for e in table.get("matm-mac-entry", []):
+                # The MAC table names ports short ("Gi1/0/11"); the interface list names them long.
+                port = re.sub(r"^Gi(?=\d)", "GigabitEthernet", re.sub(r"^Te(?=\d)", "TenGigabitEthernet", e.get("port", "")))
+                m = re.fullmatch(r"Po(?:rt-channel)?(\d+)", port)
+                if m and self._lags.get(int(m.group(1))):   # a channel's MACs count for its master port
+                    port = self.ports[min(self._lags[int(m.group(1))]) - 1]
+                if "dynamic" in str(e.get("mat-addr-type", "")).lower():
+                    out.setdefault(port, []).append({"mac": e.get("mac", "").lower(), "vlan": int(table.get("vlan-id-number", 0) or 0),
+                                                     "static": False, "age": 0})
         return out
 
     def environment(self):
@@ -739,6 +754,8 @@ class CiscoBackend(Backend):
         return value
 
     def _read_lldp(self):
+        if self.rc is None:
+            return self.tel.lldp()
         out = []
         d = self.rc.get("Cisco-IOS-XE-lldp-oper:lldp-entries")
         for intf in d.get("Cisco-IOS-XE-lldp-oper:lldp-entries", {}).get("lldp-intf-details", []):
@@ -755,6 +772,8 @@ class CiscoBackend(Backend):
         return out
 
     def _read_uptime(self):
+        if self.rc is None:
+            return {"uptime": self.tel.uptime()}
         d = self.rc.get("Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardware/device-system-data")
         d = d.get("Cisco-IOS-XE-device-hardware-oper:device-system-data", {})
         if not (d.get("boot-time") and d.get("current-time")):
@@ -781,8 +800,11 @@ class CiscoBackend(Backend):
         sys = self._best_effort("uptime (a restart of the switch goes unnoticed without it)", self._read_uptime, {})
         if "uptime" in sys and self.boot.observe(sys["uptime"]):
             self._rebooted(sys["uptime"])
-        sys |= self._best_effort("CPU load", self._read_cpu, {})
-        sys |= self._best_effort("memory use", self._read_memory, {})
+        if self.rc is None:
+            sys |= self._best_effort("CPU load and memory use", self.tel.stats, {})
+        else:
+            sys |= self._best_effort("CPU load", self._read_cpu, {})
+            sys |= self._best_effort("memory use", self._read_memory, {})
         self._sys, self._sys_t = sys, time.time()
         return sys
 

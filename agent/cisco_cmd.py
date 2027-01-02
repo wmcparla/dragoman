@@ -298,7 +298,10 @@ class Commands:
         if self.reapply_at is None or time.time() < self.reapply_at:
             return
         try:
-            self.b.rc.get(BOOT_PATH)
+            if self.b.rc is None:
+                self.b.tel.interfaces()  # Wait for a complete IF-MIB poll after the reload.
+            else:
+                self.b.rc.get(BOOT_PATH)
             self.reapply_at = None
             self.b.reloaded()
         except Exception as exc:   # RESTCONF answers 502 for minutes after a boot

@@ -112,9 +112,7 @@ def look(folder, env, out):
     # The settings
     errors, _, _ = settings.load(env)
     kept = changes.read(os.path.join(folder, "device.json")).get("settings")
-    for name, value in (kept if isinstance(kept, dict) else {}).items():
-        if not env.get(name):
-            env[name] = str(value)
+    settings.use_discovered(env, kept)
     errors = errors or settings.validate(env)[0]
     first = bool(errors) and all(re.match(r"(DEVICE_MAC|\w+_PORTS): required", e) for e in errors)
     if errors and not first:
@@ -129,7 +127,10 @@ def look(folder, env, out):
     host = env.get(envfile.own_name(kind, "HOST")) if kind in envfile.PREFIX else None
     reached = None
     if host and kind not in ("snmp", "netgear_nsdp"):
-        port = int(env.get(envfile.own_name(kind, "PORT")) or PORTS.get(kind, 80))
+        if kind == "cisco" and env.get("CISCO_READ") == "snmp":
+            port = 22   # SSH is the TCP service used alongside SNMP.
+        else:
+            port = int(env.get(envfile.own_name(kind, "PORT")) or PORTS.get(kind, 80))
         reached = reach(host, port)
         if reached:
             out.bad(f"The switch at {host} (port {port}): {reached}.", plain_switch(reached, guide, out.words))

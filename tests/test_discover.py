@@ -311,6 +311,18 @@ class Reading(Case):
 
 
 class Pure(unittest.TestCase):
+    def test_cisco_snmp_needs_explicit_ports(self):
+        env = dict(DEVICE_BACKEND="cisco", CISCO_READ="snmp")
+        self.assertEqual(discover.wanted(env), [])
+        with mock.patch("cisco.Restconf") as rest:
+            with self.assertRaisesRegex(discover.Stop, "CISCO_PORTS"):
+                discover.listed(env, {}, ".", self.fail)
+            rest.assert_not_called()
+        env["CISCO_PORTS"] = "Gi1/0/1-24"
+        self.assertIn("DEVICE_MAC", discover.wanted(env))
+        with mock.patch.object(discover, "look") as look:
+            self.assertEqual(discover.listed(env, {}, ".", self.fail), ("Gi1/0/1-24", look.return_value))
+
     def test_lists_read_back_as_the_same_ports(self):
         for names in (["ether1", "ether2", "ether3"], ["ether5", "uplink", "macmini"], ["qsfpplus1-1", "qsfpplus1-2", "qsfpplus1-3", "qsfpplus1-4"],
                       ["ether1", "ether3", "ether2"], ["sfp28-1", "sfp28-2"]):

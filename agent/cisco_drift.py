@@ -475,10 +475,10 @@ def merge_record(desired, base, failed):
 
 
 class BootWatch:
-    """Remembers the switch's boot moment (on the agent's clock) across agent restarts, in cisco-boot.json."""
+    """Keep different uptime sources apart across agent restarts."""
 
-    def __init__(self, state_dir):
-        self.path = os.path.join(state_dir, "cisco-boot.json")
+    def __init__(self, state_dir, filename="cisco-boot.json"):
+        self.path = os.path.join(state_dir, filename)
         try:
             with open(self.path) as fh:
                 self.boot = float(json.load(fh)["boot"])

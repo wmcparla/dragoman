@@ -5,14 +5,14 @@
 `examples/switch-a.env` is a whole example, for a 3850.
 [The setup command](setup.md) asks for what it needs and finds the ports.
 
-> **It needs IOS XE with RESTCONF.** A Catalyst with classic IOS (2960, 2960-X, 3560, 3750 and other older models) has none, and every
-> read ends in `HTTP Error 404`. Use the show-only SNMP backend for those: [`docs/snmp.md`](snmp.md).
+> **It needs IOS XE and privileged SSH.** The default reader also needs RESTCONF.
+> For classic IOS or a switch with only a read-only community, see the [SNMP backend](snmp.md).
 
 An experiment that runs on the switch itself: [`docs/guestshell.md`](guestshell.md).
 
 ## Read
 
-On every inform, over RESTCONF (`Cisco-IOS-XE-interfaces-oper`, see Telemetry below): link, speed, duplex, flow
+By default (`CISCO_READ=restconf`), on every inform, over RESTCONF (`Cisco-IOS-XE-interfaces-oper`, see Telemetry below): link, speed, duplex, flow
 control, MTU and every counter of each mapped port. Also `Cisco-IOS-XE-matm-oper` (dynamic MAC entries; it names ports short, `Gi1/0/11`, the interface list
 long, `GigabitEthernet1/0/11`), and once a minute `Cisco-IOS-XE-lldp-oper` (neighbours from
 `lldp-intf-details`, which has the neighbour's chassis MAC; `lldp-entry` does not), `device-hardware-oper` (uptime, as
@@ -25,6 +25,33 @@ A MAC entry carries no learn time on a Catalyst: it is reported with `age` 0 and
 MAC table read reports the last one read, so the clients do not look gone and then reconnected.
 
 The uplink is `CISCO_UPLINK`, or else the port the agent takes it to be (`docs/deploy.md`, "The uplink").
+
+### Optional SNMPv2c reader
+
+To read an IOS XE switch without RESTCONF, set `CISCO_READ=snmp` in the env file, give
+`CISCO_SNMP_COMMUNITY` a separate read-only community, and list the physical ports in `CISCO_PORTS`
+in UniFi order. The reader uses UDP 161 unless you set `CISCO_SNMP_PORT`. SNMPv2c sends the community
+in clear text and has no identity pin. Restrict it to the agent on a trusted management network.
+
+Only telemetry changes. The Cisco backend still needs privilege 15 over SSH, can manage **every listed
+port**, and keeps its existing controller commands and VLAN translator. `CISCO_APPLY=0` holds configuration
+pushes but does not disable every controller action. For a read-only deployment use the [SNMP backend](snmp.md)
+with only a read community.
+
+The reader matches IF-MIB `ifName` and `ifDescr` against the configured names on each read. A missing or
+ambiguous port, an incomplete link state or a failed poll keeps the previous table. The usual
+`CISCO_STALE_MAX` cutoff applies. No second port list or automatic port discovery is used.
+
+- Allow IF-MIB including ifXTable for link state, speed and counters. Full duplex and no flow control
+  are assumed. Module diagnostics, fan and temperature sensors are unavailable.
+- Allow SNMP-FRAMEWORK-MIB `snmpEngineTime.0` for restart detection. Its clock is kept separately from
+  RESTCONF. An engine restart can trigger the same configuration comparison as a switch restart.
+  Missing engine time disables this signal for that poll. The reader never falls back to the wrapping
+  `sysUpTime` counter.
+- BRIDGE-MIB and Q-BRIDGE-MIB supply learned addresses visible to this community. LLDP requires a
+  named local port. CPU and memory use CISCO-PROCESS-MIB and CISCO-MEMORY-POOL-MIB when available.
+
+Tested with a loopback SNMP agent and simulated SSH responses. Hardware and controller checks are pending.
 
 ## Telemetry
 
@@ -875,7 +902,7 @@ switch's identity on first use, in `pins.json` in the state directory:
 - A mismatch refuses the connection and logs an error naming both fingerprints (repeated at most every 5 minutes
   per identity); reads keep their last data, pushes count as broken off and are retried, and the image's health
   check fails, naming the refused identity, until a connection presents the pinned one again (docs/deploy.md,
-  "Health"). Kept data has a limit: after `CISCO_STALE_MAX` seconds (default 600) of failed RESTCONF reads, for any
+  "Health"). Kept data has a limit: after `CISCO_STALE_MAX` seconds (default 600) of failed port reads, for any
   reason, the agent stops informing until a read works, so the controller shows the switch as disconnected (and
   raises its own alert) instead of its ports and clients as they were when it was last seen; the health check fails
   meanwhile and a warning names how long reads have failed. Before that limit the last table is reported, with its
