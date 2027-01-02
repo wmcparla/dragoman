@@ -11,7 +11,10 @@ applied.
 import asyncio
 import re
 
+import asyncssh
+
 from cisco_num import ascii_int
+from clishell import Cli, CliError
 
 # hostname, optional mode in brackets, then # or >. Matched only at the end of the buffer, after a line break.
 PROMPT_RE = re.compile(r"(?:^|[\r\n])([\w.\-]+)(?:\(([\w\-]+)\))?([#>])[ \t]*$")
@@ -139,6 +142,45 @@ class Result:
         return f"Result({self.cmd!r}, mode={self.mode!r}, {len(self.output)} chars)"
 
 
+def valid_enable_password(value):
+    return value == value.strip() and 0 < len(value) <= MAX_LINE and value.isascii() and value.isprintable()
+
+
+class EnableRefused(SessionError):
+    """Do not keep offering the password on later polls."""
+
+
+class _Enable(Cli):
+    """Use the shared enable exchange only between the two EXEC prompts. IOS echoes the command."""
+    allowed = re.compile("enable")
+    pager = re.compile(r"(?!)")
+    prompt = re.compile(r"\A([\w.\-]+)([#>])\Z")
+    enable_setting, docs = "CISCO_ENABLE_PW", "docs/cisco.md"
+
+    def _enable_reply(self, text, sent):
+        if not sent:
+            echo, _, text = text.lstrip().partition("\n")
+            if echo != "enable":
+                raise CliError("missing enable echo")
+        text = text.strip()
+        hit = self._prompt(text) or re.fullmatch(r"(password):", text, re.I)
+        if not hit:
+            raise CliError("unexpected enable prompt")
+        self.asked = hit.re is not self.prompt
+        return hit
+
+    async def enter(self, host):
+        self.host, self.asked = host, False
+        try:
+            await self._enable()
+        except CliError:
+            raise EnableRefused("enable refused, check CISCO_ENABLE_PW and restart the agent") from None
+        except (OSError, asyncssh.Error):
+            if self.asked:   # a disconnect after the password may itself be a refusal
+                raise EnableRefused("enable unconfirmed, check CISCO_ENABLE_PW and restart the agent") from None
+            raise SessionError("connection lost during enable") from None
+
+
 class Session:
     """Wraps an asyncssh process (or anything with stdin.write and an async stdout.read)."""
 
@@ -186,7 +228,7 @@ class Session:
             self.last = ""
         self.last += rest
 
-    async def start(self):
+    async def start(self, enable_password=""):
         """Read the banner up to the first prompt and learn the hostname from it."""
         end = self._end(self.timeout)
         while True:
@@ -194,8 +236,15 @@ class Session:
             if m:
                 self.host = m.group(1)
                 self._clear()
-                if m.group(3) != "#":
+                if m.group(2):
+                    raise SessionError("expected an EXEC prompt at login")
+                if m.group(3) == "#":
+                    return
+                if not enable_password:
                     raise SessionError("logged in without privilege 15 (prompt ends in >)")
+                if not valid_enable_password(enable_password):
+                    raise SessionError("invalid CISCO_ENABLE_PW")
+                await _Enable(self.proc, enable_password, self.timeout).enter(self.host)
                 return
             await self._more(self.timeout, end)
 

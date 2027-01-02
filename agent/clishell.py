@@ -116,11 +116,14 @@ class Cli:
         except CliError:
             log.debug("%s refused; paging through the output", self.no_pager)
 
+    def _enable_reply(self, text, sent):
+        return self._prompt(text) or re.search(r"(user ?name|password):[ \t]*$", text, re.I)
+
     async def _enable(self):
         self._send("enable")
         sent = False
         while True:
-            hit, text = await self._until(lambda t: self._prompt(t) or re.search(r"(user ?name|password):[ \t]*$", t, re.I))
+            hit, _ = await self._until(lambda t: self._enable_reply(t, sent))
             if hit.re is self.prompt:
                 if hit[2] == "#":
                     return

@@ -366,8 +366,11 @@ SPEC = [
             "hardware involved)."),
     # Catalyst backend
     Setting("CISCO_HOST", None, "cisco", host, "The Catalyst's management address.", required=True),
-    Setting("CISCO_USER", None, "cisco", None, "Its login (privilege 15).", required=True),
+    Setting("CISCO_USER", None, "cisco", None, "Its login. SSH needs privileged EXEC for configuration reads and pushes.", required=True),
     Setting("CISCO_PW", None, "cisco", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("CISCO_ENABLE_PW", None, "cisco", None,
+            "Optional separate `enable` password for SSH reads and pushes starting at `>` (`docs/cisco.md`). Keep it in an env file.",
+            secret=True, empty_ok=True),
     Setting("CISCO_READ", "restconf", "cisco", choice("restconf", "snmp"),
             "Read telemetry over RESTCONF or SNMPv2c. Both use the same Cisco SSH login and configuration path."),
     Setting("CISCO_SNMP_COMMUNITY", None, "cisco", None,
@@ -1017,11 +1020,19 @@ def validate(env):
         except ValueError as exc:
             errors.append(f"CISCO_PORTS={env['CISCO_PORTS']!r}: {exc}; expected e.g. Gi1/0/1-24,Te1/1/3-4")
             ports = None
+        enable = env.get("CISCO_ENABLE_PW")
+        if enable:
+            if not cisco.session.valid_enable_password(enable):
+                errors.append("CISCO_ENABLE_PW: expected 1 to 240 printable ASCII characters without surrounding spaces")
+            if enable == env["CISCO_PW"]:
+                warnings.append("CISCO_ENABLE_PW: use a different password for privileged EXEC than for SSH login")
         if env.get("CISCO_READ") == "snmp":
             if not env.get("CISCO_SNMP_COMMUNITY"):
                 errors.append("CISCO_SNMP_COMMUNITY: required with CISCO_READ=snmp")
             elif env["CISCO_SNMP_COMMUNITY"] == env["CISCO_PW"]:
                 errors.append("CISCO_SNMP_COMMUNITY: use a separate read-only community, distinct from CISCO_PW")
+            elif env["CISCO_SNMP_COMMUNITY"] == enable:
+                errors.append("CISCO_SNMP_COMMUNITY: use a separate read-only community, distinct from CISCO_ENABLE_PW")
             if ports and len(set(ports)) != len(ports):
                 errors.append("CISCO_PORTS: repeated port name with CISCO_READ=snmp")
         else:

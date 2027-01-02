@@ -195,6 +195,8 @@ def backend(env, state_dir):
         if os.path.exists(pins):
             shutil.copy(pins, scratch)
         try:
+            if kind == "cisco" and not env.get("CISCO_ENABLE_PW"):
+                os.environ.pop("CISCO_ENABLE_PW", None)   # a different switch may be the one being set up
             os.environ.update({k: v for k, v in env.items() if v or k == "SWOS_PW"} | {f"{envfile.PREFIX[kind]}_APPLY": "0"})
             for control in ("GS348T_CONTROL", "CATALYST_CONTROL"):
                 os.environ.pop(control, None)

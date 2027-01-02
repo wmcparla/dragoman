@@ -146,6 +146,7 @@ to the settings file. Never put them in `compose.yaml`, the image or a build arg
 |---|---|
 | `CISCO_PW`, `CISCO12_PW`, `ROUTEROS_PW`, `SWOS_PW`, `TPLINK_PW`, `ZYXEL_PW`, `NETGEAR_WEB_PW`, `HORACO_PW`, `RTLP_PW`, `JUNOS_PW`, `FASTIRON_PW`, `EDGESWITCH_PW`, `DELLOS6_PW` | the switch's login |
 | `FASTIRON_ENABLE_PW`, `EDGESWITCH_ENABLE_PW`, `DELLOS6_ENABLE_PW` | an ICX's, an EdgeSwitch's or a Dell's `enable` password, if it asks for one |
+| `CISCO_ENABLE_PW` | optional IOS XE `enable` password for SSH reads and configuration pushes |
 | `SG300_PW` | the 300 series' login (the SSH session asks for the user name and the password inside it) |
 | `SG300_ENABLE_PW` | the 300 series' privileged password, when the login it takes is not already privileged |
 | `SNMP_COMMUNITY` | the switch's read-only SNMP community |
@@ -245,8 +246,9 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_POE_CYCLE` | `5` | sim | Seconds a power cycle cuts a port's power. |
 | `DEVICE_STACK_UNITS` | `1` | sim | Experimental: `2`-`4` makes it report a stack of that many units, each with the port and PoE settings above (`docs/protocol.md`, "Stacking"; UniFi Network 10.6.109 made a switch stack of two simulated units, no hardware involved). |
 | `CISCO_HOST` | required | cisco | The Catalyst's management address. |
-| `CISCO_USER` | required | cisco | Its login (privilege 15). |
+| `CISCO_USER` | required | cisco | Its login. SSH needs privileged EXEC for configuration reads and pushes. |
 | `CISCO_PW` | required | cisco | Its password. Keep it in an env file. |
+| `CISCO_ENABLE_PW` | unset | cisco | Optional separate `enable` password for SSH reads and pushes starting at `>` (`docs/cisco.md`). Keep it in an env file. |
 | `CISCO_READ` | `restconf` | cisco | Read telemetry over RESTCONF or SNMPv2c. Both use the same Cisco SSH login and configuration path. |
 | `CISCO_SNMP_COMMUNITY` | unset | cisco | Separate read-only community for `CISCO_READ=snmp`. SNMPv2c sends it in clear text. |
 | `CISCO_SNMP_PORT` | `161` | cisco | UDP port for the optional SNMP reader. |
