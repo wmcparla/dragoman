@@ -285,5 +285,90 @@ class PortNumbers(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(ValueError):
                 portcfg.port_numbers(bad)
 
+    def test_vlan_numbers(self):
+        self.assertEqual(portcfg.vlan_numbers(""), frozenset())
+        self.assertEqual(portcfg.vlan_numbers("4094"), {4094})
+        self.assertEqual(portcfg.vlan_numbers("100,4090-4094,4090"), {100, 4090, 4091, 4092, 4093, 4094})
+        for bad in ("0", "4095", "4090-4080", "a", "100,", "100 ,200", "100-", "-2"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                portcfg.vlan_numbers(bad)
+
+
+class LeaveVlans(unittest.TestCase):
+    def test_native_and_tagged_off(self):
+        live = portcfg.Config({
+            1: Port(native=4094, tagged=ALL),
+            2: Port(native=1, tagged=frozenset({20, 4094})),
+            3: Port(native=1, tagged=frozenset({20})),
+            4: Port(native=1, tagged=frozenset({4094})),
+        }, frozenset({1, 20, 4094}))
+        want = portcfg.Config({
+            1: Port(native=1, tagged=frozenset({20})),
+            2: Port(native=1, tagged=frozenset()),
+            3: Port(native=4094, tagged=ALL),
+            4: Port(native=1, tagged=frozenset({20})),
+            5: Port(native=1, tagged=frozenset()),
+        }, frozenset({1, 20, 4094}))
+        got, off_native, off_tagged = portcfg.leave_vlans(want, live, frozenset({4094}), spell_out=True)
+        self.assertEqual(off_native, [1])
+        self.assertEqual(off_tagged, [2, 4])
+        self.assertEqual(got.ports[1], Port(native=4094, tagged=frozenset({1, 20})))
+        self.assertEqual(got.ports[2], Port(native=1, tagged=frozenset({4094})))
+        self.assertEqual(got.ports[3], Port(native=1, tagged=frozenset({20})))
+        self.assertEqual(got.ports[4], Port(native=1, tagged=frozenset({20, 4094})))
+        self.assertEqual(got.ports[5], Port(native=1, tagged=frozenset()))
+        self.assertEqual(got.vlans, frozenset({1, 20, 4094}))
+        self.assertEqual(portcfg.leave_vlans(want, live, frozenset()), (want, [], []))
+        self.assertEqual(portcfg.seed_state(live.ports[2], off=frozenset({4094}))["tagged"], frozenset({20}))
+        self.assertEqual(portcfg.seed_state(live.ports[1], off=frozenset({4094}))["tagged"], ALL)
+
+    def test_polled_backend_leaves_off_vlans_alone_and_releases_hold(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"FIRST_PUSH": "hold", "DEVICE_VLANS_OFF": "4094"}):
+            live = portcfg.Config({
+                1: Port(native=1, tagged=frozenset({4094})),
+                2: Port(native=4094, tagged=frozenset()),
+            }, frozenset({1, 4094}))
+            from tests.test_portcfg import Fake
+            b = Fake(tmp, live)
+            b.seeder = mock.Mock()
+            b.seeder.seed.return_value = (["ports 1"], [])
+            b.adopted()
+            self.assertIs(b.apply(cfg(nets=[(1, "untagged")])), True)   # port 1 matches {1} once 4094 is ignored, port 2 native 4094 is left alone
+            self.assertFalse(b.first.held)
+            self.assertEqual(b.pushed, [])
+
+    def test_leave_vlans_keeps_off_vlan_in_want_vlans_when_port_has_tagged_all(self):
+        live = portcfg.Config({
+            1: Port(native=1, tagged=ALL),
+            2: Port(native=1, tagged=frozenset()),
+        }, frozenset({1, 20, 4094}))
+        want = portcfg.Config({
+            1: Port(native=1, tagged=ALL),
+            2: Port(native=1, tagged=frozenset({20})),
+        }, frozenset({1, 20, 4094}))
+        got, _, _ = portcfg.leave_vlans(want, live, frozenset({4094}))
+        self.assertIn(4094, got.vlans)
+
+    def test_polled_backend_filters_silent_from_off_tagged_and_logs_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"FIRST_PUSH": "apply", "DEVICE_VLANS_OFF": "4094"}):
+            live = portcfg.Config({
+                1: Port(native=1, tagged=frozenset({4094})),
+                2: Port(native=1, tagged=frozenset({4094})),
+                3: Port(native=1, tagged=frozenset({4094})),
+            }, frozenset({1, 4094}))
+            b = Fake(tmp, live)
+            b.ports = ["p1", "p2", "p3"]
+            with self.assertLogs("dragoman", "INFO") as logs1:
+                self.assertIs(b.apply(cfg({1: {"name": "uplink"}}, nets=[(1, "untagged")], model=2)), True)
+            text1 = "\n".join(logs1.output)
+            self.assertIn("ports 1-2: VLANs in DEVICE_VLANS_OFF stay on those ports", text1)
+            self.assertNotIn("ports 1-3", text1)
+            self.assertEqual([w.ports[1].tagged for w in b.pushed], [frozenset({4094})])
+            self.assertIs(b.apply(cfg({1: {"name": "uplink"}}, nets=[(1, "untagged")], model=2)), True)
+            with self.assertLogs("dragoman", "INFO") as logs2:
+                self.assertIs(b.apply(cfg({1: {"name": "uplink"}}, nets=[(1, "untagged")], model=2)), True)
+                polled.log.info("sentinel")
+            self.assertNotIn("DEVICE_VLANS_OFF", "\n".join(logs2.output))
+
 if __name__ == "__main__":
     unittest.main()

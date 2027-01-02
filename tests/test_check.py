@@ -102,6 +102,28 @@ class Check(Case):
 
 
 class Parts(unittest.TestCase):
+    def test_cisco_snmp_cannot_silently_reuse_discovered_ports(self):
+        env = dict(DEVICE_BACKEND="cisco", CISCO_READ="snmp", CISCO_HOST="192.0.2.7", CISCO_USER="lab",
+                   CISCO_PW="test", CISCO_SNMP_COMMUNITY="public", INFORM_URL="http://192.0.2.1:8080/inform")
+        cached = {"settings": {"CISCO_PORTS": "Gi1/0/1-24", "DEVICE_MAC": "74:83:c2:00:00:31"}}
+        out = mock.Mock(words=check.WORDS)
+        with mock.patch.object(check, "reach") as reach, mock.patch.object(check.changes, "read", return_value=cached), \
+                mock.patch.object(check.settings, "load", return_value=([], [], None)):
+            check.look(".", env, out)
+        reach.assert_not_called()
+        self.assertIn("CISCO_PORTS", out.bad.call_args.args[0])
+
+    def test_cisco_checks_ssh_instead_of_restconf_for_snmp(self):
+        for reader, port in (("snmp", 22), ("restconf", 443)):
+            env = dict(DEVICE_BACKEND="cisco", DEVICE_MAC="74:83:c2:00:00:31", INFORM_URL="http://192.0.2.1:8080/inform",
+                       CISCO_HOST="192.0.2.7", CISCO_USER="admin", CISCO_PW="s3cret", CISCO_PORTS="Gi1/0/1-24", CISCO_READ=reader)
+            if reader == "snmp":
+                env["CISCO_SNMP_COMMUNITY"] = "s3cret-reader"
+            with mock.patch.object(check, "reach", return_value=None) as reach, mock.patch.object(check.changes, "read", return_value={}), \
+                    mock.patch.object(check.settings, "load", return_value=([], [], None)):
+                check.look(".", env, mock.Mock(words=check.WORDS))
+            reach.assert_called_once_with("192.0.2.7", port)
+
     def test_why_nothing_answers(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))

@@ -1,7 +1,7 @@
 """Cisco backend for the agent: a real Catalyst behind the UniFi controller (docs/cisco.md).
 
 The agent keeps speaking UniFi's inform protocol; this backend supplies the truth behind it:
-  * read: port state, counters, MAC table, LLDP, uptime, CPU, temperature and modules over RESTCONF, spanning-tree
+  * read: RESTCONF by default, or SNMPv2c without module or environmental telemetry (cisco_snmp.py). Spanning-tree
     state, port alerts and 802.1X sessions over SSH (cisco_telemetry.py, cisco_stp.py, cisco_portstate.py,
     cisco_dot1x.py);
   * write: UniFi's system_cfg translated to IOS-XE commands, compared with the running config, and the difference
@@ -185,7 +185,7 @@ WITHHELD_PORT_KEYS = {"lldp-med": ("lldpmed.opmode", "lldpmed.topology_notify", 
 
 def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, blocked=None, own_macs=frozenset(),
            radius=(None, None), features=None, keep_open=(), hand_svis=frozenset(), hand_routing=False,
-           hand_nets=()):
+           hand_nets=(), snmp_port=None):
     """Desired IOS config as blocks: "global" (sent line by line), "@stp", "@egress" and "@dot1x" (global blocks
     sent whole when they change), one block per mapped interface, a "Port-channelN" block per aggregation, "late"
     (global lines sent after the interfaces), "monitor" (SPAN lines) and the set blocks "mrouter" and "blocked"
@@ -221,7 +221,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     for vid in sorted({int(d["id"]) for d in cfg["vlans"].values()} | l3_vlans):
         if vid != 1:
             g += [f"vlan {vid}"]   # a routed network's VLAN, even if no port carries it
-    acl_block, acl_notes = cisco_acl.render(cfg["acl"], keep_open=keep_open) if claimed("acl-ip") else (None, [])
+    acl_block, acl_notes = cisco_acl.render(cfg["acl"], keep_open=keep_open, snmp_port=snmp_port) if claimed("acl-ip") else (None, [])
     notes += acl_notes
     if cfg["qos"]:
         notes.append(f"QoS profiles {', '.join(cfg['qos'])} not translated (docs/cisco.md, \"QoS\")")
@@ -326,7 +326,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     return out, notes
 
 
-def commands(desired, applied):
+def commands(desired, applied, off=frozenset()):
     """IOS commands that turn `applied` (the last config we pushed) into `desired`; only changed blocks.
     The order matters:
       * policy lines that went away are removed first, while the VLANs they name still exist on the port;
@@ -366,7 +366,7 @@ def commands(desired, applied):
         if "mrouter" in desired:   # IGMP snooping withheld: the switch's IGMP lines stay
             cmds += multicast.igmp_undo(applied.get("global", []), desired["global"])
         # Not the VLAN of an SVI that stays (the agent's own while routing is withheld: removed_svis() leaves it).
-        stays = {b[4:] for b in applied if cisco_l3.SVI_RE.match(b) and (b in desired or "routing" not in desired)}
+        stays = {b[4:] for b in applied if cisco_l3.SVI_RE.match(b) and (b in desired or "routing" not in desired)} | {str(v) for v in off}
         cmds += [f"no {l}" for l in sorted(old_vlans - new_vlans) if l.split()[1] not in stays]
     for key, lines in desired.items():
         if key.startswith("@") and lines != applied.get(key):
@@ -399,8 +399,7 @@ def split_late(cmds, late):
 
 HELD_RECHECK = 60   # seconds between checks of a held first push
 HELD_RELOG = 3600   # an unchanged HOLDING block is logged again after this many seconds
-# RESTCONF reads failing for this long: the last port table is still reported, but its byte rates no longer repeat
-# (they read as idle, so the controller's graphs show the gap) and a warning is logged (CISCO_STALE_MAX).
+# After this many seconds without a valid port table the backend stops informing until the next good read.
 STALE_MAX = int(os.environ.get("CISCO_STALE_MAX", "600"))
 
 
@@ -455,6 +454,7 @@ class CiscoBackend(Backend):
         self.password = os.environ["CISCO_PW"]
         self.ports = expand_ports(os.environ["CISCO_PORTS"])
         self.apply_enabled = os.environ.get("CISCO_APPLY", "0") == "1"
+        self.vlans_off = portcfg.vlan_numbers(os.environ.get("DEVICE_VLANS_OFF", ""))
         self.require_uplink = os.environ.get("CISCO_REQUIRE_UPLINK", "1") == "1"
         self._guess = uplinks.Guess()
         self.uplink = int(os.environ.get("CISCO_UPLINK", "0") or 0) or None   # UniFi port number, or None
@@ -477,7 +477,8 @@ class CiscoBackend(Backend):
                        "max_static_routes": 256, "max_custom_ip_acls": cisco_acl.MAX_RULES}
         self.save = os.environ.get("CISCO_SAVE", "0") == "1"
         self.ssh_timeout = 15   # seconds to wait for any answer from the switch's CLI
-        self.boot = drift.BootWatch(state_dir)
+        self.reader = os.environ.get("CISCO_READ", "restconf")
+        self.boot = drift.BootWatch(state_dir, "cisco-snmp-boot.json" if self.reader == "snmp" else "cisco-boot.json")
         self.repairs = drift.Repairs()
         self._bad = ()   # of the last push: the blocks with an error and the commands IOS refused
         self.verify_every = drift.interval()
@@ -488,7 +489,17 @@ class CiscoBackend(Backend):
         self._auth, self._parsed = None, (None, None)   # authorized ports (show authentication sessions); parse cache
         self._stp, self._stp_t = {}, 0
         self.pins = pin.Pins(state_dir)   # the switch's TLS certificate and SSH host key, trusted on first use
-        self.rc = Restconf(self.host, self.user, self.password, self.pins)
+        if self.reader == "snmp":
+            import cisco_snmp
+            self.rc = None
+            self.features = self.features - {"overheating"}
+            community = os.environ["CISCO_SNMP_COMMUNITY"]
+            dot1x.remember(community)
+            self.tel = cisco_snmp.Telemetry(self.host, int(os.environ.get("CISCO_SNMP_PORT", "161")),
+                                            community, self.ports)
+        else:
+            self.rc = Restconf(self.host, self.user, self.password, self.pins)
+            self.tel = cisco_telemetry.Telemetry(self.rc)
         self.applied_file = os.path.join(state_dir, "cisco-applied.json")
         self.blocklist = blocklist.Blocklist(state_dir)   # the controller's blocked clients (blocked_sta)
         self._own = None   # the switch's own MAC addresses, read once when a client is blocked
@@ -499,12 +510,12 @@ class CiscoBackend(Backend):
         self._stale_since = 0
         self._psu = {}
         self.portstate = cisco_portstate.PortState()
-        self.tel = cisco_telemetry.Telemetry(self.rc)
         self.cmd = cisco_cmd.Commands(self)   # locate, power-cycle, reload, console
         self.first = seed.FirstPush(state_dir, os.path.exists(self.applied_file))
         api = controller_api.Controller.from_env()
         self.seeder = seed.Seeder(api, mac) if api and mac else None
         self._held_seen, self._held_t, self._held_logged, self._seed_notes = None, 0, 0, None
+        self._vlans_off_notes = None
         log.info("cisco backend: %s, %d ports mapped, apply %s, spanning tree %s, first push %s%s", self.host,
                  len(self.ports), "ON" if self.apply_enabled else "off (dry run)", self.stp_mode,
                  "HELD until it matches the switch" if self.first.held else self.first.policy,
@@ -535,7 +546,7 @@ class CiscoBackend(Backend):
             ifs = self.tel.interfaces()
         except Exception as exc:
             now = time.time()
-            missing = getattr(exc, "code", None) == 404 and not self._rows     # never answered: it is not there
+            missing = self.rc is not None and getattr(exc, "code", None) == 404 and not self._rows
             if missing and not self._stale_since:
                 log.info("WARNING: %s has no RESTCONF (%s), which this backend reads the switch with. A Catalyst with classic IOS (2960, "
                          "3560, 3750) has none: use DEVICE_BACKEND=snmp instead (docs/snmp.md). On IOS XE turn it on with `restconf`",
@@ -543,23 +554,31 @@ class CiscoBackend(Backend):
             self._stale_since = self._stale_since or now
             self.failing = str(exc) or type(exc).__name__
             if now - self._stale_since < STALE_MAX:
-                log.info("restconf read failed (%s); reporting the last port table", exc)
+                log.info("%s read failed (%s); reporting the last port table", self.reader, exc)
                 self.table_stale = True   # rates.py repeats the last rates instead of reading this as idle
             else:
                 # The last table may be hours old: the agent stops informing (offline()), so the controller shows
                 # the switch disconnected instead of its ports and clients as they once were.
                 if self.table_stale:
-                    log.info("WARNING: restconf reads of %s have failed for %d s (%s): not informing until a read "
-                             "works, so the controller shows the switch disconnected (%s)", self.host, int(now - self._stale_since), exc,
-                             "no RESTCONF: see the first warning" if missing else "a refused TLS pin needs CISCO_REPIN=1")
+                    hint = ("check the read view and CISCO_PORTS" if self.rc is None else
+                            "no RESTCONF: see the first warning" if missing else "a refused TLS pin needs CISCO_REPIN=1")
+                    log.info("WARNING: %s reads of %s have failed for %d s (%s): not informing until a read "
+                             "works, so the controller shows the switch disconnected (%s)",
+                             self.reader, self.host, int(now - self._stale_since), exc, hint)
                 self.table_stale = False
             return self._rows or []
         if self._stale_since:
-            log.info("restconf reads of %s work again after %d s%s", self.host, int(time.time() - self._stale_since),
+            log.info("%s reads of %s work again after %d s%s", self.reader, self.host, int(time.time() - self._stale_since),
                      "; informing again" if time.time() - self._stale_since >= STALE_MAX else "")
         self._stale_since, self.table_stale, self.failing = 0, False, None
-        macs = self._macs()
+        macs = self._macs() if self.rc is not None else None
         stp = self._stp_ports()
+        # The existing CLI poll also reads channels, including those the agent never configured.
+        # Use the applied record until the first reading. An empty reading means no channels.
+        groups = self.portstate.lag_groups(self.ports)
+        members = self._lags if groups is None else {g: v["members"] for g, v in groups.items()}
+        if self.rc is None:
+            macs = self._macs(members)
         applied = self._applied()   # the oper model has no edge leaf: fall back to the portfast we configured
         modules = self.tel.transceivers()
         rows = []
@@ -595,7 +614,7 @@ class CiscoBackend(Backend):
                 "stp_state_change_count": [{"change_count": 0, "mst": 0}],
                 "mac_table": mt, "mac_table_count": len(mt),
                 # A cage with no module reports sfp_found false; a module's identity and DOM come from the switch.
-                **(modules.get(name) or ({"sfp_found": False} if sfp else {})),
+                **(modules.get(name) or ({"sfp_found": False} if sfp and self.rc is not None else {})),
             })
         # The uplink (the port toward the gateway, whose speed UniFi shows for the device): CISCO_UPLINK names the
         # UniFi port; otherwise the agent works it out (uplink.py).
@@ -603,12 +622,7 @@ class CiscoBackend(Backend):
         up = next((r for r in rows if r["port_idx"] == fixed), None) if fixed else self._guess.pick(rows)
         if up:
             up["is_uplink"] = True
-        # Channels as IOS reports them (members, bundled, LACP partner); the applied record until the first read.
-        groups = self.portstate.lag_groups(self.ports)
-        if groups is None:
-            lagmirror.annotate(rows, self._lags)
-        else:
-            lagmirror.annotate(rows, {g: v["members"] for g, v in groups.items()}, groups)
+        lagmirror.annotate(rows, members, groups)
         self._rows = rows
         return rows
 
@@ -648,7 +662,7 @@ class CiscoBackend(Backend):
             return self._stp
         self._stp_t = time.time()
         try:
-            oper = cisco_stp.parse_oper(self.rc.get("Cisco-IOS-XE-spanning-tree-oper:stp-details"))
+            oper = {} if self.rc is None else cisco_stp.parse_oper(self.rc.get("Cisco-IOS-XE-spanning-tree-oper:stp-details"))
         except (OSError, ValueError):   # 404, or 204 with no body: the model is empty on this platform
             oper = {}
         cmds = ([] if oper else ["show spanning-tree"]) + cisco_portstate.SHOWS + [dot1x.SESSIONS]
@@ -679,29 +693,33 @@ class CiscoBackend(Backend):
         authorized = None if self._auth is None else self._auth.get(name, False)
         return dot1x.port_fields(cfg.get("dot1x"), cfg["ports"].get(idx, {}), applied.get(name), authorized)
 
-    def _macs(self):
+    def _macs(self, lags=None):
         """Dynamic MAC entries per interface from the switch's MAC table. A failed read hands back the last good
         table: an empty one would make every client look gone and, when it returns, newly connected (mactimes.py).
         The table has no learn time; the agent's tracker adds `uptime`."""
-        out = {}
         try:
-            data = self.rc.get("Cisco-IOS-XE-matm-oper:matm-oper-data")
-            for table in data.get("Cisco-IOS-XE-matm-oper:matm-oper-data", {}).get("matm-table", []):
-                for e in table.get("matm-mac-entry", []):
-                    # The MAC table names ports short ("Gi1/0/11"); the interface list names them long.
-                    port = re.sub(r"^Gi(?=\d)", "GigabitEthernet", re.sub(r"^Te(?=\d)", "TenGigabitEthernet", e.get("port", "")))
-                    m = re.fullmatch(r"Po(?:rt-channel)?(\d+)", port)
-                    if m and self._lags.get(int(m.group(1))):   # a channel's MACs count for its master port
-                        port = self.ports[min(self._lags[int(m.group(1))]) - 1]
-                    if "dynamic" in str(e.get("mat-addr-type", "")).lower():
-                        out.setdefault(port, []).append({"mac": e.get("mac", "").lower(), "vlan": int(table.get("vlan-id-number", 0) or 0),
-                                                         "static": False, "age": 0})
+            out = self.tel.macs(lags) if self.rc is None else self._restconf_macs()
         except Exception as exc:
             if not self._mac_failed:
                 log.info("MAC table read failed (%s); reporting the last one until it reads again", exc)
             self._mac_failed = True
             return self._mac_last
         self._mac_last, self._mac_failed = out, False
+        return out
+
+    def _restconf_macs(self):
+        out = {}
+        data = self.rc.get("Cisco-IOS-XE-matm-oper:matm-oper-data")
+        for table in data.get("Cisco-IOS-XE-matm-oper:matm-oper-data", {}).get("matm-table", []):
+            for e in table.get("matm-mac-entry", []):
+                # The MAC table names ports short ("Gi1/0/11"); the interface list names them long.
+                port = re.sub(r"^Gi(?=\d)", "GigabitEthernet", re.sub(r"^Te(?=\d)", "TenGigabitEthernet", e.get("port", "")))
+                m = re.fullmatch(r"Po(?:rt-channel)?(\d+)", port)
+                if m and self._lags.get(int(m.group(1))):   # a channel's MACs count for its master port
+                    port = self.ports[min(self._lags[int(m.group(1))]) - 1]
+                if "dynamic" in str(e.get("mat-addr-type", "")).lower():
+                    out.setdefault(port, []).append({"mac": e.get("mac", "").lower(), "vlan": int(table.get("vlan-id-number", 0) or 0),
+                                                     "static": False, "age": 0})
         return out
 
     def environment(self):
@@ -739,6 +757,8 @@ class CiscoBackend(Backend):
         return value
 
     def _read_lldp(self):
+        if self.rc is None:
+            return self.tel.lldp()
         out = []
         d = self.rc.get("Cisco-IOS-XE-lldp-oper:lldp-entries")
         for intf in d.get("Cisco-IOS-XE-lldp-oper:lldp-entries", {}).get("lldp-intf-details", []):
@@ -755,6 +775,8 @@ class CiscoBackend(Backend):
         return out
 
     def _read_uptime(self):
+        if self.rc is None:
+            return {"uptime": self.tel.uptime()}
         d = self.rc.get("Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardware/device-system-data")
         d = d.get("Cisco-IOS-XE-device-hardware-oper:device-system-data", {})
         if not (d.get("boot-time") and d.get("current-time")):
@@ -781,8 +803,11 @@ class CiscoBackend(Backend):
         sys = self._best_effort("uptime (a restart of the switch goes unnoticed without it)", self._read_uptime, {})
         if "uptime" in sys and self.boot.observe(sys["uptime"]):
             self._rebooted(sys["uptime"])
-        sys |= self._best_effort("CPU load", self._read_cpu, {})
-        sys |= self._best_effort("memory use", self._read_memory, {})
+        if self.rc is None:
+            sys |= self._best_effort("CPU load and memory use", self.tel.stats, {})
+        else:
+            sys |= self._best_effort("CPU load", self._read_cpu, {})
+            sys |= self._best_effort("memory use", self._read_memory, {})
         self._sys, self._sys_t = sys, time.time()
         return sys
 
@@ -794,12 +819,22 @@ class CiscoBackend(Backend):
         except (OSError, ValueError):
             return {}
 
+    def _acl_features(self):
+        # Unknown management (e.g. NAT) would permit SNMP to every SVI. Leave the existing ACL alone.
+        if self.reader == "snmp" and (self.mgmt is None or self.mgmt.kind == "unknown"):
+            return self.features - {"acl-ip"}
+        return self.features
+
     def _render(self, system_cfg):
         mgmt = self.mgmt
         self._rendered = (mgmt, self._hand)
-        # Not read yet: no routing (as if withheld: nothing written or removed), the ACL keeps CISCO_HOST open.
-        features = self.features if mgmt is not None else self.features - {"l3-routing"}
+        features = self._acl_features()
+        if "acl-ip" in self.features and "acl-ip" not in features:
+            log.info("translator: leaving the ACL unchanged until the SNMP management address is known")
+        if mgmt is None:
+            features = features - {"l3-routing"}
         keep_open = mgmt.keep_open if mgmt is not None else tuple(sorted(cisco_mgmt.addresses(self.host)))
+        snmp_port = self.tel.client.address[1] if self.reader == "snmp" and mgmt and mgmt.kind == "inband" else None
         blocked = self.blocklist.macs if self.blocklist.known else None
         own = frozenset()
         if blocked:
@@ -809,7 +844,7 @@ class CiscoBackend(Backend):
                          "are on the switch until they can")
                 blocked, own = None, frozenset()
         return render(parse_cfg(system_cfg), self.ports, self.stp_mode, self.uplink, self.softmax, blocked, own,
-                      self.radius, features, keep_open, *self._hand)
+                      self.radius, features, keep_open, *self._hand, snmp_port=snmp_port)
 
     def _own_macs(self):
         """The MAC addresses of the switch's own interfaces (ports, VLAN interfaces, management), as IOS writes them;
@@ -881,6 +916,17 @@ class CiscoBackend(Backend):
         record = self._applied()
         self._hand = (*cisco_mgmt.hand_made(running, record), cisco_mgmt.hand_networks(running, record))
 
+    def _leave_vlans(self, desired, running, switch_vlans):
+        if not self.vlans_off:
+            return desired
+        notes = []
+        desired = cisco_seed.leave_vlans(desired, running, switch_vlans, self.ports, self.vlans_off, notes)
+        if notes != self._vlans_off_notes:
+            self._vlans_off_notes = notes
+            for n in notes:
+                log.info("translator: %s", n)
+        return desired
+
     def _reconcile(self, desired, live=None, record=None):
         """Compare `desired` with the running config (`live`, as (running, vlans), or read now) and push the
         difference; a held first push goes to _held instead. `record` replaces the applied record (the release of a
@@ -897,6 +943,8 @@ class CiscoBackend(Backend):
             held = self._held(desired, running, vlans)
             # A dry run changes nothing either way: UniFi must not show the switch as Provisioning for good.
             return True if held == lifecycle.HELD and not self.apply_enabled else held
+        if running is not None:
+            desired = self._leave_vlans(desired, running, drift.parse_vlans(vlans))
         if record is None:
             record = self._applied()
         refused = {}
@@ -909,8 +957,8 @@ class CiscoBackend(Backend):
             if self.apply_enabled:   # a dry run pushed nothing, so no drift is known to come back after a push
                 refused = self._refused(desired, running, vlans, record, found)
                 found = self.repairs.known(desired, found)
-            base = drift.live_base(desired, running, vlans, record, found)
-        cmds = commands(desired, base)
+            base = drift.live_base(desired, running, vlans, record, found, off=self.vlans_off)
+        cmds = commands(desired, base, off=self.vlans_off)
         if running is not None and cmds and self._cuts_off(desired, running, record) and self.apply_enabled:
             return False
         if refused:
@@ -969,6 +1017,7 @@ class CiscoBackend(Backend):
             log.info("first push: `show vlan brief` on %s lists no VLAN 1; held, checked again in %d s", self.host,
                      HELD_RECHECK)
             return lifecycle.HELD
+        desired = self._leave_vlans(desired, running, switch_vlans)
         found = drift.diff(desired, running, vlans)
         bad = cisco_seed.blocking(found, switch_vlans)
         if not bad:
@@ -981,7 +1030,7 @@ class CiscoBackend(Backend):
             # (VLANs, port-channels and SPAN sessions it made) that the check above never saw.
             return self._reconcile(desired, (running, vlans), record={})
         named = any(l.startswith("hostname ") for l in desired["global"])
-        ports, device, notes = cisco_seed.plan(bad, running, self.ports, self.stp_mode, named)
+        ports, device, notes = cisco_seed.plan(bad, running, self.ports, self.stp_mode, named, off=self.vlans_off)
         seen = sorted((k, tuple(v)) for k, v in bad.items())
         if seen != self._held_seen or self._held_t - self._held_logged >= HELD_RELOG:
             again = seen == self._held_seen
@@ -1024,8 +1073,9 @@ class CiscoBackend(Backend):
         switch not managed out of band): render() left them out, the switch still runs them, and the agent must
         still know they are its own when the feature is claimed again. A kept SVI keeps its `vlan N` line."""
         record = dict(record)
+        features = self._acl_features()
         for feature, keys in self.RECORD_KEYS.items():
-            if feature in self.features:
+            if feature in features:
                 continue
             for k in keys:
                 if k in old and k not in record:
@@ -1048,6 +1098,7 @@ class CiscoBackend(Backend):
 
     def forgotten(self):
         self._cfg = None
+        self._vlans_off_notes = None
         self.first.forgotten()
 
     def adopted(self):
@@ -1057,6 +1108,7 @@ class CiscoBackend(Backend):
         self._cfg = None
         self.first.adopted()
         self._held_seen, self._held_t, self._held_logged, self._seed_notes = None, 0, 0, None
+        self._vlans_off_notes = None
         if self.seeder:
             self.seeder.written.clear()
 
@@ -1105,6 +1157,7 @@ class CiscoBackend(Backend):
             return
         running, vlans = self._read_running()   # first: it may change how the config renders (cisco_mgmt.py)
         desired, _ = self._render(self._cfg)
+        desired = self._leave_vlans(desired, running, drift.parse_vlans(vlans))
         found = drift.diff(desired, running, vlans)
         sections = drift.parse_running(running)[1]
         fresh, stuck = self.repairs.filter(desired, found)
@@ -1126,7 +1179,7 @@ class CiscoBackend(Backend):
         if self._cuts_off(desired, running, self._applied()) and self.apply_enabled:
             return
         base = drift.repair_base(desired, fresh, sections)
-        cmds = commands(desired, base)
+        cmds = commands(desired, base, off=self.vlans_off)
         log.info("drift: %d command lines put it back%s", len(cmds), "" if self.apply_enabled else " (dry run)")
         for c in cmds:
             log.info("  %s", c)

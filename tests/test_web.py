@@ -324,6 +324,17 @@ class Forgotten(Case):
         self.assertEqual(self.ask("/api/password", {"switch": SECRET, "new": "another one"})[0], 200)
         self.assertEqual(self.ask("/api/restart", {})[0], 200)
 
+    def test_cisco_read_community_is_hidden_but_not_proof(self):
+        self.put("switch.env", f"DEVICE_BACKEND=cisco\nCISCO_HOST=192.0.2.7\nCISCO_USER=admin\nCISCO_PW={SECRET}\n"
+                               "CISCO_READ=snmp\nCISCO_SNMP_COMMUNITY=s3cret-reader\nCISCO_PORTS=Gi1/0/1-24\n")
+        self.assertEqual(self.ask("/api/password", {"switch": "s3cret-reader", "new": PAGE})[0], 403)
+        self.assertEqual(self.ask("/api/password", {"switch": SECRET, "new": PAGE})[0], 200)
+        rows = {r["name"]: r for r in self.ask("/api/settings")[1]["rows"]}
+        self.assertIsNone(rows["CISCO_SNMP_COMMUNITY"]["value"])
+        status, got = self.ask("/api/settings", {"values": {"CISCO_HOST": "192.0.2.8", "CISCO_PW": "s3cret-new"}})
+        self.assertEqual(status, 400)
+        self.assertIn("CISCO_SNMP_COMMUNITY", got["error"])
+
     def test_what_proves_nothing(self):
         """An open community, or none: only somebody who can delete web.json gets to choose a new password."""
         for file in ("DEVICE_BACKEND=snmp\nSNMP_HOST=192.0.2.7\nSNMP_COMMUNITY=public\n", "DEVICE_BACKEND=swos_full\nSWOS_HOST=192.0.2.7\nSWOS_USER=admin\nSWOS_PW=\n"):
