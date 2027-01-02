@@ -16,7 +16,7 @@ config dragoman 'main'
 	# A second cable toward the controller that spanning tree keeps blocked until the uplink fails (docs/switch.md).
 	#option backup_uplink ''
 	# What the controller is told the switch is: a UniFi model with the same ports, as the controller draws its front.
-	# Set it before the first start.
+	# Set it before the first start. model is the code, model_display the name.
 	#option model 'US24PRO'
 	#option model_display 'USW-Pro-24-PoE'
 	# The model's system id (systemIdHexadecimal in the controller's device catalog), decimal or 0x hex.
