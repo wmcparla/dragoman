@@ -1,6 +1,6 @@
 # Reporting your switch
 
-*Next release:* [the web page](web.md#the-report) writes the same report, and can [take you through a change](web.md#trying-a-change) whose result goes into it.
+[The web page](web.md#the-report) writes the same report, and can [take you through a change](web.md#trying-a-change) whose result goes into it.
 
 A report from somebody's own network is how a switch in the [README's table](../README.md#does-it-work-with-my-switch) becomes a "Yes". One that says
 "it just works" helps as much as one with a problem. dragoman writes it for you:

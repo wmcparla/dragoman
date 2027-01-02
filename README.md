@@ -13,7 +13,7 @@ clients next to your UniFi gear, and on [many switches](#does-it-work-with-my-sw
 > or code ([`NOTICE`](NOTICE)).
 
 [Does it work with my switch?](#does-it-work-with-my-switch) · [Before you start](#before-you-start) · [Quick start](#quick-start) ·
-[Unraid](docs/unraid.md) · [Synology](docs/synology.md) · [Web page](docs/web.md) · [OpenWrt](docs/switch.md#installing) · [Features](docs/features.md) · [Help wanted](#help-wanted)
+[Unraid](docs/unraid.md) · [Synology](docs/synology.md) · [TrueNAS](docs/truenas.md) · [Web page](docs/web.md) · [OpenWrt](docs/switch.md#installing) · [Features](docs/features.md) · [Help wanted](#help-wanted)
 
 ## Does it work with my switch?
 
@@ -42,7 +42,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **Linux bridge** | Early | No | [linuxbridge](docs/linuxbridge.md) |
 | **MikroTik** with RouterOS 7 | Yes | Early | [routeros](docs/routeros.md) |
 | **MikroTik** with SwOS (CRS3xx, CSS3xx) | Yes | Yes | [swos_full](docs/swos_full.md) |
-| **MikroTik** CSS106-5G-1S (RB260GS) with SwOS *(next release)* | Early | Early | [swos_full](docs/swos_full.md#css106) |
+| **MikroTik** CSS106-5G-1S (RB260GS) with SwOS | Early | Early | [swos_full](docs/swos_full.md#css106) |
 | **MikroTik** with SwOS Lite | Yes | Early | [swos](docs/swos.md) |
 | **MokerLink** POE-2G040210GSM, with RTLPlayground firmware | Yes | Early | [rtlplayground](docs/rtlplayground.md) |
 | **Netgear** GS108PEv2, GS116Ev2 | Yes | Early | [netgear-nsdp](docs/netgear-nsdp.md) |
@@ -54,7 +54,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **OpenWrt** on another switch | Early | Early | [switch](docs/switch.md#using-it-on-another-switch) |
 | **RTLPlayground** firmware (RTL8372, RTL8373) | Yes | Yes | [rtlplayground](docs/rtlplayground.md) |
 | **TP-Link** Easy Smart | Yes | Early | [tplink](docs/tplink.md) |
-| **TP-Link** TL-SG1024DE v2, build 20151221 *(next release)* | Yes | Early | [tplink](docs/tplink.md), [v2](docs/tplink-v2.md) |
+| **TP-Link** TL-SG1024DE v2, build 20151221 | Yes | Early | [tplink](docs/tplink.md), [v2](docs/tplink-v2.md) |
 | **TP-Link** Omada, JetStream | Early | No | [snmp](docs/snmp.md) |
 | **TP-Link** TL-SG108 (unmanaged), with an ESP32 wired to its board | Yes | Yes | [esp32](docs/esp32.md) |
 | **Ubiquiti** EdgeRouter Lite, shown as a UniFi gateway | Early | Early, off by default | [edgeos](docs/edgeos.md) |
@@ -79,12 +79,13 @@ Tested with UniFi Network 10.6 and 11.1 (self-hosted) and 11.2 (UDM Pro).
 
 ## Quick start
 
-*Next release:* set the switch up [in your browser](docs/web.md), without a terminal. Until then:
+**Without a terminal:** start [this Compose file](docs/web.md#starting-it) and set the switch up in your browser. Or use the commands below.
 
-You need a computer that is always on and runs Docker, such as a NAS or a small server. Three setups have a guide of their own:
+You need a computer that is always on and runs Docker, such as a NAS or a small server. Four setups have a guide of their own:
 
 - **Unraid:** install dragoman from the Apps page, as [the Unraid guide](docs/unraid.md) says.
-- **Synology:** the commands differ a little, see [the Synology guide](docs/synology.md).
+- **Synology:** paste a Compose file, or use commands that differ a little: [the Synology guide](docs/synology.md).
+- **TrueNAS:** paste a Compose file, as [the TrueNAS guide](docs/truenas.md) says.
 - **A switch that runs OpenWrt:** dragoman runs on the switch itself, without Docker. See [the OpenWrt guide](docs/switch.md#installing).
 
 **1. Set it up.** Find your switch in [the table](#does-it-work-with-my-switch), and prepare it as its guide says. Then, in a new folder for this switch:

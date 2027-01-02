@@ -1,6 +1,6 @@
 # Turning changes on
 
-*Next release:* [the web page](web.md#changes) does this too, and restarts the agent for you.
+[The web page](web.md#changes) does this too, and restarts the agent for you.
 
 A new setup changes nothing on the switch: it shows it in UniFi, and logs what it would do. When the switch looks right there, turn changes on with
 

@@ -1,6 +1,6 @@
 # The web page
 
-*Next release.* dragoman has a page of its own in the browser: set up the switch, see its status, change its settings, turn changes on or off, try a change, and write a
+dragoman has a page of its own in the browser: set up the switch, see its status, change its settings, turn changes on or off, try a change, and write a
 report. You need no terminal for any of it.
 
 - **It is off until you turn it on,** with `WEB_PORT` on the container. An update alone never opens a port.
@@ -9,7 +9,7 @@ report. You need no terminal for any of it.
 
 ## Starting it
 
-Anything that can start a container from a Compose file will do, such as **Container Manager** on a Synology (Project > Create) or Portainer. No other setting is needed:
+Anything that can start a container from a Compose file will do, such as **Container Manager** on a Synology (Project > Create), [TrueNAS](truenas.md) or Portainer. No other setting is needed:
 
 ```yaml
 services:

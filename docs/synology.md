@@ -7,7 +7,7 @@ Not affiliated with or endorsed by Synology Inc.
 
 One container manages one switch.
 
-*Next release:* with [the web page](web.md#starting-it) you need no terminal and no SSH: Container Manager > Project > Create, paste the Compose file from there, and set the switch up in the browser.
+**The easy way:** with [the web page](web.md#starting-it) you need no terminal and no SSH: Container Manager > Project > Create, paste the Compose file from there, and set the switch up in the browser.
 
 ## Install
 
@@ -51,7 +51,7 @@ One container manages one switch.
 In the switch's folder, put the new version behind `image:` in `compose.yaml`, then start it again. The switch stays adopted.
 
 ```sh
-sudo sed -i 's|image: .*|image: ghcr.io/wmcparla/dragoman:0.27.1|' compose.yaml
+sudo sed -i 's|image: .*|image: ghcr.io/wmcparla/dragoman:0.30.0|' compose.yaml
 sudo docker compose up -d
 ```
 
