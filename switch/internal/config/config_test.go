@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,6 +162,18 @@ func TestResolveUplink(t *testing.T) {
 		err := cfg.ResolveUplink(ports(c.ports))
 		if (err == nil) != (c.want != "") || (err == nil && cfg.Uplink != c.want) {
 			t.Errorf("%q on %d ports: %q %v", c.set, c.ports, cfg.Uplink, err)
+		}
+	}
+}
+
+func TestTakeover(t *testing.T) {
+	c, err := load(t, minimal+"\tlist takeover 'vlan 020'\n\tlist takeover 'device  lan3'\n")
+	if err != nil || !slices.Equal(c.Takeover, []string{"vlan 20", "device lan3"}) {
+		t.Fatalf("%v %v", c.Takeover, err)
+	}
+	for _, bad := range []string{"", "vlan", "vlan 0", "vlan 4095", "vlan x", "@device[2]", "device", "device lan1 lan2", "interface lan"} {
+		if _, err := load(t, minimal+"\tlist takeover '"+bad+"'\n"); err == nil {
+			t.Errorf("%q accepted", bad)
 		}
 	}
 }

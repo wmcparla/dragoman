@@ -95,7 +95,7 @@ func (a *Agent) makePlan(systemCfg string) (openwrt.Plan, []string, error) {
 		notes = append(notes, openwrt.SilentNote(silent))
 	}
 	if !a.features.Routing && len(a.show.RoutedDevices()) == 0 { // nothing in the other configs, wanted or left behind
-		plan, err := openwrt.MakePlan(sections, a.layout, a.show)
+		plan, err := openwrt.MakePlan(sections, a.layout, a.cfg.Takeover, a.show)
 		return plan, notes, err
 	}
 	shows := map[string]openwrt.Show{}
@@ -117,7 +117,7 @@ func (a *Agent) makePlan(systemCfg string) (openwrt.Plan, []string, error) {
 		l3, more = openwrt.RenderL3(cfg, env)
 		notes = append(notes, more...)
 	}
-	plan, err := openwrt.MakePlan(append(sections, l3.Network...), a.layout, a.show)
+	plan, err := openwrt.MakePlan(append(sections, l3.Network...), a.layout, a.cfg.Takeover, a.show)
 	if err != nil {
 		return plan, notes, err
 	}
