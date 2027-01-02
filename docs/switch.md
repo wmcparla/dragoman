@@ -6,14 +6,15 @@ own `/etc/config/network`. It is a separate program from the Python agent (`agen
 static binary fits on the switch, and its source is `switch/`, its own Go module.
 
 Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x, RTL839x, RTL930x and RTL931x. **We know
-of two switches that run it.** The first is an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
+of three switches that run it.** The first is an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
 (UniFi Network 11.2) since 2026-12-23. "Proven on hardware" and "Not proven", below, say what has and has not been
 checked on that one. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
 what it finds is right on that switch, and has otherwise been checked only on fake switches in the tests and in an OpenWrt
 virtual machine.
 
 The second is a XikeStor SKS8300-8X (RTL9303, eight SFP+ cages), reported by its owner on 2026-12-31: adopted and applying
-its config, its features accepted by the driver but not measured ("Reported by others", below).
+its config, its features accepted by the driver but not measured ("Reported by others", below). The third is a GoodTop GT-SWTXG8F3M
+with the same chip and cages, adopted and applying its config since 2027-01-02, its features not measured either.
 
 The first switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board support is proposed upstream in
 [openwrt/openwrt#27841](https://github.com/openwrt/openwrt/pull/27841).
@@ -45,11 +46,11 @@ system log (`logread -e dragoman`).
 
 ## Using it on another switch
 
-What it takes depends on what the switch runs. Two have been done, an RTL9302D and an RTL9303, both in the first row.
+What it takes depends on what the switch runs. Three have been done, an RTL9302D and two with an RTL9303, all in the first row.
 
 | The switch | What it takes |
 |---|---|
-| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of two such switches that run it** |
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of three such switches that run it** |
 | Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
 | Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
 | Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
@@ -65,7 +66,7 @@ For a switch that already runs OpenWrt:
    further.**
 2. **Settings.** Before the first start, set `model`, `model_display` and `sysid` to a UniFi model with the same ports. Left alone the
    switch is listed as a USW Pro 24 PoE; if that has happened, correct them, restart the service, and remove the pending device
-   in the controller. The SKS8300-8X runs as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
+   in the controller. The SKS8300-8X and the GT-SWTXG8F3M run as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
    ("Adoption", below). `uplink` is the port toward the controller: it must be right, as it is what the agent protects,
    and with DHCP snooping (on by default in UniFi) the only port DHCP servers are heard on.
 3. **Room.** The binary takes about 1.8 MB of an image, or about 3 MB of the overlay when copied on. Many of these
@@ -282,6 +283,9 @@ its first boot, and names a hand-made config may have used.
 A section clashes when it is a `device` with the name of one the agent writes (`switch` or a port) or a
 `bridge-vlan` on `switch`. One that clashes and is not in this list (`switch/internal/openwrt/plan.go`, `Takeover`)
 makes the apply refuse, naming it; nothing is deleted. Sections that do not clash are never touched.
+
+A VLAN of your own under another name is such a section. Make the same network in UniFi first, then rename the section to `trusted_vlan`
+(done on a GT-SWTXG8F3M, issue #337). There is only that one spare name, so a second VLAN of your own cannot be taken over this way.
 
 The `macaddr` of a replaced section is carried into the agent's section, and kept from there on later applies, so the
 bridge and ports keep their MAC. `stp` is not carried: the controller's `switch.stp.status` decides it (STP off when
@@ -1034,12 +1038,16 @@ Reddit on 2026-12-31, with v0.26.0 on an OpenWrt snapshot (r39946-396cb9911d, ke
 - `storm_multicast`, `storm_unicast`, `mac_acl`, `edge_ports` and `port_stp` were off, as expected without our driver and ustpd patches.
 
 **GoodTop GT-SWTXG8F3M**: RTL9303 rev B, eight SFP+ cages, 16 MB flash, 128 MB RAM. OpenWrt has no image of its own for it: its owner runs
-the one for the GT-SWTXG8FM (`goodtop_gt-swtxg8fm`), a nearly identical switch. **Probed only, not adopted yet** (issue #337, 2027-01-02):
-`-probe -test-features` of v0.30.0 on the same OpenWrt snapshot, without our patches.
+the one for the GT-SWTXG8FM (`goodtop_gt-swtxg8fm`), a nearly identical switch. Reported in
+issue #337 on 2027-01-02, with v0.30.0 on the same OpenWrt snapshot without our patches, and UniFi Network 11.1.69 on a UCG Max (UniFi OS 6.1.13).
 
 - The ports, their speeds, the bridge and the temperature were right.
+- Adopted in a dry run with `ip` set to an unused address, then `apply '1'`: 16 sections written, 3 taken over, and confirmed by the controller
+  11 s after the reload. LLDP showed the switch above.
+- 9.5 Gbit/s through the switch to a NAS with `iperf3`.
+- Not reported: a change made in UniFi after that.
 - The driver took and refused the same features as on the SKS8300-8X. None of them was measured.
-- 5.4 MB of the overlay was free, with LuCI in the image.
+- The image with the agent and its packages in it was 8.25 MiB of the 12 MiB there is, and left about 3.75 MiB of the overlay free.
 
 ## Checked in a virtual machine
 
@@ -1159,7 +1167,7 @@ port that is full, and full speed (the sending host was the limit).
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.
-- **Every switch but that one**: other Realtek families and boards (an RTL9303 is reported to run, its features not measured), gigabit ports, 1G cages, other processors.
+- **Every switch but that one**: other Realtek families and boards (two with an RTL9303 are reported to run, their features not measured), gigabit ports, 1G cages, other processors.
 - Loop protection against a real loop on the switch. A looped port of a Linux bridge is shut, reported and opened again. On the
   switch, the trap is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.

@@ -50,6 +50,7 @@ don't rely on it. Where **Change it** says No, UniFi still lets you change a set
 | **Netgear** GS308Ev4 | Yes | Early, as an option | [netgear_web](docs/netgear_web.md) |
 | **Netgear** GS348T | Early | Early, as an option | [snmp](docs/snmp.md), [changing it](docs/gs348t.md) |
 | **OpenWrt** on a Realtek RTL9302D | Yes | Yes | [switch](docs/switch.md) |
+| **OpenWrt** on a GoodTop GT-SWTXG8F3M (Realtek RTL9303) | Yes | Early | [switch](docs/switch.md#reported-by-others) |
 | **OpenWrt** on a XikeStor SKS8300-8X (Realtek RTL9303) | Yes | Early | [switch](docs/switch.md#reported-by-others) |
 | **OpenWrt** on another switch | Early | Early | [switch](docs/switch.md#using-it-on-another-switch) |
 | **RTLPlayground** firmware (RTL8372, RTL8373) | Yes | Yes | [rtlplayground](docs/rtlplayground.md) |
