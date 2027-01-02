@@ -475,9 +475,10 @@ def _transparent_plan(want, live, raw, ports):
         ops.append(("PATCH", f"{menu}/{row['.id']}", body))
         old = []
         for field in body:
-            if field not in row and field != "comment":
+            if field not in row and field not in ("comment", "priority"):
                 raise ValueError(f"cannot roll back {menu}: no {field} in the switch's answer")
-            value = row.get(field, "")
+            # With protocol-mode=none RouterOS can omit priority. Use the same default as config().
+            value = row.get(field, "0x8000" if field == "priority" else "")
             if field in ("disabled", "bpdu-guard"):
                 value = "yes" if yes(value) else "no"
             old.append(f"{field}={quote(value)}")
@@ -612,6 +613,8 @@ class RouterOSBackend(PolledBackend):
 
     def __init__(self, state_dir, mac=None):
         self.read_only = os.environ.get("ROUTEROS_READ_ONLY", "0") == "1"
+        self.transparent = not self.read_only and os.environ.get("ROUTEROS_TRANSPARENT") == "1"
+        self.can_seed = not self.transparent   # a seeded port override would also set VLANs
         self.read_every = int(os.environ.get("ROUTEROS_READ_EVERY", "0"))
         super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"], bare=True),
                          int(os.environ.get("ROUTEROS_UPLINK", "0") or 0), os.environ.get("ROUTEROS_APPLY", "0") == "1" and not self.read_only,
@@ -626,10 +629,8 @@ class RouterOSBackend(PolledBackend):
             # Offered no feature, the controller sends a config without VLANs, which is kept and applied at the next
             # start: with ROUTEROS_APPLY=1 by then, it has to match the switch first.
             self.first.forgotten()
-        self.transparent = not self.read_only and os.environ.get("ROUTEROS_TRANSPARENT") == "1"
         if self.transparent:
             self.features -= {"vlan-access", "vlan-tagging", "lacp", "igmp-snooping"}
-            self.seeder = None   # a seeded port override would also set VLANs
         # On leaving transparent mode a saved config can lack VLANs, even when its port settings already matched.
         marker = os.path.join(state_dir, "routeros-transparent")
         if self.transparent != os.path.exists(marker):

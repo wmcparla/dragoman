@@ -45,6 +45,7 @@ class PolledBackend(Backend, abc.ABC):
     counts_changes = True
     read_every = READ_EVERY
     read_only = False          # the backend cannot change its switch: every config is only compared and logged
+    can_seed = True            # writing the switch's settings into the controller is safe in this mode
 
     def __init__(self, state_dir, mac, host, ports, uplink, apply, repin, repin_var):
         self.host, self.ports, self.apply_enabled = host, ports, apply
@@ -57,7 +58,7 @@ class PolledBackend(Backend, abc.ABC):
         self.record = os.path.join(state_dir, f"{self.label}-applied.json")
         self._pending_path = os.path.join(state_dir, PENDING)
         self.first = seed.FirstPush(state_dir, os.path.exists(self.record))
-        api = controller_api.Controller.from_env()
+        api = controller_api.Controller.from_env() if self.can_seed else None
         self.seeder = seed.Seeder(api, mac) if api and mac else None
         self._cfg, self._rows, self._sys, self._lldp, self._env = None, [], {}, [], {}
         self.table_stale, self._stale_since, self._read_t, self._check_t, self._repair_t = False, 0, 0, 0, 0
@@ -312,9 +313,9 @@ class PolledBackend(Backend, abc.ABC):
             beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
             odd = sorted(i for i, _ in beyond)
             if hard - beyond and not self.seeder:
-                log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
-                         "the agent do it%s", "" if self.read_only else
-                         ", or FIRST_PUSH=apply to let the controller's config through")
+                log.info("first push: set these in the controller to match the switch%s%s",
+                         ", or set CONTROLLER_URL to have the agent do it" if self.can_seed else "",
+                         "" if self.read_only else ", or FIRST_PUSH=apply to let the controller's config through")
             if odd:
                 log.info("first push: UniFi has no setting for what ports %s do (%s), and CONTROLLER_URL does not help there: "
                          "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),

@@ -110,8 +110,10 @@ so that the CPU is not busy without a break.
 
 For a bridge that passes every VLAN without filtering, set `ROUTEROS_TRANSPARENT=1`. Leave `FIRST_PUSH=hold`.
 The agent compares port names, port on/off, loop protection, edge, BPDU guard and spanning tree, including bridge
-priority. The first push can finish without turning on VLAN filtering. `ROUTEROS_PROTECT` still refuses a whole
-change that touches a protected port; it does not protect the bridge priority. Try a dry run before `ROUTEROS_APPLY=1`.
+priority. The first push can finish without turning on VLAN filtering. `ROUTEROS_PROTECT` refuses a whole change
+that would alter a protected port's settings. It does not stop the agent from turning on spanning tree for the
+bridge or changing its priority. Either can briefly interrupt traffic on protected ports. Try a dry run before
+`ROUTEROS_APPLY=1`.
 
 The agent offers no VLANs, link aggregation or IGMP snooping in this mode. **VLAN settings in UniFi do not isolate
 traffic.** Neither a change nor its rollback writes the bridge VLAN table, PVIDs, frame admission or filtering.

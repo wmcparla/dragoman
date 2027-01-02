@@ -693,7 +693,10 @@ class TransparentTest(unittest.TestCase):
     def test_first_push_compares_only_managed_settings(self):
         self.assertEqual(self.b.capabilities()["switch_caps"]["vlan_caps"], 0)
         self.assertFalse(self.b.offers & {"lacp", "igmp-snooping"})
-        self.assertEqual(self.b.apply(cfg({2: {"name": "new"}})), lifecycle.HELD)
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertEqual(self.b.apply(cfg({2: {"name": "new"}})), lifecycle.HELD)
+        self.assertIn("set these in the controller", "\n".join(logs.output))
+        self.assertNotIn("CONTROLLER_URL", "\n".join(logs.output))
         self.assertTrue(self.b.first.held)
         self.assertIs(self.b.apply(cfg(nets=[(1, "untagged")])), True)
         self.assertFalse(self.b.first.held)
@@ -704,7 +707,21 @@ class TransparentTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ROUTEROS_TRANSPARENT": "0"}):
             full = routeros.RouterOSBackend(self.dir)
             full.rest = self.sw
-            self.assertEqual(full.apply(cfg()), lifecycle.HELD)
+            with self.assertLogs("dragoman", "INFO") as logs:
+                self.assertEqual(full.apply(cfg()), lifecycle.HELD)
+            self.assertIn("set CONTROLLER_URL", "\n".join(logs.output))
+
+    def test_enabling_spanning_tree_when_the_bridge_omits_priority(self):
+        self.bridge["protocol-mode"] = "none"
+        del self.bridge["priority"]
+        self.assertIs(self.b.apply(cfg().replace("switch.stp.status=enabled", "switch.stp.status=disabled")), True)
+        self.assertIs(self.b.apply(cfg({2: {"name": "desk"}}, priority=4096)), True)
+        self.assertEqual((self.bridge["protocol-mode"], self.bridge["priority"]), ("rstp", "0x1000"))
+        self.assertEqual(self.sw.menus["/interface"][1]["comment"], "desk")
+        script, = [body["on-event"] for method, path, body in self.sw.calls if (method, path) == ("PUT", "/system/scheduler")]
+        self.assertIn('protocol-mode="none"', script)
+        self.assertIn('priority="0x8000"', script)
+        self.assertEqual(self.sw.menus["/system/scheduler"], [])
 
     def test_port_and_tree_changes_leave_dormant_vlan_settings_alone(self):
         self.assertIs(self.b.apply(cfg()), True)
