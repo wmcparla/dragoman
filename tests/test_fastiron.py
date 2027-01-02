@@ -97,7 +97,7 @@ class Parsing(unittest.TestCase):
     def test_lacp_needs_a_complete_dynamic_group_and_one_partner(self):
         sample = text("lag-08095")
         groups = {1: {"1/1/3": 7, "1/1/4": 2}}
-        for bad in ("", sample.replace("dynamic", "static"), sample.replace("ID 1", "ID 2"),
+        for bad in ("", sample.replace("dynamic", "static"), sample.replace("ID 1", "ID 2"), sample.replace("[Sys P]", ""),
                     sample.replace("Dwn", "???"), sample.replace("1/1/4", "1/1/3")):
             self.assertEqual(fastiron.lacp(bad, groups), {})
         for inactive in ("Ina", "Blo", "Dwn"):

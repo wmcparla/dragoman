@@ -143,8 +143,12 @@ def lacp(text, groups):
         members = groups.get(number)
         if not members:
             continue
+        # The Link table above the actor rows ends in a free-form port name, which can look like LACP flags.
+        actor = re.search(r"^[ \t]*Port[ \t]+\[Sys P\].*\[Ope\][ \t]*$", body, re.M)
+        if not actor:
+            continue
         states, partners = {}, set()
-        for line in body.splitlines():
+        for line in body[actor.end():].splitlines():
             row = line.split()
             if not row or row[0] not in members:
                 continue
