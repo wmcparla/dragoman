@@ -185,7 +185,7 @@ WITHHELD_PORT_KEYS = {"lldp-med": ("lldpmed.opmode", "lldpmed.topology_notify", 
 
 def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, blocked=None, own_macs=frozenset(),
            radius=(None, None), features=None, keep_open=(), hand_svis=frozenset(), hand_routing=False,
-           hand_nets=()):
+           hand_nets=(), snmp_port=None):
     """Desired IOS config as blocks: "global" (sent line by line), "@stp", "@egress" and "@dot1x" (global blocks
     sent whole when they change), one block per mapped interface, a "Port-channelN" block per aggregation, "late"
     (global lines sent after the interfaces), "monitor" (SPAN lines) and the set blocks "mrouter" and "blocked"
@@ -221,7 +221,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     for vid in sorted({int(d["id"]) for d in cfg["vlans"].values()} | l3_vlans):
         if vid != 1:
             g += [f"vlan {vid}"]   # a routed network's VLAN, even if no port carries it
-    acl_block, acl_notes = cisco_acl.render(cfg["acl"], keep_open=keep_open) if claimed("acl-ip") else (None, [])
+    acl_block, acl_notes = cisco_acl.render(cfg["acl"], keep_open=keep_open, snmp_port=snmp_port) if claimed("acl-ip") else (None, [])
     notes += acl_notes
     if cfg["qos"]:
         notes.append(f"QoS profiles {', '.join(cfg['qos'])} not translated (docs/cisco.md, \"QoS\")")
@@ -569,8 +569,14 @@ class CiscoBackend(Backend):
             log.info("%s reads of %s work again after %d s%s", self.reader, self.host, int(time.time() - self._stale_since),
                      "; informing again" if time.time() - self._stale_since >= STALE_MAX else "")
         self._stale_since, self.table_stale, self.failing = 0, False, None
-        macs = self._macs()
+        macs = self._macs() if self.rc is not None else None
         stp = self._stp_ports()
+        # The existing CLI poll also reads channels, including those the agent never configured.
+        # Use the applied record until the first reading. An empty reading means no channels.
+        groups = self.portstate.lag_groups(self.ports)
+        members = self._lags if groups is None else {g: v["members"] for g, v in groups.items()}
+        if self.rc is None:
+            macs = self._macs(members)
         applied = self._applied()   # the oper model has no edge leaf: fall back to the portfast we configured
         modules = self.tel.transceivers()
         rows = []
@@ -614,12 +620,7 @@ class CiscoBackend(Backend):
         up = next((r for r in rows if r["port_idx"] == fixed), None) if fixed else self._guess.pick(rows)
         if up:
             up["is_uplink"] = True
-        # Channels as IOS reports them (members, bundled, LACP partner); the applied record until the first read.
-        groups = self.portstate.lag_groups(self.ports)
-        if groups is None:
-            lagmirror.annotate(rows, self._lags)
-        else:
-            lagmirror.annotate(rows, {g: v["members"] for g, v in groups.items()}, groups)
+        lagmirror.annotate(rows, members, groups)
         self._rows = rows
         return rows
 
@@ -690,12 +691,12 @@ class CiscoBackend(Backend):
         authorized = None if self._auth is None else self._auth.get(name, False)
         return dot1x.port_fields(cfg.get("dot1x"), cfg["ports"].get(idx, {}), applied.get(name), authorized)
 
-    def _macs(self):
+    def _macs(self, lags=None):
         """Dynamic MAC entries per interface from the switch's MAC table. A failed read hands back the last good
         table: an empty one would make every client look gone and, when it returns, newly connected (mactimes.py).
         The table has no learn time; the agent's tracker adds `uptime`."""
         try:
-            out = self.tel.macs() if self.rc is None else self._restconf_macs()
+            out = self.tel.macs(lags) if self.rc is None else self._restconf_macs()
         except Exception as exc:
             if not self._mac_failed:
                 log.info("MAC table read failed (%s); reporting the last one until it reads again", exc)
@@ -816,12 +817,22 @@ class CiscoBackend(Backend):
         except (OSError, ValueError):
             return {}
 
+    def _acl_features(self):
+        # Unknown management (e.g. NAT) would permit SNMP to every SVI. Leave the existing ACL alone.
+        if self.reader == "snmp" and (self.mgmt is None or self.mgmt.kind == "unknown"):
+            return self.features - {"acl-ip"}
+        return self.features
+
     def _render(self, system_cfg):
         mgmt = self.mgmt
         self._rendered = (mgmt, self._hand)
-        # Not read yet: no routing (as if withheld: nothing written or removed), the ACL keeps CISCO_HOST open.
-        features = self.features if mgmt is not None else self.features - {"l3-routing"}
+        features = self._acl_features()
+        if "acl-ip" in self.features and "acl-ip" not in features:
+            log.info("translator: leaving the ACL unchanged until the SNMP management address is known")
+        if mgmt is None:
+            features = features - {"l3-routing"}
         keep_open = mgmt.keep_open if mgmt is not None else tuple(sorted(cisco_mgmt.addresses(self.host)))
+        snmp_port = self.tel.client.address[1] if self.reader == "snmp" and mgmt and mgmt.kind == "inband" else None
         blocked = self.blocklist.macs if self.blocklist.known else None
         own = frozenset()
         if blocked:
@@ -831,7 +842,7 @@ class CiscoBackend(Backend):
                          "are on the switch until they can")
                 blocked, own = None, frozenset()
         return render(parse_cfg(system_cfg), self.ports, self.stp_mode, self.uplink, self.softmax, blocked, own,
-                      self.radius, features, keep_open, *self._hand)
+                      self.radius, features, keep_open, *self._hand, snmp_port=snmp_port)
 
     def _own_macs(self):
         """The MAC addresses of the switch's own interfaces (ports, VLAN interfaces, management), as IOS writes them;
@@ -1046,8 +1057,9 @@ class CiscoBackend(Backend):
         switch not managed out of band): render() left them out, the switch still runs them, and the agent must
         still know they are its own when the feature is claimed again. A kept SVI keeps its `vlan N` line."""
         record = dict(record)
+        features = self._acl_features()
         for feature, keys in self.RECORD_KEYS.items():
-            if feature in self.features:
+            if feature in features:
                 continue
             for k in keys:
                 if k in old and k not in record:

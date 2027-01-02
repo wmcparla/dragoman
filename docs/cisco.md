@@ -38,9 +38,12 @@ port**, and keeps its existing controller commands and VLAN translator. `CISCO_A
 pushes but does not disable every controller action. For a read-only deployment use the [SNMP backend](snmp.md)
 with only a read community.
 
-The reader matches IF-MIB `ifName` and `ifDescr` against the configured names on each read. A missing or
-ambiguous port, an incomplete link state or a failed poll keeps the previous table. The usual
-`CISCO_STALE_MAX` cutoff applies. No second port list or automatic port discovery is used.
+The reader matches IF-MIB `ifName` and `ifDescr` against the configured names on each read.
+Testing and dormant interfaces are reported as not up. If one port's operational state is unknown
+or missing, only that interface keeps its last reading, matched by name even if its index changes.
+Before the first full reading the agent cannot infer that state. A missing or ambiguous interface,
+no operational rows for mapped ports or a failed poll keeps the previous table with the usual `CISCO_STALE_MAX`
+cutoff. No second port list or automatic port discovery is used.
 
 - Allow IF-MIB including ifXTable for link state, speed and counters. Full duplex and no flow control
   are assumed. Module diagnostics, fan and temperature sensors are unavailable.
@@ -48,10 +51,15 @@ ambiguous port, an incomplete link state or a failed poll keeps the previous tab
   RESTCONF. An engine restart can trigger the same configuration comparison as a switch restart.
   Missing engine time disables this signal for that poll. The reader never falls back to the wrapping
   `sysUpTime` counter.
-- BRIDGE-MIB and Q-BRIDGE-MIB supply learned addresses visible to this community. LLDP requires a
-  named local port. CPU and memory use CISCO-PROCESS-MIB and CISCO-MEMORY-POOL-MIB when available.
+- The reader prefers Q-BRIDGE-MIB. When only the plain bridge table is available, it also checks
+  CISCO-VTP-MIB for other active Ethernet VLANs. Each uses its own `community@VLAN` view and bridge
+  port map, with the same retry and time budget as the SNMP backend. Visibility depends on the read view.
+  Clients learned on a known port-channel appear on its lowest numbered configured member, as with RESTCONF.
+- LLDP requires a named local port. CPU and memory use CISCO-PROCESS-MIB and CISCO-MEMORY-POOL-MIB when available.
 
-Tested with a loopback SNMP agent and simulated SSH responses. Hardware and controller checks are pending.
+The loopback tests cover per-VLAN forwarding tables, port-channel clients and incomplete link state.
+They use simulated SSH responses. For a dry run, check which VLANs and engine counters your read view
+exposes before relying on client discovery or restart detection.
 
 ## Telemetry
 
@@ -195,8 +203,8 @@ running config before its first push and again with every later read (logged onc
     subnet, and the transit's default route only works once the operator carries VLAN 4040 on the uplink. A VRF has
     its own routes, which neither touches. The claim goes when the agent finds this, with a warning, and the
     controller stops offering routing for the device;
-  - `UNIFI-ACL` starts with `permit tcp any host <address> eq 22` and `eq 443` for the management address (unknown:
-    every address of the switch that is not out of band), so no UniFi ACL rule can cut the agent off from SSH and RESTCONF;
+  - `UNIFI-ACL` protects SSH and HTTPS at the management address. When the SNMP reader is active it also protects
+    its UDP port on known in-band management addresses. See the ACL section below for unknown addresses.
   - with `CISCO_UPLINK` set, a config is **not sent** when it could cut the agent off at that port (or at a port UniFi
     aggregates with it): the port disabled, another untagged VLAN, the loss of the VLAN the switch has its address in,
     BPDU guard, spanning tree off, port isolation, port security, storm control, an egress limit, a forced speed, a
@@ -677,8 +685,12 @@ of it; after each step the drift check found nothing, and nothing was left behin
 access list, `UNIFI-ACL`, in the controller's order, ending in `permit ip any any` (UniFi's rules allow what they do
 not match; an IOS list denies it), applied as a port ACL (`ip access-group UNIFI-ACL in`) on every mapped port and
 port-channel (and its members, which IOS accepts). Routed traffic is filtered as it enters the switch on a port. On
-a switch managed in band the list starts with permits for SSH and HTTPS to the management address (Management,
-above).
+a switch managed in band the list starts with permits for SSH and HTTPS to the management address.
+With `CISCO_READ=snmp` the list also permits UDP from any source to that address on `CISCO_SNMP_PORT`
+(default 161) before controller rules. Restrict the read community to the agent on the switch itself.
+If management is unknown, RESTCONF protects all non-out-of-band addresses as before. The SNMP reader
+leaves the ACL unchanged until it knows the management path. Check that any existing ACL already allows
+the reader through before switching to SNMP.
 
 | `switch.acl.ip.N` | ACL entry |
 |---|---|

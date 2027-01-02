@@ -102,7 +102,7 @@ class CiscoSnmpTest(unittest.TestCase):
             self.assertTrue(self.b.table_stale)
         for oid, value in ((f"{IFX}.1.57", None), (f"{IF}.2.57", b"TenGigabitEthernet2/1/4"),
                            (f"{IFX}.1.1", b"Te2/1/3"), (f"{IF}.2.1", b"TenGigabitEthernet2/1/3"),
-                           (f"{IF}.3.57", 53), (f"{IF}.7.57", None), (f"{IF}.8.57", None),
+                           (f"{IF}.3.57", 53), (f"{IF}.7.57", None),
                            (f"{IF}.8.57", 99), (f"{IFX}.15.57", None)):
             with self.subTest(oid=oid, value=value):
                 mib = tables()
@@ -117,6 +117,56 @@ class CiscoSnmpTest(unittest.TestCase):
                 self.serve(tables())
                 self.assertEqual(self.b.table(), rows)
                 self.assertFalse(self.b.table_stale)
+
+    def test_testing_and_dormant_are_not_up(self):
+        for status in (3, 5):
+            self.serve(tables() | {f"{IF}.8.731": status, f"{IF}.7.731": 3 if status == 3 else 1})
+            rows = self.b.table()
+            self.assertFalse(rows[0]["up"] or self.b.table_stale)
+            self.assertEqual(rows[0]["speed"], 0)
+            self.assertTrue(rows[3]["up"])
+
+    def test_unknown_or_missing_oper_keeps_only_that_port_by_name(self):
+        old = self.b.table()
+        for status in (4, None):
+            mib = tables(89) | {f"{IFX}.6.89": 0, f"{IFX}.6.57": 777 if status else 888}
+            if status:
+                mib[f"{IF}.8.89"] = status
+            else:
+                del mib[f"{IF}.8.89"]
+            self.serve(mib)
+            rows = self.b.table()
+            self.assertEqual(rows[0], old[0])
+            self.assertEqual(rows[3]["rx_bytes"], mib[f"{IFX}.6.57"])
+            self.assertFalse(self.b.table_stale or self.b.offline())
+        self.serve(tables(89) | {f"{IF}.8.89": 2})
+        self.assertFalse(self.b.table()[0]["up"])
+
+    def test_first_unknown_and_bad_polls_never_seed_partial_rows(self):
+        self.serve(tables() | {f"{IF}.8.57": 4})
+        self.assertEqual(self.b.table(), [])
+        self.assertTrue(self.b.table_stale)
+        self.serve(tables() | {f"{IF}.8.731": 4})
+        self.assertEqual(self.b.table(), [])
+        self.serve(tables())
+        old = self.b.table()
+        self.serve(tables() | {f"{IFX}.6.731": 12, f"{IF}.8.57": 99})
+        self.assertEqual(self.b.table(), old)
+        self.assertTrue(self.b.table_stale)
+        self.serve(tables() | {f"{IF}.8.731": 4})
+        self.assertEqual(self.b.table()[0], old[0])
+        self.assertFalse(self.b.table_stale)
+
+    def test_only_unmapped_ports_reporting_oper_is_a_failed_poll(self):
+        rows = self.b.table()
+        self.serve({k: v for k, v in tables().items() if not k.startswith(f"{IF}.8.") or k == f"{IF}.8.1"})
+        self.assertEqual(self.b.table(), rows)
+        self.assertTrue(self.b.table_stale)
+        self.b._stale_since -= cisco.STALE_MAX + 1
+        self.assertTrue(self.b.offline())
+        self.serve(tables())
+        self.assertEqual(self.b.table(), rows)
+        self.assertFalse(self.b.offline() or self.b.table_stale)
 
     def test_outage_and_actual_link_down_are_distinct(self):
         rows = self.b.table()
