@@ -1,9 +1,11 @@
 # MikroTik backend
 
-> **Showing works on physical switches. Changing is a starting point: on a physical one, a single port's VLAN only.** A CRS326-24S+2Q+
+> **Showing works on physical switches. Changes on hardware have been tried only on ports without a link.** A CRS326-24S+2Q+
 > (RouterOS 7.25.2) runs it with `ROUTEROS_READ_ONLY=1` on a UDM Beast (Network 10.5.67), and so do a CRS304, two CRS305
 > and a CRS309 on a UDM Pro (Network 11.1.61). An RB951G-2HnD
-> (RouterOS 7.22.1) had one port's VLAN changed from Network 11.1.65. Everything else that changes the
+> (RouterOS 7.22.1) had one port's VLAN changed from Network 11.1.65. On a CRS305 (7.24.8), the agent changed
+> a port's name, enabled state and loop protection without enabling VLAN filtering, and the switch undid an
+> unconfirmed name change. Everything else that changes the
 > switch ran against a CHR (RouterOS 7.25.3) and a UniFi Network 10.6.109 lab controller. Start read-only or in dry run, on
 > a switch whose loss you can afford and that you can reach another way (serial console, or WinBox by MAC address), and
 > report what you see.
@@ -104,6 +106,21 @@ Give the login a group that cannot write, so that the switch refuses a change to
 notices. Each reading is about ten requests on one HTTPS connection. With this setting there is half a second between them,
 so that the CPU is not busy without a break.
 
+## Transparent bridge
+
+For a bridge that passes every VLAN without filtering, set `ROUTEROS_TRANSPARENT=1`. Leave `FIRST_PUSH=hold`.
+The agent compares port names, port on/off, loop protection, edge, BPDU guard and spanning tree, including bridge
+priority. The first push can finish without turning on VLAN filtering. `ROUTEROS_PROTECT` refuses a whole change
+that would alter a protected port's settings. It does not stop the agent from turning on spanning tree for the
+bridge or changing its priority. Either can briefly interrupt traffic on protected ports. Try a dry run before
+`ROUTEROS_APPLY=1`.
+
+The agent offers no VLANs, link aggregation or IGMP snooping in this mode. **VLAN settings in UniFi do not isolate
+traffic.** Neither a change nor its rollback writes the bridge VLAN table, PVIDs, frame admission or filtering.
+Map individual bridge ports, not members of a bond. If filtering is on, the agent stops applying configurations.
+Seeding is off because a controller port override also sets VLANs; match any other differences by hand.
+Switching into or out of this mode starts the first-push check again. Read-only takes precedence.
+
 ## What it sets
 
 | UniFi | RouterOS |
@@ -129,8 +146,9 @@ management in a VLAN goes on working. An entry of the VLAN table that you disabl
 second entry for a VLAN beside a disabled one ("vlan already added", RouterOS 7.25.3), so when the controller wants such a VLAN on a port
 nothing is sent and the log names the VLAN: enable or remove the entry on the switch, or take the VLAN off the ports in the controller.
 
-VLAN filtering that is off holds the first push, because turning it on can cut off VLANs nobody told the bridge about.
-Turn it on yourself with the VLAN table filled in, or set `FIRST_PUSH=apply` and let the agent do it.
+By default, VLAN filtering that is off holds the first push, because turning it on can cut off VLANs nobody told the
+bridge about. To keep it off, see [Transparent bridge](#transparent-bridge). To manage VLANs, turn filtering on yourself
+with the VLAN table filled in, or set `FIRST_PUSH=apply` and let the agent do it if no ports are protected.
 
 Not translated, and logged where the controller asks for it: forced speed, mirroring, spanning tree off on
 one port (RouterOS has no such setting), spanning tree off altogether (left as it is). Not claimed, so the controller
@@ -277,5 +295,16 @@ recorded LLDP chassis ID on both switches, even though the CRS326's bridge had a
 a US-8 below it on port 5 (`sfp-sfpplus4`). Only the CRS305 had a downstream UniFi switch in this test
 ([issue #200](https://github.com/wmcparla/dragoman/issues/200)).
 
-Not proven: any other change to a physical switch, traffic through a port after its change, the rollback there, hardware offload after one (check the `H` flag in
-`/interface/bridge/port/print` after the first apply), and PoE. IGMP snooping and loop protection were set, but no multicast traffic or loop was put through them.
+On a CRS305-1G-4S+ (RouterOS 7.24.8) presented as a USW Flex XG to a UDM Pro (Network 11.1.65), the first push
+matched with `ROUTEROS_TRANSPARENT=1`.
+
+With the agent stopped, the same backend took an edited copy of the controller's config, not changes made in
+the UI. On the unlinked cage it set a name, disabled the port, enabled it with loop protection on and returned
+it to its defaults. It also set edge and BPDU guard on that port and restored them to auto and off. No BPDU
+was sent to trip the guard. SSH showed the `H` flag on all five bridge ports after each change, with the 10 Gb/s uplink
+forwarding and copper still the backup. For a second name change the backend exited before confirmation.
+The switch's 90-second scheduler restored the name and removed itself. The configuration export matched the
+original, VLAN filtering stayed off and the switch answered all 138 management pings during the test.
+
+Not proven: traffic through a changed port, rollback of VLAN or bond changes on hardware, hardware offload after
+such changes, and PoE. IGMP snooping and loop protection were set, but no multicast traffic or loop was put through them.

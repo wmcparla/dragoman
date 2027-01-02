@@ -324,18 +324,23 @@ def operations(want, live, raw, ports):
         if (w.name, w.enabled) != (have.name, have.enabled):
             ops.append(("PATCH", f"/interface/{raw.interfaces[name]['.id']}",
                         {"comment": w.name or "", "disabled": "no" if w.enabled else "yes"}))
-    body = {}
+    body = _spanning_tree(want, live)
     if not yes(raw.bridge.get("vlan-filtering")):
         body["vlan-filtering"] = "yes"
-    if want.stp and not live.stp:
-        body["protocol-mode"] = "rstp"
-    if want.stp and want.priority is not None and want.priority != live.priority:
-        body["priority"] = f"0x{want.priority:04X}"
     if None not in (want.igmp, live.igmp) and want.igmp != live.igmp:
         body["igmp-snooping"] = "yes" if want.igmp else "no"
     if body:
         ops.append(("PATCH", f"/interface/bridge/{raw.bridge['.id']}", body))
     return ops
+
+
+def _spanning_tree(want, live):
+    body = {}
+    if want.stp and not live.stp:
+        body["protocol-mode"] = "rstp"
+    if want.stp and want.priority is not None and want.priority != live.priority:
+        body["priority"] = f"0x{want.priority:04X}"
+    return body
 
 
 def places(table, carrier, port):
@@ -453,9 +458,54 @@ def restore(raw, ports, new=()):
         lines.append(f"/interface/bridge/vlan/add bridge={bridge} vlan-ids={quote(v['vlan-ids'])} "
                      f"tagged={quote(v.get('tagged', ''))} untagged={quote(v.get('untagged', ''))} "
                      f"comment={quote(v.get('comment', ''))} disabled={'yes' if yes(v.get('disabled')) else 'no'}")
+    return _rollback(lines)
+
+
+def _rollback(lines):
     lines.append('/log/warning "dragoman: the agent did not confirm its change; the settings before it are back"')
     lines.append(f"/system/scheduler/remove [find where name={quote(ROLLBACK)}]")
     return "\n".join(f":do {{{line}}} on-error={{}}" for line in lines)
+
+
+def _transparent_plan(want, live, raw, ports):
+    """Only patch existing interfaces and spanning tree. The rollback must not rebuild the VLAN table or bridge either."""
+    ops, undo = [], []
+
+    def patch(menu, row, key, body):
+        ops.append(("PATCH", f"{menu}/{row['.id']}", body))
+        old = []
+        for field in body:
+            if field not in row and field not in ("comment", "priority"):
+                raise ValueError(f"cannot roll back {menu}: no {field} in the switch's answer")
+            # With protocol-mode=none RouterOS can omit priority. Use the same default as config().
+            value = row.get(field, "0x8000" if field == "priority" else "")
+            if field in ("disabled", "bpdu-guard"):
+                value = "yes" if yes(value) else "no"
+            old.append(f"{field}={quote(value)}")
+        undo.append(f"{menu}/set [find where {key}={quote(row[key])}] " + " ".join(old))
+
+    for idx, w in want.ports.items():
+        have, name = live.ports[idx], ports[idx - 1]
+        if (w.edge, w.guard) != (have.edge, have.guard):
+            settings = bridge_port(w)
+            fields = {}
+            if w.edge != have.edge:
+                fields["edge"] = settings["edge"]
+            if w.guard != have.guard:
+                fields["bpdu-guard"] = settings["bpdu-guard"]
+            patch("/interface/bridge/port", raw.ports[name], "interface", fields)
+        if w.loop != have.loop:
+            patch("/interface/ethernet", raw.loops[name], "name", {"loop-protect": "on" if w.loop else "default"})
+        body = {}
+        if w.name != have.name:
+            body["comment"] = w.name or ""
+        if w.enabled != have.enabled:
+            body["disabled"] = "no" if w.enabled else "yes"
+        if body:
+            patch("/interface", raw.interfaces[name], "name", body)
+    if body := _spanning_tree(want, live):
+        patch("/interface/bridge", raw.bridge, "name", body)
+    return ops, _rollback(undo)
 
 
 # --- the port table ------------------------------------------------------------------------------------------------
@@ -563,6 +613,8 @@ class RouterOSBackend(PolledBackend):
 
     def __init__(self, state_dir, mac=None):
         self.read_only = os.environ.get("ROUTEROS_READ_ONLY", "0") == "1"
+        self.transparent = not self.read_only and os.environ.get("ROUTEROS_TRANSPARENT") == "1"
+        self.can_seed = not self.transparent   # a seeded port override would also set VLANs
         self.read_every = int(os.environ.get("ROUTEROS_READ_EVERY", "0"))
         super().__init__(state_dir, mac, os.environ["ROUTEROS_HOST"], portcfg.expand_ports(os.environ["ROUTEROS_PORTS"], bare=True),
                          int(os.environ.get("ROUTEROS_UPLINK", "0") or 0), os.environ.get("ROUTEROS_APPLY", "0") == "1" and not self.read_only,
@@ -577,6 +629,16 @@ class RouterOSBackend(PolledBackend):
             # Offered no feature, the controller sends a config without VLANs, which is kept and applied at the next
             # start: with ROUTEROS_APPLY=1 by then, it has to match the switch first.
             self.first.forgotten()
+        if self.transparent:
+            self.features -= {"vlan-access", "vlan-tagging", "lacp", "igmp-snooping"}
+        # On leaving transparent mode a saved config can lack VLANs, even when its port settings already matched.
+        marker = os.path.join(state_dir, "routeros-transparent")
+        if self.transparent != os.path.exists(marker):
+            self.first.forgotten()
+            if self.transparent:
+                os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            else:
+                os.remove(marker)
         self.limits["max_aggregate_sessions"] = len(self.ports) // 2
         self.allow_reboot = os.environ.get("ROUTEROS_ALLOW_REBOOT", "0") == "1" and not self.read_only
         # The budget in watts; 0: PoE left alone. The controller cannot show PoE without offering to change it.
@@ -690,7 +752,16 @@ class RouterOSBackend(PolledBackend):
                              "leave it out of ROUTEROS_PORTS")
         self._raw = Raw(bridge, members, interfaces, self.rest("GET", "/interface/bridge/vlan"), routed, bonds,
                         {e["name"]: e for e in self.rest("GET", "/interface/ethernet") if e["name"] in self.ports})
-        return config(self._raw, self.ports)
+        live = config(self._raw, self.ports)
+        if self.transparent:
+            if bridge.get("vlan-filtering") not in ("false", "no", False):
+                raise ValueError("ROUTEROS_TRANSPARENT requires VLAN filtering off on the bridge")
+            if ours.intersection(self.ports):
+                raise ValueError("ROUTEROS_TRANSPARENT needs individual bridge ports, not bond members")
+            # The only switch-level difference config() adds is that filtering is off. Keep the dormant VLAN settings.
+            self._transparent_ports = live.ports
+            return live._replace(other=())
+        return live
 
     def fit(self, want, notes):
         off = [i for i, p in want.ports.items() if not p.stp]
@@ -702,6 +773,14 @@ class RouterOSBackend(PolledBackend):
             if p.loop and self._raw is not None and self.ports[i - 1] not in self._raw.loops:
                 notes.append(f"port {i}: no loop protection on this kind of interface")
                 want.ports[i] = p._replace(loop=False)
+        if self.transparent:
+            if want.vlans:
+                notes.append("ROUTEROS_TRANSPARENT: VLAN settings are left to the switch")
+            for i, p in want.ports.items():
+                if i in self._transparent_ports:
+                    have = self._transparent_ports[i]
+                    want.ports[i] = p._replace(native=have.native, tagged=have.tagged, odd=have.odd)
+            want = want._replace(vlans=frozenset())
         return want._replace(ports={i: p._replace(stp=True) for i, p in want.ports.items()})
 
     # --- write --------------------------------------------------------------------------------------------------
@@ -716,6 +795,8 @@ class RouterOSBackend(PolledBackend):
         return bool(self._armed())
 
     def refused(self, want, live):
+        if self.transparent:
+            return portcfg.protected(want, live, self.protect, "ROUTEROS_PROTECT")
         return refusals(want, live, self._raw, self.ports, self.protect)
 
     def push(self, want, live):
@@ -723,8 +804,15 @@ class RouterOSBackend(PolledBackend):
         if no:
             log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
             return False
-        ops = operations(want, live, raw, self.ports)
-        script = restore(raw, self.ports, groups(want, self.ports))
+        if self.transparent:
+            try:
+                ops, script = _transparent_plan(want, live, raw, self.ports)
+            except ValueError as exc:
+                log.info("translator: NOT SENT to %s: %s", self.host, exc)
+                return False
+        else:
+            ops = operations(want, live, raw, self.ports)
+            script = restore(raw, self.ports, groups(want, self.ports))
         try:
             if self._armed():
                 log.info("translator: an earlier change on %s is still waiting to be undone; later", self.host)

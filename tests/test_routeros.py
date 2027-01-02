@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
+import lifecycle
 import pin
 import portcfg
 import routeros
@@ -670,9 +671,97 @@ class RouterOSTest(unittest.TestCase):
         self.assertFalse([c for c in self.writes() if "poe" in c[1]])
 
 
+class TransparentTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        env = mock.patch.dict(os.environ, {
+            "ROUTEROS_HOST": "192.0.2.9", "ROUTEROS_USER": "u", "ROUTEROS_PW": "p", "ROUTEROS_PORTS": "ether1-3",
+            "ROUTEROS_TRANSPARENT": "1", "ROUTEROS_PROTECT": "1,3", "ROUTEROS_APPLY": "1", "FIRST_PUSH": "hold"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.b = routeros.RouterOSBackend(self.dir)
+        self.sw = self.b.rest = FakeSwitch()
+        self.bridge = self.sw.menus["/interface/bridge"][0]
+        self.bridge.update({"vlan-filtering": "false", "igmp-snooping": "true"})
+        self.port = self.sw.menus["/interface/bridge/port"][1]
+        self.port.update({"pvid": "40", "frame-types": routeros.ONLY_TAGGED, "ingress-filtering": "false"})
+        self.sw.menus["/interface/bridge/vlan"].append(
+            {".id": "*V", "bridge": "bridge", "vlan-ids": "40", "tagged": "ether1", "untagged": "ether2"})
+
+    def test_first_push_compares_only_managed_settings(self):
+        self.assertEqual(self.b.capabilities()["switch_caps"]["vlan_caps"], 0)
+        self.assertFalse(self.b.offers & {"lacp", "igmp-snooping"})
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertEqual(self.b.apply(cfg({2: {"name": "new"}})), lifecycle.HELD)
+        self.assertIn("set these in the controller", "\n".join(logs.output))
+        self.assertNotIn("CONTROLLER_URL", "\n".join(logs.output))
+        self.assertTrue(self.b.first.held)
+        self.assertIs(self.b.apply(cfg(nets=[(1, "untagged")])), True)
+        self.assertFalse(self.b.first.held)
+        self.assertIs(self.b.apply(cfg({1: {"pvid": 20}, 2: {"@2": "exclude"}})), True)
+        self.assertIs(self.b.apply(cfg(nets=[])), True)
+        self.assertTrue(all(method == "GET" for method, _, _ in self.sw.calls))
+        self.assertFalse(routeros.RouterOSBackend(self.dir).first.held)
+        with mock.patch.dict(os.environ, {"ROUTEROS_TRANSPARENT": "0"}):
+            full = routeros.RouterOSBackend(self.dir)
+            full.rest = self.sw
+            with self.assertLogs("dragoman", "INFO") as logs:
+                self.assertEqual(full.apply(cfg()), lifecycle.HELD)
+            self.assertIn("set CONTROLLER_URL", "\n".join(logs.output))
+
+    def test_enabling_spanning_tree_when_the_bridge_omits_priority(self):
+        self.bridge["protocol-mode"] = "none"
+        del self.bridge["priority"]
+        self.assertIs(self.b.apply(cfg().replace("switch.stp.status=enabled", "switch.stp.status=disabled")), True)
+        self.assertIs(self.b.apply(cfg({2: {"name": "desk"}}, priority=4096)), True)
+        self.assertEqual((self.bridge["protocol-mode"], self.bridge["priority"]), ("rstp", "0x1000"))
+        self.assertEqual(self.sw.menus["/interface"][1]["comment"], "desk")
+        script, = [body["on-event"] for method, path, body in self.sw.calls if (method, path) == ("PUT", "/system/scheduler")]
+        self.assertIn('protocol-mode="none"', script)
+        self.assertIn('priority="0x8000"', script)
+        self.assertEqual(self.sw.menus["/system/scheduler"], [])
+
+    def test_port_and_tree_changes_leave_dormant_vlan_settings_alone(self):
+        self.assertIs(self.b.apply(cfg()), True)
+        change = {2: {"name": "desk", "stp.edge": "enabled", "stp.bpdu_guard": "enabled", "keepalive": "enabled",
+                      "status": "disabled", "pvid": 20}}
+        self.assertIs(self.b.apply(cfg(change, priority=4096)), True)
+        self.assertEqual(self.sw.menus["/interface"][1]["comment"], "desk")
+        self.assertEqual(self.sw.menus["/interface"][1]["disabled"], "yes")
+        self.assertEqual(self.sw.menus["/interface/ethernet"][1]["loop-protect"], "on")
+        self.assertEqual((self.port["edge"], self.port["bpdu-guard"], self.bridge["priority"]), ("yes", "yes", "0x1000"))
+        self.assertEqual(self.sw.menus["/system/scheduler"], [])
+        self.assertIs(self.b.apply(cfg(nets=[])), True)
+        self.assertEqual(self.sw.menus["/interface"][1]["comment"], "")
+        self.assertEqual(self.sw.menus["/interface"][1]["disabled"], "no")
+        self.assertEqual((self.port["pvid"], self.port["frame-types"], self.port["ingress-filtering"]),
+                         ("40", routeros.ONLY_TAGGED, "false"))
+        self.assertEqual((self.bridge["vlan-filtering"], self.bridge["igmp-snooping"]), ("false", "true"))
+        self.assertEqual(self.sw.menus["/interface/bridge/vlan"][0]["untagged"], "ether2")
+
+    def test_refusal_undo_only_targets_the_changed_port(self):
+        self.assertIs(self.b.apply(cfg()), True)
+        self.sw.refuse = r"^/interface/\*2$"
+        self.assertIs(self.b.apply(cfg({2: {"name": "desk", "stp.edge": "enabled"}})), False)
+        script, = self.sw.scripts
+        self.assertIn('interface="ether2"] edge="auto"', script)
+        self.assertIn('name="ether2"] comment=""', script)
+        self.assertNotRegex(script, r"vlan|pvid|frame-types|filtering|ether[13]|bonding|disabled=")
+
+    def test_protection_and_unexpected_filtering_stop_the_whole_push(self):
+        self.assertIs(self.b.apply(cfg()), True)
+        self.assertIs(self.b.apply(cfg({1: {"status": "disabled"}, 2: {"name": "desk"}})), False)
+        self.bridge["vlan-filtering"] = "true"
+        self.assertIsNone(self.b.apply(cfg({2: {"name": "desk"}})))
+        self.bridge.pop("vlan-filtering")
+        self.assertIsNone(self.b.apply(cfg({2: {"name": "desk"}})))
+        self.assertTrue(all(method == "GET" for method, _, _ in self.sw.calls))
+
+
 class ReadOnlyTest(unittest.TestCase):
     """ROUTEROS_READ_ONLY=1 against a switch with VLAN filtering off and a bond made by hand."""
-
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

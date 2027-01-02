@@ -436,6 +436,9 @@ SPEC = [
     Setting("ROUTEROS_READ_ONLY", "0", "routeros", flag,
             "`1` only shows the switch: nothing is ever sent that could change it, the controller is offered no switch "
             "feature, and its config is ignored (`docs/routeros.md`, \"Read-only\")."),
+    Setting("ROUTEROS_TRANSPARENT", "0", "routeros", flag,
+            "`1` manages ports and spanning tree on a bridge with VLAN filtering off. Leaves VLANs, bonds and IGMP snooping "
+            "alone (`docs/routeros.md`, \"Transparent bridge\")."),
     Setting("ROUTEROS_READ_EVERY", "0", "routeros", integer(0, 300),
             "Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform."),
     Setting("ROUTEROS_UPLINK", None, "routeros", integer(0),

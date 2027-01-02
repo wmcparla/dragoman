@@ -274,6 +274,7 @@ the two differ or when the code reads a variable that is not in it.
 | `ROUTEROS_BRIDGE` | `bridge` | routeros | The bridge those ports are in. |
 | `ROUTEROS_APPLY` | `0` | routeros | `1` applies the translated config; `0` only logs what differs. |
 | `ROUTEROS_READ_ONLY` | `0` | routeros | `1` only shows the switch: nothing is ever sent that could change it, the controller is offered no switch feature, and its config is ignored (`docs/routeros.md`, "Read-only"). |
+| `ROUTEROS_TRANSPARENT` | `0` | routeros | `1` manages ports and spanning tree on a bridge with VLAN filtering off. Leaves VLANs, bonds and IGMP snooping alone (`docs/routeros.md`, "Transparent bridge"). |
 | `ROUTEROS_READ_EVERY` | `0` | routeros | Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform. |
 | `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
 | `ROUTEROS_PROTECT` | unset | routeros | UniFi port numbers the agent must never change, e.g. `1,5-7`: a config that would change anything on one is refused whole (`docs/routeros.md`, "Ports it must not change"). |
