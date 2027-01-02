@@ -3,7 +3,7 @@
 > **Read-only by default, and a starting point.** It shows the router in the UniFi controller. It read one
 > real EdgeRouter Lite 3-Port (EdgeOS v3.0.1) over SSH on 2026-12-24 with read-only commands, and has since run
 > read-only against a real UniFi Network 10.6.111 controller, where the router shows as a gateway. A **write path**
-> exists, behind `EDGEOS_APPLY=1` and a feature flag (static routes only so far), both off by default. **It has been
+> (next release) exists, behind `EDGEOS_APPLY=1` and a feature flag (static routes only so far), both off by default. **It has been
 > run against a real router through the agent, for static routes**: the revert, a dry run, a push, a removal, a main and
 > a backup hop, and a route made in a real UniFi controller, on 2027-01-01 (see "The honest state").
 

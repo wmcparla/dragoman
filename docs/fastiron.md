@@ -87,11 +87,11 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 | neighbours in the topology | `show lldp neighbors detail` (needs `lldp run` on the switch) |
 | the switch's own chassis MAC for the topology (`service_mac`) | `show lldp local-info` |
 | uptime | `show version` |
-| CPU use (five-second average across cores) | `show cpu` |
-| dynamic memory used and total, summed across stack units | `show memory` |
-| hottest current temperature, warning status and fan presence | `show chassis` |
-| SFP and SFP+ type, vendor, revision, part and serial number | `show media`, `show media ethernet <port>` |
-| module temperature (°C), transmit and receive power (dBm), laser bias current (mA) | `show optic <port>` |
+| CPU use (five-second average across cores) *(next release)* | `show cpu` |
+| dynamic memory used and total, summed across stack units *(next release)* | `show memory` |
+| hottest current temperature, warning status and fan presence *(next release)* | `show chassis` |
+| SFP and SFP+ type, vendor, revision, part and serial number *(next release)* | `show media`, `show media ethernet <port>` |
+| module temperature (°C), transmit and receive power (dBm), laser bias current (mA) *(next release)* | `show optic <port>` |
 | PoE, with `FASTIRON_POE=1` | `show inline power` |
 
 `show media` can identify a module even with the link down. The agent reads it on each poll, dropping details for
