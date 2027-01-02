@@ -403,7 +403,9 @@ A cage reports `sfp_found`. A port with a module adds `sfp_vendor`, `sfp_part`, 
 `sfp_compliance` (a string such as `10GBASE-CX1`), and, when the module has diagnostics, `sfp_temperature`,
 `sfp_txpower`, `sfp_rxpower` and `sfp_current`. These are the names UniFi's own API shows for a switch port; the
 inform captures decoded so far (no module with diagnostics among them) only show `sfp_found`, so the other names
-are from the API and unconfirmed in an inform. Top level: `has_temperature`, `general_temperature` (whole degrees C),
+are from the API and unconfirmed in a real switch's inform. Self-hosted Network 10.6.109 kept all of them in the
+device record from dragoman's inform for a simulated ICX7150-C12P, including negative dBm readings.
+Top level: `has_temperature`, `general_temperature` (whole degrees C),
 `overheating`, `has_fan`, `fan_level`; a switch without a fan or sensor omits them.
 
 ## One-off messages

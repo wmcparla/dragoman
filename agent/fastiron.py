@@ -17,6 +17,7 @@ import capabilities
 import clishell
 import fastiron_health as health
 import fastiron_plan as plan
+import pin
 import polled
 import portcfg
 from clishell import CliError, expand
@@ -30,6 +31,8 @@ UNITS = {"mbit": 1, "gbit": 1000}
 STATE = ("show interfaces", "show interfaces brief", "show mac-address", "show version")
 LOCAL = "show lldp local-info"
 LLDP = "show lldp neighbors detail"
+MEDIA = "show media"
+MODULE_REFRESH = 300         # seconds between detail reads unless the media change
 NAME_MAX = 64
 INTERFACES = "show running-config interface"
 CYCLE = 5                   # seconds without PoE in a Power Cycle
@@ -179,6 +182,40 @@ def neighbours(text, ports):
             out.append({"chassis_id": address, "is_wired": True, "local_port_idx": idx,
                         "local_port_name": f"Port {idx}", "port_descr": descr[1].strip().strip('"') if descr else "",
                         "port_id": mac(pid) if re.fullmatch(r"(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}", pid) else pid})
+    return out
+
+
+def modules(text):
+    """Populated cages from `show media`. Fixed copper also has a Type."""
+    out = {}
+    for line in text.splitlines():
+        if m := re.fullmatch(rf"Port\s+({PORT}):\s+Type\s*:\s*(.+?)\s*\(SFP\s*\+?\)", line.strip()):
+            out[m[1]] = " ".join(m[2].split())
+    return out
+
+
+# Single-channel `show optic` rows, with or without the voltage column. Never shift a missing reading into another field.
+_READING = r"([+-]?\d{1,3}(?:\.\d+)?)"
+_OPTIC = re.compile(rf"({PORT}) +(?:{_READING} C|N/A) +(?:(?:{_READING} volts|N/A) +)?"
+                    rf"(?:{_READING} dBm|N/A) +(?:{_READING} dBm|N/A) +(?:{_READING} mA|N/A)")
+
+
+def module_details(port, kind, media, optic):
+    """A module may have changed since `show media`. Match the port and type before attaching its serial number."""
+    if modules(media) != {port: kind}:
+        return {}
+    out = {}
+    for pattern, a, b in ((r"Vendor *: *(.*?)[ \t]+Version *: *(.*)", "sfp_vendor", "sfp_rev"),
+                          (r"Part# *: *(.*?)[ \t]+Serial# *: *(.*)", "sfp_part", "sfp_serial")):
+        if m := re.search(r"^[ \t]*" + pattern + "$", media, re.M):
+            out.update({key: value.strip() for key, value in zip((a, b), m.groups()) if value.strip()})
+    for line in optic.splitlines():
+        if (m := _OPTIC.fullmatch(" ".join(line.split()))) and m[1] == port:
+            _, temp, _, tx, rx, bias = m.groups()
+            for key, value in (("sfp_temperature", temp), ("sfp_txpower", tx), ("sfp_rxpower", rx), ("sfp_current", bias)):
+                if value is not None:
+                    out[key] = round(float(value), 2)
+            break
     return out
 
 
@@ -335,6 +372,7 @@ class FastIronBackend(CliWriteBackend):
                          protect=os.environ.get("FASTIRON_PROTECT", ""), save=os.environ.get("FASTIRON_SAVE", "1"))
         self._default, self._addressed, self._version = None, set(), ""      # as read_config() found them
         self.poe, self._poe, self._budget = os.environ.get("FASTIRON_POE", "0") == "1", {}, 0
+        self._media, self._modules, self._refresh = {}, {}, 0
         if not self.read_only:
             self.hold_if_new({"device-ssh"})        # up to 0.17.1 it only read
 
@@ -354,9 +392,34 @@ class FastIronBackend(CliWriteBackend):
             log.info("fastiron: UniFi ports 1 to %d are %s", len(self.ports), ", ".join(self.ports))
         self._check_map()
 
+    def _inventory(self, table, text):
+        found = modules(text)
+        media = {p: found[p] for p in self.ports if p in found}
+        now = time.monotonic()
+        if media != self._media or now >= self._refresh:
+            # FastIron gives the part and serial for one port at a time. Use one login for all populated cages.
+            commands = [c for p in media for c in (f"show media ethernet {p}", f"show optic {p}")]
+            try:
+                answers = self._get(commands, ()) if commands else {}
+            except pin.PinMismatch:
+                raise
+            except (OSError, CliError) as exc:
+                # Keep fresh links and counters, not a possibly stale serial number.
+                log.info("fastiron: %s: module details unavailable (%s)", self.host, exc)
+                self._modules = {}
+            else:
+                self._modules = {p: module_details(p, kind, answers[f"show media ethernet {p}"], answers[f"show optic {p}"])
+                                 for p, kind in media.items()}
+            self._media, self._refresh = media, now + MODULE_REFRESH
+        for p, row in zip(self.ports, table):
+            if p in media:
+                row.update(sfp_found=True, sfp_compliance=media[p])
+                if p in self._modules:
+                    row.update(self._modules[p])
+
     def read_state(self):
         local = (LOCAL,) if self.chassis is None else ()
-        commands = STATE + health.COMMANDS + (POE,) * self.poe + local + (LLDP,)   # neighbours last: clishell._ask
+        commands = STATE + health.COMMANDS + (MEDIA,) + (POE,) * self.poe + local + (LLDP,)   # neighbours last: clishell._ask
         a = self._get(commands, STATE[:2])
         if local:
             self.chassis = local_chassis(a[LOCAL])
@@ -381,7 +444,9 @@ class FastIronBackend(CliWriteBackend):
         m = re.search(r"^\s*HW: (?:Stackable )?(\S+)", a["show version"], re.M)
         self._hardware = m[1] if m else "", version(a["show version"])
         clients = macs(a["show mac-address"], trunks, upstream)
-        return rows(self.ports, found, clients), system, neighbours(a[LLDP], self.ports), env
+        table = rows(self.ports, found, clients)
+        self._inventory(table, a.get(MEDIA, ""))
+        return table, system, neighbours(a[LLDP], self.ports), env
 
     # --- PoE (FASTIRON_POE) ----------------------------------------------------------------------------------------
     def _power(self, text):

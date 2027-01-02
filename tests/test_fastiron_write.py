@@ -80,6 +80,41 @@ class Compact(SwitchTest):
         self.assertEqual((b.system()["cpu"], b.system()["mem_used"]), ("5", 543772672))
         self.assertEqual((b.environment()["has_fan"], b.environment()["general_temperature"]), (False, 69))
 
+    def test_module_without_a_link_and_replacement_on_a_remapped_port(self):
+        self.sw.up.remove("1/3/2")
+        self.sw.strike["show optic 1/3/1"] = lambda: "1/3/1  24.5 C  3.31 volts  -3.4 dBm  -5.6 dBm  7.0 mA\n"
+        b = self.backend(FASTIRON_READ_ONLY="1", FASTIRON_PORTS="1/3/2,1/2/1,1/3/1", FASTIRON_UPLINK="3")
+        cable, copper, optic = b.read_state()[0]
+        self.assertEqual((cable["up"], cable["sfp_found"], cable["sfp_compliance"]), (False, True, "10GE Passive Twinax 1m"))
+        self.assertNotIn("sfp_found", copper)
+        self.assertNotIn("sfp_temperature", cable)
+        self.assertEqual((optic["sfp_temperature"], optic["sfp_rxpower"]), (24.5, -5.6))
+        self.assertEqual([optic[k] for k in ("sfp_vendor", "sfp_rev", "sfp_part", "sfp_serial")],
+                         ["Lab Optics", "A1", "LAB-SR", "LAB001"])
+        del self.sw.modules["1/3/2"]
+        empty = b.read_state()[0][0]
+        self.assertFalse(empty["sfp_found"])
+        self.assertNotIn("sfp_serial", empty)
+        self.sw.modules["1/3/2"] = ("10GE SR 300m", "LAB-SR", "LAB003")
+        self.assertEqual(b.read_state()[0][0]["sfp_serial"], "LAB003")
+        self.sw.strike["show media ethernet 1/3/2"] = "refuse"
+        self.assertEqual(b.read_state()[0][0]["sfp_serial"], "LAB003")   # cached until the next refresh
+        b._refresh = 0
+        row = b.read_state()[0][0]
+        self.assertTrue(row["sfp_found"])
+        self.assertNotIn("sfp_serial", row)
+        self.assertEqual(self.sw.typed, [])
+
+    def test_lost_module_login_keeps_fresh_links_not_old_serials(self):
+        b = self.backend(FASTIRON_UPLINK="15")
+        self.assertEqual(b.read_state()[0][15]["sfp_serial"], "LAB002")
+        self.sw.up.remove("1/3/2")
+        self.sw.modules["1/3/2"] = ("10GE SR 300m", "LAB-SR", "LAB003")
+        self.sw.strike["show media ethernet 1/3/2"] = "cut"
+        row = b.read_state()[0][15]
+        self.assertEqual((row["up"], row["sfp_compliance"]), (False, "10GE SR 300m"))
+        self.assertNotIn("sfp_serial", row)
+
     def test_vlan_across_all_three_slots_and_power_off_without_saving(self):
         b = self.ready(FASTIRON_UPLINK="16", FASTIRON_POE="1", FASTIRON_SAVE="0")
         b.tick()

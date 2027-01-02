@@ -90,7 +90,14 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 | CPU use (five-second average across cores) | `show cpu` |
 | dynamic memory used and total, summed across stack units | `show memory` |
 | hottest current temperature, warning status and fan presence | `show chassis` |
+| SFP and SFP+ type, vendor, revision, part and serial number | `show media`, `show media ethernet <port>` |
+| module temperature (°C), transmit and receive power (dBm), laser bias current (mA) | `show optic <port>` |
 | PoE, with `FASTIRON_POE=1` | `show inline power` |
+
+`show media` can identify a module even with the link down. The agent reads it on each poll. For populated, mapped
+cages it reads the details in one extra login every five minutes and when the list of ports or types changes. Replacing a
+module with one of the same type between polls can therefore leave the old serial number for up to five minutes.
+A failed detail login leaves the port readings intact but drops the details. The agent never turns optical monitoring on.
 
 On an ICX7150-C12P running 08.0.95sT213, `show lldp local-info` gave the same chassis MAC on all 16 ports.
 The agent sends it as `service_mac` so UniFi can match what neighbours report without changing `DEVICE_MAC`.
@@ -230,6 +237,12 @@ login, adoption, the port map, links and speeds, clients, traffic totals and, si
 PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70).
 On an ICX7150-C12P on 08.0.95sT213, `FASTIRON_POE=1` read 12 PoE ports and a 124 W budget. No sample shows one
 denied power, or a stack of several units.
+
+On the ICX7150-C12P, `show media` identified both passive 10G cables and the per-port readings gave their vendors,
+revisions, parts and serial numbers. Optical monitoring was off. The single-channel optical readings were tested with
+made-up values in the layouts of the FastIron 08.0.95 command reference and monitoring guide, not with a live optic.
+On self-hosted Network 10.6.109 the adopted C12P simulator's device record held the type and identity of both modules.
+With sample readings on port 15 it also held 24.5 °C, −3.4 dBm out, −5.6 dBm in and 7 mA there, and none on port 16.
 
 On the ICX7250-24P @Barrel0Memes97 moved an unused port from the default VLAN to another and back from UniFi (with `FASTIRON_SAVE=0`). The switch
 took the commands, dragoman read both changes back as right, and `show running-config vlan` after the first showed that port moved and no

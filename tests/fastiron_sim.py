@@ -61,6 +61,9 @@ class Icx:
         self.run, self.up = fresh(MODELS[model]), set(up)
         self.release = "08.0.95sT213" if self.compact else "08.0.95qT213"
         self.sfp = "1/3/" if self.compact else "1/2/"
+        if self.compact:
+            self.modules = {"1/3/1": ("10GE SR 300m", "LAB-SR", "LAB001"),
+                            "1/3/2": ("10GE Passive Twinax  1m", "LAB-DAC", "LAB002")}
         self.flash = copy.deepcopy(self.run)
         self.strike, self.dead, self.typed, self.saves, self.t0 = {}, False, [], 0, time.time()
         self.closed, self.cleared = {}, []      # {port: why the switch closed it}, what `clear statistics` was typed for
@@ -251,6 +254,15 @@ class Icx:
                 return ('Local port: 1/3/2\n  Neighbor: 0200.0000.0def, TTL 120 seconds\n'
                         '    + Chassis ID (locally assigned): "02:00:00:00:0d:ef"\n'
                         '    + Port ID (MAC address): 0200.0000.0dee\n    + Port description    : "eth10"\n')
+            if cmd == "show media":
+                return "".join(f"Port {n}:  Type  : 1G M-C (Gig-Copper)\n" for n in ports if not n.startswith(self.sfp)) + \
+                    "".join(f"Port {n}:  Type  : {kind} (SFP+)\n" for n, (kind, _, _) in self.modules.items())
+            if cmd.startswith("show media ethernet ") and (n := cmd.split()[-1]) in self.modules:
+                kind, part, serial = self.modules[n]
+                return (f"Port   {n}: Type  : {kind} (SFP+)\n\t     Vendor: Lab Optics     \tVersion: A1\n"
+                        f"\t     Part# : {part}         \tSerial#: {serial}\n")
+            if cmd.startswith("show optic "):
+                return "Optical monitoring is not enabled.\n"
             if cmd == "show inline power":
                 return self._compact_power(ports)
         if cmd == "show interfaces":

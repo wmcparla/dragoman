@@ -29,6 +29,22 @@ def text(name):
 
 
 class Parsing(unittest.TestCase):
+    def test_modules_match_port_type_and_units(self):
+        port, kind = "1/3/1", "10GE SR 300m"
+        media = "Port 1/3/1: Type : 10GE SR 300m (SFP +)\n  Part# : LAB     Serial#: TEST001\n"
+        self.assertEqual(fastiron.modules("Port 1/2/1: Type : 1GE M-SX(SFP)"), {"1/2/1": "1GE M-SX"})
+        optic = "1/3/1   34.1740 C  3.31 volts   -003.4110 dBm   -008.7000 dBm    7.008 mA\n"
+        self.assertEqual(fastiron.module_details("1/3/2", kind, media, optic), {})
+        self.assertEqual(fastiron.module_details(port, "10GE LR", media, optic), {})
+        identity = {"sfp_part": "LAB", "sfp_serial": "TEST001"}
+        for bad in (optic.replace(port, "1/3/2"), optic.replace("dBm", "mW"), ""):
+            self.assertEqual(fastiron.module_details(port, kind, media, bad), identity)
+        for sample in (optic, optic.replace("3.31 volts", "")):
+            self.assertEqual(fastiron.module_details(port, kind, media, sample),
+                             dict(identity, sfp_temperature=34.17, sfp_txpower=-3.41, sfp_rxpower=-8.7, sfp_current=7.01))
+        partial = "1/3/1  37.0 C  3.0 volts  N/A -2.70 dBm N/A\n"
+        self.assertEqual(fastiron.module_details(port, kind, media, partial), dict(identity, sfp_temperature=37, sfp_rxpower=-2.7))
+
     def test_interfaces(self):
         got = fastiron.interfaces(text("interfaces"))
         self.assertEqual(list(got), PORTS + ["1/2/2"])   # neither the LAG nor the management port
@@ -301,7 +317,7 @@ class Reading(unittest.TestCase):
         s = Switch()
         b = self.backend(s)
         answers = {cmd: text(name) for cmd, name in s.answers.items()}
-        answers.update({"show cpu": "5 sec avg: 7 percent busy",
+        answers.update({"show media": "", "show cpu": "5 sec avg: 7 percent busy",
                         "show memory": "Dynamic memory: 8000000 bytes total, 6000000 bytes free, 25% used",
                         "show chassis": "Fanless model\nSlot 1 Current Temperature: 54.0 deg-C (Sensor 1)"})
         with mock.patch.object(b, "_get", side_effect=lambda commands, needed: {c: answers[c] for c in commands}):
