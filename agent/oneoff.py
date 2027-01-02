@@ -2,11 +2,11 @@
 
   locate   "locating": true from set-locate until unset-locate (or a restart), as a real switch reports it; the
            backend lights whatever it has (cisco_cmd.py).
-  upgrade  ignored by default: the agent has no firmware to install. With DEVICE_ACCEPT_UPGRADE=1 it behaves like a
-           device that upgraded, so the controller stops showing the update as pending: no informs for
-           DEVICE_UPGRADE_SILENCE seconds (default 90), then an uptime that starts again from zero and the requested
-           version. Nothing is downloaded. The version is kept in the state file for as long as DEVICE_VERSION stays
-           the same; a new DEVICE_VERSION wins.
+  upgrade  the agent has no firmware to install, and behaves like a device that upgraded, so the controller stops
+           showing the update as pending: no informs for DEVICE_UPGRADE_SILENCE seconds (default 90), then an uptime
+           that starts again from zero and the requested version. Nothing is downloaded. The version is kept in the
+           state file for as long as DEVICE_VERSION stays the same; a new DEVICE_VERSION wins. DEVICE_ACCEPT_UPGRADE=0
+           ignores the message, and a scheduled update then holds the device as upgrading.
 """
 
 import logging
@@ -15,7 +15,7 @@ import re
 import time
 
 log = logging.getLogger("dragoman")
-ACCEPT_UPGRADE = os.environ.get("DEVICE_ACCEPT_UPGRADE", "0") == "1"
+ACCEPT_UPGRADE = os.environ.get("DEVICE_ACCEPT_UPGRADE", "1") == "1"
 UPGRADE_SILENCE = int(os.environ.get("DEVICE_UPGRADE_SILENCE", "90"))
 
 
@@ -43,7 +43,7 @@ class Device:
         """Act on an upgrade message; returns the seconds until the next inform. Updates state (caller saves it)."""
         version = str(reply.get("version", ""))
         if not ACCEPT_UPGRADE:
-            log.info("upgrade to %s requested: ignored (no firmware; DEVICE_ACCEPT_UPGRADE=1 pretends it)", version)
+            log.info("upgrade to %s requested: ignored (DEVICE_ACCEPT_UPGRADE=0)", version)
             return 10
         if not re.fullmatch(r"\d+(\.\d+){2,3}", version):
             log.info("upgrade: version %r not understood; ignored", version)

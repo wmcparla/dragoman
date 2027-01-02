@@ -221,14 +221,15 @@ class DeviceAuthTest(unittest.TestCase):
 
 
 class UpgradeTest(unittest.TestCase):
-    def test_ignored_by_default(self):
+    def test_ignored_when_turned_off(self):
         dev, state = oneoff.Device("8.0.8.17876"), {}
-        self.assertEqual(dev.upgrade({"version": "7.6.11.17272"}, state), 10)
+        with mock.patch.object(oneoff, "ACCEPT_UPGRADE", False):
+            self.assertEqual(dev.upgrade({"version": "7.6.11.17272"}, state), 10)
         self.assertEqual(dev.version(state), "8.0.8.17876")
 
     def test_accepted_upgrade_goes_quiet_resets_uptime_and_reports_the_version(self):
         dev, state = oneoff.Device("8.0.8.17876"), {}
-        with mock.patch.object(oneoff, "ACCEPT_UPGRADE", True), mock.patch.object(oneoff, "UPGRADE_SILENCE", 60):
+        with mock.patch.object(oneoff, "UPGRADE_SILENCE", 60):
             self.assertEqual(dev.upgrade({"version": "7.6.11.17272", "url": "https://x/fw.bin"}, state), 60)
         self.assertEqual(dev.version(state), "7.6.11.17272")
         now = time.time()
@@ -604,9 +605,10 @@ class AgentLoopTest(unittest.TestCase):
 
     def test_upgrade(self):
         upgrade = {"_type": "upgrade", "version": "7.6.11.17272"}
-        self.assertEqual(dragoman.handle(upgrade, self.state, self.ports), 10)
+        with mock.patch.object(oneoff, "ACCEPT_UPGRADE", False):
+            self.assertEqual(dragoman.handle(upgrade, self.state, self.ports), 10)
         self.assertEqual(self.inform()["version"], "8.0.8.17876")
-        with mock.patch.object(oneoff, "ACCEPT_UPGRADE", True), mock.patch.object(oneoff, "UPGRADE_SILENCE", 0):
+        with mock.patch.object(oneoff, "UPGRADE_SILENCE", 0):
             self.assertEqual(dragoman.handle(upgrade, self.state, self.ports), 0)
         msg = self.inform()
         self.assertEqual(msg["version"], "7.6.11.17272")

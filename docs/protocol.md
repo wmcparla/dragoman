@@ -439,14 +439,15 @@ ok and sends nothing (checked again on 11.2 in December 2026 against a Catalyst 
 answers `api.err.NotFound`).
   disunified lists `cable-test` (TDR) as not applicable for its switches as well.
 - Restart: the simulated backend resets its uptime; the Catalyst backend reloads only when allowed.
-- Upgrade: ignored by default, so the controller keeps offering the update. A scheduled one (the site's nightly
-  auto-upgrade, `mgmt.auto_upgrade`) is worse: 10.6.109 sent `upgrade` again on every inform, showed the device as
-  upgrading (state 4), sent it no config, and refused its device commands with `api.err.DeviceOffline`, until
-  auto-upgrade was turned off. Keep auto-upgrade off on a controller that runs these agents. With `DEVICE_ACCEPT_UPGRADE=1` the agent
-  acts like a device that installed it: no informs for `DEVICE_UPGRADE_SILENCE` seconds (default 90; three missed
-  informs show it as disconnected, as during a real upgrade), then an uptime that starts again and the requested
-  version. Nothing is downloaded. The version is kept in `state.json` while `DEVICE_VERSION` stays the same.
-  Not yet watched against a controller: whether it clears the pending update without anything else.
+- Upgrade: the agent acts like a device that installed it: no informs for `DEVICE_UPGRADE_SILENCE` seconds (default 90; three
+  missed informs show it as disconnected, as during a real upgrade), then an uptime that starts again and the requested
+  version. Nothing is downloaded. The version is kept in `state.json` while `DEVICE_VERSION` stays the same. Seen with
+  simulated switches on 10.6.109 and 11.1.69: about two minutes after an update started by hand the switch was Connected, no update was
+  offered, and the next config arrived. On 11.1.69 the same for a scheduled one (the site's nightly auto-upgrade, `auto_upgrade`).
+  With `DEVICE_ACCEPT_UPGRADE=0` the message is ignored. An update started by hand is then asked for once and stays on offer. A scheduled
+  one is sent again on every inform and the device is shown as upgrading (state 4). 10.6.109 then sent it no config and refused
+  its device commands with `api.err.DeviceOffline` until auto-upgrade was turned off; 11.1.69 still sent a port name. A switch held
+  like that came back within two minutes of `DEVICE_ACCEPT_UPGRADE=1`. Keep auto-upgrade off if you set `0`.
 
 `cmd/devmgr` answers ok for a command name it does not know, so an ok proves nothing; only the device's message log
 does. Commands a switch never receives, or receives only for a capability no backend claims, are listed in

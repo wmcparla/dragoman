@@ -307,9 +307,10 @@ SPEC = [
     Setting("DEVICE_CONSOLE", "0", "all", flag,
             "`1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The "
             "controller's debug console does not use it (`docs/protocol.md`, \"Device SSH\")."),
-    Setting("DEVICE_ACCEPT_UPGRADE", "0", "all", flag,
-            "`1` makes a firmware upgrade look done: silent for `DEVICE_UPGRADE_SILENCE` seconds, then the new "
-            "version (`docs/protocol.md`). Nothing is installed."),
+    Setting("DEVICE_ACCEPT_UPGRADE", "1", "all", flag,
+            "A firmware update from UniFi looks done: silent for `DEVICE_UPGRADE_SILENCE` seconds, then the new "
+            "version (`docs/protocol.md`). Nothing is installed. `0` ignores it: a scheduled update then holds the "
+            "switch as updating, and some UniFi versions send it no changes."),
     Setting("DEVICE_UPGRADE_SILENCE", "90", "all", integer(0, 3600),
             "Seconds of silence for an accepted upgrade (the heartbeat goes on meanwhile)."),
     Setting("DEVICE_CFG_HISTORY", "0", "all", integer(0, 10000),

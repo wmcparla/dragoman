@@ -398,9 +398,8 @@ Not proven or not supported:
 - **Firmware-update badge:** because the agent impersonates a UniFi model, the controller may offer a firmware
   update when its reported `DEVICE_VERSION` (default `8.0.8.17876`) is older than the controller's catalog for
   that model, even though dragoman does not claim firmware updates and never writes Netgear firmware. Set
-  `DEVICE_VERSION` to the offered version to hide the badge, or use `DEVICE_ACCEPT_UPGRADE=1` to make a requested
-  upgrade appear done (see `docs/protocol.md`); keep the site's auto-upgrade off. Neither changes the Netgear
-  switch firmware.
+  `DEVICE_VERSION` to the offered version to hide the badge, or start the update in UniFi: the agent then reports
+  that version (see `docs/protocol.md`). Neither changes the Netgear switch firmware.
 - Not translated or claimed: port names, spanning tree, edge/BPDU guard, LACP, IGMP snooping management, QoS,
   mirroring, loop protection, PoE, port speed/duplex/flow control, resetting counters, restarting the switch,
   MAC table (except the optional patched-GS116Ev2/JGS516PE TLV `0x0015` read), LLDP and uptime. Unknown models stay
