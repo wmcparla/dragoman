@@ -40,7 +40,7 @@ BOOT_PATH = "Cisco-IOS-XE-device-hardware-oper:device-hardware-data/device-hardw
 BANNER = """\r
 *** dragoman ***\r
 This UniFi device is a Cisco Catalyst ({host}) run by an agent. What follows is the Catalyst's own CLI,\r
-logged in with the agent's account (full privileges).\r
+logged in with the agent's account at its initial privilege level.\r
  - The controller does not see changes made here; the agent overwrites a port's settings when they next\r
    change in the controller.\r
  - Nothing is saved unless you run "write memory". "exit" ends the session.\r

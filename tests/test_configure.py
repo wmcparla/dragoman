@@ -177,11 +177,14 @@ class Talking(Case):
                         os.rmdir(os.path.join(root, name))
 
     def test_ports_that_were_found_wrong_can_be_put_right(self):
-        code, out = self.talk(["11", "192.0.2.10", "", "Gi1/0/x", "Gi1/0/1-4,Te1/1/3", "", "", "192.0.2.1"])
+        code, out = self.talk(["11", "192.0.2.10", "", "Gi1/0/x", "Gi1/0/1-4,Te1/1/3", "", "", "192.0.2.1"],
+                              passwords=[SECRET, "s3cret-too"])
         self.assertEqual(code, 0, out)
         env = {"STATE_DIR": os.path.join(self.out, "state")}
         settings.check_or_exit(env, out=io.StringIO())
         self.assertEqual((env["CISCO_PORTS"], env["DEVICE_MODEL"], len(self.looked)), ("Gi1/0/1-4,Te1/1/3", "USFXG", 2))
+        self.assertEqual([seen["CISCO_ENABLE_PW"] for seen in self.looked], ["s3cret-too"] * 2)
+        self.assertEqual(env["CISCO_ENABLE_PW"], "s3cret-too")
 
     def test_a_port_of_a_mikrotik_can_be_left_out(self):
         code, out = self.talk(["1", "192.0.2.10", "", "ether2,ether10,ether11", "ether2,ether10,sfp-sfpplus1-2", "", "", "192.0.2.1"])

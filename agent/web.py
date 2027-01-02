@@ -124,8 +124,8 @@ class App:
     def switch_passwords(self, env):
         """What the owner of the switch knows: its password, the one for `enable`, or its communities."""
         kind = env.get("DEVICE_BACKEND")
-        # The Cisco read-only community travels in clear text. Use the SSH password for proof.
-        out = [env.get(s.name) for s in settings.SPEC if s.secret and s.name != "CISCO_SNMP_COMMUNITY"
+        # Keep Cisco proof tied to the SSH login, even when a separate enable password is set.
+        out = [env.get(s.name) for s in settings.SPEC if s.secret and s.name not in ("CISCO_SNMP_COMMUNITY", "CISCO_ENABLE_PW")
                and (s.scope == kind or s.scope == "swos_any" and kind in ("swos", "swos_full"))]
         for name in ("TPLINK_LOGIN_FILE", "SG200_LOGIN_FILE"):       # two lines: user, password
             if env.get(name) and name.startswith(str(kind).upper()):

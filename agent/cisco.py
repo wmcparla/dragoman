@@ -452,6 +452,8 @@ class CiscoBackend(Backend):
         self.host = os.environ["CISCO_HOST"]
         self.user = os.environ["CISCO_USER"]
         self.password = os.environ["CISCO_PW"]
+        self.enable_password = os.environ.get("CISCO_ENABLE_PW", "")
+        dot1x.remember(self.enable_password)
         self.ports = expand_ports(os.environ["CISCO_PORTS"])
         self.apply_enabled = os.environ.get("CISCO_APPLY", "0") == "1"
         self.vlans_off = portcfg.vlan_numbers(os.environ.get("DEVICE_VLANS_OFF", ""))
@@ -1196,7 +1198,11 @@ class CiscoBackend(Backend):
     async def _open(self, conn):
         proc = await asyncio.wait_for(conn.create_process(term_type="vt100", term_size=(511, 50)), self.ssh_timeout)
         sess = session.Session(proc, self.ssh_timeout)
-        await sess.start()
+        try:
+            await sess.start(self.enable_password)
+        except session.EnableRefused:
+            self.enable_password = ""   # the next poll opens another session, even after a failed read
+            raise
         await sess.run("terminal length 0")
         return sess
 

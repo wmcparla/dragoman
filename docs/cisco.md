@@ -872,6 +872,23 @@ clearing of show interface counters" moved on every port after the second.
 
 ## Sessions
 
+By default the IOS XE SSH login must land at `#`. If it lands at `>`, set `CISCO_ENABLE_PW` in the
+env file to the enable password (up to 240 printable ASCII characters without surrounding spaces).
+Leave it unset or empty to keep the default. The agent never substitutes the login password or the
+SNMP community. Use different passwords for login and privileged EXEC. Setting both explicitly to the
+same value produces a warning. A matching SNMPv2c community is rejected because it travels in clear text.
+
+For SSH reads and configuration pushes, the agent sends `enable` only at `>`. It answers an echoed
+`enable` followed by `Password:` once per session and waits for the same switch's `#` prompt before
+sending commands. If IOS refuses the password, gives an unexpected prompt or disconnects after the
+password, the agent stops trying `enable` until you check the setting and restart it.
+RESTCONF still uses the login's own privileges. The interactive console and one-off controller commands
+also keep the original login privileges.
+
+On a Catalyst 3850 (WS-C3850-48P, IOS XE 16.12.11), a fresh SSH session went from `>` to `#` after
+one password challenge. `show privilege` reported level 15. The read-only test checked the running
+configuration, VLANs, interface status and PoE. Configuration pushes were not tested on hardware.
+
 `cisco_session.py` drives the CLI one line at a time: it writes a line, waits for that line's echo, then for the
 prompt after the echo; the text in between is that line's output. The login prompt arrives before anything is
 typed, so a reader that stops at the first prompt it sees runs one command behind from then on and reads each
