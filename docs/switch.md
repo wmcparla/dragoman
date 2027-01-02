@@ -492,6 +492,10 @@ client, and broadcast DHCP answers, still pass there.
   and put back after a network reload, so a port that a reload rebuilds is open for up to about 5 seconds. If an address
   cannot be set, as one the switch has itself, the port is locked without it. A port with an empty list takes nothing in. The uplink is never locked.
   The bridge holds an address on one port per VLAN: one listed for several ports counts on the first, with a note.
+  A listed host heard on a port without port security takes its entry in the bridge along, and its own port would then refuse it for good.
+  The agent looks every 10 s and lets that entry age out. Once the host is heard nowhere else it may use its own port again: within about a
+  minute of its link going down at the other port or, behind a small switch that keeps the link up, within about 6 minutes of its last frame there.
+  Run on a Linux bridge only, not on a switch chip.
   Refused frames are not counted or reported.
 - BPDU guard (`stp_caps` BPDU_GUARD, 1; `switch.port.N.stp.bpdu_guard=enabled`; `switch/internal/loopguard`): a spanning
   tree frame on such a port shuts it, reported as `error_disabled` with reason 2. It stays shut until Re-enable, until the

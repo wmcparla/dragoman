@@ -38,6 +38,8 @@ type Host interface {
 	Locked() (map[string]bool, error)
 	AddStatic(netdev, mac string, vlan int) error
 	DelStatic(netdev, mac string, vlan int) error
+	Where(netdev, mac string, vlan int) (string, error) // the port that has the address, "" for none
+	Unpin(netdev, mac string, vlan int) error           // the address's entry ages out, as a learned one does
 	ConfigHost
 }
 
