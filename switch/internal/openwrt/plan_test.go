@@ -63,7 +63,7 @@ func planFor(t *testing.T, cfg Cfg, sh Show) Plan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := MakePlan(sections, first, sh)
+	plan, err := MakePlan(sections, first, nil, sh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestAClashingSectionOutsideTheTakeoverListIsRefused(t *testing.T) {
 		{"network.guest_vlan=bridge-vlan", "network.guest_vlan.device='switch'", "network.guest_vlan.vlan='40'"},
 	} {
 		sections, _, _ := Render(udm(t), first)
-		_, err := MakePlan(sections, first, handmade(t, extra...))
+		_, err := MakePlan(sections, first, nil, handmade(t, extra...))
 		if err == nil || !strings.Contains(err.Error(), "not in its takeover list") {
 			t.Fatalf("%v: %v", extra, err)
 		}
@@ -231,14 +231,68 @@ func TestAPortIsReleasedFrom8021X(t *testing.T) {
 		}
 		return sh
 	}
-	p, err := MakePlan(sections, first, show("set network.unifi_lan7.auth='1'"))
+	p, err := MakePlan(sections, first, nil, show("set network.unifi_lan7.auth='1'"))
 	if err != nil || !strings.Contains(p.Batch, "set network.unifi_lan7.auth='0'") || len(p.Changed) != 1 {
 		t.Fatalf("%v %q", err, p.Batch)
 	}
-	if p, _ = MakePlan(sections, first, show("set network.unifi_lan7.auth='0'")); !p.Empty() {
+	if p, _ = MakePlan(sections, first, nil, show("set network.unifi_lan7.auth='0'")); !p.Empty() {
 		t.Errorf("written again: %q", p.Batch)
 	}
-	if p, _ = MakePlan(sections, first, show("set network.unifi_lan7.name='lan7'")); !p.Empty() {
+	if p, _ = MakePlan(sections, first, nil, show("set network.unifi_lan7.name='lan7'")); !p.Empty() {
 		t.Errorf("a port that never had it: %q", p.Batch)
+	}
+}
+
+// nameless is handmade with VLAN 30 and the sections of lan3 and lan4 made without a name, as LuCI does.
+func nameless(t *testing.T) Show {
+	t.Helper()
+	text := strings.NewReplacer("network.trusted_vlan", "network.@bridge-vlan[1]", "network.port_lan3", "network.@device[3]",
+		"network.port_lan4", "network.@device[4]", "name='lan3'\n", "name='lan3'\nnetwork.@device[3].mtu='1400'\n").Replace(showText(handmade(t)))
+	sh, err := ParseShow(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sh
+}
+
+func TestSectionsTheSettingsGiveAreTakenOver(t *testing.T) {
+	sh := nameless(t)
+	sections, _, err := Render(udm(t), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = MakePlan(sections, first, []string{"device lan3"}, sh)
+	if err == nil || !strings.Contains(err.Error(), "network.@bridge-vlan[1] (vlan 30), network.@device[4] (device lan4)") ||
+		!strings.Contains(err.Error(), "list takeover 'vlan 30', list takeover 'device lan4'") || strings.Contains(err.Error(), "lan3") {
+		t.Fatalf("refusal: %v", err)
+	}
+
+	plan, err := MakePlan(sections, first, []string{"vlan 30", "device lan3", "device lan4"}, sh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "delete network.@device[4]\ndelete network.@device[3]\ndelete network.@bridge-vlan[1]\ndelete network.switch\n"; !strings.HasPrefix(plan.Batch, want) {
+		t.Fatalf("batch starts:\n%.300s", plan.Batch)
+	}
+	after := runBatch(t, sh, plan.Batch)
+	for _, name := range after.Order {
+		if s := after.Sections[name]; (s.Type == "device" || s.Type == "bridge-vlan") && !strings.HasPrefix(name, Prefix) {
+			t.Errorf("%s (%s) is left", name, Claim(s))
+		}
+	}
+	eq(t, after.Sections["unifi_lan3"].Get("macaddr"), "02:00:00:00:00:01")
+	if again, err := MakePlan(sections, first, nil, after); err != nil || !again.Empty() {
+		t.Fatalf("a second plan: %v\n%s", err, again.Batch)
+	}
+}
+
+func TestAGivenVLANTheControllerDoesNotHaveIsNotDeleted(t *testing.T) {
+	sections, _, err := Render(udm(t), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := handmade(t, "network.@bridge-vlan[2]=bridge-vlan", "network.@bridge-vlan[2].device='switch'", "network.@bridge-vlan[2].vlan='999'")
+	if _, err := MakePlan(sections, first, []string{"vlan 999"}, sh); err == nil || !strings.Contains(err.Error(), "VLAN 999") {
+		t.Fatalf("not refused: %v", err)
 	}
 }

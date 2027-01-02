@@ -74,7 +74,8 @@ For a switch that already runs OpenWrt:
    boards have 16 MB of flash in all or less.
 4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
    interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
-   and have to be changed first. A section that clashes and is not in the agent's takeover list ("Takeover", below) makes it refuse the config and name the section.
+   and have to be changed first. A section that clashes and is not in the agent's takeover list ("Takeover", below) makes it refuse the config, name
+   the section and say what to add to the settings.
 5. **What the driver does in hardware.** The agent claims port isolation, storm control, mirroring, egress limits, DHCP and IGMP
    snooping, loop protection and jumbo frames only where the driver takes them ("Which features", below, with what each Realtek
    family has). **That a driver takes a setting does not prove that the chip acts on it**: measure what you rely on, as
@@ -185,6 +186,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `backup_uplink` | none | a second port toward the controller, which spanning tree keeps blocked until `uplink` fails ("Backup uplink", below) |
 | `ports` | from the switch | the ports' netdevs in UniFi port order, separated by spaces ("Which ports") |
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
+| `list takeover` | none | `'vlan <id>'` or `'device <name>'`, one line for each network section of your own that the controller's config may replace ("Takeover") |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
 | `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `mac_acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
@@ -285,8 +287,22 @@ A section clashes when it is a `device` with the name of one the agent writes (`
 `bridge-vlan` on `switch`. One that clashes and is not in this list (`switch/internal/openwrt/plan.go`, `Takeover`)
 makes the apply refuse, naming it; nothing is deleted. Sections that do not clash are never touched.
 
-A VLAN of your own under another name is such a section. Make the same network in UniFi first, then rename the section to `trusted_vlan`
-(done on a GT-SWTXG8F3M, issue #337). There is only that one spare name, so a second VLAN of your own cannot be taken over this way.
+A VLAN or a port section of your own is such a section, whatever its name; those made in LuCI have none (`@bridge-vlan[1]`). To
+hand them over:
+
+1. Make the same VLANs as networks in UniFi, with the same ids.
+2. Add a line for each to `/etc/config/dragoman`, by what it is and not by its name or number. The refusal in the log gives the lines:
+
+   ```
+   list takeover 'vlan 20'
+   list takeover 'device lan3'
+   ```
+3. Restart the service with `apply '0'` and read the batch in the log. From a given section only the MAC is kept: its other
+   settings and a VLAN's ports come from UniFi from then on.
+
+A given VLAN that UniFi does not have is refused, since taking it over would only delete it. The lines stay in force: a section
+like them that is made by hand later is replaced too. Up to 0.31.0-rc.1 there is no such setting: there, rename one VLAN's section to
+`trusted_vlan` and a port's to `port_lan<n>`.
 
 The `macaddr` of a replaced section is carried into the agent's section, and kept from there on later applies, so the
 bridge and ports keep their MAC. `stp` is not carried: the controller's `switch.stp.status` decides it (STP off when
