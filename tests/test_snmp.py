@@ -711,6 +711,32 @@ class SnmpTest(unittest.TestCase):
         for n in (0, 127, 128, 255, 1 << 30):
             self.assertEqual(snmp.value(*snmp.read_tlv(snmp.ber_int(n), 0)[:2]), n)
 
+    def test_device_vlans_off_on_read_only_snmp(self):
+        m = mib()
+        # Port 2: native 20, tagged {4094}; Port 3: native 4094
+        m[f"{D1Q}.5.1.1.3"] = 4094
+        m[f"{D1Q}.3.1.2.4094"] = bits(2, 3)
+        m[f"{D1Q}.3.1.4.4094"] = bits(3)
+        with mock.patch.dict(os.environ, {"FIRST_PUSH": "hold", "DEVICE_VLANS_OFF": "4094"}):
+            b = self.backend(m)
+            b.seeder = mock.Mock()
+            b.seeder.seed.return_value = (["ports 2"], [])
+            b.adopted()
+            text = cfg({2: {"name": "NAS", "pvid": 20, "@1": "exclude", "@2": "untagged", "@3": "exclude"},
+                        3: {"@2": "exclude", "@3": "exclude"}})
+            self.assertIs(b.apply(text), True)
+            b.seeder.seed.assert_called_once_with({}, None)
+            # Test seeding when port 2 also has tagged 30, and UniFi only has access 20:
+            m[f"{D1Q}.3.1.2.30"] = bits(1, 2, 3)
+            b2 = self.backend(m)
+            b2.seeder = mock.Mock()
+            b2.seeder.seed.return_value = (["ports 2"], [])
+            b2.adopted()
+            self.assertIs(b2.apply(text), True)
+            seeded, _ = b2.seeder.seed.call_args[0]
+            self.assertEqual(list(seeded), [2])
+            self.assertEqual(seeded[2]["tagged"], frozenset({30}))
+
 
 if __name__ == "__main__":
     unittest.main()

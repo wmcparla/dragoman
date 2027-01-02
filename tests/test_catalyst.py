@@ -303,6 +303,36 @@ class CatalystTest(unittest.TestCase):
                            ({"CATALYST_CONTROL": "1", "GS348T_CONTROL": "1", "SNMP_UPLINK": "1"}, "only one")):
             self.assertIn(word, "\n".join(settings.validate({**base, **more})[0]))
 
+    def test_device_vlans_off(self):
+        m = catalyst_sim.mib()
+        # Add VLAN 4094 to VTP; Port 4: native 4094; Port 2: trunk native 4 tagged {3, 4094}; Port 3: trunk native 1 tagged {4094}
+        m[f"{catalyst.snmp.VTP_VLANS}.2.1.4094"] = 1
+        m[f"{catalyst.snmp.VTP_VLANS}.3.1.4094"] = 1
+        m[f"{ACCESS_VLAN}.10104"] = 4094
+        m.pop(f"{ACCESS_VLAN}.10102", None)
+        m[f"{catalyst.VOICE_VLAN}.10102"] = 4096
+        m[f"{TRUNK}.5.10102"], m[f"{TRUNK}.13.10102"], m[f"{TRUNK}.14.10102"] = 4, 1, 1
+        for k, c in enumerate(catalyst.snmp.TRUNK_VLANS):
+            m[f"{TRUNK}.{c}.10102"] = catalyst.bitmaps((3, 4, 4094))[k]
+            m[f"{TRUNK}.{c}.10103"] = catalyst.bitmaps((1, 4094))[k]
+        with mock.patch.dict(os.environ, {"FIRST_PUSH": "hold"}):
+            b = self.make(m, DEVICE_VLANS_OFF="4094")
+            b.first.adopted()
+            b.seeder = mock.Mock()
+            b.seeder.seed.return_value = (["ports 2, 3"], [])
+            # Port 3 has only 4094 tagged, so UniFi access port 1 matches it; port 4 has native 4094 so it is left alone;
+            # port 2 has tagged 3 & 4094, which matches config() (native 4, tagged 3). Hold releases and Catalyst saves!
+            self.assertIs(b.apply(config({3: {"access": 1}, 4: {"access": 1}})), True)
+            self.assertFalse(b.first.held)
+            self.assertEqual(self.sw.sets, [])
+            self.assertTrue(os.path.exists(b.saved))
+            # Even when UniFi sets port 2 to access in VLAN 4, 4094 is never removed from port 2, and ignored VLAN 4094 in UniFi is ignored
+            self.assertIs(b.apply(config({2: {"access": 4}, 3: {"access": 1}, 4: {"access": 1}, 5: {"access": 4094}})), True)
+            self.assertEqual(self.sw.sets, [(f"{TRUNK}.4.10102", catalyst.bitmaps((4,))[0])])
+            self.assertEqual(self.ports(b)[4].native, 4094)
+            self.assertEqual(self.ports(b)[2].tagged, frozenset({4094}))
+            self.assertEqual(self.ports(b)[3].tagged, frozenset({4094}))
+
 
 if __name__ == "__main__":
     unittest.main()

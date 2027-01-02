@@ -696,5 +696,231 @@ class AgentAdoptionHookTest(unittest.TestCase):
         self.assertNotIn("pending_cfg", state)
 
 
+class DeviceVlansOffCiscoTest(unittest.TestCase):
+    def test_cisco_seed_and_backend_leave_vlans_off(self):
+        running = "\n".join([
+            "hostname sw",
+            "lldp run",
+            "no ip igmp snooping vlan 1",
+            "no ip igmp snooping vlan 30",
+            "spanning-tree mode rapid-pvst",
+            "ip dhcp snooping vlan 1,30",
+            "no ip dhcp snooping information option",
+            "ip dhcp snooping",
+            "interface TenGigabitEthernet2/0/1",
+            " switchport mode access",
+            " switchport nonegotiate",
+            " switchport access vlan 4094",
+            " spanning-tree portfast",
+            "!",
+            "interface TenGigabitEthernet2/0/2",
+            " switchport mode trunk",
+            " switchport nonegotiate",
+            " switchport trunk native vlan 4094",
+            " switchport trunk allowed vlan 1,30,4094",
+            " spanning-tree portfast trunk",
+            "!",
+            "interface TenGigabitEthernet2/0/3",
+            " switchport mode trunk",
+            " switchport nonegotiate",
+            " switchport trunk native vlan 1",
+            " switchport trunk allowed vlan 1,30,4094",
+            "!",
+            "interface TenGigabitEthernet2/0/4",
+            " switchport mode trunk",
+            " switchport nonegotiate",
+            " switchport trunk native vlan 1",
+            " switchport trunk allowed vlan 1,4094",
+            "!",
+            *[f"interface TenGigabitEthernet2/0/{i}\n switchport mode access\n switchport nonegotiate\n switchport access vlan 1\n!"
+              for i in range(5, 12)],
+            "interface TenGigabitEthernet2/0/12",
+            " switchport mode access",
+            " switchport nonegotiate",
+            " switchport access vlan 1",
+            " ip dhcp snooping trust",
+            "!",
+        ])
+        vlans = VLANS + "4094 VLAN4094                         active\n"
+        # port_state excludes 4094 from tagged
+        st3, _ = cisco_seed.port_state(drift.parse_running(running)[1]["interface TenGigabitEthernet2/0/3"], off=frozenset({4094}))
+        self.assertEqual(st3["tagged"], frozenset({30}))
+        st4, _ = cisco_seed.port_state(drift.parse_running(running)[1]["interface TenGigabitEthernet2/0/4"], off=frozenset({4094}))
+        self.assertEqual(st4["tagged"], frozenset())
+
+        # leave_vlans keeps 4094 on port 3 & 4 even if UniFi asks for access on port 4, and leaves ports 1 & 2 out
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+                "CISCO_HOST": "192.0.2.10", "CISCO_USER": "u", "CISCO_PW": "p", "CISCO_PORTS": "Te2/0/1-12",
+                "CISCO_UPLINK": "12", "FIRST_PUSH": "hold", "DEVICE_VLANS_OFF": "4094"}):
+            b = cisco.CiscoBackend(tmp)
+            b.seeder = mock.Mock()
+            b.seeder.seed.return_value = (["ports 3"], [])
+            b._read_running = lambda: (running, vlans)
+            b.adopted()
+            # First push with port 3 as access 1 -> held because port 3 has tagged 30 (4094 is ignored); port 1 & 2 left alone, port 4 matches access 1
+            cfg_unifi = default_cfg([
+                "resolv.host.1.name=sw",
+                *[f"switch.port.{i}.stp.edge=disabled" for i in range(1, 13)],
+                *[f"switch.port.{i}.pvid=1" for i in range(1, 13)],
+                *[f"switch.vlan.1.port.{i}.mode=untagged" for i in range(1, 13)],
+                *[f"switch.vlan.2.port.{i}.mode=exclude" for i in range(1, 13)],
+            ])
+            self.assertIs(b.apply(cfg_unifi), True)   # dry run returns True while held
+            self.assertTrue(b.first.held)
+            seeded, _ = b.seeder.seed.call_args[0]
+            self.assertEqual(list(seeded), [3])
+            self.assertEqual(seeded[3]["tagged"], frozenset({30}))
+
+            # Now UniFi matches port 3 as trunk native 1 tagged 30 -> hold releases!
+            cfg_match = cfg_unifi.replace("switch.vlan.2.port.3.mode=exclude", "switch.vlan.2.port.3.mode=tagged")
+            self.assertIs(b.apply(cfg_match), True)
+            self.assertFalse(b.first.held)
+
+            # Even when pushed afterwards with port 3 set to access 1, 4094 is never removed from port 3
+            desired = b._render(cfg_unifi)[0]
+            left = cisco_seed.leave_vlans(desired, running, drift.parse_vlans(vlans), b.ports, frozenset({4094}))
+            self.assertNotIn("TenGigabitEthernet2/0/1", left)
+            self.assertNotIn("TenGigabitEthernet2/0/2", left)
+            self.assertIn("switchport mode trunk", left["TenGigabitEthernet2/0/3"])
+            self.assertIn("switchport trunk allowed vlan 1,4094", left["TenGigabitEthernet2/0/3"])
+
+            # UniFi asking to put access port 5 into ignored VLAN 4094 keeps port 5 on switch's native VLAN 1
+            cfg_want_4094 = cfg_unifi.replace("switch.port.5.pvid=1", "switch.port.5.pvid=4094")
+            left2 = cisco_seed.leave_vlans(b._render(cfg_want_4094)[0], running, drift.parse_vlans(vlans), b.ports, frozenset({4094}))
+            self.assertIn("switchport access vlan 1", left2["TenGigabitEthernet2/0/5"])
+            self.assertNotIn("vlan 4094", left2["global"])
+
+    def test_cisco_verify_and_log_once_with_vlans_off(self):
+        running = "\n".join([
+            "hostname sw",
+            "lldp run",
+            "no ip igmp snooping vlan 1",
+            "no ip igmp snooping vlan 30",
+            "spanning-tree mode rapid-pvst",
+            "ip dhcp snooping vlan 1,30",
+            "no ip dhcp snooping information option",
+            "ip dhcp snooping",
+            "interface TenGigabitEthernet2/0/1",
+            " switchport mode access",
+            " switchport nonegotiate",
+            " switchport access vlan 4094",
+            "!",
+            "interface TenGigabitEthernet2/0/2",
+            " switchport mode trunk",
+            " switchport nonegotiate",
+            " switchport trunk native vlan 1",
+            " switchport trunk allowed vlan 1,4094",
+            "!",
+            *[f"interface TenGigabitEthernet2/0/{i}\n switchport mode access\n switchport nonegotiate\n switchport access vlan 1\n!"
+              for i in range(3, 12)],
+            "interface TenGigabitEthernet2/0/12",
+            " switchport mode access",
+            " switchport nonegotiate",
+            " switchport access vlan 1",
+            " ip dhcp snooping trust",
+            "!",
+        ])
+        vlans = VLANS + "4094 VLAN4094                         active\n"
+        cfg_unifi = default_cfg([
+            "resolv.host.1.name=sw",
+            *[f"switch.port.{i}.stp.edge=disabled" for i in range(1, 13)],
+            *[f"switch.port.{i}.pvid=1" for i in range(1, 13)],
+            *[f"switch.vlan.1.port.{i}.mode=untagged" for i in range(1, 13)],
+            *[f"switch.vlan.2.port.{i}.mode=exclude" for i in range(1, 13)],
+        ])
+        for apply_val in ("0", "1"):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+                    "CISCO_HOST": "192.0.2.10", "CISCO_USER": "u", "CISCO_PW": "p", "CISCO_PORTS": "Te2/0/1-12",
+                    "CISCO_UPLINK": "12", "FIRST_PUSH": "apply", "CISCO_APPLY": apply_val, "DEVICE_VLANS_OFF": "4094"}):
+                b = cisco.CiscoBackend(tmp)
+                b._read_running = lambda: (running, vlans)
+                b._send = mock.Mock(return_value=True)
+                b._cfg = cfg_unifi
+                with self.assertLogs("dragoman.cisco", "INFO") as logs1:
+                    b.verify()
+                b._send.assert_not_called()
+                self.assertIn("drift: 192.0.2.10 runs the controller's config", "\n".join(logs1.output))
+                self.assertIn("ports 1: native VLAN is in DEVICE_VLANS_OFF", "\n".join(logs1.output))
+                self.assertIn("ports 2: VLANs in DEVICE_VLANS_OFF stay on those ports", "\n".join(logs1.output))
+                with self.assertLogs("dragoman.cisco", "INFO") as logs2:
+                    b.verify()
+                    cisco.log.info("sentinel")
+                b._send.assert_not_called()
+                self.assertNotIn("DEVICE_VLANS_OFF", "\n".join(logs2.output))
+
+    def test_cisco_seed_leave_vlans_port_channel_svi_and_voice(self):
+        running = "\n".join([
+            "interface TenGigabitEthernet2/0/1",
+            " switchport mode trunk",
+            " switchport nonegotiate",
+            " switchport trunk native vlan 1",
+            " switchport trunk allowed vlan 1,4094",
+            "!",
+            "interface TenGigabitEthernet2/0/2",
+            " switchport mode access",
+            " switchport nonegotiate",
+            " switchport access vlan 1",
+            " switchport voice vlan 4094",
+            "!",
+            "interface Port-channel1",
+            " switchport mode trunk",
+            " switchport nonegotiate",
+            " switchport trunk native vlan 1",
+            " switchport trunk allowed vlan 1,4094",
+            "!",
+            "interface Port-channel2",
+            " switchport mode access",
+            " switchport nonegotiate",
+            " switchport access vlan 4094",
+            "!",
+        ])
+        vlans = VLANS + "4094 VLAN4094                         active\n"
+        desired = {
+            "global": ["vlan 1", "vlan 20"],
+            "TenGigabitEthernet2/0/1": ["switchport mode access", "switchport nonegotiate", "switchport access vlan 1",
+                                        "no switchport trunk native vlan", "no switchport trunk allowed vlan",
+                                        "switchport voice vlan 20", "spanning-tree portfast"],
+            "TenGigabitEthernet2/0/2": ["switchport mode access", "switchport nonegotiate", "switchport access vlan 1",
+                                        "no switchport trunk native vlan", "no switchport trunk allowed vlan",
+                                        "no switchport voice vlan"],
+            "Port-channel1": ["switchport mode access", "switchport nonegotiate", "switchport access vlan 1",
+                              "no switchport trunk native vlan", "no switchport trunk allowed vlan"],
+            "Port-channel2": ["switchport mode access", "switchport nonegotiate", "switchport access vlan 1"],
+            "Vlan4094": ["ip address 192.0.2.1 255.255.255.0"],
+        }
+        notes = []
+        left = cisco_seed.leave_vlans(
+            desired, running, drift.parse_vlans(vlans),
+            ["TenGigabitEthernet2/0/1", "TenGigabitEthernet2/0/2"], frozenset({4094}), notes)
+        # Port-channel1 keeps 4094; Port-channel2 (native 4094) is left out; Vlan4094 SVI is untouched
+        self.assertIn("switchport trunk allowed vlan 1,4094", left["Port-channel1"])
+        self.assertNotIn("Port-channel2", left)
+        self.assertEqual(left["Vlan4094"], ["ip address 192.0.2.1 255.255.255.0"])
+        # Access+voice port promoted to trunk strips switchport voice vlan 20 and includes 20 in allowed
+        p1 = left["TenGigabitEthernet2/0/1"]
+        self.assertIn("switchport mode trunk", p1)
+        self.assertIn("switchport trunk allowed vlan 1,20,4094", p1)
+        self.assertNotIn("switchport voice vlan 20", p1)
+        self.assertIn("no switchport voice vlan", p1)
+        self.assertIn("spanning-tree portfast trunk", p1)
+        # Running switchport voice vlan 4094 is preserved on access port and cleared in port_state()
+        p2 = left["TenGigabitEthernet2/0/2"]
+        self.assertIn("switchport voice vlan 4094", p2)
+        self.assertNotIn("no switchport voice vlan", p2)
+        st2, _ = cisco_seed.port_state(drift.parse_running(running)[1]["interface TenGigabitEthernet2/0/2"], off=frozenset({4094}))
+        self.assertEqual(st2["voice"], 0)
+        self.assertEqual(notes, ["ports 1-2: VLANs in DEVICE_VLANS_OFF stay on those ports"])
+
+    def test_cisco_prior_applied_off_vlan_not_deleted(self):
+        running = "vlan 1\nvlan 4094\n"
+        vlans = VLANS + "4094 VLAN4094                         active\n"
+        desired = {"global": ["vlan 1"]}
+        record = {"global": ["vlan 1", "vlan 4094"]}
+        base = drift.live_base(desired, running, vlans, record, off=frozenset({4094}))
+        self.assertNotIn("vlan 4094", base.get("global", []))
+        cmds = cisco.commands(desired, record, off=frozenset({4094}))
+        self.assertNotIn("no vlan 4094", cmds)
+
+
 if __name__ == "__main__":
     unittest.main()

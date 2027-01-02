@@ -326,7 +326,7 @@ def render(cfg, port_names, stp_mode="rapid-pvst", uplink=None, softmax=None, bl
     return out, notes
 
 
-def commands(desired, applied):
+def commands(desired, applied, off=frozenset()):
     """IOS commands that turn `applied` (the last config we pushed) into `desired`; only changed blocks.
     The order matters:
       * policy lines that went away are removed first, while the VLANs they name still exist on the port;
@@ -366,7 +366,7 @@ def commands(desired, applied):
         if "mrouter" in desired:   # IGMP snooping withheld: the switch's IGMP lines stay
             cmds += multicast.igmp_undo(applied.get("global", []), desired["global"])
         # Not the VLAN of an SVI that stays (the agent's own while routing is withheld: removed_svis() leaves it).
-        stays = {b[4:] for b in applied if cisco_l3.SVI_RE.match(b) and (b in desired or "routing" not in desired)}
+        stays = {b[4:] for b in applied if cisco_l3.SVI_RE.match(b) and (b in desired or "routing" not in desired)} | {str(v) for v in off}
         cmds += [f"no {l}" for l in sorted(old_vlans - new_vlans) if l.split()[1] not in stays]
     for key, lines in desired.items():
         if key.startswith("@") and lines != applied.get(key):
@@ -454,6 +454,7 @@ class CiscoBackend(Backend):
         self.password = os.environ["CISCO_PW"]
         self.ports = expand_ports(os.environ["CISCO_PORTS"])
         self.apply_enabled = os.environ.get("CISCO_APPLY", "0") == "1"
+        self.vlans_off = portcfg.vlan_numbers(os.environ.get("DEVICE_VLANS_OFF", ""))
         self.require_uplink = os.environ.get("CISCO_REQUIRE_UPLINK", "1") == "1"
         self._guess = uplinks.Guess()
         self.uplink = int(os.environ.get("CISCO_UPLINK", "0") or 0) or None   # UniFi port number, or None
@@ -514,6 +515,7 @@ class CiscoBackend(Backend):
         api = controller_api.Controller.from_env()
         self.seeder = seed.Seeder(api, mac) if api and mac else None
         self._held_seen, self._held_t, self._held_logged, self._seed_notes = None, 0, 0, None
+        self._vlans_off_notes = None
         log.info("cisco backend: %s, %d ports mapped, apply %s, spanning tree %s, first push %s%s", self.host,
                  len(self.ports), "ON" if self.apply_enabled else "off (dry run)", self.stp_mode,
                  "HELD until it matches the switch" if self.first.held else self.first.policy,
@@ -914,6 +916,17 @@ class CiscoBackend(Backend):
         record = self._applied()
         self._hand = (*cisco_mgmt.hand_made(running, record), cisco_mgmt.hand_networks(running, record))
 
+    def _leave_vlans(self, desired, running, switch_vlans):
+        if not self.vlans_off:
+            return desired
+        notes = []
+        desired = cisco_seed.leave_vlans(desired, running, switch_vlans, self.ports, self.vlans_off, notes)
+        if notes != self._vlans_off_notes:
+            self._vlans_off_notes = notes
+            for n in notes:
+                log.info("translator: %s", n)
+        return desired
+
     def _reconcile(self, desired, live=None, record=None):
         """Compare `desired` with the running config (`live`, as (running, vlans), or read now) and push the
         difference; a held first push goes to _held instead. `record` replaces the applied record (the release of a
@@ -930,6 +943,8 @@ class CiscoBackend(Backend):
             held = self._held(desired, running, vlans)
             # A dry run changes nothing either way: UniFi must not show the switch as Provisioning for good.
             return True if held == lifecycle.HELD and not self.apply_enabled else held
+        if running is not None:
+            desired = self._leave_vlans(desired, running, drift.parse_vlans(vlans))
         if record is None:
             record = self._applied()
         refused = {}
@@ -942,8 +957,8 @@ class CiscoBackend(Backend):
             if self.apply_enabled:   # a dry run pushed nothing, so no drift is known to come back after a push
                 refused = self._refused(desired, running, vlans, record, found)
                 found = self.repairs.known(desired, found)
-            base = drift.live_base(desired, running, vlans, record, found)
-        cmds = commands(desired, base)
+            base = drift.live_base(desired, running, vlans, record, found, off=self.vlans_off)
+        cmds = commands(desired, base, off=self.vlans_off)
         if running is not None and cmds and self._cuts_off(desired, running, record) and self.apply_enabled:
             return False
         if refused:
@@ -1002,6 +1017,7 @@ class CiscoBackend(Backend):
             log.info("first push: `show vlan brief` on %s lists no VLAN 1; held, checked again in %d s", self.host,
                      HELD_RECHECK)
             return lifecycle.HELD
+        desired = self._leave_vlans(desired, running, switch_vlans)
         found = drift.diff(desired, running, vlans)
         bad = cisco_seed.blocking(found, switch_vlans)
         if not bad:
@@ -1014,7 +1030,7 @@ class CiscoBackend(Backend):
             # (VLANs, port-channels and SPAN sessions it made) that the check above never saw.
             return self._reconcile(desired, (running, vlans), record={})
         named = any(l.startswith("hostname ") for l in desired["global"])
-        ports, device, notes = cisco_seed.plan(bad, running, self.ports, self.stp_mode, named)
+        ports, device, notes = cisco_seed.plan(bad, running, self.ports, self.stp_mode, named, off=self.vlans_off)
         seen = sorted((k, tuple(v)) for k, v in bad.items())
         if seen != self._held_seen or self._held_t - self._held_logged >= HELD_RELOG:
             again = seen == self._held_seen
@@ -1082,6 +1098,7 @@ class CiscoBackend(Backend):
 
     def forgotten(self):
         self._cfg = None
+        self._vlans_off_notes = None
         self.first.forgotten()
 
     def adopted(self):
@@ -1091,6 +1108,7 @@ class CiscoBackend(Backend):
         self._cfg = None
         self.first.adopted()
         self._held_seen, self._held_t, self._held_logged, self._seed_notes = None, 0, 0, None
+        self._vlans_off_notes = None
         if self.seeder:
             self.seeder.written.clear()
 
@@ -1139,6 +1157,7 @@ class CiscoBackend(Backend):
             return
         running, vlans = self._read_running()   # first: it may change how the config renders (cisco_mgmt.py)
         desired, _ = self._render(self._cfg)
+        desired = self._leave_vlans(desired, running, drift.parse_vlans(vlans))
         found = drift.diff(desired, running, vlans)
         sections = drift.parse_running(running)[1]
         fresh, stuck = self.repairs.filter(desired, found)
@@ -1160,7 +1179,7 @@ class CiscoBackend(Backend):
         if self._cuts_off(desired, running, self._applied()) and self.apply_enabled:
             return
         base = drift.repair_base(desired, fresh, sections)
-        cmds = commands(desired, base)
+        cmds = commands(desired, base, off=self.vlans_off)
         log.info("drift: %d command lines put it back%s", len(cmds), "" if self.apply_enabled else " (dry run)")
         for c in cmds:
             log.info("  %s", c)
