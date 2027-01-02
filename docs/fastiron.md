@@ -1,7 +1,7 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
-> **Showing and changing work on a real switch, an ICX7250-24P on FastIron 08.0.95 (#57), the only one we have a report of.** There an unused port's
-> untagged VLAN was changed from UniFi and changed back, and three VLANs were tagged on the uplink; every other setting has only run against a simulated switch. It changes nothing until you set
+> **Showing works on a real ICX7250-24P (#57) and ICX7150-C12P, both on FastIron 08.0.95, and changing on the ICX7250-24P.** There untagged and
+> tagged VLANs, a port name, PoE Off and Power Cycle were set from UniFi; every other setting has only run against a simulated switch. It changes nothing until you set
 > `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before you do. If you have another ICX, a report of what it shows is what it needs next.
 
 `DEVICE_BACKEND=fastiron` puts a Brocade or Ruckus ICX behind the UniFi controller, over SSH. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the
@@ -241,6 +241,9 @@ right, `show running-config vlan` shows the three on that port and nothing else 
 As a USW Pro 48 PoE the same switch shows all 32 ports. They moved an empty SFP+ port, 1/2/8, to another VLAN and back from UniFi, and gave it a
 name with saving on: the name was still there after a restart of the switch. `write memory` prints nothing on it.
 
+With `FASTIRON_POE=1` they used Power Cycle on a port with a camera, which restarted, and then set the port's PoE to Off and back on. dragoman
+read both of those back as right, and the camera lost its power and got it again.
+
 The simulated ICX7250-24P (`tests/fastiron_sim.py`) has been tried with every kind of port changed to every other, refused
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
@@ -259,5 +262,5 @@ uses sample health readings and models configuration changes, not packet forward
 On a self-hosted Network 10.6.109 controller the simulated C12P as a USW Pro Max 16 PoE showed 69 °C and
 53.2% memory use in the device panel. Turning PoE off on port 5 and back on brought its reading back to 2.50 W.
 
-Not proven on a real switch: taking a tagged VLAN off a port, new networks, changing PoE and the other settings in the table, any change
+Not proven on a real switch: taking a tagged VLAN off a port, new networks and the other settings in the table, any change
 on a model other than the ICX7250-24P, and FastIron 09 and 10.
