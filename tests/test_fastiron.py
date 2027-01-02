@@ -94,6 +94,21 @@ class Parsing(unittest.TestCase):
         for other in ("gateway", "02:00:00:00:0a:01:ff", "00:00:00:00:00:00", "03:00:00:00:00:01"):
             self.assertEqual(fastiron.neighbours(reply.replace("02:00:00:00:0a:01", other), ["1/3/2"]), [])
 
+    def test_lacp_needs_a_complete_dynamic_group_and_one_partner(self):
+        sample = text("lag-08095")
+        groups = {1: {"1/1/3": 7, "1/1/4": 2}}
+        for bad in ("", sample.replace("dynamic", "static"), sample.replace("ID 1", "ID 2"), sample.replace("[Sys P]", ""),
+                    sample.replace("Dwn", "???"), sample.replace("1/1/4", "1/1/3")):
+            self.assertEqual(fastiron.lacp(bad, groups), {})
+        for inactive in ("Ina", "Blo", "Dwn"):
+            state = fastiron.lacp(sample.replace("Ope\n", inactive + "\n"), groups)
+            self.assertEqual(state, {1: {"bundled": set(), "partner": None}})
+        for partner in ("0000.0000.0000", "ffff.ffff.ffff", "not-a-mac"):
+            self.assertEqual(fastiron.lacp(sample.replace("0200.0000.00aa", partner), groups),
+                             {1: {"bundled": {7}, "partner": None}})
+        both = sample.replace("Dwn", "Ope").replace("0000.0000.0000", "0200.0000.00bb")
+        self.assertEqual(fastiron.lacp(both, groups), {1: {"bundled": {2, 7}, "partner": None}})
+
     def test_config(self):
         got = fastiron.config(PORTS + ["9/9/9"], fastiron.interfaces(text("interfaces")), fastiron.brief(text("brief")),
                               *fastiron.vlans(text("vlan")))
@@ -214,7 +229,7 @@ class Switch:
         self.answers = {"show interfaces": "interfaces", "show interfaces brief": "brief", "show version": "version",
                         "show running-config vlan": "vlan", "show mac-address": "mac-0830",
                         "show lldp local-info": "lldp-local-08095", "show lldp neighbors detail": "lldp",
-                        "show inline power": "poe-0870"}
+                        "show inline power": "poe-0870", "show lag": "lag-08095"}
         self.loop, ready = asyncio.new_event_loop(), threading.Event()
 
         async def serve():
@@ -387,6 +402,39 @@ class Reading(unittest.TestCase):
         self.assertEqual((up["is_uplink"], up["speed"], up["mac_table_count"], up["mac_table"]), (True, 100, 0, []))
         self.assertEqual(b.lldp()[0]["local_port_idx"], 2)
         self.assertEqual([(m["mac"], m["vlan"]) for m in down["mac_table"]], [("02:00:00:00:0a:02", 20)])
+
+    def test_lacp_in_the_inform_follows_the_port_map_and_drops_stale_state(self):
+        s = Switch()
+        s.answers["show mac-address"] = "mac-0890"
+        b = self.backend(s, FASTIRON_PORTS="1/1/4,1/1/2,1/1/3", FASTIRON_UPLINK="2")
+        b.tick()
+        state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
+        first, other, last = dragoman.payload(state, b, "192.0.2.2")["port_table"]
+        self.assertEqual((first["lag_idx"], first["aggregate_num_ports"], last["aggregated_by"]), (1, 2, 1))
+        self.assertEqual(first["lacp_state"], [{"member_port": 1, "active": False, "speed": 0},
+                                               {"member_port": 3, "active": True, "speed": 1000}])
+        self.assertEqual(first["partner_system_id"], "02:00:00:00:00:aa")
+        self.assertNotIn("lag_member", other)
+        self.assertEqual(last["mac_table"][0]["vlan"], 20)
+        s.refuse = ("show lag",)
+        first = b.read_state()[0][0]
+        self.assertEqual(first["aggregate_num_ports"], 2)
+        self.assertNotIn("lacp_state", first)
+        self.assertNotIn("partner_system_id", first)
+
+    def test_show_lag_resumes_when_a_group_appears(self):
+        s = Switch()
+        b = self.backend(s)
+        answers = {cmd: text(name) for cmd, name in s.answers.items()}
+        grouped = answers["show interfaces brief"]
+        with mock.patch.object(b, "_get", side_effect=lambda commands, needed: {c: answers.get(c, "") for c in commands}):
+            answers["show interfaces brief"] = grouped.replace("1     Yes", "None  Yes")
+            self.assertFalse(any("lag_member" in row for row in b.read_state()[0]))
+            answers["show interfaces brief"] = grouped
+            first = b.read_state()[0][2]
+            self.assertEqual(first["aggregate_num_ports"], 2)
+            self.assertNotIn("lacp_state", first)
+            self.assertTrue(b.read_state()[0][2]["lacp_state"][0]["active"])
 
     def test_uplink_lag_omits_clients_even_on_another_member(self):
         for layout in ("mac-0830", "mac-0890"):

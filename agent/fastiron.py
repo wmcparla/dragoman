@@ -21,6 +21,7 @@ import fastiron_plan as plan
 import pin
 import polled
 import portcfg
+from cisco_lagmirror import annotate
 from clishell import CliError, expand
 from cliwrite import CliWriteBackend
 
@@ -32,6 +33,7 @@ UNITS = {"mbit": 1, "gbit": 1000}
 STATE = ("show interfaces", "show interfaces brief", "show mac-address", "show version")
 LOCAL = "show lldp local-info"
 LLDP = "show lldp neighbors detail"
+LAG = "show lag"
 MEDIA = "show media"
 MODULE_REFRESH = 300         # seconds between detail reads unless the media change
 MODULE_TIMEOUT = 4           # seconds for the whole optional login, not per command
@@ -125,6 +127,45 @@ def brief(text):
         m = re.match(rf"({PORT})\s+(?:Up|Down|Disable\w*|ERR-DIS\w*)\s+\S+\s+\S+\s+\S+\s+(\S+)\s+(?:Yes|No)\s+(\S+)\s", line)
         if m:
             out[m[1]] = (int(m[3]) if m[3].isdigit() else None, int(m[2]) if m[2].isdigit() else None)
+    return out
+
+
+def lacp(text, groups):
+    """Operational members and partner from `show lag`. A link alone does not mean LACP has bundled it.
+    `groups` maps the Trunk number in `show interfaces brief` to {physical port: UniFi number}."""
+    out = {}
+    for section in re.split(r"^=== LAG ", text, flags=re.M)[1:]:
+        header, _, body = section.partition("\n")
+        m = re.fullmatch(r'.+ ID ([0-9]{1,5}) \(dynamic Deployed\) ===', header.strip())
+        if not m:
+            continue
+        number = int(m[1])
+        members = groups.get(number)
+        if not members:
+            continue
+        # The Link table above the actor rows ends in a free-form port name, which can look like LACP flags.
+        actor = re.search(r"^[ \t]*Port[ \t]+\[Sys P\].*\[Ope\][ \t]*$", body, re.M)
+        if not actor:
+            continue
+        states, partners = {}, set()
+        for line in body[actor.end():].splitlines():
+            row = line.split()
+            if not row or row[0] not in members:
+                continue
+            port = row[0]
+            if len(row) == 13 and row[6] in ("Agg", "Ind", "No") and row[-1] in ("Ope", "Dwn", "Blo", "Ina"):
+                if port in states:
+                    break
+                states[port] = row[6] == "Agg" and row[-1] == "Ope"
+            elif len(row) == 5 and states.get(port):
+                peer = re.fullmatch(r"\d+-((?:[0-9a-fA-F]{4}\.){2}[0-9a-fA-F]{4})", row[1])
+                if peer and peer[1] != "0000.0000.0000" and not int(peer[1][:2], 16) & 1:
+                    partners.add(mac(peer[1]))
+        else:
+            # annotate() takes a missing member as inactive, so omit live state if the answer was incomplete.
+            if states.keys() == members.keys():
+                out[number] = {"bundled": {members[p] for p in states if states[p]},
+                               "partner": partners.pop() if len(partners) == 1 else None}
     return out
 
 
@@ -381,6 +422,7 @@ class FastIronBackend(CliWriteBackend):
         self._default, self._addressed, self._version = None, set(), ""      # as read_config() found them
         self.poe, self._poe, self._budget = os.environ.get("FASTIRON_POE", "0") == "1", {}, 0
         self._modules = {}      # port: (media type, next detail read, fields)
+        self._read_lag = True   # skip show lag after a poll without mapped members
         self._offered = self.features
         self.features -= limits.FEATURES    # until show version identifies the family
         if not self.read_only:
@@ -444,24 +486,29 @@ class FastIronBackend(CliWriteBackend):
 
     def read_state(self):
         local = (LOCAL,) if self.chassis is None else ()
-        commands = STATE + health.COMMANDS + (MEDIA,) + (POE,) * self.poe + local + (LLDP,)   # neighbours last: clishell._ask
+        commands = STATE + health.COMMANDS + (MEDIA,) + (POE,) * self.poe + (LAG,) * self._read_lag
+        commands += local + (LLDP,)   # neighbours last: clishell._ask
         a = self._get(commands, STATE[:2])
         if local:
             self.chassis = local_chassis(a[LOCAL])
         found, short = interfaces(a[STATE[0]]), brief(a[STATE[1]])
         self._map(found, a["show version"])
-        trunks = {}
+        groups, trunks = {}, {}
         # The router's other clients (including Wi-Fi stations) are learned on the uplink.
         # Don't hide clients on a guessed uplink: it may lead to an access point.
         uplink = self.ports[self.uplink - 1] if self.uplink else None
         upstream = {uplink} if uplink else set()
         uplink_trunk = short.get(uplink, (None, None))[1]
-        for p in self.ports:             # a LAG's clients are shown on its lowest port that is up
+        for idx, p in enumerate(self.ports, 1):
             trunk = short.get(p, (None, None))[1]
-            if trunk and trunk == uplink_trunk:
+            if not trunk or p not in found:
+                continue
+            groups.setdefault(trunk, {})[p] = idx
+            if trunk == uplink_trunk:
                 upstream.add(p)
-            if trunk and (trunk not in trunks or not found[trunks[trunk]]["up"] and p in found and found[p]["up"]):
+            if trunk not in trunks or not found[trunks[trunk]]["up"] and found[p]["up"]:
                 trunks[trunk] = p
+        self._read_lag = bool(groups)
         self._power(a.get(POE, ""))
         system, env = health.health(a)
         if (up := uptime(a["show version"])) is not None:
@@ -471,6 +518,8 @@ class FastIronBackend(CliWriteBackend):
         clients = macs(a["show mac-address"], trunks, upstream)
         table = rows(self.ports, found, clients)
         self._inventory(table, a.get(MEDIA, ""))
+        if groups:
+            annotate(table, {n: members.values() for n, members in groups.items()}, lacp(a.get(LAG, ""), groups))
         return table, system, neighbours(a[LLDP], self.ports), env
 
     # --- PoE (FASTIRON_POE) ----------------------------------------------------------------------------------------

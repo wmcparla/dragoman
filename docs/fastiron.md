@@ -85,6 +85,7 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 | ports: link, speed, duplex, disabled, name, traffic, errors | `show interfaces` |
 | spanning tree: forwarding or blocked | `show interfaces` |
 | clients per port and VLAN | `show mac-address` |
+| link aggregation members, LACP state and partner *(next release)* | `show interfaces brief`, `show lag` |
 | neighbours in the topology | `show lldp neighbors detail` (needs `lldp run` on the switch) |
 | the switch's own chassis MAC for the topology (`service_mac`) | `show lldp local-info` |
 | uptime | `show version` |
@@ -115,11 +116,18 @@ The agent leaves out MACs learned on `FASTIRON_UPLINK` (including other members 
 Otherwise, clients elsewhere on the network, including Wi-Fi clients, can appear wired to that port in UniFi.
 A guessed uplink still shows its clients. LLDP neighbours are reported separately, including a UDM Pro that
 advertises its chassis MAC as a locally assigned ID. The port ID can be a different MAC.
-The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
-empty and is logged once. The agent reports overheating support only when it can compare a current temperature
+
+The clients of a link aggregation are shown on its first port with a link. Only mapped members count in the port
+table. A dynamic group's `lacp_state` needs an operational reading for each mapped member: a link can be up but
+not bundled. The partner is shown only when the active members give one unambiguous MAC. Static groups and groups
+without a complete answer still show membership. After a poll with no mapped members the agent skips `show lag`
+until it sees a group again, so a new group's LACP state can take one more poll. This does not enable LAG changes.
+
+A command the switch refuses leaves its part empty and is logged once.
+The agent reports overheating support only when it can compare a current temperature
 with its own warning level, not another unit's. This reading does not hold configuration changes after an upgrade.
-Fan speed steps aren't percentages, so it leaves out fan speed. The spanning-tree root port and aggregations as such
-are not read. It reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
+Fan speed steps aren't percentages, so it leaves out fan speed. The spanning-tree root port is not read.
+It reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
 controller works the traffic rates out from the counters of two informs, and shows 0 when they have not moved.
 
 ## PoE
@@ -260,6 +268,10 @@ switch and of a stack, `show interfaces brief` of five switches, MAC tables in b
 versions. Every port, address and neighbour in them is found, and where two commands of one stack show the same 84
 ports, they agree on link, state and speed. The SSH login, with 08.0.30's algorithms, `enable`, the pager and a changed host key,
 ran against a small SSH server (`tests/test_fastiron.py`).
+The same server supplied made-up `show lag` rows in the FastIron command reference's layout. With those rows on
+a simulated C12P, self-hosted Network 10.6.109's device record showed both ports in group 1, port 3 active at 1 Gbit/s,
+port 4 inactive and the partner's system ID. It returned `aggregated_by: false` even on port 4, where the inform
+sent 3. The real C12P had no group configured; LACP state and partner have not been checked with a live peer.
 
 On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barrel0Memes97) with a self-hosted UniFi OS Server: the
 login, adoption, the port map, links and speeds, clients, traffic totals and, since 0.17.0, traffic rates. The parsers read its
