@@ -421,6 +421,21 @@ class AgentSSHTest(unittest.TestCase):
         self.assertEqual(self.shells, ["xterm"])
 
 
+class CiscoSnmpReloadTest(unittest.TestCase):
+    def test_wait_for_a_fresh_poll_before_reapplying(self):
+        backend = mock.Mock(rc=None)
+        cmd = cisco_cmd.Commands(backend)
+        backend.tel.interfaces.side_effect = [TimeoutError(), {"Gi1/0/1": {}}]
+        cmd.reapply_at = time.time() - 1
+        cmd.tick()
+        backend.reloaded.assert_not_called()
+        self.assertGreater(cmd.reapply_at, time.time())
+        cmd.reapply_at = time.time() - 1
+        cmd.tick()
+        backend.reloaded.assert_called_once_with()
+        self.assertIsNone(cmd.reapply_at)
+
+
 class CiscoCommandsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

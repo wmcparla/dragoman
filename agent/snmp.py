@@ -316,6 +316,55 @@ def pick(ifs, spec):
     return out
 
 
+def read_counters(walk):
+    """Prefer each 64-bit IF-MIB counter column to its 32-bit counterpart."""
+    return {key: next((t for t in map(walk, columns) if t), {}) for key, columns in COUNTERS.items()}
+
+
+def cisco_stats(walk):
+    """CPU and Processor memory of a Cisco switch, when CISCO-PROCESS-MIB and CISCO-MEMORY-POOL-MIB answer."""
+    out = {}
+    cpu = walk(f"{CISCO_CPU}.8")         # cpmCPUTotal5minRev
+    values = [v for v in cpu.values() if isinstance(v, int) and 0 <= v <= 100]
+    if values:
+        out["cpu"] = str(max(values))
+    names, used, free = (walk(f"{CISCO_MEM}.{n}") for n in (2, 5, 6))
+    for key in sorted(names, key=lambda k: int(k) if str(k).isdigit() else 0):
+        if label(names[key]).lower() != "processor":
+            continue
+        u, f = used.get(key), free.get(key)
+        if isinstance(u, int) and isinstance(f, int) and u + f > 0:
+            out.update(mem_total=u + f, mem_used=u)
+        break
+    return out
+
+
+def bridge_macs(client, base, note_cut=None):
+    """Learned MACs by ifIndex and whether the switch supplied a Q-BRIDGE table."""
+    out = {}
+    table = client.walk(f"{D1D}.7.1.2.2.1.2", cut=True)      # index: filtering database, then the MAC
+    plain = {} if table else client.walk(f"{D1D}.4.3.1.2", cut=True)
+    kind = client.walk(f"{D1D}.7.1.2.2.1.3" if table else f"{D1D}.4.3.1.3", cut=True)
+    if note_cut:
+        note_cut(table or plain, client.late)
+    databases = {str(v): int(k.rpartition(".")[2]) for k, v in client.walk(f"{D1Q}.2.1.3").items()}
+    for key, p in (table or plain).items():
+        parts = key.split(".")
+        if kind.get(key, 3) != 3 or p not in base or len(parts) < 6:   # 3: learned
+            continue
+        vid = databases.get(parts[0], int(parts[0])) if len(parts) == 7 else 1
+        out.setdefault(base[p], []).append({"mac": mac(parts[-6:]), "vlan": vid, "static": False, "age": 0})
+    return out, bool(table)
+
+
+def lldp_row(idx, chassis_id, port, descr):
+    """The shared LLDP fields once a backend has mapped the local port."""
+    printable = all(32 <= b < 127 for b in port)
+    return {"chassis_id": chassis_id, "is_wired": True, "local_port_idx": idx,
+            "local_port_name": f"Port {idx}", "port_descr": label(descr),
+            "port_id": port.decode() if printable else mac(port)}
+
+
 def poe_rows(tables, ports, base, entities):
     """{UniFi port: index in the PoE tables}, or {} when the switch does not say which port a row is.
 
@@ -447,9 +496,7 @@ class SnmpBackend(PolledBackend):
     @in_time
     def read_state(self):
         ifs, base = self._ports(), self._bridge()
-        counters = {}
-        for key, columns in COUNTERS.items():
-            counters[key] = next((t for t in map(self.client.walk, columns) if t), {})
+        counters = read_counters(self.client.walk)
         macs, channels = self._macs(base), self._channels()
         for agg, members in channels.items():       # what is behind an aggregation is shown on its first port with a link
             first = next((n for n in members if ifs["oper"].get(self.ports[n - 1]) == 1), members[0])
@@ -485,25 +532,8 @@ class SnmpBackend(PolledBackend):
         ticks = next(iter(self.client.walk(UPTIME).values()), None)
         system = {} if ticks is None else {"uptime": ticks // 100}
         if self._is_cisco():
-            system.update(self._read_sys_stats())
+            system.update(cisco_stats(self._extra))
         return rows, system, self._neighbours(ifs, base), {}
-
-    def _read_sys_stats(self):
-        """CPU and Processor memory of a Cisco switch, when CISCO-PROCESS-MIB and CISCO-MEMORY-POOL-MIB answer."""
-        out = {}
-        cpu = self._extra(f"{CISCO_CPU}.8")         # cpmCPUTotal5minRev
-        values = [v for v in cpu.values() if isinstance(v, int) and 0 <= v <= 100]
-        if values:
-            out["cpu"] = str(max(values))
-        names, used, free = (self._extra(f"{CISCO_MEM}.{n}") for n in (2, 5, 6))
-        for key in sorted(names, key=lambda k: int(k) if str(k).isdigit() else 0):
-            if label(names[key]).lower() != "processor":
-                continue
-            u, f = used.get(key), free.get(key)
-            if isinstance(u, int) and isinstance(f, int) and u + f > 0:
-                out.update(mem_total=u + f, mem_used=u)
-            break
-        return out
 
     def _channels(self):
         """{ifIndex of an aggregation: [its UniFi ports]}. A switch may give each port in none an aggregation of its own: such a one
@@ -594,18 +624,7 @@ class SnmpBackend(PolledBackend):
     def _macs(self, base):
         """{ifIndex: MAC table entries} from the per-VLAN table, or the plain one. Any device can fill these tables with made-up
         addresses, so a long one is cut: it must not fail the read of the ports."""
-        out = {}
-        table = self.client.walk(f"{D1D}.7.1.2.2.1.2", cut=True)      # index: filtering database, then the MAC
-        plain = {} if table else self.client.walk(f"{D1D}.4.3.1.2", cut=True)
-        kind = self.client.walk(f"{D1D}.7.1.2.2.1.3" if table else f"{D1D}.4.3.1.3", cut=True)
-        self._note_cut(table or plain, self.client.late)
-        databases = {str(v): int(k.rpartition(".")[2]) for k, v in self.client.walk(f"{D1Q}.2.1.3").items()}
-        for key, p in (table or plain).items():
-            parts = key.split(".")
-            if kind.get(key, 3) != 3 or p not in base or len(parts) < 6:   # 3: learned
-                continue
-            vid = databases.get(parts[0], int(parts[0])) if len(parts) == 7 else 1
-            out.setdefault(base[p], []).append({"mac": mac(parts[-6:]), "vlan": vid, "static": False, "age": 0})
+        out, table = bridge_macs(self.client, base, self._note_cut)
         if not table and self._is_cisco():
             self._read_vlans()
             for found in self._vlan_macs.values():
@@ -688,12 +707,7 @@ class SnmpBackend(PolledBackend):
             chassis_id = chassis_mac(kinds.get(key), raw)
             if chassis_id is None or i not in self.ports:
                 continue
-            idx, port = self.ports.index(i) + 1, remote.get(key, b"")
-            printable = all(32 <= b < 127 for b in port)
-            port_id = port.decode() if printable else mac(port)
-            out.append({"chassis_id": chassis_id, "is_wired": True, "local_port_idx": idx,
-                        "local_port_name": f"Port {idx}", "port_descr": label(descr.get(key)),
-                        "port_id": port_id})
+            out.append(lldp_row(self.ports.index(i) + 1, chassis_id, remote.get(key, b""), descr.get(key)))
         # The neighbour on the uplink port names the port it is on: "Port 7" or "7". The controller uses it
         # for the parent's port in the topology (if_table's uplink_remote_port). Two neighbours on that port
         # (e.g. a phone behind a phone) may disagree or name no port, so then no port is reported.

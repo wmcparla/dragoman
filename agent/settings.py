@@ -368,6 +368,11 @@ SPEC = [
     Setting("CISCO_HOST", None, "cisco", host, "The Catalyst's management address.", required=True),
     Setting("CISCO_USER", None, "cisco", None, "Its login (privilege 15).", required=True),
     Setting("CISCO_PW", None, "cisco", None, "Its password. Keep it in an env file.", secret=True, required=True),
+    Setting("CISCO_READ", "restconf", "cisco", choice("restconf", "snmp"),
+            "Read telemetry over RESTCONF or SNMPv2c. Both use the same Cisco SSH login and configuration path."),
+    Setting("CISCO_SNMP_COMMUNITY", None, "cisco", None,
+            "Separate read-only community for `CISCO_READ=snmp`. SNMPv2c sends it in clear text.", secret=True),
+    Setting("CISCO_SNMP_PORT", "161", "cisco", integer(1, 65535), "UDP port for the optional SNMP reader."),
     Setting("CISCO_PORTS", None, "cisco", cisco_ports,
             "Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`. Left out: the ports the switch says it has "
             "(`docs/setup.md`, \"What dragoman finds itself\").", required=True, found="found on the switch"),
@@ -399,7 +404,7 @@ SPEC = [
     Setting("CISCO_VERIFY_MIN", "10", "cisco", number(0),
             "Minutes between drift checks of the running config; `0` turns them off."),
     Setting("CISCO_STALE_MAX", "600", "cisco", integer(1),
-            "Seconds of failed RESTCONF reads after which the agent stops informing (the controller shows the "
+            "Seconds of failed port reads after which the agent stops informing (the controller shows the "
             "switch disconnected) and the health check fails, until a read works again (`docs/cisco.md`, "
             "\"Identity pinning\")."),
     Setting("CISCO_REPIN", "0", "cisco", flag,
@@ -948,6 +953,15 @@ OPTIONAL = {
 }
 
 
+def use_discovered(env, kept):
+    """Fill in cached settings without reviving a RESTCONF port map in SNMP mode."""
+    for name, value in (kept if isinstance(kept, dict) else {}).items():
+        if name == "CISCO_PORTS" and env.get("CISCO_READ") == "snmp":
+            continue
+        if not env.get(name):
+            env[name] = str(value)
+
+
 def validate(env):
     """(errors, warnings): lists of one-line messages for the environment `env` (a mapping)."""
     errors, warnings = [], []
@@ -965,7 +979,9 @@ def validate(env):
         if value is None:
             if s.name in ("TPLINK_USER", "TPLINK_PW") and env.get("TPLINK_LOGIN_FILE"):
                 continue
-            if s.required and runs:
+            if s.name == "CISCO_PORTS" and runs and env.get("CISCO_READ") == "snmp":
+                errors.append("CISCO_PORTS: set an explicit port list with CISCO_READ=snmp")
+            elif s.required and runs:
                 general = envfile.general_name(backend, s.name)
                 errors.append(f"{s.name}: required with DEVICE_BACKEND={backend}" + (f" ({general} sets it too)" if general else ""))
             continue
@@ -1001,6 +1017,17 @@ def validate(env):
         except ValueError as exc:
             errors.append(f"CISCO_PORTS={env['CISCO_PORTS']!r}: {exc}; expected e.g. Gi1/0/1-24,Te1/1/3-4")
             ports = None
+        if env.get("CISCO_READ") == "snmp":
+            if not env.get("CISCO_SNMP_COMMUNITY"):
+                errors.append("CISCO_SNMP_COMMUNITY: required with CISCO_READ=snmp")
+            elif env["CISCO_SNMP_COMMUNITY"] == env["CISCO_PW"]:
+                errors.append("CISCO_SNMP_COMMUNITY: use a separate read-only community, distinct from CISCO_PW")
+            if ports and len(set(ports)) != len(ports):
+                errors.append("CISCO_PORTS: repeated port name with CISCO_READ=snmp")
+        else:
+            for key in ("CISCO_SNMP_COMMUNITY", "CISCO_SNMP_PORT"):
+                if key in env:
+                    warnings.append(f"{key}: ignored unless CISCO_READ=snmp")
         uplink = env.get("CISCO_UPLINK")
         if ports and uplink and int(uplink) > len(ports):
             errors.append(f"CISCO_UPLINK={uplink}: not a port in CISCO_PORTS (1-{len(ports)})")
