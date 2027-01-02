@@ -1,0 +1,14 @@
+=== LAG "storage" ID 1 (dynamic Deployed) ===
+LAG Configuration:
+   Ports:         e 1/1/3 e 1/1/4
+   Port Count:    2
+   Lag Interface: lg1
+   LACP Key:      20001
+Port       [Sys P] [Port P] [ Key ] [Act][Tio][Agg][Syn][Col][Dis][Def][Exp][Ope]
+1/1/3           1        1   20001   Yes   S   Agg  Syn  Col  Dis  No   No   Ope
+1/1/4           1        1   20001   Yes   S   Agg  Syn  No   No   Def  No   Dwn
+ Partner Info and PDU Statistics
+Port          Partner         Partner     LACP      LACP
+             System ID         Key     Rx Count  Tx Count
+1/1/3    32768-0200.0000.00aa    42        7         8
+1/1/4        1-0000.0000.0000     0        0         0
