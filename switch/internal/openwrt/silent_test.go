@@ -12,7 +12,7 @@ func keepPlan(t *testing.T, cfg Cfg, sh Show) Plan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := MakePlan(KeepPorts(sections, cfg.Silent(first.NumPorts()), first, sh), first, sh)
+	plan, err := MakePlan(KeepPorts(sections, cfg.Silent(first.NumPorts()), first, sh), first, nil, sh)
 	if err != nil {
 		t.Fatal(err)
 	}

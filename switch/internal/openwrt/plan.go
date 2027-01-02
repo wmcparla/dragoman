@@ -19,6 +19,15 @@ func Takeover(l Layout) map[string]string {
 	return m
 }
 
+// Claim is how the settings and the log name a section that can clash: "vlan 20" or "device lan3". Not by its uci name: many
+// have none, and the number in @device[2] moves when another section goes.
+func Claim(s *ShowSection) string {
+	if s.Type == "bridge-vlan" {
+		return "vlan " + s.Get("vlan")
+	}
+	return s.Type + " " + s.Get("name")
+}
+
 // Carried is the options kept from the section an agent section replaces (its own earlier copy, or the hand-made
 // one it takes over) when the controller's config does not set them: the MAC address the bridge and its ports use.
 var Carried = []string{"macaddr"}
@@ -72,38 +81,60 @@ func (p Plan) Routed() []string {
 
 // MakePlan compares the rendered sections with the switch's config. It refuses (error, nothing to apply) when a
 // section that is not the agent's would clash with one of the agent's (a device of the same name, a VLAN on the
-// same bridge) and is not in Takeover.
-func MakePlan(desired []Section, l Layout, cur Show) (Plan, error) {
+// same bridge) and is neither in Takeover nor given to the agent in the settings (given, each a Claim). A given VLAN that the
+// controller does not have is refused too: taking it over would only delete it.
+func MakePlan(desired []Section, l Layout, given []string, cur Show) (Plan, error) {
 	takeover := Takeover(l)
-	names := map[string]bool{} // device names the agent writes
+	names := map[string]string{} // device names the agent writes, and their sections
+	vlans := map[string]bool{}
 	for _, s := range desired {
-		if s.Type == "device" {
+		switch s.Type {
+		case "device":
 			if n := s.Get("name"); len(n) == 1 {
-				names[n[0]] = true
+				names[n[0]] = s.Name
 			}
+		case "bridge-vlan":
+			vlans[strings.Join(s.Get("vlan"), " ")] = true
 		}
 	}
 	var plan Plan
-	var refused []string
+	var refused, settings, missing []string
 	for _, name := range cur.Order {
 		s := cur.Sections[name]
 		if strings.HasPrefix(name, Prefix) {
 			continue
 		}
-		clash := (s.Type == "device" && names[s.Get("name")]) ||
+		clash := (s.Type == "device" && names[s.Get("name")] != "") ||
 			(s.Type == "bridge-vlan" && s.Get("device") == BridgeDevice)
 		if !clash {
 			continue
 		}
-		if _, ok := takeover[name]; ok {
-			plan.TakenOver = append(plan.TakenOver, name)
-		} else {
-			refused = append(refused, fmt.Sprintf("network.%s (%s)", name, s.Type))
+		_, known := takeover[name]
+		claim := Claim(s)
+		switch {
+		case known:
+		case !slices.Contains(given, claim):
+			refused = append(refused, fmt.Sprintf("network.%s (%s)", name, claim))
+			if line := fmt.Sprintf("list takeover '%s'", claim); !slices.Contains(settings, line) {
+				settings = append(settings, line)
+			}
+			continue
+		case s.Type == "bridge-vlan" && !vlans[s.Get("vlan")]:
+			missing = append(missing, s.Get("vlan"))
+			continue
+		default:
+			takeover[name] = names[s.Get("name")] // "" for a VLAN: nothing to carry
 		}
+		plan.TakenOver = append(plan.TakenOver, name)
 	}
 	if len(refused) > 0 {
-		return Plan{}, fmt.Errorf("not the agent's and not in its takeover list, so not deleted: %s; remove or rename "+
-			"by hand, then the config is applied", strings.Join(refused, ", "))
+		return Plan{}, fmt.Errorf("not the agent's and not in its takeover list, so not deleted: %s; to let the controller "+
+			"replace them, make the VLANs in the controller first, then add to the agent's settings: %s",
+			strings.Join(refused, ", "), strings.Join(settings, ", "))
+	}
+	if len(missing) > 0 {
+		return Plan{}, fmt.Errorf("the settings give VLAN %s to the controller, which has no such network, so it would only be "+
+			"deleted: make the network in the controller, or remove the VLAN by hand", strings.Join(missing, ", "))
 	}
 
 	sources := map[string][]string{} // agent section -> sections it may carry options from, first wins
@@ -116,7 +147,7 @@ func MakePlan(desired []Section, l Layout, cur Show) (Plan, error) {
 		}
 	}
 	var lines []string
-	for _, old := range plan.TakenOver {
+	for _, old := range deleteOrder(plan.TakenOver) {
 		lines = append(lines, "delete "+Config+"."+old)
 	}
 	for _, name := range cur.Order {
@@ -146,6 +177,21 @@ func MakePlan(desired []Section, l Layout, cur Show) (Plan, error) {
 		plan.Batch = strings.Join(lines, "\n") + "\n"
 	}
 	return plan, nil
+}
+
+// deleteOrder puts the sections without a name (@device[2]) first and the last of them first: each delete moves the numbers
+// of those of its type after it, whether it has a name or not.
+func deleteOrder(names []string) []string {
+	var numbered, named []string
+	for _, n := range names {
+		if strings.HasPrefix(n, "@") {
+			numbered = append(numbered, n)
+		} else {
+			named = append(named, n)
+		}
+	}
+	slices.Reverse(numbered)
+	return append(numbered, named...)
 }
 
 // carry adds the Carried options a section does not set, from the first source on the switch that has them.
