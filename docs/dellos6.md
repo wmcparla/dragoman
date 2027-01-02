@@ -1,12 +1,13 @@
 # Dell N-Series backend (DNOS 6)
 
-> **Works on two switches, and much of it is not proven yet.** It runs on an N2048P (6.7.1.28) with UniFi Network 11.1.69 on a Cloud Gateway Ultra. Showing it works, and once the controller's
+> **Works on three switches, and much of it is not proven yet.** It runs on an N2048P (6.7.1.28) with UniFi Network 11.1.69 on a Cloud Gateway Ultra. Showing it works, and once the controller's
 > config was edited to match the switch, there was nothing to change. These changes ran on it and were taken off again, on two ports with nothing plugged in and a spare VLAN,
 > without saving: name, VLANs, isolation, PoE, edge port, speed, storm control, egress limit, port off and on, link aggregation, mirroring, loop protection, port security, ACL rules
 > by IP and by MAC address, a blocked client, voice VLAN, a QoS profile, IGMP snooping with its querier, and routing with a DHCP server and a route. The switch took them and listed them as asked;
 > no traffic went through them. One change that failed was taken back by the agent. Everything else, 802.1X, DHCP snooping, jumbo frames, spanning tree priority and restart among it, has only run against a simulated switch.
 > With 0.27.1 that N2048P was changed from UniFi itself (#286): name, VLAN, PoE off and 100 Mbit/s on an empty copper port and back, and the speed of an SFP+ port in use.
 > An N1124T-ON (6.7.1.10, UniFi Network 11.2.51) was changed from UniFi too, in a test of half an hour (#292): names, ports off and on, VLANs, copper speeds and an egress limit that held a client's download.
+> On an N1124P-ON, PoE was switched off and on and power cycled from UniFi, and the power a device draws is shown (#292).
 > It changes nothing until you set `DELLOS6_APPLY=1`. Read "Trying it safely" before you do.
 
 `DEVICE_BACKEND=dellos6` puts a Dell N-Series switch behind the UniFi controller, over SSH. The N1100, N1500, N2000 and N3000 share one command line; a stack
@@ -151,5 +152,6 @@ Start with `DELLOS6_READ_ONLY=1`, go on to the dry run and read the log, then ch
 
 ## PoE
 
-Off unless `DELLOS6_POE=1`. UniFi's PoE Off is `power inline never`, and PoE+ `auto`; a port on `static` is left alone. Power Cycle takes the power away for five
+Off unless `DELLOS6_POE=1`. UniFi's PoE Off is `power inline never`, and PoE+ `auto`; a port on `static` is left alone.
+UniFi has one choice, PoE+, for a port that does both kinds, so ordinary PoE devices work on it too. Power Cycle takes the power away for five
 seconds.
