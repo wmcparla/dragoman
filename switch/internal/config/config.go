@@ -40,6 +40,7 @@ type Config struct {
 	PoEBudget    int  // watts; 0: as the PoE daemon says
 	LLDPTransmit bool // send LLDP frames; neighbours are heard either way
 	Ports        detect.PortSettings
+	Takeover     []string        // network sections of the owner's that the agent may replace, as openwrt.Claim names them
 	Features     map[string]bool // features the file turns on or off; the others are found out
 }
 
@@ -73,17 +74,17 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	opts, ports, err := parseUCI(string(b))
+	opts, lists, err := parseUCI(string(b))
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %v", path, err)
 	}
-	return check(opts, ports)
+	return check(opts, lists)
 }
 
-// parseUCI reads the options of the first `config dragoman` section of a UCI file. The one
-// list is port, returned apart. Other lists, unknown options and a repeated option are errors.
-func parseUCI(text string) (opts map[string]string, ports []string, err error) {
-	opts = map[string]string{}
+// parseUCI reads the options of the first `config dragoman` section of a UCI file. The
+// lists, port and takeover, are returned apart. Other lists, unknown options and a repeated option are errors.
+func parseUCI(text string) (opts map[string]string, lists map[string][]string, err error) {
+	opts, lists = map[string]string{}, map[string][]string{}
 	in, found := false, false
 	for n, raw := range strings.Split(text, "\n") {
 		words, err := fields(raw)
@@ -118,10 +119,11 @@ func parseUCI(text string) (opts map[string]string, ports []string, err error) {
 			if !in {
 				continue
 			}
-			if len(words) != 3 || words[1] != "port" {
-				return nil, nil, fmt.Errorf("line %d: the only list is: list port '<netdev> copper|sfp <Mbit/s>'", n+1)
+			if len(words) != 3 || words[1] != "port" && words[1] != "takeover" {
+				return nil, nil, fmt.Errorf("line %d: the only lists are: list port '<netdev> copper|sfp <Mbit/s>' and "+
+					"list takeover 'vlan <id>' or 'device <name>'", n+1)
 			}
-			ports = append(ports, words[2])
+			lists[words[1]] = append(lists[words[1]], words[2])
 		default:
 			return nil, nil, fmt.Errorf("line %d: not a config, option or list line", n+1)
 		}
@@ -129,7 +131,7 @@ func parseUCI(text string) (opts map[string]string, ports []string, err error) {
 	if !found {
 		return nil, nil, fmt.Errorf("no 'config dragoman' section")
 	}
-	return opts, ports, nil
+	return opts, lists, nil
 }
 
 // fields splits one UCI line into words: single or double quotes group, # outside quotes starts a comment.
@@ -171,7 +173,7 @@ func fields(line string) ([]string, error) {
 	return out, nil
 }
 
-func check(opts map[string]string, ports []string) (Config, error) {
+func check(opts map[string]string, lists map[string][]string) (Config, error) {
 	get := func(k string) string {
 		if v, ok := opts[k]; ok {
 			return v
@@ -221,7 +223,7 @@ func check(opts map[string]string, ports []string) (Config, error) {
 		}
 		c.Ports.Names = append(c.Ports.Names, name)
 	}
-	for _, text := range ports {
+	for _, text := range lists["port"] {
 		p, err := portSetting(text)
 		if err != nil {
 			bad("port %q: %v", text, err)
@@ -229,6 +231,13 @@ func check(opts map[string]string, ports []string) (Config, error) {
 			bad("port %q: given twice", text)
 		}
 		c.Ports.Ports = append(c.Ports.Ports, p)
+	}
+	for _, text := range lists["takeover"] {
+		claim, err := takeoverSetting(text)
+		if err != nil {
+			bad("takeover %q: %v", text, err)
+		}
+		c.Takeover = append(c.Takeover, claim)
 	}
 	for _, name := range detect.Names {
 		v := get(name)
@@ -273,6 +282,20 @@ func check(opts map[string]string, ports []string) (Config, error) {
 		return Config{}, fmt.Errorf("%s", strings.Join(problems, "\n"))
 	}
 	return c, nil
+}
+
+// takeoverSetting reads a takeover line into the form openwrt.Claim has.
+func takeoverSetting(text string) (string, error) {
+	f := strings.Fields(text)
+	if len(f) == 2 && f[0] == "device" {
+		return "device " + f[1], nil
+	}
+	if len(f) == 2 && f[0] == "vlan" {
+		if id, err := strconv.Atoi(f[1]); err == nil && id >= 1 && id <= 4094 {
+			return fmt.Sprintf("vlan %d", id), nil
+		}
+	}
+	return "", fmt.Errorf("not 'vlan <1-4094>' or 'device <name>'")
 }
 
 // portSetting reads a port line: the netdev, then its kind, its speed in Mbit/s, or both.

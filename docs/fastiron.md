@@ -1,7 +1,8 @@
 # Brocade and Ruckus ICX backend (FastIron)
 
 > **Showing works on a real ICX7250-24P (#57) and ICX7150-C12P, both on FastIron 08.0.95, and changing on the ICX7250-24P.** There untagged and
-> tagged VLANs, a port name, PoE Off and Power Cycle were set from UniFi; every other setting has only run against a simulated switch. It changes nothing until you set
+> tagged VLANs, a port name, PoE Off and Power Cycle were set from UniFi. The traffic limits below were also tried on a disconnected
+> ICX7150-C12P port with an earlier development build, without UniFi. The agent changes nothing until you set
 > `FASTIRON_APPLY=1`, and then only on 08.0.95. Read "Trying it safely" before you do. If you have another ICX, a report of what it shows is what it needs next.
 
 `DEVICE_BACKEND=fastiron` puts a Brocade or Ruckus ICX behind the UniFi controller, over SSH. It is meant for the ICX6430, 6450 and 6610 on 08.0.30, which have no API, as much as for the
@@ -166,6 +167,9 @@ whole, with the reason in the log. A new network in UniFi is a change too: it is
 | bridge priority | `spanning-tree 802-1w priority` in every VLAN that has spanning tree on |
 | port name | `port-name`, up to 64 characters, without `!` and `|`. A port with UniFi's default name keeps the switch's |
 | port disabled | `disable`, `enable` |
+| speed and duplex *(next release)* | `speed-duplex`, `no speed-duplex` for the port default |
+| storm control *(next release)* | `broadcast limit`, `multicast limit`, `unknown-unicast limit` in packets per second |
+| egress rate limit *(next release)* | `rate-limit output shaping` in kbit/s |
 | spanning tree off on a port | `no spanning-tree` |
 | edge port, BPDU guard | `spanning-tree 802-1w admin-edge-port`, `stp-bpdu-guard`. "Auto" and "disabled" are both the switch's default |
 | loop protection | `loop-detection` |
@@ -181,7 +185,32 @@ what it has. The agent compares the bridge priority of the default VLAN, or of t
 **The default VLAN is not tagged on a port.** UniFi asks for it on a port with another native VLAN that allows all VLANs. An ICX cannot tag its
 default VLAN, so the agent leaves it out and says so in the log. `default-vlan-id` on the switch makes another VLAN the default one.
 
-Not translated, and not offered to the controller: link aggregation, forced speeds, storm control, jumbo frames, Restart. VLANs that
+**Speed and duplex:** On Gigabit Ethernet the agent accepts 10 and 100 Mbit/s, full or half duplex (full only on the
+ICX7150 and ICX7250 copper uplink ports). On 10 Gigabit Ethernet it accepts 1 and 10 Gbit/s full duplex. Check the
+[08.0.95 speed matrix](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-08095-managementguide/$/Auto-negotiationGUID-7B114C5B-E719-4E86-B7C5-55D683D94DB72en-US)
+for your port and optic. **A wrong speed can take a link down.** Match both ends. The agent refuses a speed change on
+`FASTIRON_UPLINK`, including a return to Auto.
+
+Network 10.6 omits `autoneg` on Auto. For a named port the agent then clears only a speed it set itself during this
+adoption and that the port still has. It remembers those settings across restarts. If the speed was set by hand,
+the log says how to clear it on the switch. An explicit `autoneg=enabled` also clears a supported speed set by hand.
+A mode the agent cannot restore, such as `1000-full-master`, stays as it is. The agent refuses a request to change
+that port's speed, but can still change its other settings and the other ports.
+
+**Traffic limits** depend on the [family](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-08095-featuresupportmatrix/$/FIRateLimitingandShapingGUID-1C0DC7F2-8002-4CBA-A1E9-F9C66B1AF1CC8en-US)
+in `show version`. The agent offers packet storm control on ICX7150, 7650, 7750 and 7850; egress shaping on
+ICX7150, 7250, 7450, 7650 and 7850. Neither is offered on unknown or mixed families. An empty `show version` keeps
+the last capabilities, but the agent still needs a fresh version before writing. Storm control takes 1–8,388,607
+packets/s per traffic class, not percentages. The [port shaper](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-08095-trafficguide/$/RateshapingconfigurationnotesFIGUID-BCFF81D1-E75C-4E8C-BB05-0A496474CBCA7.1.1en-US)
+rounds up in steps of 8 kbit/s up to 999,936 on gigabit ports and 128 up to 10,000,000 on 10G ports.
+On other port types, including 2.5G, it logs that the egress limit stays as it is and still applies other changes.
+
+Limits on `FASTIRON_UPLINK` cannot be changed. A storm policy replaces all three classes on that port. When UniFi
+omits a limit on a named port, the agent clears only a setting it made during this adoption and that still matches.
+It logs manual limits it keeps, including storm control in kbit/s, which it cannot restore. To keep both kinds of limit
+under manual control, set `DEVICE_FEATURES_OFF=storm-control,egress-rate-limit`.
+
+Not translated, and not offered to the controller: link aggregation, jumbo frames, Restart. VLANs that
 UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
 
 A config is refused whole, with the reason in the log, when
@@ -263,7 +292,7 @@ The simulated ICX7250-24P (`tests/fastiron_sim.py`) has been tried with every ki
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
 none of its code is here). The simulated switch was also adopted by a self-hosted controller (Network 10.6.109), which set and
-took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
+took back the port settings other than speed, duplex and traffic limits, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
 
 The USW Pro 48 PoE and the change to it from a USW Pro 24 ran against the simulated ICX7250-24P, with Network 10.6.109: the switch's VLANs stayed as they were until a
@@ -276,6 +305,14 @@ copper without PoE and 15–16 are 10G SFP+. Port 5 draws power and port 16 has 
 uses sample health readings and models configuration changes, not packet forwarding or electrical power delivery.
 On a self-hosted Network 10.6.109 controller the simulated C12P as a USW Pro Max 16 PoE showed 69 °C and
 53.2% memory use in the device panel. Turning PoE off on port 5 and back on brought its reading back to 2.50 W.
+On the same controller version, setting port 3 of the simulated C12P to 100 Mbit/s full duplex and back to Auto
+sent `speed-duplex 100-full` and `no speed-duplex`. Both changes were read back and saved. On the real C12P,
+a dry run read 14 copper ports on Auto and two optic-based ports. It did not change a speed or test negotiation.
 
-Not proven on a real switch: taking a tagged VLAN off a port, new networks and the other settings in the table, any change
-on a model other than the ICX7250-24P, and FastIron 09 and 10.
+On Network 10.6.109 a 300 packets/s broadcast limit and 8,000 kbit/s egress limit on port 3 of the C12P simulator
+were set, read back, saved and removed. On a real C12P on 08.0.95sT213 an earlier development build set and removed
+those limits over SSH on a disconnected port with saving off. The running configuration matched afterwards. Neither
+test measured packet loss or throughput.
+
+Not proven on a real switch: taking a tagged VLAN off a port, new networks and the other settings in the table, changes
+from UniFi on a model other than the ICX7250-24P, and FastIron 09 and 10.

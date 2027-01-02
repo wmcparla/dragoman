@@ -300,6 +300,54 @@ def port_numbers(spec):
     return frozenset(out)
 
 
+def vlan_numbers(spec):
+    """The VLANs in "4094" or "100,4090-4094" as a frozenset of numbers (1-4094). Raises ValueError for anything else."""
+    out = set()
+    for part in spec.split(",") if spec else ():
+        m = re.fullmatch(r"([0-9]{1,4})(?:-([0-9]{1,4}))?", part)
+        lo, hi = (int(m[1]), int(m[2] or m[1])) if m else (0, 0)
+        if not 1 <= lo <= hi <= 4094:
+            raise ValueError("must be VLAN ids (1-4094), like 4094 or 100,4090-4094")
+        out.update(range(lo, hi + 1))
+    return frozenset(out)
+
+
+def leave_vlans(want, live, off, spell_out=False):
+    """(`want` with `off` VLANs left alone on the switch, ports whose native VLAN is in `off`, ports keeping tagged VLANs in `off`)."""
+    if not off:
+        return want, [], []
+    ports, off_native, off_tagged = {}, [], []
+    for idx, w in want.ports.items():
+        have = live.ports.get(idx)
+        if have is None:
+            ports[idx] = w
+            continue
+        if have.native in off:
+            kept = have._replace(tagged=(live.vlans or frozenset()) - {have.native}) if spell_out and have.tagged == ALL else have
+            ports[idx] = kept
+            off_native.append(idx)
+            continue
+        native = have.native if w.native in off else w.native
+        have_off = ((off if live.vlans is None else live.vlans & off) - {native}) if have.tagged == ALL else (have.tagged & off) - {native}
+        if w.tagged == ALL:
+            if have.tagged == ALL or not (((live.vlans or frozenset()) & off) - {native} - have_off):
+                tagged = ALL
+            else:
+                tagged = (live.vlans - off - {native}) | have_off
+        else:
+            tagged = (w.tagged - off) | have_off
+        if have_off:
+            off_tagged.append(idx)
+        ports[idx] = w._replace(native=native, tagged=tagged)
+    if want.vlans:
+        there = live.vlans or frozenset()
+        carried = {v for p in ports.values() for v in (p.native, *(there if p.tagged == ALL else p.tagged)) if v}
+        vlans = (want.vlans - off) | (carried & there & off)
+    else:
+        vlans = want.vlans
+    return want._replace(ports=ports, vlans=vlans), off_native, off_tagged
+
+
 def protected(want, live, ports, setting):
     """What a push of `want` would change on `ports`, which `setting` says the agent must never change, in words."""
     changes = {}
@@ -321,14 +369,15 @@ def powerless(want, live, uplink):
         if want.ports[uplink].poe is False and live.ports[uplink].poe else []
 
 
-def seed_state(port, features=()):
+def seed_state(port, features=(), off=frozenset()):
     """A Port as seed.port_state, for writing the switch's settings into the controller. Aggregation is not seeded."""
     storm, units = {}, set()
     for kind, unit, value in (x.split(" ") for x in port.storm or ()):
         units.add(unit)
         storm[kind[0] + "cast"] = float(value) if "." in value else int(value)
     speed, full = port.speed or (None, True)
-    return seed.port_state(enabled=port.enabled, name=port.name, native=port.native, tagged=port.tagged,
+    return seed.port_state(enabled=port.enabled, name=port.name, native=port.native,
+                           tagged=port.tagged if port.tagged == ALL else port.tagged - off,
                            edge=port.edge, bpdu_guard=port.guard, stp=port.stp, isolation=port.isolated,
                            speed=speed, full_duplex=full, storm={"type": units.pop(), **storm} if len(units) == 1 else None,
                            egress_kbps=port.egress if "egress-rate-limit" in features else None,

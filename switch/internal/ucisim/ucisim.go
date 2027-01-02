@@ -56,12 +56,24 @@ func splitQuoted(v string) []string {
 }
 
 func (n *Network) find(name string) *section {
-	for _, s := range n.sections {
-		if s.name == name {
+	for i, s := range n.sections {
+		if s.name == name || name == n.numbered(i) {
 			return s
 		}
 	}
 	return nil
+}
+
+// numbered is uci's other name for a section, the only one it prints for a section without a name: its place among all
+// those of its type, counted from 0. It moves when one before it goes.
+func (n *Network) numbered(i int) string {
+	at := 0
+	for _, s := range n.sections[:i] {
+		if s.kind == n.sections[i].kind {
+			at++
+		}
+	}
+	return fmt.Sprintf("@%s[%d]", n.sections[i].kind, at)
 }
 
 // Batch runs batch lines. Like uci, a delete of a section that is not there is an error.
@@ -76,10 +88,11 @@ func (n *Network) Batch(batch string) error {
 		value = strings.Trim(value, "'")
 		switch {
 		case cmd == "delete" && len(path) == 1:
-			if n.find(path[0]) == nil {
+			gone := n.find(path[0])
+			if gone == nil {
 				return fmt.Errorf("uci: Entry not found: %s", line)
 			}
-			n.sections = slices.DeleteFunc(n.sections, func(s *section) bool { return s.name == path[0] })
+			n.sections = slices.DeleteFunc(n.sections, func(s *section) bool { return s == gone })
 		case cmd == "delete" && len(path) == 2:
 			s := n.find(path[0])
 			if s == nil || !slices.Contains(s.keys, path[1]) {
@@ -91,7 +104,11 @@ func (n *Network) Batch(batch string) error {
 			if s := n.find(path[0]); s != nil {
 				s.kind = value
 			} else {
-				n.sections = append(n.sections, &section{name: path[0], kind: value, opts: map[string][]string{}})
+				s := &section{name: path[0], kind: value, opts: map[string][]string{}}
+				if strings.HasPrefix(s.name, "@") { // only from Parse: uci show gives the number a new section gets
+					s.name = ""
+				}
+				n.sections = append(n.sections, s)
 			}
 		case (cmd == "set" || cmd == "add_list") && len(path) == 2:
 			s := n.find(path[0])
@@ -116,10 +133,14 @@ func (n *Network) Batch(batch string) error {
 // Show prints the config as `uci show network` does.
 func (n *Network) Show() string {
 	var b strings.Builder
-	for _, s := range n.sections {
-		fmt.Fprintf(&b, "network.%s=%s\n", s.name, s.kind)
+	for i, s := range n.sections {
+		name := s.name
+		if name == "" {
+			name = n.numbered(i)
+		}
+		fmt.Fprintf(&b, "network.%s=%s\n", name, s.kind)
 		for _, k := range s.keys {
-			fmt.Fprintf(&b, "network.%s.%s='%s'\n", s.name, k, strings.Join(s.opts[k], "' '"))
+			fmt.Fprintf(&b, "network.%s.%s='%s'\n", name, k, strings.Join(s.opts[k], "' '"))
 		}
 	}
 	return b.String()

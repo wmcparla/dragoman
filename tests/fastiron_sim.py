@@ -198,6 +198,30 @@ class Icx:
             if re.fullmatch(r"(no )?inline power( (priority|power-limit) \d+)*", cmd) and name.startswith("1/1/"):
                 p["poe"] = "" if cmd == "inline power" else cmd
                 return ""
+            if cmd == "no speed-duplex" or re.fullmatch(r"speed-duplex (?:10g|1000)-full" if name.startswith(self.sfp) else
+                                                         r"speed-duplex (?:10|100)-(?:full|half)", cmd):
+                if name.startswith("1/2/") and cmd.endswith("-half"):
+                    return no
+                p["lines"] = {x for x in p["lines"] if not x.startswith("speed-duplex ")}
+                if cmd != "no speed-duplex":
+                    p["lines"].add(cmd)
+                return ""
+            if m := re.fullmatch(r"(no )?((?:unknown-unicast|broadcast|multicast) limit|rate-limit output shaping) (\d+)", cmd):
+                rate = int(m[3])
+                if m[2].startswith("rate-limit"):
+                    step, maximum = (128, 10000000) if name.startswith(self.sfp) else (8, 999936)
+                    if not 0 < rate <= maximum or rate % step:
+                        return no
+                elif not self.compact or not 1 <= rate <= 8388607:
+                    return no
+                old = next((x for x in p["lines"] if x.startswith(m[2] + " ")), None)
+                if old != (cmd[3:] if m[1] else None):
+                    return no
+                if old:
+                    p["lines"].remove(old)
+                else:
+                    p["lines"].add(cmd)
+                return ""
             if cmd in FLAGS or cmd == "spanning-tree" or cmd.removeprefix("no ") in FLAGS:
                 (p["lines"].add if cmd in FLAGS else p["lines"].discard)(
                     cmd if cmd in FLAGS else "no spanning-tree" if cmd == "spanning-tree" else cmd.removeprefix("no "))
@@ -270,7 +294,7 @@ class Icx:
         if cmd == "show interfaces brief":
             return "\nPort       Link    State   Dupl Speed Trunk Tag Pvid Pri MAC             Name\n" + "".join(
                 f"{n:<10} {'ERR-DIS' if n in self.closed else ('Up' if n in self.up else 'Down') if p['on'] else 'Disable':<7} "
-                f"{'Forward Full ' + speed if (speed := self._speed(n)) else 'None    None None':<18} None  {'Yes' if p['tag'] else 'No':<3} "
+                f"{self._brief_speed(n):<18} None  {'Yes' if p['tag'] else 'No':<3} "
                 f"{'N/A' if p['plain'] == OUT else p['plain'] or 1:<4} 0   0200.0000.{i:04x}  {p['name'][:9]}\n" for i, (n, p) in enumerate(ports.items(), 1))
         if cmd == "show running-config vlan":
             out = ""
@@ -292,7 +316,7 @@ class Icx:
         if cmd == "show running-config interface":
             out = ""
             for n, p in ports.items():
-                lines = ([f"port-name {p['name']}"] if p["name"] else []) + [x for x in FLAGS if x in p["lines"]] + \
+                lines = ([f"port-name {p['name']}"] if p["name"] else []) + sorted(p["lines"]) + \
                     ([p["poe"]] if p["poe"] else []) + ([] if p["on"] else ["disable"])
                 out += f"interface ethernet {n}\n" + "".join(f" {x}\n" for x in lines) + "!\n" if lines else ""
             return out
@@ -317,21 +341,33 @@ class Icx:
                         "      n/a            3  n/a\n")
         return f"Power Capacity:    \tTotal is 124000 mWatts. Current Free is {124000 - total} mWatts.\n" + "".join(rows)
 
+    def _mode(self, name):
+        return next((s.split()[1] for s in self.run["ports"][name]["lines"] if s.startswith("speed-duplex ")),
+                    "optic-based" if name.startswith(self.sfp) else "auto")
+
+    def _brief_speed(self, name):
+        rate = self._speed(name)
+        return f"Forward {'Half' if self._mode(name).endswith('-half') else 'Full'} {rate}" if rate else "None    None None"
+
     def _speed(self, name):
         if name not in self.up or name in self.closed or not self.run["ports"][name]["on"]:
             return ""
+        mode = self._mode(name).partition("-")[0]
+        if mode in ("10", "100", "1000", "10g"):
+            return {"10": "10M", "100": "100M", "1000": "1G", "10g": "10G"}[mode]
         if self.compact and name == "1/1/5":
             return "100M"
         return "10G" if name.startswith(self.sfp) else "1G"
 
     def _interface(self, name, p, busy):
-        speed = self._speed(name)
+        speed, mode = self._speed(name), self._mode(name)
+        duplex = "hdx" if mode.endswith("-half") else "fdx"
         up, kind = bool(speed), "10GigabitEthernet" if name.startswith(self.sfp) else "GigabitEthernet"
         n = busy * 125000 * up
         state = f"ERR-DISABLED ({self.closed[name]})" if name in self.closed else "up" if up else "down" if p["on"] else "disabled"
         return (f"{kind}{name} is {state}, line protocol is {'up' if up else 'down'}\n"
                 f"  Hardware is {kind}, address is 0200.0000.0101 (bia 0200.0000.0101)\n"
-                f"  Configured speed auto, actual {speed + 'bit' if up else 'unknown'}, configured duplex fdx, actual {'fdx' if up else 'unknown'}\n"
+                f"  Configured speed {mode}, actual {speed + 'bit' if up else 'unknown'}, configured duplex {duplex}, actual {duplex if up else 'unknown'}\n"
                 f"  Untagged member of L2 VLAN {p['plain'] or 1}, port state is {'FORWARDING' if up else 'BLOCKING'}\n"
                 "  BPDU guard is Disabled, ROOT protect is Disabled, Designated protect is Disabled\n"
                 "  STP configured to ON, priority is level0, mac-learning is enabled\n"

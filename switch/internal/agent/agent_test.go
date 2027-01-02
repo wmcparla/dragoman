@@ -231,12 +231,18 @@ func fixture(t *testing.T, name string, extra ...string) string {
 // newRig starts an agent against a fake controller. adopted starts it on siteKey with cfgversion "old".
 func newRig(t *testing.T, apply, adopted bool) *rig {
 	t.Helper()
+	return newRigAs(t, "US24PRO", apply, adopted)
+}
+
+// newRigAs is newRig posing as another model.
+func newRigAs(t *testing.T, model string, apply, adopted bool) *rig {
+	t.Helper()
 	ctl := &controller{t: t, key: inform.DefaultKey}
 	srv := httptest.NewServer(ctl)
 	t.Cleanup(srv.Close)
 	r := &rig{host: &fakeHost{committed: handmadeShow(t)}, ctl: ctl, logs: &bytes.Buffer{}, lldp: &fakeLLDP{},
 		now: time.Unix(1797866073, 0), dir: t.TempDir()}
-	cfg := config.Config{InformURL: srv.URL + "/inform", MAC: testMAC, Model: "US24PRO", ModelDisplay: "USW-Pro-24-PoE",
+	cfg := config.Config{InformURL: srv.URL + "/inform", MAC: testMAC, Model: model, ModelDisplay: "USW-Pro-24-PoE",
 		Version: "8.0.8.17876", Hostname: "sw", Uplink: "lan24", Apply: apply, Rollback: 90, L3Offload: true, StateDir: r.dir}
 	var st *inform.SessionState
 	if adopted {
@@ -294,6 +300,16 @@ func (r *rig) logged(t *testing.T, text string) {
 func push(version, cfg string) map[string]any {
 	return map[string]any{"_type": "setparam", "cfgversion": version, "mgmt_cfg": "cfgversion=" + version + "\n",
 		"system_cfg": cfg}
+}
+
+func TestUnknownModelIsLogged(t *testing.T) {
+	const warning = "is not a UniFi model code"
+	newRigAs(t, "US 8 PoE 150W", false, false).logged(t, `model "US 8 PoE 150W" `+warning)
+	for _, r := range []*rig{newRig(t, false, false), newRigAs(t, "US 8 PoE 150W", false, true)} { // a known code; adopted already
+		if strings.Contains(r.logs.String(), warning) {
+			t.Errorf("warned:\n%s", r.logs.String())
+		}
+	}
 }
 
 func TestPendingThenAdoptedOverInform(t *testing.T) {

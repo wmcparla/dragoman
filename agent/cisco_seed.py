@@ -13,8 +13,10 @@ site's own decision, so their drop entries never hold the push.
 import re
 
 import cisco_drift as drift
+import cisco_lagmirror as lagmirror
 import cisco_multicast as multicast
 import cisco_edgeport as edgeport
+import portcfg
 import seed
 
 RESERVED_VLANS = frozenset(range(1002, 1006))   # IOS's FDDI and Token Ring VLANs: listed, never carry traffic
@@ -55,15 +57,9 @@ STORM_RE = re.compile(r"storm-control (broadcast|multicast|unicast) level (pps )
 PORTFAST_RE = re.compile(r"spanning-tree portfast(?: edge)?( trunk)?")
 
 
-def port_state(lines, rates=None):
-    """(seed.port_state, notes) for one interface as `show running-config` shows it (IOS leaves defaults out; the
-    keepalive a port runs by default is written in, cisco_edgeport.annotate_running). `rates` are the agent's
-    egress policies (cisco_edgeport.policies)."""
-    notes = []
+def _port_vlans(lines):
+    """(mode, access, native, allowed) from one interface's running-config lines."""
     mode, access, native, allowed = None, 1, 1, drift.ALL_VLANS
-    desc, shut, speed, duplex = None, False, None, None
-    portfast, guard, bpdufilter, protected = False, False, False, False
-    storm, macs, portsec = {}, [], False
     for line in lines:
         l = line.strip()
         f = drift.family(l)
@@ -77,16 +73,35 @@ def port_state(lines, rates=None):
                 native = int(value)
             elif key == "switchport trunk allowed vlan":
                 allowed = value
-            elif key == "description":
+        else:
+            m = re.fullmatch(r"switchport trunk allowed vlan add (.+)", l)
+            if m:
+                allowed = frozenset(allowed) | drift.vlan_set(m.group(1))
+    return mode, access, native, allowed
+
+
+def port_state(lines, rates=None, off=frozenset()):
+    """(seed.port_state, notes) for one interface as `show running-config` shows it (IOS leaves defaults out; the
+    keepalive a port runs by default is written in, cisco_edgeport.annotate_running). `rates` are the agent's
+    egress policies (cisco_edgeport.policies)."""
+    notes = []
+    mode, access, native, allowed = _port_vlans(lines)
+    desc, shut, speed, duplex = None, False, None, None
+    portfast, guard, bpdufilter, protected = False, False, False, False
+    storm, macs, portsec = {}, [], False
+    for line in lines:
+        l = line.strip()
+        f = drift.family(l)
+        if f and f[1] is not None:
+            key, value = f[0], f[1]
+            if key == "description":
                 desc = value
             elif key == "speed" and value.isdigit():
                 speed = int(value)
             elif key == "duplex":
                 duplex = value
             continue
-        m = re.fullmatch(r"switchport trunk allowed vlan add (.+)", l)
-        if m:
-            allowed = frozenset(allowed) | drift.vlan_set(m.group(1))
+        if re.fullmatch(r"switchport trunk allowed vlan add .+", l):
             continue
         m = PORTFAST_RE.fullmatch(l)
         if m:
@@ -123,11 +138,13 @@ def port_state(lines, rates=None):
             notes.append(f"{l}: a service policy UniFi has no setting for")
     edge = edgeport.port_state(lines, rates)
     voice = edge["voice"] or 0
+    if voice in off:
+        voice = 0
     if mode == "trunk":
-        tagged = seed.ALL if allowed == drift.ALL_VLANS else frozenset(allowed) - {native}
+        tagged = seed.ALL if allowed == drift.ALL_VLANS else frozenset(allowed) - {native} - off
         if isinstance(allowed, frozenset) and native not in allowed:
             notes.append(f"trunk does not carry its native VLAN {native}; UniFi always does")
-        elif not tagged:
+        elif not tagged and not (isinstance(allowed, frozenset) and frozenset(allowed) & off):
             notes.append("trunk carrying only its native VLAN; UniFi makes that an access port")
         if voice:
             notes.append(f"voice VLAN {voice} on a trunk, where IOS does not support it; not seeded")
@@ -139,7 +156,7 @@ def port_state(lines, rates=None):
         if voice == access:
             voice = 0
         if voice:   # UniFi's voice VLAN is a tagged VLAN of the port
-            tagged = frozenset({voice})
+            tagged = frozenset({voice}) - off
     if "unicast" in storm:
         notes.append("unicast storm control has no UniFi equivalent (UniFi's limits unknown unicast)")
     kinds = {t for t, _ in (storm[k] for k in ("broadcast", "multicast") if k in storm)}
@@ -186,7 +203,7 @@ def device_state(top, stp_mode):
     return out
 
 
-def plan(found, running_text, port_names, stp_mode, named=True):
+def plan(found, running_text, port_names, stp_mode, named=True, off=frozenset()):
     """What to write into the controller for the blocking differences `found`: ({port idx: port_state},
     {device setting: value}, notes). Blocks that seeding cannot reach are named in the notes. `named` is False when
     the controller's config names no device (no resolv.host.1.name): the switch's hostname is then written too."""
@@ -197,7 +214,7 @@ def plan(found, running_text, port_names, stp_mode, named=True):
     rates = edgeport.policies(sections)
     for idx, name in enumerate(port_names, start=1):
         if name in found:
-            state, n = port_state(sections.get(f"interface {name}", []), rates)
+            state, n = port_state(sections.get(f"interface {name}", []), rates, off)
             ports[idx] = state
             notes += [f"port {idx} ({name}): {x}" for x in n]
     live = device_state(top, stp_mode)
@@ -222,3 +239,117 @@ def plan(found, running_text, port_names, stp_mode, named=True):
         notes.append("@stp: the switch runs different priorities per VLAN and UniFi has one per device, so none is "
                      "seeded (set them alike on the switch, or set the priority in the controller)")
     return ports, device, notes
+
+
+def _replace_switchport(lines, replacement, trunk):
+    """Replace the switchport mode/vlan lines in `lines` with `replacement` and align portfast."""
+    sp_lines = {"switchport mode trunk", "switchport mode access", "switchport nonegotiate",
+                "no switchport access vlan", "no switchport trunk native vlan", "no switchport trunk allowed vlan"}
+    sp_prefixes = ("switchport access vlan ", "switchport trunk native vlan ", "switchport trunk allowed vlan ")
+    out, inserted = [], False
+    for l in lines:
+        if l in sp_lines or l.startswith(sp_prefixes):
+            if not inserted:
+                out.extend(replacement)
+                inserted = True
+        elif l == ("spanning-tree portfast" if trunk else "spanning-tree portfast trunk"):
+            out.append("spanning-tree portfast trunk" if trunk else "spanning-tree portfast")
+        else:
+            out.append(l)
+    return out
+
+
+def leave_vlans(desired, running, switch_vlans, port_names, off, notes=None):
+    """`desired` with `off` VLANs left alone on the switch (never created, never removed from a port, and any port
+    whose native VLAN on the switch is in `off` is left out of `desired`)."""
+    if not off:
+        return desired
+    desired = {k: list(v) for k, v in desired.items()}
+    if "global" in desired:
+        drop = {f"vlan {v}" for v in off}
+        desired["global"] = [l for l in desired["global"] if l not in drop]
+    _, sections = drift.parse_running(running)
+    port_idx = {name: i for i, name in enumerate(port_names, start=1)}
+    off_native, off_tagged = [], []
+    for ifname in list(desired):
+        if ifname not in port_idx and not lagmirror.is_channel(ifname):
+            continue
+        idx = port_idx.get(ifname)
+        running_lines = sections.get(f"interface {ifname}", [])
+        mode, access, native, allowed = _port_vlans(running_lines)
+        have_voice = edgeport.port_state(running_lines)["voice"] or 0
+        have_native = native if mode == "trunk" else access
+        if have_native in off:
+            desired.pop(ifname, None)
+            if idx is not None:
+                off_native.append(idx)
+            continue
+        have_off = (switch_vlans & off if allowed == drift.ALL_VLANS else frozenset(allowed) & off) - {have_native} if mode == "trunk" else frozenset()
+        lines = desired[ifname]
+        if "switchport mode trunk" in lines:
+            want_native, want_allowed = 1, frozenset()
+            for l in lines:
+                if l.startswith("switchport trunk native vlan "):
+                    want_native = int(l.split()[-1])
+                elif l.startswith("switchport trunk allowed vlan "):
+                    want_allowed = drift.vlan_set(l.removeprefix("switchport trunk allowed vlan "))
+            if want_native in off:
+                want_native = have_native
+            new_allowed = (want_allowed - off) | have_off | {want_native}
+            if new_allowed == {want_native}:
+                desired[ifname] = _replace_switchport(
+                    lines, ["switchport mode access", "switchport nonegotiate", f"switchport access vlan {want_native}",
+                            "no switchport trunk native vlan", "no switchport trunk allowed vlan"], trunk=False)
+            else:
+                desired[ifname] = _replace_switchport(
+                    lines, ["switchport mode trunk", "switchport nonegotiate", "no switchport access vlan",
+                            f"switchport trunk native vlan {want_native}",
+                            f"switchport trunk allowed vlan {portcfg.ranges(new_allowed)}"], trunk=True)
+            if have_off and idx is not None:
+                off_tagged.append(idx)
+        elif "switchport mode access" in lines:
+            want_native, want_voice = 1, 0
+            for l in lines:
+                if l.startswith("switchport access vlan "):
+                    want_native = int(l.split()[-1])
+                elif l.startswith("switchport voice vlan "):
+                    want_voice = int(l.split()[-1])
+            orig_native = want_native
+            if want_native in off:
+                want_native = have_native
+            if have_off:
+                allowed_set = have_off | {want_native} | ({want_voice} if want_voice and want_voice not in off else set())
+                out = _replace_switchport(
+                    lines, ["switchport mode trunk", "switchport nonegotiate", "no switchport access vlan",
+                            f"switchport trunk native vlan {want_native}",
+                            f"switchport trunk allowed vlan {portcfg.ranges(allowed_set)}"],
+                    trunk=True)
+                if want_voice:
+                    out = ["no switchport voice vlan" if l.startswith("switchport voice vlan ") else l for l in out]
+                desired[ifname] = out
+                if idx is not None:
+                    off_tagged.append(idx)
+            else:
+                out = list(lines)
+                if orig_native != want_native:
+                    out = [f"switchport access vlan {want_native}"
+                           if l.startswith("switchport access vlan ") else l for l in out]
+                if have_voice in off:
+                    voice_line = f"switchport voice vlan {have_voice}"
+                    if any(l == "no switchport voice vlan" or l.startswith("switchport voice vlan ") for l in out):
+                        out = [voice_line if l == "no switchport voice vlan" or l.startswith("switchport voice vlan ")
+                               else l for l in out]
+                    elif "no switchport trunk allowed vlan" in out:
+                        pos = out.index("no switchport trunk allowed vlan") + 1
+                        out.insert(pos, voice_line)
+                    else:
+                        out.append(voice_line)
+                    if idx is not None:
+                        off_tagged.append(idx)
+                desired[ifname] = out
+    if notes is not None:
+        if off_native:
+            notes.append(f"ports {portcfg.ranges(sorted(off_native))}: native VLAN is in DEVICE_VLANS_OFF; they stay as they are on the switch")
+        if off_tagged:
+            notes.append(f"ports {portcfg.ranges(sorted(off_tagged))}: VLANs in DEVICE_VLANS_OFF stay on those ports")
+    return desired

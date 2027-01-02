@@ -16,7 +16,7 @@ patched driver or extra packages ([`switch.md`](switch.md#which-features)).
 | VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Port names | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port speed | ✅ | ✅ | – | – | ✅ | ✅ | – | – |
+| Port speed | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | – |
 | Spanning tree | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Edge ports, BPDU guard | ✅ | ✅ | ✅ | ✅ | – | ✅ | ✅ | ✅ |
 | Loop protection | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | – |
@@ -24,8 +24,8 @@ patched driver or extra packages ([`switch.md`](switch.md#which-features)).
 | IGMP snooping | ✅ | ✅ | ✅ | – | ✅ | ✅ | ✅ | – |
 | Port isolation | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | ✅ |
 | Port mirroring | ✅ | ✅ | – | – | – | ✅ | – | – |
-| Storm control | ✅ | ✅ | – | – | ✅ | ✅ | – | – |
-| Egress rate limits | ✅ | ✅ | – | – | ✅ | ✅ | – | – |
+| Storm control | ✅ | ✅ | – | – | ✅ | ✅ | some | – |
+| Egress rate limits | ✅ | ✅ | – | – | ✅ | ✅ | some | – |
 | Jumbo frames | ✅ | ✅ | – | – | – | ✅ | – | – |
 | DHCP snooping | ✅ | ✅ | – | – | – | ✅ | – | – |
 | Port security | ✅ | ✅ | – | – | – | ✅ | – | – |

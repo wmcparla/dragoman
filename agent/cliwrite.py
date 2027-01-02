@@ -224,7 +224,7 @@ class CliWriteBackend(CliBackend):
             log.info("translator: %s stored the names of ports %s differently; left so", self.host, [i for i, _ in names_])
             left = []
         if not left and not (why and not self.plan.same(self._now, to)):     # `left` does not show all that a cut-off change leaves
-            self._write_note(**OVER, failed=None, unsaved=True)
+            self._confirmed(before)
             return True
         log.info("translator: NOT CONFIRMED on %s (%s); taking the change back", self.host,
                  why or "; ".join(f"{w}: {t}" for w, t, _ in left))
@@ -304,6 +304,10 @@ class CliWriteBackend(CliBackend):
             log.info("translator: %s runs its settings from before the change again", self.host)
         return True
 
+    def _confirmed(self, before, **extra):
+        """Record what the backend changed together with the confirmation, even on recovery after a restart."""
+        self._write_note(**OVER, failed=None, unsaved=True, **extra)
+
     def _failed(self):
         """The change in the journal is off the switch: over, and its config is not sent again."""
         self._write_note(**OVER, failed=self._note.get("config"))
@@ -315,7 +319,7 @@ class CliWriteBackend(CliBackend):
         self.read_config()
         if self.plan.same(self._now, self._readable(self.plan.load(self._note["goal"]))):
             log.info("translator: %s runs the change that was cut off", self.host)
-            self._write_note(**OVER, unsaved=True)
+            self._confirmed(self.plan.load(self._note["before"]))
             return False
         if self.plan.same(self._now, self._readable(self.plan.load(self._note["before"]))) and not self._note["made"]:
             # Most likely it was turned off and on after a lockout. Sent again, the config would lock the agent out again.

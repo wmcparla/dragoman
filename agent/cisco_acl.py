@@ -71,16 +71,17 @@ def entry(rule):
     return f"{action} {proto} {src}{_port(rule, 'src')} {dst}{_port(rule, 'dst')}"
 
 
-# What the agent itself needs to reach on a switch managed in band (cisco_mgmt.py): SSH and RESTCONF.
+# TCP access kept open on every switch managed in band (cisco_mgmt.py): SSH and HTTPS.
 MGMT_PORTS = (22, 443)
 
 
-def render(acl, limit=MAX_ENTRIES, keep_open=()):
+def render(acl, limit=MAX_ENTRIES, keep_open=(), snmp_port=None):
     """(ACL block lines for cisco_objects, notes). No rules, no list: the agent removes the one it made. The
     controller counts rules against the claim, but sends one group per protocol, address and port a rule names;
     more groups than `limit` are not translated at all (and logged on every config), since a list cut short would
     let through what a later deny should stop. `keep_open` are the switch's management addresses on a switch
-    managed in band: the list starts by permitting SSH and HTTPS to them, so no UniFi rule locks the agent out."""
+    managed in band: the list starts by permitting SSH, HTTPS and, for the SNMP reader, its UDP port to them,
+    so no UniFi rule locks the agent out."""
     notes = []
     if acl["mac"]:
         notes.append(f"{len(acl['mac'])} MAC ACL rules not translated: a 3850 matches MAC access lists against non-IP "
@@ -92,7 +93,10 @@ def render(acl, limit=MAX_ENTRIES, keep_open=()):
         return [], notes + [f"{len(rules)} IPv4 ACL entries are more than the {limit} the agent writes; NO ACL rules "
                                  "are applied"]
     out = [f"ip access-list extended {NAME}"]
-    out += [f" permit tcp any host {a} eq {p}" for a in keep_open for p in MGMT_PORTS]
+    for address in keep_open:
+        out += [f" permit tcp any host {address} eq {p}" for p in MGMT_PORTS]
+        if snmp_port is not None:
+            out.append(f" permit udp any host {address} eq {snmp_port}")
     for n, rule in enumerate(rules, start=1):
         try:
             e = f" {entry(rule)}"

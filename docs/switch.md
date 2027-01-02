@@ -6,14 +6,16 @@ own `/etc/config/network`. It is a separate program from the Python agent (`agen
 static binary fits on the switch, and its source is `switch/`, its own Go module.
 
 Target: a switch on OpenWrt with DSA, first of all the Realtek families RTL838x, RTL839x, RTL930x and RTL931x. **We know
-of two switches that run it.** The first is an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
+of four switches that run it.** The first is an RTL9302D with 24 x 2.5G copper ports and two SFP+ cages, on OpenWrt main, adopted by a UDM Pro
 (UniFi Network 11.2) since 2026-12-23. "Proven on hardware" and "Not proven", below, say what has and has not been
 checked on that one. On any other switch it is a starting point: the agent reads the ports and tests the features by itself, and
 what it finds is right on that switch, and has otherwise been checked only on fake switches in the tests and in an OpenWrt
 virtual machine.
 
 The second is a XikeStor SKS8300-8X (RTL9303, eight SFP+ cages), reported by its owner on 2026-12-31: adopted and applying
-its config, its features accepted by the driver but not measured ("Reported by others", below).
+its config, its features accepted by the driver but not measured ("Reported by others", below). The third is a GoodTop GT-SWTXG8F3M
+with the same chip and cages, adopted and applying its config since 2027-01-02, its features not measured either. The fourth is
+an HPE 1920-8G (RTL8380, eight gigabit copper ports and two SFP), the same since 2027-01-02.
 
 The first switch is a NicGiga S25-2402P. OpenWrt has no image for it yet; its board support is proposed upstream in
 [openwrt/openwrt#27841](https://github.com/openwrt/openwrt/pull/27841).
@@ -45,11 +47,11 @@ system log (`logread -e dragoman`).
 
 ## Using it on another switch
 
-What it takes depends on what the switch runs. Two have been done, an RTL9302D and an RTL9303, both in the first row.
+What it takes depends on what the switch runs. Four have been done, an RTL9302D, two with an RTL9303 and an RTL8380, all in the first row.
 
 | The switch | What it takes |
 |---|---|
-| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of two such switches that run it** |
+| Runs OpenWrt, Realtek RTL838x, RTL839x, RTL930x or RTL931x (Zyxel GS1900, Netgear GS108T and GS310TP, D-Link DGS-1210, HPE 1920 and many more) | The released binary and a settings file, then a careful test: the list below. **We know of four such switches that run it** |
 | Runs OpenWrt on another chip, with a DSA driver | The same, with the release's binary for its processor, and a network config in the form the agent expects |
 | Could run OpenWrt, but has no port | Port OpenWrt to the board first (a way into the bootloader, a device tree, the PHYs and SFP cages). This is most of the work, and it has nothing to do with dragoman |
 | Another Linux with root access (SONiC, some vendor systems) | New code for reading and changing the switch in place of the `uci` parts: `host.go`, the translators and the plan. The inform, adoption and LLDP code can be reused |
@@ -64,14 +66,18 @@ For a switch that already runs OpenWrt:
    [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) even if you go no
    further.**
 2. **Settings.** Before the first start, set `model`, `model_display` and `sysid` to a UniFi model with the same ports. Left alone the
-   switch is listed as a USW Pro 24 PoE; if that has happened, correct them, restart the service, and remove the pending device
-   in the controller. The SKS8300-8X runs as `USL8A`, `USW-Aggregation` and `0xed2d`. Set `ip` too
+   switch is listed as a USW Pro 24 PoE. `model` is the code (`US8P150`), not the name (`US-8-150W`): with a name there and no
+   `sysid` the controller answers 404 and never lists the switch (issue #340). To change the model later, correct all three, restart the
+   service, and remove the pending device in the controller. The SKS8300-8X and the GT-SWTXG8F3M run as `USL8A`, `USW-Aggregation` and `0xed2d`, the HPE 1920-8G as `US8P150`,
+   `US-8-150W` and `60176`. Set `ip` too
    ("Adoption", below). `uplink` is the port toward the controller: it must be right, as it is what the agent protects,
    and with DHCP snooping (on by default in UniFi) the only port DHCP servers are heard on.
-3. **Room.** The binary takes about 1.5 MB of an image. Many of these boards have 16 MB of flash in all or less.
+3. **Room.** The binary takes about 1.8 MB of an image, or about 3 MB of the overlay when copied on. Many of these
+   boards have 16 MB of flash in all or less.
 4. **Network config.** The agent expects one VLAN-filtering bridge called `switch`, and the switch's own address on an
    interface called `lan` on `switch.<vlan>`. OpenWrt's Realtek images start that way; most other targets use `br-lan`
-   and have to be changed first. A section that clashes and is not in the agent's takeover list ("Takeover", below) makes it refuse the config and name the section.
+   and have to be changed first. A section that clashes and is not in the agent's takeover list ("Takeover", below) makes it refuse the config, name
+   the section and say what to add to the settings.
 5. **What the driver does in hardware.** The agent claims port isolation, storm control, mirroring, egress limits, DHCP and IGMP
    snooping, loop protection and jumbo frames only where the driver takes them ("Which features", below, with what each Realtek
    family has). **That a driver takes a setting does not prove that the chip acts on it**: measure what you rely on, as
@@ -182,6 +188,7 @@ per problem; `dragoman-switch -check` checks it without starting.
 | `backup_uplink` | none | a second port toward the controller, which spanning tree keeps blocked until `uplink` fails ("Backup uplink", below) |
 | `ports` | from the switch | the ports' netdevs in UniFi port order, separated by spaces ("Which ports") |
 | `list port` | from the switch | `'<netdev> copper\|sfp <Mbit/s>'`, one line for each port to correct |
+| `list takeover` | none | `'vlan <id>'` or `'device <name>'`, one line for each network section of your own that the controller's config may replace ("Takeover") |
 | `poe` | `1` | `0` does not look for PoE ("PoE") |
 | `poe_budget` | `0` | the PoE budget in watts to report; `0`: what the PoE daemon says |
 | `isolation`, `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `acl`, `mac_acl`, `port_security`, `dot1x`, `edge_ports`, `port_stp`, `igmp_snooping`, `jumbo` | `auto` | `0` or `1` to decide it by hand ("Which features") |
@@ -281,6 +288,23 @@ its first boot, and names a hand-made config may have used.
 A section clashes when it is a `device` with the name of one the agent writes (`switch` or a port) or a
 `bridge-vlan` on `switch`. One that clashes and is not in this list (`switch/internal/openwrt/plan.go`, `Takeover`)
 makes the apply refuse, naming it; nothing is deleted. Sections that do not clash are never touched.
+
+A VLAN or a port section of your own is such a section, whatever its name; those made in LuCI have none (`@bridge-vlan[1]`). To
+hand them over:
+
+1. Make the same VLANs as networks in UniFi, with the same ids.
+2. Add a line for each to `/etc/config/dragoman`, by what it is and not by its name or number. The refusal in the log gives the lines:
+
+   ```
+   list takeover 'vlan 20'
+   list takeover 'device lan3'
+   ```
+3. Restart the service with `apply '0'` and read the batch in the log. From a given section only the MAC is kept: its other
+   settings and a VLAN's ports come from UniFi from then on.
+
+A given VLAN that UniFi does not have is refused, since taking it over would only delete it. The lines stay in force: a section
+like them that is made by hand later is replaced too. Up to 0.31.0-rc.1 there is no such setting: there, rename one VLAN's section to
+`trusted_vlan` and a port's to `port_lan<n>`.
 
 The `macaddr` of a replaced section is carried into the agent's section, and kept from there on later applies, so the
 bridge and ports keep their MAC. `stp` is not carried: the controller's `switch.stp.status` decides it (STP off when
@@ -898,9 +922,9 @@ From `switch/`, with Go 1.27:
 
 For another processor change `GOARCH`: `mips` and `mipsle` with `GOMIPS=softfloat`, `arm` with `GOARM=7`
 (`GOARM=7,softfloat` without an FPU), `arm64`. OpenWrt builds
-all four Realtek families as big-endian MIPS (`mips`). The stripped binary is 4.5 to 5.4 MB; in an image's compressed
-root file system it takes about 1.5 MB, copied onto a running switch about the same of the overlay (JFFS2 compresses less
-well: 2 to 2.5 MB). Many boards have 16 MB of flash in all, 7 to 15.5 MB of it for OpenWrt and its settings: `-probe` prints what is free.
+all four Realtek families as big-endian MIPS (`mips`). The stripped binary is 6.4 MB (v0.30.0); by
+estimate it takes about 1.8 MB in an image's compressed root file system, and about 3 MB of the overlay when copied onto a running
+switch (JFFS2 compresses less well). Many boards have 16 MB of flash in all, 7 to 15.5 MB of it for OpenWrt and its settings: `-probe` prints what is free.
 
 CI runs the same (`.github/workflows/ci.yml`, job `switch`). The tests need no
 switch: ports and features are found on fake `/sys` trees and a model of the driver, the first switch's inform and
@@ -1032,6 +1056,32 @@ Reddit on 2026-12-31, with v0.26.0 on an OpenWrt snapshot (r39946-396cb9911d, ke
   `loop_protection`, `port_security`, `dot1x` and `acl`; `igmp_snooping` and `jumbo` (MTU up to 12258) were on too. **None of them was measured.**
 - `storm_multicast`, `storm_unicast`, `mac_acl`, `edge_ports` and `port_stp` were off, as expected without our driver and ustpd patches.
 
+**GoodTop GT-SWTXG8F3M**: RTL9303 rev B, eight SFP+ cages, 16 MB flash, 128 MB RAM. OpenWrt has no image of its own for it: its owner runs
+the one for the GT-SWTXG8FM (`goodtop_gt-swtxg8fm`), a nearly identical switch. Reported in
+issue #337 on 2027-01-02, with v0.30.0 on the same OpenWrt snapshot without our patches, and UniFi Network 11.1.69 on a UCG Max (UniFi OS 6.1.13).
+
+- The ports, their speeds, the bridge and the temperature were right.
+- Adopted in a dry run with `ip` set to an unused address, then `apply '1'`: 16 sections written, 3 taken over, and confirmed by the controller
+  11 s after the reload. LLDP showed the switch above.
+- 9.5 Gbit/s through the switch to a NAS with `iperf3`.
+- Not reported: a change made in UniFi after that.
+- The driver took and refused the same features as on the SKS8300-8X. None of them was measured.
+- The image with the agent and its packages in it was 8.25 MiB of the 12 MiB there is, and left about 3.75 MiB of the overlay free.
+
+**HPE 1920-8G (JG920A)**: RTL8380, eight gigabit copper ports and two SFP, 128 MB RAM, no PoE. Reported in issue #340 on 2027-01-02, with
+v0.27.0 (the owner was not sure of the version) on an OpenWrt snapshot (r39956-1af454c3f5, kernel 6.18.71) and a self-hosted UniFi Network 10.6.106.
+
+- It runs as `US8P150`, `US-8-150W`, system id `60176`. With the name in `model` it was never listed for adoption.
+- Two port sections without a name, which set nothing, made the agent refuse the config and were deleted by hand ("Takeover").
+- Adopted in a dry run, then `apply '1'`: 13 sections written, 2 taken over, and confirmed by the controller 11 s after the reload. LLDP showed
+  the switch above.
+- A device unplugged and plugged in again came back online. After its port's VLAN was changed in UniFi it no longer answered a ping, as expected; that a device lands
+  in the new network was not checked.
+- The driver took `isolation`, `mirroring`, `blocked_clients`, `dhcp_snooping`, `loop_protection`, `port_security`, `dot1x` and `acl`; `igmp_snooping` and `jumbo`
+  (MTU up to 9970) were on too. **None of them was measured.**
+- `storm_control`, `storm_multicast`, `storm_unicast`, `egress_limit` and `mac_acl` were refused: the driver has none of them for this family.
+  `edge_ports` and `port_stp` were off, as expected without our ustpd patches.
+
 ## Checked in a virtual machine
 
 OpenWrt snapshot r39708 (x86/64, kernel 6.18.68) with eight network cards named `lan1`-`lan8` and OpenWrt's own first-boot network
@@ -1150,7 +1200,7 @@ port that is full, and full speed (the sending host was the limit).
 - PoE on any switch.
 - BPDU guard shutting a port of the switch: there it only recognised the BPDUs of the switch above, in a dry run. It shut
   the port on a Linux bridge.
-- **Every switch but that one**: other Realtek families and boards (an RTL9303 is reported to run, its features not measured), gigabit ports, 1G cages, other processors.
+- **Every switch but that one**: other Realtek families and boards (two with an RTL9303 and one with an RTL8380 are reported to run, their features not measured), other processors.
 - Loop protection against a real loop on the switch. A looped port of a Linux bridge is shut, reported and opened again. On the
   switch, the trap is in the chip and passes frames to the CPU, but no port was looped.
 - LLDP-MED with a phone.

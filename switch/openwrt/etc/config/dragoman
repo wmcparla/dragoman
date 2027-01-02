@@ -16,7 +16,7 @@ config dragoman 'main'
 	# A second cable toward the controller that spanning tree keeps blocked until the uplink fails (docs/switch.md).
 	#option backup_uplink ''
 	# What the controller is told the switch is: a UniFi model with the same ports, as the controller draws its front.
-	# Set it before the first start.
+	# Set it before the first start. model is the code, model_display the name.
 	#option model 'US24PRO'
 	#option model_display 'USW-Pro-24-PoE'
 	# The model's system id (systemIdHexadecimal in the controller's device catalog), decimal or 0x hex.
@@ -35,6 +35,10 @@ config dragoman 'main'
 	# order, and the kind and fastest speed of one.
 	#option ports 'lan1 lan2 lan3 lan4 lan5 lan6 lan7 lan8 lan9 lan10'
 	#list port 'lan9 sfp 1000'
+	# Network sections of your own that the controller's config may replace, by VLAN id or device name; the log names those it
+	# needs (docs/switch.md, "Takeover"). Make the VLANs in the controller first.
+	#list takeover 'vlan 20'
+	#list takeover 'device lan3'
 	# PoE is looked for. 0 leaves it alone; the budget in watts is for a switch that does not tell it.
 	#option poe '1'
 	#option poe_budget '0'

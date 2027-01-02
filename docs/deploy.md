@@ -214,7 +214,8 @@ the two differ or when the code reads a variable that is not in it.
 | `DEVICE_HOSTNAME` | `lab-sw01` | all | Initial device name, until the controller names it. |
 | `DEVICE_IP` | unset | all | The address to report when the controller cannot reach the container's own (bridge networking); publish the adoption SSH port there (`docs/deploy.md`, "Networking"). |
 | `DEVICE_SSH_PORT` | `22` | all | The port of the agent's SSH server, which a controller's SSH adoption reaches on port 22 of `DEVICE_IP`. Below 1024 the container needs `net.ipv4.ip_unprivileged_port_start=0`. |
-| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik, ICX and EdgeSwitch `igmp-snooping`; a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` and `igmp-snooping`; a Dell those of `docs/dellos6.md`, "What it sets"; the others nothing. |
+| `DEVICE_FEATURES_OFF` | unset | all | Features the backend honours but must not claim, a comma list of `capabilities.FEATURES` names: the controller then offers and sends nothing for them, and the switch's own setting is left alone. The Catalyst can withhold `lldp-med`, `egress-rate-limit`, `loop-protection`, `dot1x`, `l3-routing`, `acl-ip` and `igmp-snooping` (with `igmp-snooping-advanced`) (`docs/cisco.md`, "Withheld features"); the MikroTik and EdgeSwitch `igmp-snooping`; an ICX `igmp-snooping`, `storm-control` and `egress-rate-limit`; a Horaco `lacp`, `isolation`, `storm-control`, `egress-rate-limit` and `igmp-snooping`; a Dell those of `docs/dellos6.md`, "What it sets"; the others nothing. |
+| `DEVICE_VLANS_OFF` | unset | all but sim | VLAN ids or ranges the agent leaves alone on all switch backends except `edgeos` and `homeplug` (e.g. `4094`, `100,4090-4094`): not copied into UniFi, never removed from a port, and any port whose native VLAN is one of them is left as it is on the switch (`docs/seed.md`). |
 | `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
@@ -247,6 +248,9 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO_HOST` | required | cisco | The Catalyst's management address. |
 | `CISCO_USER` | required | cisco | Its login (privilege 15). |
 | `CISCO_PW` | required | cisco | Its password. Keep it in an env file. |
+| `CISCO_READ` | `restconf` | cisco | Read telemetry over RESTCONF or SNMPv2c. Both use the same Cisco SSH login and configuration path. |
+| `CISCO_SNMP_COMMUNITY` | unset | cisco | Separate read-only community for `CISCO_READ=snmp`. SNMPv2c sends it in clear text. |
+| `CISCO_SNMP_PORT` | `161` | cisco | UDP port for the optional SNMP reader. |
 | `CISCO_PORTS` | found on the switch | cisco | Port map, UniFi port 1 first, e.g. `Gi1/0/1-24,Te1/1/3-4`. Left out: the ports the switch says it has (`docs/setup.md`, "What dragoman finds itself"). |
 | `CISCO_APPLY` | `0` | cisco | `1` applies the translated config; `0` only logs the commands it would send. |
 | `CISCO_SAVE` | `0` | cisco | `1` runs `write memory` after every push IOS took without an error; `0` changes the running config only. |
@@ -257,7 +261,7 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO_RADIUS_VRF` | unset | cisco | The VRF the switch sends 802.1X's RADIUS requests from, e.g. `Mgmt-vrf` for a Catalyst managed through Gi0/0 (unset: the global routing table). The servers come from the controller (`docs/cisco.md`, "802.1X"). |
 | `CISCO_RADIUS_SOURCE` | unset | cisco | The source interface of those requests, e.g. `GigabitEthernet0/0` (unset: IOS chooses). |
 | `CISCO_VERIFY_MIN` | `10` | cisco | Minutes between drift checks of the running config; `0` turns them off. |
-| `CISCO_STALE_MAX` | `600` | cisco | Seconds of failed RESTCONF reads after which the agent stops informing (the controller shows the switch disconnected) and the health check fails, until a read works again (`docs/cisco.md`, "Identity pinning"). |
+| `CISCO_STALE_MAX` | `600` | cisco | Seconds of failed port reads after which the agent stops informing (the controller shows the switch disconnected) and the health check fails, until a read works again (`docs/cisco.md`, "Identity pinning"). |
 | `CISCO_REPIN` | `0` | cisco | `1` replaces the pinned TLS certificate and SSH host key with what the switch presents next, once per start (after replacing or resetting a switch); unset it afterwards. |
 | `CISCO_ALLOW_RELOAD` | `0` | cisco | `1` lets the controller's Restart reload the switch. |
 | `CISCO_POWERCYCLE_BOUNCE` | `0` | cisco | `1` turns a PoE power-cycle into a link bounce on a switch without PoE. |

@@ -394,7 +394,7 @@ def repair_base(desired, drift, sections=None):
     return base
 
 
-def live_base(desired, running_text, vlan_text, record, found=None):
+def live_base(desired, running_text, vlan_text, record, found=None, off=frozenset()):
     """An applied record that makes commands() turn the running config into `desired`: a block the switch already
     runs is recorded as desired (nothing is sent for it), a drifted one as repair_base() makes it. `found` is
     diff() of the same inputs, when the caller has it (or the part of it worth repairing). The live config cannot
@@ -412,7 +412,8 @@ def live_base(desired, running_text, vlan_text, record, found=None):
     going = {int(k[4:]) for k in record if re.fullmatch(r"Vlan\d+", k) and k not in desired} \
         if "routing" in desired else set()
     ours = [l for l in record.get("global", []) if re.fullmatch(r"vlan \d+", l)
-            and int(l.split()[1]) in vlans and l not in desired.get("global", [])
+            and int(l.split()[1]) in vlans and int(l.split()[1]) not in off
+            and l not in desired.get("global", [])
             and (int(l.split()[1]) not in svis or int(l.split()[1]) in going)]
     # IOS keeps a VLAN's IGMP lines after `no vlan N`: those of a VLAN the agent set and the controller dropped are
     # recorded as present, so cisco_multicast.igmp_undo() puts them back to the defaults.
@@ -423,8 +424,10 @@ def live_base(desired, running_text, vlan_text, record, found=None):
     ours += [l for l in top if (m := igmp(l)) and m.group(2) in mine]
     if ours:
         base["global"] = list(base.get("global", [])) + ours
+    left = {f"switchport {k} vlan {v}" for v in off for k in ("access", "trunk native")}
     for block in record:
-        if is_interface(block) and block not in desired and f"interface {block}" in sections:
+        if is_interface(block) and block not in desired and f"interface {block}" in sections \
+                and not left & {l.strip() for l in sections[f"interface {block}"]}:
             base[block] = list(sections[f"interface {block}"])   # a port-channel or SVI the agent made: removed
     for key in cisco_objects.KEYS:   # the objects of these keys that the agent made are removed when unwanted
         if key in desired:            # (a key render() left out is a withheld feature: left alone)
@@ -475,10 +478,10 @@ def merge_record(desired, base, failed):
 
 
 class BootWatch:
-    """Remembers the switch's boot moment (on the agent's clock) across agent restarts, in cisco-boot.json."""
+    """Keep different uptime sources apart across agent restarts."""
 
-    def __init__(self, state_dir):
-        self.path = os.path.join(state_dir, "cisco-boot.json")
+    def __init__(self, state_dir, filename="cisco-boot.json"):
+        self.path = os.path.join(state_dir, filename)
         try:
             with open(self.path) as fh:
                 self.boot = float(json.load(fh)["boot"])

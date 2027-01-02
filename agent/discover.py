@@ -65,6 +65,8 @@ def wanted(env):
             return []
         names = ["DEVICE_MAC"] + ([] if env.get("ROUTEROS_PORTS") else ["ROUTEROS_PORTS", "ROUTEROS_BRIDGE"])
     elif kind in LISTED:
+        if kind == "cisco" and env.get("CISCO_READ") == "snmp" and not env.get("CISCO_PORTS"):
+            return []   # Require an explicit port map even if device.json has one from RESTCONF.
         names = ["DEVICE_MAC", LISTED[kind]]
         if env.get("DEVICE_MAC") and env.get(LISTED[kind]):
             return []
@@ -235,6 +237,8 @@ def front_ports(env, state_dir, say):
     if env["DEVICE_BACKEND"] == "junos":
         with backend({**env, "JUNOS_PORTS": "ge-0/0/0"}, state_dir) as b:
             return spec(b.front_ports()), None
+    if env.get("CISCO_READ") == "snmp":
+        raise Stop("CISCO_PORTS: set the physical port list explicitly with CISCO_READ=snmp")
     import cisco
     import pin
     rc = cisco.Restconf(env["CISCO_HOST"], env["CISCO_USER"], env["CISCO_PW"], pin.Pins(state_dir, env.get("CISCO_REPIN") == "1"))

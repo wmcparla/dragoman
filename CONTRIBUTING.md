@@ -137,7 +137,7 @@ at the top. These exist and need somebody with the hardware:
 - **Unmanaged switches with an ESP32** (`docs/esp32.md`) works on one TL-SG108, in daily use. The chip's ID and a copy of its settings memory from other cheap switches
   come first, then reports from other TL-SG108s.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,
-  and has run on a Realtek RTL9302D and an RTL9303. The output of `dragoman-switch -probe` from any other is the first thing it
+  and has run on a Realtek RTL9302D, two with an RTL9303 and one with an RTL8380. The output of `dragoman-switch -probe` from any other is the first thing it
   needs; then what each feature really does there.
 
 Open an issue before you start a large one, so two people don't build the same thing.

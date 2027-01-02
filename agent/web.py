@@ -113,9 +113,7 @@ class App:
         env = {**self.boss.base, "STATE_DIR": self.folder}
         settings.load(env)
         kept = changes.read(os.path.join(self.folder, discover.NAME)).get("settings")
-        for name, value in (kept if isinstance(kept, dict) else {}).items():
-            if not env.get(name):
-                env[name] = str(value)
+        settings.use_discovered(env, kept)
         return env
 
     def secrets(self, env):
@@ -126,7 +124,9 @@ class App:
     def switch_passwords(self, env):
         """What the owner of the switch knows: its password, the one for `enable`, or its communities."""
         kind = env.get("DEVICE_BACKEND")
-        out = [env.get(s.name) for s in settings.SPEC if s.secret and (s.scope == kind or s.scope == "swos_any" and kind in ("swos", "swos_full"))]
+        # The Cisco read-only community travels in clear text. Use the SSH password for proof.
+        out = [env.get(s.name) for s in settings.SPEC if s.secret and s.name != "CISCO_SNMP_COMMUNITY"
+               and (s.scope == kind or s.scope == "swos_any" and kind in ("swos", "swos_full"))]
         for name in ("TPLINK_LOGIN_FILE", "SG200_LOGIN_FILE"):       # two lines: user, password
             if env.get(name) and name.startswith(str(kind).upper()):
                 try:

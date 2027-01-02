@@ -288,7 +288,9 @@ class GS348TBackend(SnmpBackend):
         if result is not True or not self.apply_enabled or os.path.exists(self.saved):
             return result
         # True also stands for a difference left for a later repair: what a broken-off push left behind is never saved
-        if self._live is None or portcfg.diff(portcfg.left_alone(self._want, self._live, self._cfg)[0], self._live):
+        if self._live is None or portcfg.diff(
+                portcfg.leave_vlans(portcfg.left_alone(self._want, self._live, self._cfg)[0], self._live, self.vlans_off)[0],
+                self._live):
             return result
         if drift and time.time() - self._save_t < SAVE_EVERY:
             return result
