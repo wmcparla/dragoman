@@ -49,6 +49,7 @@ class PolledBackend(Backend, abc.ABC):
     def __init__(self, state_dir, mac, host, ports, uplink, apply, repin, repin_var):
         self.host, self.ports, self.apply_enabled = host, ports, apply
         self.uplink = uplink or None
+        self.vlans_off = portcfg.vlan_numbers(os.environ.get("DEVICE_VLANS_OFF", ""))
         self._guess = uplinks.Guess()
         self.gateways, self.kinds = (), {}      # what a backend knows for it: the router's MACs, {UniFi port: uplink.kind()}
         self.limits = {"max_vlan_count": 1000}
@@ -203,10 +204,18 @@ class PolledBackend(Backend, abc.ABC):
         page.config(os.path.dirname(self._pending_path), live, self.apply_enabled)
         want, notes = portcfg.parse(self._cfg, len(self.ports))
         want, silent = portcfg.left_alone(portcfg.limit(want, self.features, notes), live, self._cfg, spell_out=True)
+        want, off_native, off_tagged = portcfg.leave_vlans(want, live, self.vlans_off, spell_out=True)
+        off_native = [i for i in off_native if i not in silent]
+        off_tagged = [i for i in off_tagged if i not in silent]
         want, _ = portcfg.left_alone(self.fit(want, notes), live, self._cfg)     # again: fit() has defaults of its own
+        want, _, _ = portcfg.leave_vlans(want, live, self.vlans_off)
         if silent:
             notes.append(f"UniFi has no settings for ports {portcfg.ranges(silent)}, which its model does not have; they stay as "
                          "they are on the switch")
+        if off_native:
+            notes.append(f"ports {portcfg.ranges(off_native)}: native VLAN is in DEVICE_VLANS_OFF; they stay as they are on the switch")
+        if off_tagged:
+            notes.append(f"ports {portcfg.ranges(off_tagged)}: VLANs in DEVICE_VLANS_OFF stay on those ports")
         found = self.differences(want, live)
         shown = found
         if self.read_only:   # it claims neither VLANs nor spanning tree, so the controller may say nothing about them
@@ -311,7 +320,7 @@ class PolledBackend(Backend, abc.ABC):
                          "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),
                          "" if self.read_only else ", or let the controller's config replace it with FIRST_PUSH=apply")
         if self.seeder:
-            ports = {i: portcfg.seed_state(live.ports[i], self.offers) for i, _, harmless in found
+            ports = {i: portcfg.seed_state(live.ports[i], self.offers, self.vlans_off) for i, _, harmless in found
                      if not harmless and i in live.ports}
             differs = any(w == "switch" and "priority" in t for w, t, _ in found)
             try:

@@ -58,7 +58,7 @@ def read_names():
 class OtherBackends(unittest.TestCase):
     def test_good(self):
         for env in (ROUTEROS, JUNOS, dict(JUNOS, JUNOS_READ_ONLY="1", JUNOS_POE="1"), HORACO, dict(HORACO, HORACO_UPLINK="9"),
-                    dict(HORACO, HORACO_UPLINK="9", HORACO_APPLY="1", HORACO_PROTECT="3,5-7"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), EDGESWITCH, dict(EDGESWITCH, EDGESWITCH_PORTS="0/1-16"), DELLOS6, dict(DELLOS6, DELLOS6_PORTS="Gi1/0/1-48,Te1/0/1-2"), SG350, dict(SG350, SG350_PORTS="gi1-24,te1/0/1-4"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold"), NETGEAR, dict(NETGEAR, NETGEAR_NSDP_APPLY="1", NETGEAR_NSDP_PROTECT="3,5-7", NETGEAR_NSDP_PORT="63322", NETGEAR_NSDP_CLIENT_PORT="63331"), dict(NETGEAR, NETGEAR_NSDP_PW="x" * 19, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56", NETGEAR_NSDP_UPLINK_PORT_ID="Port 2"), MOBILITYEXPRESS):
+                    dict(HORACO, HORACO_UPLINK="9", HORACO_APPLY="1", HORACO_PROTECT="3,5-7"), FASTIRON, dict(FASTIRON, FASTIRON_PORTS="1/1/1-48,1/2/1-4"), EDGESWITCH, dict(EDGESWITCH, EDGESWITCH_PORTS="0/1-16"), DELLOS6, dict(DELLOS6, DELLOS6_PORTS="Gi1/0/1-48,Te1/0/1-2"), SG350, dict(SG350, SG350_PORTS="gi1-24,te1/0/1-4"), SNMP, dict(SNMP, SNMP_PORTS="1-24,49"), dict(JUNOS, FIRST_PUSH="hold"), dict(CISCO, DEVICE_VLANS_OFF="4094"), dict(SNMP, DEVICE_VLANS_OFF="100,4090-4094"), dict(CISCO, DEVICE_VLANS_OFF=""), NETGEAR, dict(NETGEAR, NETGEAR_NSDP_APPLY="1", NETGEAR_NSDP_PROTECT="3,5-7", NETGEAR_NSDP_PORT="63322", NETGEAR_NSDP_CLIENT_PORT="63331"), dict(NETGEAR, NETGEAR_NSDP_PW="x" * 19, NETGEAR_NSDP_UPLINK_CHASSIS_MAC="74:83:c2:12:34:56", NETGEAR_NSDP_UPLINK_PORT_ID="Port 2"), MOBILITYEXPRESS):
             self.assertEqual(settings.validate(env), ([], []))
 
     def test_bad(self):
@@ -97,6 +97,10 @@ class OtherBackends(unittest.TestCase):
                           (dict(NETGEAR, NETGEAR_NSDP_UPLINK_PORT_ID="Port 2"),
                            "NETGEAR_NSDP_UPLINK_CHASSIS_MAC"),
                           (dict(NETGEAR, DEVICE_FEATURES_OFF="stp"), "withhold"),
+                          (dict(CISCO, DEVICE_VLANS_OFF="0"), "DEVICE_VLANS_OFF"),
+                          (dict(CISCO, DEVICE_VLANS_OFF="4095"), "DEVICE_VLANS_OFF"),
+                          (dict(CISCO, DEVICE_VLANS_OFF="4090-4080"), "DEVICE_VLANS_OFF"),
+                          (dict(CISCO, DEVICE_VLANS_OFF="bad"), "DEVICE_VLANS_OFF"),
                           (dict(ROUTEROS, ROUTEROS_PASWORD="x"), "ROUTEROS_PASWORD")):
             errors = settings.validate(env)[0]
             self.assertEqual(len(errors), 1, errors)
