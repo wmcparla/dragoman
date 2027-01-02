@@ -113,8 +113,8 @@ at the top. These exist and need somebody with the hardware:
 - **Horaco** and the same switches under other brands (`docs/horaco.md`): showing and changing VLANs have run on a real
   HC-SWTGW218AS (V1.9.1) and GoodTop GT-ST018M (V200.1.8), including a power cut on the GoodTop. Reports from other models and
   firmware come next. PoE is missing.
-- **Juniper EX and QFX** has changed only a virtual Juniper, and read two physical EX2300-C-12P in dry run and one EX3400-24P
-  read-only (`docs/junos.md`): a change on a physical switch, on a port that does not matter, comes next.
+- **Juniper EX and QFX** (`docs/junos.md`): changing VLANs works on two EX2300-C-12P, and one EX3400-24P has been read. Reports of the
+  other changes (port names, ports turned off, spanning tree, PoE) and of other models come next.
 - **Brocade and Ruckus ICX** (`docs/fastiron.md`): showing and changing a port's untagged VLAN have run on one ICX7250-24P. Reports of
   tagged VLANs, PoE and other models come first, then link aggregation and port speeds.
 - **Cisco SG200-08P** (`docs/sg200.md`) reads one real switch on 1.0.8.3. Reports from the SG200-08 and from an SG200-08P delivering power would help. Keep login files and raw pages private.
