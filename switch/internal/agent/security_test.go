@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -39,6 +40,18 @@ func (h *fakeHost) DelStatic(dev, mac string, vlan int) error {
 	delete(h.statics, fmt.Sprintf("%s|%s|%d", dev, mac, vlan))
 	return nil
 }
+
+// Where and Unpin know only the statics: none of them moves.
+func (h *fakeHost) Where(_, mac string, vlan int) (string, error) {
+	for k := range h.statics {
+		if dev, rest, _ := strings.Cut(k, "|"); rest == fmt.Sprintf("%s|%d", mac, vlan) {
+			return dev, nil
+		}
+	}
+	return "", nil
+}
+
+func (h *fakeHost) Unpin(string, string, int) error { return nil }
 
 func (h *fakeHost) allowed() []string { return slices.Sorted(maps.Keys(h.statics)) }
 

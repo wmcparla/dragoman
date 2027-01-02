@@ -21,6 +21,7 @@ const (
 	ndaLLAddr        = 2
 	ndaVLAN          = 5
 	ntfMaster        = 0x04
+	nudReachable     = 0x02
 	nudNoARP         = 0x40
 	nudPermanent     = 0x80
 	ndmsgLen         = 12 // struct ndmsg
@@ -107,6 +108,22 @@ func (Netlink) DelStatic(netdev, mac string, vlan int) error {
 	own, err := permanent(index, hw, vlan)
 	if err == nil && !own {
 		err = neigh(syscall.RTM_DELNEIGH, syscall.NLM_F_ACK, nudNoARP, index, hw, vlan, nil)
+	}
+	if err == syscall.ENOENT {
+		return nil
+	}
+	return err
+}
+
+// Unpin makes the entry of an address on a port one that ages out, as if the bridge had learned it there. A permanent entry stays as it is.
+func (Netlink) Unpin(netdev, mac string, vlan int) error {
+	index, hw, err := station(netdev, mac)
+	if err != nil {
+		return err
+	}
+	own, err := permanent(index, hw, vlan)
+	if err == nil && !own {
+		err = neigh(syscall.RTM_NEWNEIGH, syscall.NLM_F_REPLACE|syscall.NLM_F_ACK, nudReachable, index, hw, vlan, nil)
 	}
 	if err == syscall.ENOENT {
 		return nil

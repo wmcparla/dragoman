@@ -38,6 +38,7 @@ const (
 	maxBackoff      = 60 * time.Second
 	settle          = 10 * time.Second // after the reload, before an answer counts for the probation
 	portWait        = 10 * time.Second // for netifd to move ports into or out of a bonding device; it takes well under one
+	awayEvery       = 10 * time.Second // port security: the listed addresses are looked for in the bridge
 	driftEvery      = 10 * time.Minute // at most one re-apply after drift in this time
 )
 
@@ -88,6 +89,9 @@ type Agent struct {
 	secured      map[string]openwrt.Allowed     // the last config's port security; nil before the first
 	allowed      map[string]openwrt.Allowed     // the addresses set on each locked port; nil: not known yet
 	notAll       map[string]bool                // locked ports with an address that was not taken
+	away         map[pinned]bool                // listed addresses heard on another port, where their entry ages out
+	awayAt       time.Time                      // when the listed addresses were last looked for
+	awayFDBAt    time.Time                      // when the MAC table was last read for them
 	dot1x        openwrt.Dot1X                  // the last config's 802.1X
 	dot1xOn      bool                           // it is on in that config
 	edges        map[string]string              // the ports' edge setting as last sent to ustpd
