@@ -115,7 +115,7 @@ class Icx:
                 if strike == "cut":
                     break
                 if callable(strike):
-                    out = strike() or ""
+                    out = (await strike() if asyncio.iscoroutinefunction(strike) else strike()) or ""
                 else:
                     out = "" if strike == "ignore" else f"Invalid input -> {cmd}\nType ? for a list\n" if strike == "refuse" \
                         else self._do(cmd, mode)

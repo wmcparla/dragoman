@@ -33,6 +33,7 @@ LOCAL = "show lldp local-info"
 LLDP = "show lldp neighbors detail"
 MEDIA = "show media"
 MODULE_REFRESH = 300         # seconds between detail reads unless the media change
+MODULE_TIMEOUT = 4           # seconds for the whole optional login, not per command
 NAME_MAX = 64
 INTERFACES = "show running-config interface"
 CYCLE = 5                   # seconds without PoE in a Power Cycle
@@ -372,7 +373,7 @@ class FastIronBackend(CliWriteBackend):
                          protect=os.environ.get("FASTIRON_PROTECT", ""), save=os.environ.get("FASTIRON_SAVE", "1"))
         self._default, self._addressed, self._version = None, set(), ""      # as read_config() found them
         self.poe, self._poe, self._budget = os.environ.get("FASTIRON_POE", "0") == "1", {}, 0
-        self._media, self._modules, self._refresh = {}, {}, 0
+        self._modules = {}      # port: (media type, next detail read, fields)
         if not self.read_only:
             self.hold_if_new({"device-ssh"})        # up to 0.17.1 it only read
 
@@ -394,28 +395,35 @@ class FastIronBackend(CliWriteBackend):
 
     def _inventory(self, table, text):
         found = modules(text)
-        media = {p: found[p] for p in self.ports if p in found}
         now = time.monotonic()
-        if media != self._media or now >= self._refresh:
-            # FastIron gives the part and serial for one port at a time. Use one login for all populated cages.
-            commands = [c for p in media for c in (f"show media ethernet {p}", f"show optic {p}")]
+        # Oldest due first: on a large switch the first cages may be due again before we reach the last.
+        target, earliest = None, now
+        for p in self.ports:
+            if p in self._modules and self._modules[p][0] != found.get(p):
+                del self._modules[p]
+            if p in found:
+                when = self._modules[p][1] if p in self._modules else 0
+                if when <= now and (target is None or when < earliest):
+                    target, earliest = p, when
+        if target is not None:
+            # One cage per login: a silent optic must not cost its neighbour its serial number.
+            media, optic = f"show media ethernet {target}", f"show optic {target}"
             try:
-                answers = self._get(commands, ()) if commands else {}
+                answers = self._get((media, optic), (), timeout=MODULE_TIMEOUT)
             except pin.PinMismatch:
                 raise
             except (OSError, CliError) as exc:
                 # Keep fresh links and counters, not a possibly stale serial number.
-                log.info("fastiron: %s: module details unavailable (%s)", self.host, exc)
-                self._modules = {}
+                log.info("fastiron: %s: module details unavailable on %s (%s)", self.host, target, exc)
+                fields = {}
             else:
-                self._modules = {p: module_details(p, kind, answers[f"show media ethernet {p}"], answers[f"show optic {p}"])
-                                 for p, kind in media.items()}
-            self._media, self._refresh = media, now + MODULE_REFRESH
+                fields = module_details(target, found[target], answers[media], answers[optic])
+            self._modules[target] = found[target], now + MODULE_REFRESH, fields
         for p, row in zip(self.ports, table):
-            if p in media:
-                row.update(sfp_found=True, sfp_compliance=media[p])
+            if p in found:
+                row.update(sfp_found=True, sfp_compliance=found[p])
                 if p in self._modules:
-                    row.update(self._modules[p])
+                    row.update(self._modules[p][2])
 
     def read_state(self):
         local = (LOCAL,) if self.chassis is None else ()
