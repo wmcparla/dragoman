@@ -15,6 +15,7 @@ import tests.util  # noqa: F401  (puts agent/ on the path)
 import asyncssh
 
 import cisco12
+import cisco12_cfg as cfgmod
 import cisco12_cli as cli
 import cisco12_parse as parse
 import cisco_session
@@ -70,14 +71,14 @@ class Parsing(unittest.TestCase):
         self.assertEqual(got["Gi1/0/1"]["tx_bytes"], 1099989774881)
         self.assertEqual(got["Gi1/0/1"]["tx_packets"], 866633205)
         # The real capture has two tables: the InOctets of Gi1/0/24 is 63568339209592 and its OutOctets is
-        # 15944330577345 (the uplink to the EdgeRouter).
+        # 15944330577345 (the uplink to the router).
         self.assertEqual(got["Gi1/0/24"]["rx_bytes"], 63568339209592)
         self.assertEqual(got["Gi1/0/24"]["tx_bytes"], 15944330577345)
         errs = parse.counters(text("show-interfaces-counters-errors"))
         self.assertEqual(errs["Gi1/0/7"]["rx_fcs_errors"], 1)
         self.assertEqual(errs["Gi1/0/7"]["rx_errors"], 2)
         self.assertEqual(errs["Gi1/0/14"]["tx_discards"], 2170925495)
-        # The uplink to the EdgeRouter took four undersize frames and counted four runts; no giants.
+        # The uplink to the router took four undersize frames and counted four runts; no giants.
         self.assertEqual(errs["Gi1/0/24"]["rx_undersize"], 4)
         self.assertEqual(errs["Gi1/0/24"]["rx_runts"], 4)
         self.assertEqual(errs["Gi1/0/24"]["rx_giants"], 0)
@@ -98,7 +99,7 @@ class Parsing(unittest.TestCase):
 
     def test_cdp_neighbours(self):
         got = parse.cdp_neighbours(text("show-cdp-neighbors-detail"), PORTS)
-        # The real switch names the SG300 by its MAC, without separators.
+        # The real switch names the switch by its MAC, without separators.
         self.assertEqual([(n["chassis_id"], n["local_port_idx"], n["port_id"]) for n in got],
                          [("02:00:00:00:00:0A", 23, "gi7")])
 
@@ -280,6 +281,138 @@ class Negative(unittest.TestCase):
         self.assertEqual(parse.memory("~~~ ~~~\n"), (None, None))
 
 
+class Translating(unittest.TestCase):
+    """The controller's config as IOS lines. The write path is card 2's work; these are the shapes it needs."""
+
+    def setUp(self):
+        self.cfg = cfgmod.parse(SYSTEM_CFG)
+
+    def test_the_config_is_read(self):
+        self.assertEqual(sorted(self.cfg["vlans"]), [1, 10, 20, 30, 40])
+        self.assertEqual(self.cfg["vlans"][10]["id"], 10)
+        # The controller names a network by its index and by its id, and the two are not the same number.
+        self.assertEqual(self.cfg["by_index"], {1: 1, 2: 10, 3: 20, 4: 30, 5: 40})
+        self.assertEqual(self.cfg["ports"][1]["name"], "host-1")
+        self.assertEqual(self.cfg["ports"][23]["vlan_modes"], {30: "tagged", 40: "tagged"})
+
+    def test_port_vlans(self):
+        self.assertEqual(cfgmod.port_vlans(self.cfg, 1), (10, []))
+        self.assertEqual(cfgmod.port_vlans(self.cfg, 23), (10, [30, 40]))
+        self.assertEqual(cfgmod.port_vlans(self.cfg, 99), (None, []))
+
+    def test_access_port_lines(self):
+        self.assertEqual(cfgmod.vlan_lines(10, []),
+                         ["switchport mode access", "switchport access vlan 10",
+                          "no switchport trunk native vlan", "no switchport trunk allowed vlan"])
+
+    def test_trunk_lines_carry_the_dot1q_encapsulation(self):
+        # The 3750 refuses a trunk without it; the running config of the switch shows it on every trunk.
+        self.assertEqual(cfgmod.vlan_lines(10, [30, 40]),
+                         ["switchport mode trunk", "switchport trunk encapsulation dot1q",
+                          "no switchport access vlan", "switchport trunk native vlan 10",
+                          "switchport trunk allowed vlan 10,30,40"])
+
+    def test_stp_lines_per_mode(self):
+        self.assertEqual(cfgmod.stp_lines("rapid-pvst", 4096, False),
+                         ["spanning-tree mode rapid-pvst", "spanning-tree vlan 1-4094 priority 4096",
+                          "no spanning-tree mst 0 priority", "no errdisable recovery cause bpduguard"])
+        self.assertEqual(cfgmod.stp_lines("mst", 4096, True),
+                         ["spanning-tree mode mst", "spanning-tree mst 0 priority 4096",
+                          "no spanning-tree vlan 1-4094 priority", "errdisable recovery cause bpduguard"])
+        self.assertEqual(cfgmod.stp_lines("pvst", None, False),
+                         ["spanning-tree mode pvst", "no errdisable recovery cause bpduguard"])
+
+    def test_a_priority_ios_cannot_take_is_left_alone(self):
+        notes = []
+        self.assertIsNone(cfgmod.priority("4097", notes))
+        self.assertEqual(notes, ["stp priority 4097 not possible on IOS; left as is"])
+
+    def test_the_description_is_ios_safe(self):
+        self.assertEqual(cfgmod.description("Port 3"), None)
+        self.assertEqual(cfgmod.description("small switch: desktop-1"), "small switch: desktop-1")
+        self.assertEqual(cfgmod.description("what?"), "what")   # a "?" would call up IOS's help
+        self.assertEqual(cfgmod.description("x" * 300), "x" * 200)
+
+    def test_stp_port_lines(self):
+        self.assertEqual(cfgmod.port_stp_lines({"stp.edge": "enabled"}, False),
+                         ["spanning-tree portfast", "no spanning-tree bpdufilter", "no spanning-tree bpduguard"])
+        self.assertEqual(cfgmod.port_stp_lines({"stp.edge": "auto"}, True),
+                         ["no spanning-tree portfast", "no spanning-tree bpdufilter", "no spanning-tree bpduguard"])
+        self.assertEqual(cfgmod.port_stp_lines({"stp.edge": "auto"}, False),
+                         ["spanning-tree portfast", "no spanning-tree bpdufilter", "no spanning-tree bpduguard"])
+        self.assertEqual(cfgmod.port_stp_lines({"stp.port_mode": "disabled"}, False),
+                         ["spanning-tree portfast", "spanning-tree bpdufilter enable", "no spanning-tree bpduguard"])
+
+    def test_the_rendered_config(self):
+        blocks, notes = cfgmod.render(self.cfg, PORTS)
+        self.assertIn("vlan 10", blocks["global"])
+        self.assertIn("vlan 20", blocks["global"])
+        # The controller's config asks for BPDU guard on port 1 ("switch.port.1.stp.bpdu_guard=enabled"), so
+        # the port gets it. The switch's own running config has no bpduguard line on that port: it is a
+        # difference the push would make, not a fault.
+        self.assertEqual(blocks["GigabitEthernet1/0/1"],
+                         ["description host-1", "switchport mode access", "switchport access vlan 10",
+                          "no switchport trunk native vlan", "no switchport trunk allowed vlan",
+                          "spanning-tree portfast", "no spanning-tree bpdufilter", "spanning-tree bpduguard enable",
+                          "speed auto", "duplex auto", "no shutdown"])
+        self.assertEqual(blocks["GigabitEthernet1/0/23"][1:6],
+                         ["switchport mode trunk", "switchport trunk encapsulation dot1q", "no switchport access vlan",
+                          "switchport trunk native vlan 10", "switchport trunk allowed vlan 10,30,40"])
+        self.assertEqual(blocks["stp"][0], "spanning-tree mode rapid-pvst")
+
+    def test_a_protected_port_is_not_rendered(self):
+        blocks, notes = cfgmod.render(self.cfg, PORTS, protected={"GigabitEthernet1/0/23"})
+        self.assertNotIn("GigabitEthernet1/0/23", blocks)
+        self.assertTrue(any("protected by the lock-out guard" in n for n in notes))
+
+
+class LockOutGuard(unittest.TestCase):
+    """The guard is the reason the agent cannot cut itself off."""
+
+    def test_a_trunk_that_loses_the_management_vlan_is_refused(self):
+        blocks = {"GigabitEthernet1/0/24": ["switchport mode trunk",
+                                            "switchport trunk native vlan 10",
+                                            "switchport trunk allowed vlan 20,30"]}
+        got = cfgmod.guard(blocks, PORTS)
+        self.assertEqual(len(got), 1)
+        self.assertIn("management VLAN 10 would be taken off the trunk", got[0])
+
+    def test_a_trunk_with_another_native_vlan_is_refused(self):
+        blocks = {"GigabitEthernet1/0/24": ["switchport mode trunk",
+                                            "switchport trunk native vlan 20",
+                                            "switchport trunk allowed vlan 10,20,30"]}
+        got = cfgmod.guard(blocks, PORTS)
+        self.assertEqual(len(got), 1)
+        self.assertIn("native VLAN 20 would not carry the management VLAN 10", got[0])
+
+    def test_the_management_svi_is_refused(self):
+        got = cfgmod.guard({"Vlan10": ["ip address 192.0.2.2 255.255.255.224"]}, PORTS)
+        self.assertEqual(len(got), 1)
+        self.assertIn("Vlan10: the management interface would be changed", got[0])
+
+    def test_an_address_on_another_interface_is_refused(self):
+        got = cfgmod.guard({"GigabitEthernet1/0/1": ["ip address 192.0.2.9 255.255.255.224"]}, PORTS)
+        self.assertEqual(len(got), 1)
+        self.assertIn("an address would be changed on a protected path", got[0])
+
+    def test_the_config_of_the_switch_is_accepted(self):
+        blocks, _ = cfgmod.render(cfgmod.parse(SYSTEM_CFG), PORTS)
+        self.assertEqual(cfgmod.guard(blocks, PORTS), [])
+
+    def test_a_config_that_only_names_the_ports_is_accepted(self):
+        # The controller's config names no VLAN for the trunk; the trunk's own lines stay, so nothing is lost.
+        blocks = {"GigabitEthernet1/0/24": ["description trunk to router", "no shutdown"]}
+        self.assertEqual(cfgmod.guard(blocks, PORTS), [])
+
+    def test_the_lines_the_agent_never_sends(self):
+        got = cfgmod.forbidden({"line vty 0 4": ["login local"], "GigabitEthernet1/0/1": ["no shutdown"]})
+        self.assertEqual(len(got), 1)
+        self.assertIn("never changes it", got[0])
+        got = cfgmod.forbidden({"GigabitEthernet1/0/1": ["ip address 192.0.2.9 255.255.255.224"]})
+        self.assertEqual(len(got), 1)
+        self.assertIn("is never sent by this backend", got[0])
+
+
 class Reading(unittest.TestCase):
     """The whole read path, over SSH, against the emulator that replays the real transcripts."""
 
@@ -292,6 +425,23 @@ class Reading(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             return cisco12.Cisco12Backend(d.name)
 
+    def test_a_read_is_one_login(self):
+        """Each read (the state, the config) is one SSH login: the switch takes several seconds for the key exchange alone,
+        and a login per command or per port would make a read last minutes."""
+        b = self.backend(Switch())
+        logins = []
+        real = cisco12.Switch._session
+
+        async def counted(switch):
+            logins.append(1)
+            return await real(switch)
+
+        with mock.patch.object(cisco12.Switch, "_session", counted):
+            b.read_state()
+            self.assertEqual(len(logins), 1)
+            b.read_config()
+            self.assertEqual(len(logins), 2)
+
     def test_the_real_mac_goes_out_as_service_mac(self):
         """The controller knows the switch by DEVICE_MAC only. A neighbour names the switch by its real MAC: that MAC goes
         out as service_mac, so the neighbour resolves to this switch and not to an unknown device on the wrong switch."""
@@ -301,7 +451,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(b.chassis, "02:00:00:00:00:03")
         b.tick()
         state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
-        with mock.patch.object(dragoman, "MAC", "74:83:c2:00:00:98"):
+        with mock.patch.object(dragoman, "MAC", "02:00:00:00:ee:06"):
             self.assertEqual(dragoman.payload(state, b, "192.0.2.2")["service_mac"], "02:00:00:00:00:03")
 
     def test_the_real_mac_is_kept_when_a_read_does_not_have_it(self):
@@ -427,6 +577,11 @@ class Reading(unittest.TestCase):
         self.assertFalse(b.apply_enabled)
         self.assertEqual(b.poe_budget(), 0)
         self.assertEqual(b.poe_ports(), {})
+
+    def test_the_stp_mode_is_checked(self):
+        with self.assertRaisesRegex(ValueError, "CISCO12_STP_MODE"):
+            cisco12.valid_stp_mode("rstp")
+        self.assertEqual(cisco12.valid_stp_mode("mst"), "mst")
 
     def test_the_port_spec(self):
         self.assertEqual(cisco12.expand_ports("Gi1/0/1-3"), ["GigabitEthernet1/0/1", "GigabitEthernet1/0/2",
@@ -577,3 +732,39 @@ class Sessions(unittest.TestCase):
         # The refusal is logged and the read goes on: the command is simply left out.
         answers = b.switch.get(["show interfaces status"])
         self.assertIn("Gi1/0/1", answers["show interfaces status"])
+
+
+# The controller's own config for the switch, as the inform sends it. It is not a capture: it is what the
+# controller sends, written the way the controller writes it (a network by its index, a port by its number).
+SYSTEM_CFG = """switch.vlan.1.id=1
+switch.vlan.1.mode=untagged
+switch.vlan.1.status=enabled
+switch.vlan.2.id=10
+switch.vlan.2.mode=untagged
+switch.vlan.2.status=enabled
+switch.vlan.3.id=20
+switch.vlan.3.mode=untagged
+switch.vlan.3.status=enabled
+switch.vlan.4.id=30
+switch.vlan.4.mode=tagged
+switch.vlan.4.status=enabled
+switch.vlan.5.id=40
+switch.vlan.5.mode=tagged
+switch.vlan.5.status=enabled
+switch.port.1.name=host-1
+switch.port.1.status=enabled
+switch.port.1.pvid=10
+switch.port.1.stp.edge=enabled
+switch.port.1.stp.bpdu_guard=enabled
+switch.vlan.1.port.1.mode=disabled
+switch.vlan.3.port.1.mode=disabled
+switch.vlan.4.port.1.mode=disabled
+switch.vlan.5.port.1.mode=disabled
+switch.port.23.status=enabled
+switch.port.23.pvid=10
+switch.vlan.1.port.23.mode=disabled
+switch.vlan.2.port.23.mode=disabled
+switch.vlan.3.port.23.mode=disabled
+switch.vlan.4.port.23.mode=tagged
+switch.vlan.5.port.23.mode=tagged
+"""

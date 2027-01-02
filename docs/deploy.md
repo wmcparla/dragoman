@@ -508,6 +508,14 @@ the two differ or when the code reads a variable that is not in it.
 | `CISCO12_PW` | required | cisco12 | Its password. Keep it in an env file. |
 | `CISCO12_PORTS` | `auto` | cisco12 | `auto` (every port in `show interfaces status`) or ports, UniFi port 1 first, e.g. `Gi1/0/1-24`. The agent logs the map it uses. |
 | `CISCO12_UPLINK` | unset | cisco12 | UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs). |
+| `CISCO12_WRITE_PORTS` | unset | cisco12 | The only ports a push may change, e.g. `Gi1/0/5`. A config that would change any other port, or anything of the switch itself, is refused whole. Unset: any port that the guard does not protect. Set it to one spare port for the first change. |
+| `CISCO12_STP_MODE` | `rapid-pvst` | cisco12 | The spanning-tree mode the switch runs. IOS 12.2 knows `pvst`, `rapid-pvst` and `mst`; UniFi's RSTP is none of them, and `rapid-pvst` is the closest. |
+| `CISCO12_APPLY` | `0` | cisco12 | `1` applies the translated config; `0` only logs the commands it would send. The default is `0`: a switch that is managed in band must not be changed by accident. |
+| `CISCO12_SAVE` | `0` | cisco12 | `1` runs `write memory` after a push the switch took without an error; `0` changes the running config only, and the change is lost when the switch reboots. |
+| `CISCO12_RELOAD_IN` | `10` | cisco12 | Minutes after which the switch reloads itself if the agent cannot reach it after a push. Required with `CISCO12_APPLY=1`: with `0` nothing is pushed. The agent's own `reload in` is undone once it has read the switch back. |
+| `CISCO12_OVERRIDE` | `0` | cisco12 | `1` lets the agent push over a change that was made to the switch by hand, and shut a port that has a neighbour behind it. `0` refuses both. The default is `0`: the switch carries the house, and a person who knows what they are doing can say so. |
+| `CISCO12_ERRDISABLE` | unset | cisco12 | Comma-separated err-disable reasons to give a recovery timer for (`bpduguard`, `link-flap`, `psecure-violation`, ...). Unset: no recovery timer is written. IOS 12.2 on the 3750G knows the reasons its `show errdisable recovery` lists; another one is named and left out. |
+| `CISCO12_ERRDISABLE_INTERVAL` | unset | cisco12 | Seconds before an error-disabled port is brought back (10 to 3600). Unset: the switch's own interval (300 on this switch) stays. |
 | `CISCO12_REPIN` | `0` | cisco12 | `1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it afterwards. |
 | `EDGEOS_FEATURE_STATIC_ROUTES` | `0` | edgeos | `1` lets the agent push the static routes to the router. Risk: low. Off by default: turn it on on its own, after the dry run says what it would do. |
 <!-- env-table:end -->

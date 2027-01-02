@@ -904,6 +904,34 @@ SPEC = [
             "The agent logs the map it uses."),
     Setting("CISCO12_UPLINK", None, "cisco12", integer(0),
             "UniFi port number of the uplink (unset or `0`: the up port with the most learned MACs).", empty_ok=True),
+    Setting("CISCO12_WRITE_PORTS", None, "cisco12", cisco_port_list,
+            "The only ports a push may change, e.g. `Gi1/0/5`. A config that would change any other port, or anything of "
+            "the switch itself, is refused whole. Unset: any port that the guard does not protect. Set it to one spare "
+            "port for the first change.", empty_ok=True),
+    Setting("CISCO12_STP_MODE", "rapid-pvst", "cisco12", choice(*("pvst", "rapid-pvst", "mst")),
+            "The spanning-tree mode the switch runs. IOS 12.2 knows `pvst`, `rapid-pvst` and `mst`; UniFi's RSTP "
+            "is none of them, and `rapid-pvst` is the closest."),
+    Setting("CISCO12_APPLY", "0", "cisco12", flag,
+            "`1` applies the translated config; `0` only logs the commands it would send. The default is `0`: a "
+            "switch that is managed in band must not be changed by accident."),
+    Setting("CISCO12_SAVE", "0", "cisco12", flag,
+            "`1` runs `write memory` after a push the switch took without an error; `0` changes the running "
+            "config only, and the change is lost when the switch reboots."),
+    Setting("CISCO12_RELOAD_IN", "10", "cisco12", integer(0),
+            "Minutes after which the switch reloads itself if the agent cannot reach it after a push. Required with "
+            "`CISCO12_APPLY=1`: with `0` nothing is pushed. The agent's own `reload in` is undone once it has read "
+            "the switch back."),
+    Setting("CISCO12_OVERRIDE", "0", "cisco12", flag,
+            "`1` lets the agent push over a change that was made to the switch by hand, and shut a port that "
+            "has a neighbour behind it. `0` refuses both. The default is `0`: the switch carries the house, "
+            "and a person who knows what they are doing can say so."),
+    Setting("CISCO12_ERRDISABLE", None, "cisco12", None,
+            "Comma-separated err-disable reasons to give a recovery timer for (`bpduguard`, `link-flap`, "
+            "`psecure-violation`, ...). Unset: no recovery timer is written. IOS 12.2 on the 3750G knows the "
+            "reasons its `show errdisable recovery` lists; another one is named and left out."),
+    Setting("CISCO12_ERRDISABLE_INTERVAL", None, "cisco12", integer(10, 3600),
+            "Seconds before an error-disabled port is brought back (10 to 3600). Unset: the switch's own "
+            "interval (300 on this switch) stays."),
     Setting("CISCO12_REPIN", "0", "cisco12", flag,
             "`1` replaces the pinned SSH host key with what the switch presents next, once per start; unset it "
             "afterwards."),
@@ -1081,6 +1109,12 @@ def validate(env):
             errors.append("RTLP_UPLINK: required with RTLP_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")
         if env.get("RTLP_READ_ONLY") == "1":
             errors.append("RTLP_APPLY=1: not possible with RTLP_READ_ONLY=1")
+    if backend == "cisco12" and env.get("CISCO12_APPLY") == "1" and not int(env.get("CISCO12_RELOAD_IN", "10") or 0):
+        errors.append("CISCO12_RELOAD_IN: required with CISCO12_APPLY=1 (nothing on the switch undoes a change that "
+                      "cuts the agent off); a number of minutes, 10 by default")
+    if backend == "cisco12" and env.get("CISCO12_APPLY") == "1" and not env.get("CISCO12_WRITE_PORTS"):
+        warnings.append("CISCO12_WRITE_PORTS unset: a config may change any port the guard does not protect; name the one "
+                        "spare port for the first change")
     if backend == "engenius" and urllib.parse.urlsplit(env["EPC_URL"]).scheme == "http":
         if env.get("EPC_TLS_PIN") == "1":
             errors.append("EPC_TLS_PIN=1: not possible with an http:// EPC_URL, which has no certificate to pin")

@@ -10,7 +10,7 @@ import settings
 
 COLUMNS = {"Catalyst": "cisco", "RouterOS": "routeros", "SwOS Lite": "swos", "SwOS": "swos_full", "TP-Link": "tplink", "Zyxel": "zyxel", "Horaco": "horaco", "Juniper": "junos",
            "EdgeSwitch": "edgeswitch", "Dell": "dellos6", "ICX": "fastiron", "RTLPlayground": "rtlplayground", "SG350": "sg350",
-           "Netgear NSDP": "netgear_nsdp"}
+           "Netgear NSDP": "netgear_nsdp", "Catalyst 3750G": "cisco12"}
 # Switches the snmp backend changes only when a setting of their own is on.
 OPTIONS = {"Older Catalysts": "catalyst", "GS348T": "gs348t", "Aruba 1930": "aruba1930"}
 # What a backend claims on some of its switches only: "some" in the table.

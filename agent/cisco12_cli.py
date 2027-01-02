@@ -13,6 +13,8 @@ The 3750G of this project speaks only the SSH algorithms of its age. They are ad
 """
 
 import asyncio
+import difflib
+import hashlib
 import re
 
 # IOS 12.2 on the 3750G offers diffie-hellman-group1-sha1, ssh-rsa and the CBC ciphers. Behind the current
@@ -24,6 +26,8 @@ LEGACY = {"kex_algs": "+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
 # hostname, optional mode in brackets, then # or >. Matched only at the end of the buffer, after a line break.
 PROMPT_RE = re.compile(r"(?:^|[\r\n])([\w.\-]+)(?:\(([\w\-/]+)\))?([#>])[ \t]*$")
 CTRL_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x07\x0b\x0c\x0e-\x1f]")   # keeps \b and \r: render()
+CONFIRM = re.compile(r"\[confirm\][ \t]*$")
+YESNO = re.compile(r"\[[^\]]*yes/no[^\]]*\]:[ \t]*$", re.I)
 
 # IOS 12.2 keeps the first 252 typed characters of a line and drops the rest without a word. Stay well below.
 MAX_LINE = 240
@@ -142,3 +146,195 @@ class Session:
                     self.raw = self.buf = ""
                     return Result(cmd, after[:m.start()].strip("\n"), m.group(2))
             await self._more(timeout)
+
+    async def expect(self, *patterns, timeout=None):
+        """Read until the output ends in one of the patterns: (index, output). The output is consumed."""
+        end = asyncio.get_running_loop().time() + (timeout or self.timeout)
+        while True:
+            for i, p in enumerate(patterns):
+                if p.search(self.buf):
+                    out, self.buf = self.buf, ""
+                    return i, out
+            left = end - asyncio.get_running_loop().time()
+            if left <= 0:
+                raise SessionError("no answer from the switch", self.buf[-300:])
+            await self._more(left)
+
+
+async def config_lines(sess, lines, timeout=None, stop_on_error=False):
+    """Send config lines (already inside `configure terminal`) and attribute every error to its line.
+
+    A line indented under a parent ("interface X") is sent only if the parent opened its sub-mode: otherwise it
+    would run at the global level, where it could mean something else. Returns (results, failed): failed is a set
+    of block keys, the interface name for an interface block and "top" for anything else; on a SessionError the
+    caller must consider every line unconfirmed.
+
+    With `stop_on_error` the sending stops at the first line IOS refused: a config that is half applied is one
+    the agent cannot reason about, so the rest is not sent at all. The lines before the refusal are kept, and
+    the caller undoes them.
+    """
+    results, failed = [], set()
+    parent_ok, key = True, "top"
+    for i, c in enumerate(lines):
+        indented = c[:1] == " "
+        if not indented:
+            key = c.split(None, 1)[1] if c.startswith("interface ") else "top"
+            if c.startswith("no interface "):
+                key = c.split(None, 2)[2]
+        if indented and not parent_ok:
+            continue
+        r = await sess.run(c, timeout)
+        results.append(r)
+        if r.mode is None:
+            raise SessionError(f"left configuration mode after {c.strip()[:60]!r}")
+        if r.errors():
+            failed.add(key)
+            if stop_on_error:
+                break
+        if not indented:
+            # The lines under this one may only be sent when the line opened a sub-mode they belong in: an
+            # "interface X" opens "config-if", and a line that stayed in "config" opens nothing.
+            opens = i + 1 < len(lines) and lines[i + 1][:1] == " "
+            parent_ok = not opens or r.mode in ("config", "config-if")
+            if opens and not parent_ok:
+                failed.add(key)
+    return results, failed
+
+
+async def enter_config(sess, timeout=None):
+    """Enter configuration mode. Raises SessionError when IOS does not take it."""
+    r = await sess.run("configure terminal", timeout)
+    if r.mode != "config":
+        raise SessionError("configure terminal refused", r.output[-200:])
+    return r
+
+
+async def leave_config(sess, timeout=None):
+    """Leave configuration mode, back at the exec prompt."""
+    return await sess.run("end", timeout)
+
+
+async def schedule_reload(sess, minutes, timeout=None):
+    """Schedule `reload in <minutes>` and answer the questions IOS 12.2 asks about it. Raises SessionError
+    when the reload was not scheduled.
+
+    IOS asks, in this order: "System configuration has been modified. Save? [yes/no]:" (when the running
+    config differs from the startup config) and then "Proceed with reload? [confirm]". The first is answered
+    **no**: a "yes" would write the running config to the startup config, and the startup config is the
+    revert point. The second is answered with Enter, which is how IOS is told to go on. The second question and the
+    "Reload scheduled for ... (in N minutes)" line were CAPTURED on the real switch (2026-12-30); the first did not
+    appear on that run (the config was unchanged but for the switch's own certificate) and stays
+    ASSUMED-FROM-DOCUMENTATION. A switch that asks something else makes this raise and the push is not sent.
+    """
+    sess.proc.stdin.write(f"reload in {minutes}\n")
+    seen = ""
+    for _ in range(4):
+        i, out = await sess.expect(YESNO, CONFIRM, PROMPT_RE, timeout=timeout)
+        seen += out
+        if i == 0:
+            sess.proc.stdin.write("no\n")
+        elif i == 1:
+            sess.proc.stdin.write("\n")
+        else:
+            break
+    else:
+        raise SessionError("the switch kept asking questions after `reload in`", seen[-300:])
+    if "reload scheduled" not in seen.lower() and "reload requested" not in seen.lower():
+        raise SessionError("the switch did not say the reload is scheduled", seen[-300:])
+    sess.raw = sess.buf = ""
+    return seen
+
+
+# --- running config against startup config ----------------------------------------------------------------------
+# The dead-man timer (`reload in N`) reloads the switch into its STARTUP config, and the rollback only takes back the
+# lines a push wrote. A change made by hand and not saved would be thrown away by either, so a push starts only when
+# the running config is the startup config. (The router backend makes the same rule: agent/edgeos_apply.py.)
+
+# Lines that differ only because of when each text was made: the banner, the byte count, the change stamps, the clock.
+HEADER = re.compile(r"^(Building configuration|Current configuration|Using \d+ out of|! Last configuration change|"
+                    r"! NVRAM config last updated|! No configuration change since|ntp clock-period)", re.I)
+
+# The switch makes its own HTTPS certificate on first use and shows it in the running config (21 lines) while the
+# startup config holds only its first line (found on the real 3750G, 2026-12-30). A reload makes it again: it is not
+# configuration a revert would lose, so it is left out of the comparison. Everything else still counts.
+SELF_SIGNED = re.compile(r"^crypto pki certificate chain TP-self-signed-", re.I)
+
+
+class NotSaved(Exception):
+    """The running config is not the startup config, or the two could not be compared: nothing may be pushed.
+
+    `lines` is the difference as ('+'|'-', line) pairs, and empty when the comparison could not be made; `reason`
+    says which. The lines may hold secrets: only their number and first words are ever logged.
+    """
+
+    def __init__(self, reason, lines=()):
+        super().__init__(reason)
+        self.reason, self.lines = reason, list(lines)
+
+
+def normalise(text):
+    """A config as a list of lines, without what differs between two texts of the same config."""
+    out, skipping = [], False
+    for line in (line.rstrip() for line in clean(text).splitlines()):
+        if SELF_SIGNED.match(line):
+            skipping = True
+            continue
+        if skipping and line.startswith(" "):
+            continue
+        skipping = False
+        if line and not HEADER.match(line) and line.strip() != "!":      # a bare "!" is a separator, not configuration
+            out.append(line)
+    return out
+
+
+def fingerprint(text):
+    """A fingerprint of a config as normalise() sees it: enough to tell whether it is the same config again. It is
+    kept on disk, so it is a hash and not the config, which can hold secrets."""
+    return hashlib.sha256("\n".join(normalise(text)).encode()).hexdigest()
+
+
+def difference(running, startup):
+    """The lines that are in one config and not in the other, as ('+'|'-', line): '+' only in the running config."""
+    out = []
+    for line in difflib.unified_diff(normalise(startup), normalise(running), lineterm="", n=0):
+        if line[:1] in "+-" and not line.startswith(("+++", "---")):
+            out.append((line[0], line[1:]))
+    return out
+
+
+async def unsaved_lines(sess, known=None):
+    """What the running config has that the startup config does not, and the reverse. Read only.
+
+    Returns (lines, own). `lines` is what blocks a push: the difference between the two configs. `own` is the number
+    of differing lines that are NOT a block because the running config is exactly the one this agent left after its
+    last confirmed push (`known`, a fingerprint): with CISCO12_SAVE=0 the agent's own pushes wait unsaved for a
+    week of staged changes, and a hand change is what the check is for. A change made by hand after the agent's
+    last push gives another fingerprint, and then every differing line blocks.
+
+    Raises NotSaved when either config cannot be read: with nothing to compare, nothing is known about what a revert
+    would throw away, so the caller must not push.
+    """
+    texts = []
+    for command in ("show running-config", "show startup-config"):
+        try:
+            r = await sess.run(command)
+        except (OSError, ValueError, TimeoutError, SessionError) as exc:
+            raise NotSaved(f"`{command}` could not be read ({type(exc).__name__})") from None
+        if r.errors():
+            raise NotSaved(f"`{command}` was refused by the switch ({'; '.join(r.errors())[:80]})")
+        texts.append(r.output)
+    lines = difference(*texts)
+    if lines and known and fingerprint(texts[0]) == known:
+        return [], len(lines)
+    return lines, 0
+
+
+async def confirm(sess, timeout=None):
+    """Answer a "[confirm]" or a "yes/no" question with "no" and read the rest.
+
+    The agent never answers "yes": a change that needs a confirmation is a change the operator must make.
+    """
+    i, out = await sess.expect(CONFIRM, YESNO, timeout=timeout)
+    sess.proc.stdin.write("no\n")
+    _, rest = await sess.expect(PROMPT_RE, timeout=timeout)
+    return out + rest

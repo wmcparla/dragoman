@@ -18,6 +18,8 @@ What the real output of this image looks like, and where it differs from what th
     "Gi1/0/23            Root FWD 4         128.23   P2p";
   * `show vlan brief` wraps its port list over several lines and pads the status column, so the columns are
     found by their values, not by position;
+  * `show interfaces trunk` reports the allowed VLANs as "1-4094" (a range) and the active ones as a list;
+  * `show interfaces switchport` prints one block per port, headed by "Name: Gi1/0/1";
   * `show environment all` is invalid input on this image, and `show lldp neighbors detail` answers
     "% LLDP is not enabled": both are facts, not parse failures.
 """
@@ -46,9 +48,9 @@ def _int(text):
 
 
 def mac(dotted):
-    """'0011.2233.4455' -> '00:11:22:33:44:55'. None when it is not a MAC address.
+    """'0011.2233.4455' -> '02:00:00:00:ee:01'. None when it is not a MAC address.
 
-    The colon-separated form is accepted too, and a bare "02000000002e" (the way CDP names a neighbour).
+    The colon-separated form is accepted too, and a bare "00e16da005c0" (the way CDP names a neighbour).
     """
     h = str(dotted).strip().replace(".", "").replace(":", "").replace("-", "").lower()
     if len(h) != 12 or any(c not in "0123456789abcdef" for c in h):
@@ -153,6 +155,54 @@ def counters(text):
     return out
 
 
+def interface_counters(text):
+    """{port: {counter: number}} from `show interfaces <port> counters`, the per-interface form.
+
+    IOS 12.2 prints it as one line per counter:
+        Gi1/0/1 is up, line protocol is up (connected)
+          Hardware is Gigabit Ethernet, address is 0011.2233.4455 (bia ...)
+          5 minute input rate 13000 bits/sec, 7 packets/sec
+             502624161 packets input, 148913406374 bytes, 0 no buffer
+             Received 1738144 broadcasts (1732398 multicasts)
+             0 runts, 0 giants, 0 throttles
+             0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+          ...
+    """
+    out = {}
+    for block in re.split(r"^(?=\S+\s+is\s+\w+,)", text, flags=re.M):
+        m = re.match(rf"({IFACE}\S*)\s+is\s+", block)
+        if not m:
+            continue
+        port, c = m.group(1), {}
+        n = re.search(r"(\d+) packets input, ([\d,]+) bytes", block)
+        if n:
+            c["rx_packets"], c["rx_bytes"] = int(n.group(1)), int(n.group(2).replace(",", ""))
+        n = re.search(r"(\d+) packets output, ([\d,]+) bytes", block)
+        if n:
+            c["tx_packets"], c["tx_bytes"] = int(n.group(1)), int(n.group(2).replace(",", ""))
+        n = re.search(r"(\d+) broadcasts \((\d+) multicasts\)", block)
+        if n:
+            c["rx_broadcast"], c["rx_multicast"] = int(n.group(1)), int(n.group(2))
+        n = re.search(r"(\d+) broadcast packets", block)
+        if n:
+            c["tx_broadcast"] = int(n.group(1))
+        n = re.search(r"(\d+) multicast packets", block)
+        if n:
+            c["tx_multicast"] = int(n.group(1))
+        n = re.search(r"(\d+) input errors", block)
+        if n:
+            c["rx_errors"] = int(n.group(1))
+        n = re.search(r"(\d+) output errors", block)
+        if n:
+            c["tx_errors"] = int(n.group(1))
+        n = re.search(r"(\d+) runts, (\d+) giants", block)
+        if n:
+            c["rx_runts"], c["rx_giants"] = int(n.group(1)), int(n.group(2))
+        if c:
+            out[port] = c
+    return out
+
+
 # --- show mac address-table --------------------------------------------------------------------------------------
 
 def mac_table(text):
@@ -189,7 +239,7 @@ def cdp_neighbours(text, ports):
     """The inform's lldp_table from `show cdp neighbors detail`.
 
     CDP names the neighbour by its "Device ID", which on this switch is the neighbour's MAC address without
-    separators ("02000000002e") for the SG300, and a hostname for a device that has one. The controller draws a
+    separators ("00e16da005c0") for the switch, and a hostname for a device that has one. The controller draws a
     neighbour by its MAC (the chassis id), so a neighbour whose Device ID is not a MAC is left out.
 
     `ports` is the list of the switch's port names, in UniFi order.
@@ -317,6 +367,22 @@ def spanning_tree(text):
     return out, protocol
 
 
+def stp_summary(text):
+    """(mode, root vlans) from `show spanning-tree summary`.
+
+    The switch writes "Switch is in pvst mode" and "Root bridge for: VLAN0010, VLAN0020, VLAN0030, VLAN0040".
+    """
+    mode = ""
+    m = re.search(r"^Switch is in (\S+) mode", text, re.M)
+    if m:
+        mode = m.group(1).lower()
+    vlans = []
+    m = re.search(r"^Root bridge for:\s*(.+)$", text, re.M)
+    if m:
+        vlans = [int(v) for v in re.findall(r"VLAN(\d+)", m.group(1))]
+    return mode, vlans
+
+
 def stp_priority(text):
     """The switch's own bridge priority from `show spanning-tree`, or None.
 
@@ -360,6 +426,125 @@ def vlans(text):
     if not names:
         raise ParseError("show vlan brief: no VLANs in the answer")
     return names, ports
+
+
+# --- show interfaces trunk ---------------------------------------------------------------------------------------
+
+def vlan_set(text):
+    """'1-4094' or '1,10,20' -> {1, 10, 20, 4094}."""
+    out = set()
+    for part in str(text).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        a, _, b = part.partition("-")
+        lo = ascii_int(a, 1, 4094)
+        hi = ascii_int(b, 1, 4094) if b else lo
+        if lo is None:
+            continue
+        out.update(range(lo, (hi or lo) + 1))
+    return out
+
+
+def trunks(text):
+    """{port: {"native": int, "allowed": set of VLAN ids, "active": set of VLAN ids}} from
+    `show interfaces trunk`.
+
+    The output has four tables, each under its own heading: the first names the mode, the encapsulation, the
+    status and the native VLAN of each trunk; the second lists the VLANs allowed on the trunk; the third the
+    ones allowed and active in the management domain; the fourth the ones in the spanning tree's forwarding
+    state. "1-4094" is a range, so it is expanded.
+
+    The ports are named the long way ("GigabitEthernet1/0/23"), like every other table of this backend: the
+    guard compares these names with the blocks it renders, which are long too.
+    """
+    out, tables = {}, {}
+    for heading, line in _heading(text):
+        f = line.split()
+        if not f:
+            continue
+        port = f[0]
+        if not re.fullmatch(PORT, port):
+            continue
+        if len(f) >= 5 and re.fullmatch(r"\d+", f[-1]):
+            # The first table: "Gi1/0/23 on 802.1q trunking 10".
+            out[long_name(port)] = {"native": int(f[-1]), "mode": f[1], "encapsulation": f[2], "status": f[3],
+                                   "allowed": set(), "active": set()}
+            continue
+        if len(f) == 2 and re.fullmatch(r"[\d,\-]+", f[1]):
+            # The other three tables: the same port with a list of VLANs. Which one it is depends on the
+            # heading above it.
+            tables.setdefault(heading, {})[long_name(port)] = vlan_set(f[1])
+    for port, d in out.items():
+        for heading, per_port in tables.items():
+            if port not in per_port:
+                continue
+            if "active" in heading:
+                d["active"] = per_port[port]
+            elif "allowed" in heading:
+                d["allowed"] = per_port[port]
+    return out
+
+
+def _heading(text):
+    """Yield (heading, line) for every line of `text`, with the table heading it is under.
+
+    The headings of `show interfaces trunk` are the lines that name a column after "Port":
+    "Port        Vlans allowed on trunk". A data row starts with a port name and then numbers, so it is never
+    taken for a heading.
+    """
+    heading = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Port ") and len(stripped.split()) > 2:
+            heading = stripped
+        yield heading, line
+
+
+# --- show interfaces switchport ----------------------------------------------------------------------------------
+
+def switchports(text):
+    """{port: {"mode", "access", "native", "trunking", "protected", "voice"}} from
+    `show interfaces switchport`.
+
+    One block per port, headed by "Name: Gi1/0/1". The mode is "static access" or "trunk" administratively and
+    "static access", "trunk" or "down" operationally. The access VLAN and the trunking native VLAN are
+    written with their name: "Access Mode VLAN: 10 (Management)".
+    """
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^Name:\s*(\S+)", line)
+        if m:
+            cur = short_name(m.group(1))
+            out[cur] = {"mode": "", "operational": "", "access": None, "native": None, "trunking": set(),
+                        "protected": False, "voice": None}
+            continue
+        if cur is None or ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if key == "Administrative Mode":
+            out[cur]["mode"] = value.lower()
+        elif key == "Operational Mode":
+            out[cur]["operational"] = value.lower()
+        elif key == "Access Mode VLAN":
+            out[cur]["access"] = _vlan_of(value)
+        elif key == "Trunking Native Mode VLAN":
+            out[cur]["native"] = _vlan_of(value)
+        elif key == "Trunking VLANs Enabled":
+            out[cur]["trunking"] = vlan_set(value) if value.upper() != "ALL" else set()
+            out[cur]["all_vlans"] = value.upper() == "ALL"
+        elif key == "Protected":
+            out[cur]["protected"] = value.lower() == "true"
+        elif key == "Voice VLAN":
+            out[cur]["voice"] = _vlan_of(value) if value.lower() != "none" else None
+    return out
+
+
+def _vlan_of(value):
+    """'10 (Management)' -> 10. '1 (default)' -> 1. 'none' -> None."""
+    m = re.match(r"(\d+)", str(value).strip())
+    return int(m.group(1)) if m else None
 
 
 # --- show processes cpu ------------------------------------------------------------------------------------------
@@ -464,10 +649,311 @@ def version(text):
     return up, (m.group(1) if m else "")
 
 
+def hostname(text):
+    """The switch's hostname from `show version`: "SW3750 uptime is ..."."""
+    m = re.search(r"^(\S+) uptime is ", text, re.M)
+    return m.group(1) if m else ""
+
+
+def model(text):
+    """The model and the software image of `show version`."""
+    model_ = ""
+    m = re.search(r"^Model number\s*:\s*(\S+)", text, re.M)
+    if m:
+        model_ = m.group(1)
+    image = ""
+    m = re.search(r"^System image file is \"(\S+)\"", text, re.M)
+    if m:
+        image = m.group(1)
+    return model_, image
+
+
 def base_mac(text):
     """The switch's own MAC address from `show version`."""
     m = re.search(r"Base ethernet MAC Address\s*:\s*([0-9a-f:.]+)", text, re.I)
     return mac(m.group(1)) if m else None
+
+
+# --- show inventory ---------------------------------------------------------------------------------------------
+
+def inventory(text):
+    """{key: value} from `show inventory`.
+
+    The real output of this image is two lines:
+        NAME: "1", DESCR: "WS-C3750G-24T"
+        PID: WS-C3750G-24T-S   , VID: V05  , SN: <SERIAL>
+    """
+    out = {}
+    m = re.search(r'NAME:\s*"([^"]*)"\s*,\s*DESCR:\s*"([^"]*)"', text)
+    if m:
+        out["name"], out["descr"] = m.group(1), m.group(2)
+    m = re.search(r"PID:\s*(\S+?)\s*,\s*VID:\s*(\S+?)\s*,\s*SN:\s*(\S+)", text)
+    if m:
+        out["pid"], out["vid"], out["sn"] = m.group(1), m.group(2), m.group(3)
+    return out
+
+
+# --- show ip interface brief -------------------------------------------------------------------------------------
+
+def ip_interfaces(text):
+    """{interface name: {"address", "status", "protocol"}} from `show ip interface brief`.
+
+    The real output of this image:
+        Interface              IP-Address      OK? Method Status                Protocol
+        Vlan10                 192.0.2.2        YES NVRAM  up                    up
+        GigabitEthernet1/0/1   unassigned      YES unset  up                    up
+    """
+    out = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 6 or f[0].lower() == "interface":
+            continue
+        if not re.fullmatch(rf"{IFACE}\S*", f[0]):
+            continue
+        out[f[0]] = {"address": None if f[1].lower() == "unassigned" else f[1],
+                     "ok": f[2].upper() == "YES", "method": f[3].lower(),
+                     "status": f[4].lower(), "protocol": f[5].lower()}
+    return out
+
+
+# --- show ip route ----------------------------------------------------------------------------------------------
+
+def routes(text):
+    """[{prefix, mask, next_hop, interface, type}] from `show ip route`.
+
+    The real output of this image has only connected routes:
+        C       198.51.100.0/25 is directly connected, Vlan20
+    """
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^([A-Z])\s+(\d+\.\d+\.\d+\.\d+)/(\d+)\s+is\s+(.*)$", line.strip())
+        if not m:
+            continue
+        kind, prefix, mask, rest = m.groups()
+        nxt, _, iface = rest.partition(",")
+        out.append({"type": kind.lower(), "prefix": prefix, "mask": int(mask),
+                    "next_hop": nxt.strip(), "interface": iface.strip()})
+    return out
+
+
+# --- show ip dhcp pool ------------------------------------------------------------------------------------------
+
+def dhcp_pools(text):
+    """{pool name: {"network", "mask", "default_router", "dns", "domain"}} from `show ip dhcp pool`.
+
+    The real output of this image is a block per pool, with the numbers of the addresses:
+        Pool vlan20 :
+         Utilization mark (high/low)    : 100 / 0
+         Total addresses                : 126
+         Leased addresses               : 0
+        ...
+         Current index        IP address range                    Leased/Excluded/Total
+         198.51.100.1             198.51.100.1         - 198.51.100.126        0     / 39    / 126
+    The pool's network and mask are not in this output; they are in the running config, so they are read
+    there (dhcp_pools_config).
+    """
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^Pool (\S+) :\s*$", line)
+        if m:
+            cur = m.group(1)
+            out[cur] = {"total": None, "leased": None, "excluded": None, "first": None, "last": None}
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"^\s*Total addresses\s+:\s*(\d+)", line)
+        if m:
+            out[cur]["total"] = int(m.group(1))
+            continue
+        m = re.match(r"^\s*Leased addresses\s+:\s*(\d+)", line)
+        if m:
+            out[cur]["leased"] = int(m.group(1))
+            continue
+        m = re.match(r"^\s*Excluded addresses\s+:\s*(\d+)", line)
+        if m:
+            out[cur]["excluded"] = int(m.group(1))
+            continue
+        m = re.match(r"^\s*(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s*-\s*(\d+\.\d+\.\d+\.\d+)", line)
+        if m:
+            out[cur]["first"], out[cur]["last"] = m.group(1), m.group(3)
+    return out
+
+
+def dhcp_pools_config(text):
+    """{pool name: {"network", "mask", "default_router", "dns", "domain"}} from `show running-config`.
+
+    The pools are in the running config, each under "ip dhcp pool <name>":
+        ip dhcp pool vlan20
+           network 198.51.100.0 255.255.255.128
+           default-router 198.51.100.2
+           dns-server 192.0.2.19
+           domain-name example.home
+    """
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^ip dhcp pool (\S+)\s*$", line)
+        if m:
+            cur = m.group(1)
+            out[cur] = {"network": None, "mask": None, "default_router": [], "dns": [], "domain": None,
+                        "hosts": []}
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"^\s+network (\d+\.\d+\.\d+\.\d+) (\d+\.\d+\.\d+\.\d+)\s*$", line)
+        if m:
+            out[cur]["network"], out[cur]["mask"] = m.group(1), m.group(2)
+            continue
+        m = re.match(r"^\s+default-router ([\d.\s]+)\s*$", line)
+        if m:
+            out[cur]["default_router"] = m.group(1).split()
+            continue
+        m = re.match(r"^\s+dns-server ([\d.\s<>A-Z-]+)\s*$", line)
+        if m:
+            out[cur]["dns"] = m.group(1).split()
+            continue
+        m = re.match(r"^\s+domain-name (\S+)\s*$", line)
+        if m:
+            out[cur]["domain"] = m.group(1)
+            continue
+        m = re.match(r"^\s+host (\d+\.\d+\.\d+\.\d+) ([\d.\s]+)\s*$", line)
+        if m:
+            out[cur]["hosts"].append({"address": m.group(1), "mask": m.group(2).strip()})
+    return out
+
+
+# --- show ip dhcp binding ---------------------------------------------------------------------------------------
+
+def dhcp_bindings(text):
+    """[{address, client, lease, type}] from `show ip dhcp binding`.
+
+    The real output of this image:
+        192.0.2.6            0102.0000.00ee.01       Infinite                Manual
+    The client is the hardware address (with the "01" prefix a client-identifier carries) or a user name.
+    """
+    out = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 3 or not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", f[0]):
+            continue
+        out.append({"address": f[0], "client": f[1], "lease": f[2] if len(f) > 2 else "",
+                    "type": f[3] if len(f) > 3 else ""})
+    return out
+
+
+# --- show ip access-lists ---------------------------------------------------------------------------------------
+
+def access_lists(text):
+    """[name] from `show ip access-lists`.
+
+    The real output of this image is empty: there is no IPv4 ACL on the switch. The list is then empty, and
+    the inform says nothing about ACLs.
+    """
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^(\S+)\s+\(\d+ match(es)?\)", line.strip())
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+# --- show errdisable ---------------------------------------------------------------------------------------------
+
+def errdisable_detect(text):
+    """{reason: mode} from `show errdisable detect`: the reasons the switch watches for, and how.
+
+        bpduguard                    Enabled      port
+    """
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"^(\S.*?)\s{2,}(Enabled|Disabled)\s+(\S+)\s*$", line)
+        if m:
+            out[m.group(1).strip()] = {"detection": m.group(2).lower(), "mode": m.group(3)}
+    return out
+
+
+def errdisable_recovery(text):
+    """({reason: enabled}, interval in seconds) from `show errdisable recovery`.
+
+        bpduguard                    Disabled
+        ...
+        Timer interval: 300 seconds
+    """
+    out, interval = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^(\S.*?)\s{2,}(Enabled|Disabled)\s*$", line)
+        if m:
+            out[m.group(1).strip()] = m.group(2).lower() == "enabled"
+            continue
+        m = re.search(r"Timer interval:\s*(\d+)\s*seconds", line)
+        if m:
+            interval = int(m.group(1))
+    return out, interval
+
+
+# --- show storm-control ------------------------------------------------------------------------------------------
+
+def storm_control(text):
+    """{port: {"state", "upper", "lower", "current"}} from `show storm-control`.
+
+    The real output of this image has no rows: no port has a storm-control filter.
+    """
+    out = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 5 or not re.fullmatch(PORT, f[0]):
+            continue
+        out[f[0]] = {"state": f[1].lower(), "upper": f[2], "lower": f[3], "current": f[4]}
+    return out
+
+
+# --- show port-security ------------------------------------------------------------------------------------------
+
+def port_security(text):
+    """{port: {"max", "current", "violations", "action"}} from `show port-security`.
+
+    The real output of this image has no secure port: the table is empty. The summary lines say how many
+    addresses the system allows in all.
+    """
+    out = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 5 or not re.fullmatch(PORT, f[0]):
+            continue
+        out[f[0]] = {"max": f[1], "current": f[2], "violations": f[3], "action": f[4]}
+    return out
+
+
+# --- show monitor -----------------------------------------------------------------------------------------------
+
+def monitor_sessions(text):
+    """[{source, direction, ports}] from `show monitor`.
+
+    The real output of this image says "No SPAN configuration is present in the system.": there is no session.
+    """
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*Monitor Session \d+\s*$", line)
+        if m:
+            out.append({"source": "", "direction": "", "ports": []})
+            continue
+        if not out:
+            continue
+        m = re.match(r"^\s*RX\s*:\s*(.*)$", line)
+        if m:
+            out[-1]["direction"] = "rx"
+            out[-1]["source"] = m.group(1).strip()
+            continue
+        m = re.match(r"^\s*TX\s*:\s*(.*)$", line)
+        if m:
+            out[-1]["direction"] = "tx"
+            out[-1]["source"] = m.group(1).strip()
+            continue
+        m = re.match(r"^\s*Both\s*:\s*(.*)$", line)
+        if m:
+            out[-1]["direction"] = "both"
+            out[-1]["source"] = m.group(1).strip()
+            continue
+    return out
 
 
 # --- show running-config ----------------------------------------------------------------------------------------
@@ -493,3 +979,51 @@ def running_interfaces(text):
         if current:
             out[current].append(line.strip())
     return out
+
+
+def running_vlans(text):
+    """[VLAN ids] from `show running-config`: the VLANs the switch has in its database."""
+    return [int(m.group(1)) for m in map(re.compile(r"^vlan (\d+)\s*$").match, text.splitlines()) if m]
+
+
+def running_stp_mode(text):
+    """The spanning-tree mode the switch runs: "pvst", "rapid-pvst" or "mst". "" when it says nothing."""
+    m = re.search(r"^spanning-tree mode (\S+)", text, re.M)
+    return m.group(1) if m else ""
+
+
+def running_svis(text):
+    """{SVI name: {"address", "mask"}} from `show running-config`: the addresses on the SVIs."""
+    out = {}
+    for name, lines in running_interfaces(text).items():
+        for line in lines:
+            m = re.fullmatch(r"ip address (\d+\.\d+\.\d+\.\d+) (\d+\.\d+\.\d+\.\d+)", line)
+            if m and name.startswith("Vlan"):
+                out[name] = {"address": m.group(1), "mask": m.group(2)}
+    return out
+
+
+def running_global(text):
+    """The global lines of `show running-config`: the lines that are not in an interface block.
+
+    These are the lines the agent writes at the global level ("vlan 10", "lldp run"), so the write path can
+    tell what the switch already has from what it would add.
+    """
+    out = []
+    for line in text.splitlines():
+        if not line.strip() or line.strip().startswith("!"):
+            continue
+        if line.startswith((" ", "\t")):
+            continue
+        out.append(line.strip())
+    return out
+
+
+def running_stp_lines(text):
+    """The global spanning-tree lines of `show running-config`.
+
+    IOS 12.2 writes the mode and the priority at the global level; the per-port lines (portfast, bpduguard)
+    are in the interface blocks and are not here.
+    """
+    return [line.strip() for line in text.splitlines()
+            if line.startswith("spanning-tree ") and not line.startswith((" ", "\t"))]

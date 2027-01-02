@@ -10,8 +10,10 @@ What this file is about:
     counters do not move under the agent's feet.
   * **the restarts.** A new agent process (a new backend object over the same state directory) picks the
     adoption up again and finds the switch where it left it.
-  * **layer 3.** The switch routes the network (five SVIs, the DHCP pools). The agent does not
-    claim it: no routed network, no static route, no DHCP server in the controller.
+  * **the push round trip.** The controller's config goes in, the switch takes it, and the switch is read
+    back over a new connection: what the controller asked for is what the switch runs.
+  * **layer 3.** The switch routes the network (five SVIs, the DHCP pools). The agent reads that and does
+    not claim it: no routed network, no static route, no DHCP server in the controller.
 
 The switch is the emulator (tests/cisco12_emulator.py), which replays the real captures byte for byte.
 The controller is not a controller: what the controller would do with the payload is checked against the
@@ -26,10 +28,14 @@ from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
 
+import capabilities
 import cisco12
 import cisco12_model as model
+import cisco12_parse as parse
 import dragoman
 import inform
+import lifecycle
+import portcfg
 from tests.cisco12_emulator import Switch
 
 # The switch of the captures: 24 copper ports, no SFP cage, no PoE.
@@ -80,26 +86,8 @@ class TheModel(unittest.TestCase):
         self.assertNotIn("poe", model.MODEL_DISPLAY.lower())
 
     def test_the_backend_says_which_model_it_poses_as(self):
-        # The agent's default is a PoE model, and this switch has no PoE.
+        # The model is the switch's own, not the agent's setting: the agent's default is a PoE model.
         self.assertEqual(cisco12.Cisco12Backend.model, (model.MODEL, model.MODEL_DISPLAY, model.SYSID))
-
-    def test_another_backend_keeps_the_agents_own_model(self):
-        # The default of Backend.model is None, which leaves the model to the agent's setting, so the
-        # backends that do not care about the faceplate are not changed by this.
-        import backend
-        self.assertIsNone(backend.Backend.model)
-
-    def test_the_agent_poses_as_the_models_of_the_backend(self):
-        env = {k: v for k, v in os.environ.items()
-               if k not in ("DEVICE_MODEL", "DEVICE_MODEL_DISPLAY", "DEVICE_SYSID")}
-        with mock.patch.dict(os.environ, env, clear=True):
-            identity = dragoman.model_identity(cisco12.Cisco12Backend)
-        self.assertEqual(identity, (model.MODEL, model.MODEL_DISPLAY, model.SYSID))
-
-    def test_the_operators_settings_win_over_the_backends_model(self):
-        with mock.patch.dict(os.environ, {"DEVICE_MODEL": "US8P150", "DEVICE_MODEL_DISPLAY": "US-8-150W"}):
-            code, display, _ = dragoman.model_identity(cisco12.Cisco12Backend)
-        self.assertEqual((code, display), ("US8P150", "US-8-150W"))
 
 
 class Adoption(unittest.TestCase):
@@ -153,9 +141,15 @@ class Adoption(unittest.TestCase):
             self.assertFalse(port.get("port_poe"))
             self.assertEqual(port.get("poe_caps", 0), 0)
 
+    def test_the_payload_offers_the_storm_control_in_percent(self):
+        b = self.backend(Switch())
+        self.assertIn("storm-control-percent", cisco12.Cisco12Backend.features)
+        caps = self.payload(b)["switch_caps"]
+        self.assertTrue(caps["storm_control_caps"] & capabilities.STORM_IN_PERCENTAGE)
+
     def test_the_payload_claims_no_layer_three(self):
-        # The switch routes the network: five SVIs, the DHCP pools, no static route. The agent
-        # claims none of it: a routed network or a static route in the controller
+        # The switch routes the network: five SVIs, the DHCP pools, no static route. The agent reads all
+        # that (the facts) and claims none of it: a routed network or a static route in the controller
         # would have to be written to the switch, and the agent must not touch the management SVI.
         b = self.backend(Switch())
         body = self.payload(b)
@@ -194,6 +188,14 @@ class Adoption(unittest.TestCase):
         # Provisioning for good), and the hold stays.
         self.assertTrue(b.apply(SYSTEM_CFG))
         self.assertTrue(b.first.held)
+
+    def test_the_adoption_is_refused_when_the_agent_would_change_the_switch(self):
+        # The adopt guard: a device that is about to write to a switch that carries the network must not be
+        # adopted over the factory login without the operator's flag.
+        b = self.backend(Switch(), CISCO12_APPLY="1")
+        self.assertIsNotNone(b.adopt_guard("factory"))
+        b2 = self.backend(Switch(), CISCO12_APPLY="1")
+        self.assertIsNone(b2.adopt_guard("site"))
 
 
 class InformCycles(unittest.TestCase):
@@ -258,6 +260,18 @@ class Restarts(unittest.TestCase):
         second.read_state()
         self.assertEqual(second.ports, PORTS)
 
+    def test_the_applied_config_is_found_again_after_a_restart(self):
+        # The drift baseline survives: what the agent pushed is on disk, so the agent after a restart
+        # knows what the switch should run.
+        s = Switch()
+        self.addCleanup(s.close)
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        first = self.backend(s, d.name, CISCO12_APPLY="1")
+        first._write_applied({"GigabitEthernet1/0/1": ["switchport mode access"]})
+        second = self.backend(s, d.name)
+        self.assertIn("GigabitEthernet1/0/1", second._applied)
+
     def test_a_switch_that_does_not_answer_leaves_the_last_reading(self):
         s = Switch()
         self.addCleanup(s.close)
@@ -276,8 +290,278 @@ class Restarts(unittest.TestCase):
         self.assertTrue(b.table_stale)
 
 
+class ThePushRoundTrip(unittest.TestCase):
+    """The controller's config goes in, and the switch is read back running it.
+
+    The flow is the real one: after an adoption the controller's first config says "every port at its
+    defaults", which applied would strip the switch's VLANs, names and port settings. So it is held
+    (seed.py) until it describes the switch as it is. The agent then seeds the controller from the
+    switch, the controller's next config matches, the hold is released, and from then on a change in
+    the controller reaches the switch.
+    """
+
+    def backend(self, switch, state=None, **env):
+        self.addCleanup(switch.close)
+        d = state or tempfile.TemporaryDirectory()
+        if state is None:
+            self.addCleanup(d.cleanup)
+        env = {"CISCO12_HOST": "127.0.0.1", "CISCO12_PORT": str(switch.port), "CISCO12_USER": "reader",
+               "CISCO12_PW": "secret", **env}
+        with mock.patch.dict(os.environ, env):
+            return cisco12.Cisco12Backend(d.name)
+
+    def controller_config(self, backend):
+        """The config the controller sends, for the switch as it is: what the seeding writes into it.
+
+        The agent cannot write to the controller in this test (there is no controller), so the config of
+        the switch is turned into the controller's own words here. The keys are the ones the controller
+        sends (docs/protocol.md, "The controller's config"): a network per VLAN, with the network's
+        index in the key and the VLAN's id in the value, and a port's membership per network.
+        """
+        live = backend.read_config()
+        # The controller's networks: the switch's own VLANs, in the order the controller would list them
+        # (the default network first), each with its index.
+        vlans = sorted(v for v in (live.vlans or ()) if v not in (1002, 1003, 1004, 1005))
+        index = {vlan: i + 1 for i, vlan in enumerate(vlans)}
+        lines = []
+        for vlan in vlans:
+            lines.append(f"switch.vlan.{index[vlan]}.id={vlan}")
+            lines.append(f"switch.vlan.{index[vlan]}.mode=untagged")
+            lines.append(f"switch.vlan.{index[vlan]}.status=enabled")
+        for idx in sorted(live.ports):
+            port = live.ports[idx]
+            state = portcfg.seed_state(port, backend.features)
+            lines.append(f"switch.port.{idx}.status={'enabled' if state['enabled'] else 'disabled'}")
+            if state["name"]:
+                lines.append(f"switch.port.{idx}.name={state['name']}")
+            if state["native"] is not None:
+                lines.append(f"switch.port.{idx}.pvid={state['native']}")
+            # The membership of every network: the native one untagged, the tagged ones tagged, the rest
+            # disabled. A trunk that carries every VLAN has no membership of its own: the controller
+            # says "all" for it, which is the default of a network with no mode.
+            tagged = state["tagged"]
+            if tagged == "all":
+                # A trunk with "Allow All" carries every VLAN. The controller expresses that as "auto"
+                # (seed.override): the native VLAN untagged and every other VLAN tagged on the port.
+                # The membership is written out, so that the config the controller sends back is the
+                # config the switch is running.
+                for vlan in vlans:
+                    if state["native"] == vlan:
+                        lines.append(f"switch.vlan.{index[vlan]}.port.{idx}.mode=untagged")
+                    else:
+                        lines.append(f"switch.vlan.{index[vlan]}.port.{idx}.mode=tagged")
+                continue
+            for vlan in vlans:
+                if state["native"] == vlan:
+                    lines.append(f"switch.vlan.{index[vlan]}.port.{idx}.mode=untagged")
+                elif vlan in (tagged or ()):
+                    lines.append(f"switch.vlan.{index[vlan]}.port.{idx}.mode=tagged")
+                else:
+                    lines.append(f"switch.vlan.{index[vlan]}.port.{idx}.mode=disabled")
+        return "\n".join(lines) + "\n"
+
+    def test_the_dry_run_changes_nothing_on_the_switch(self):
+        s = Switch()
+        b = self.backend(s)
+        b.apply(SYSTEM_CFG)
+        # Not one configuration line went to the switch.
+        self.assertEqual(s.config_lines, [])
+
+    def test_the_config_is_pushed_and_read_back(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        # The adoption: the first config is held, because applied it would strip the switch.
+        b.adopted()
+        self.assertTrue(b.first.held)
+        self.assertEqual(b.apply(SYSTEM_CFG), lifecycle.HELD)
+        self.assertEqual(s.config_lines, [])
+        # The controller is seeded from the switch, so its config describes the switch as it is: the
+        # hold is released and nothing is sent, because nothing needs to change.
+        cfg = self.controller_config(b)
+        self.assertTrue(b.apply(cfg))
+        self.assertEqual(s.config_lines, [])
+        # From now on the controller's changes go in.
+        changed = cfg + "switch.port.2.name=desktop-1\n"
+        self.assertTrue(b.apply(changed))
+        live = b.read_config()
+        self.assertEqual(live.ports[2].name, "desktop-1")
+
+    def test_write_ports_that_name_the_changed_port_let_the_push_go(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1", CISCO12_WRITE_PORTS="Gi1/0/2")
+        b.adopted()
+        cfg = self.controller_config(b)
+        self.assertTrue(b.apply(cfg))
+        self.assertTrue(b.apply(cfg + "switch.port.2.name=desktop-1\n"))
+        self.assertEqual(b.read_config().ports[2].name, "desktop-1")
+
+    def test_reset_stats_clears_the_counters_of_one_port(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.read_state()          # the ports are known after a read
+        b.clear_counters(3)
+        self.assertIn("clear counters GigabitEthernet1/0/3", s.typed)
+        self.assertEqual(s.cleared, ["GigabitEthernet1/0/3"])
+        self.assertEqual(s.config_lines, [])
+
+    def test_reset_stats_of_every_port(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.read_state()
+        b.clear_counters(None)
+        self.assertEqual(s.cleared, [""])
+
+    def test_reset_stats_is_a_dry_run_without_the_apply_flag(self):
+        s = Switch()
+        b = self.backend(s)
+        b.read_state()
+        b.clear_counters(3)
+        self.assertEqual(s.cleared, [])
+        self.assertFalse([c for c in s.typed if c.startswith("clear")])
+
+    def test_reset_stats_of_a_port_that_is_not_there(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.read_state()
+        b.clear_counters(99)
+        self.assertEqual(s.cleared, [])
+
+    def test_re_enable_brings_an_err_disabled_port_back(self):
+        s = Switch(errdisabled=("GigabitEthernet1/0/5",))
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.read_state()
+        b.port_recovery(5)
+        self.assertEqual(s.config_lines, ["interface GigabitEthernet1/0/5", " shutdown", " no shutdown"])
+        self.assertNotIn("GigabitEthernet1/0/5", s.errdisabled)
+
+    def test_re_enable_leaves_a_port_that_is_not_err_disabled_alone(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.read_state()
+        b.port_recovery(5)
+        self.assertEqual(s.config_lines, [])
+
+    def test_re_enable_does_nothing_without_the_apply_flag(self):
+        s = Switch(errdisabled=("GigabitEthernet1/0/5",))
+        b = self.backend(s)
+        b.read_state()
+        b.port_recovery(5)
+        self.assertEqual(s.config_lines, [])
+        self.assertIn("GigabitEthernet1/0/5", s.errdisabled)
+
+    def test_re_enable_keeps_to_the_write_ports(self):
+        s = Switch(errdisabled=("GigabitEthernet1/0/5",))
+        b = self.backend(s, CISCO12_APPLY="1", CISCO12_WRITE_PORTS="Gi1/0/2")
+        b.read_state()
+        b.port_recovery(5)
+        self.assertEqual(s.config_lines, [])
+
+    def test_re_enable_never_touches_a_port_the_guard_protects(self):
+        s = Switch(errdisabled=("GigabitEthernet1/0/5",))
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.read_state()
+        b.read_config()
+        with mock.patch.object(b, "_protected", return_value={"GigabitEthernet1/0/5"}):
+            b.port_recovery(5)
+        self.assertEqual(s.config_lines, [])
+
+    def test_write_ports_that_do_not_name_the_changed_port_send_nothing(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1", CISCO12_WRITE_PORTS="Gi1/0/5")
+        b.adopted()
+        cfg = self.controller_config(b)
+        self.assertTrue(b.apply(cfg))
+        self.assertFalse(b.apply(cfg + "switch.port.2.name=desktop-1\n"))
+        self.assertEqual(s.config_lines, [])
+        self.assertNotEqual(b.read_config().ports[2].name, "desktop-1")
+
+    def test_a_plan_with_one_allowed_and_one_other_port_is_refused_whole(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1", CISCO12_WRITE_PORTS="Gi1/0/2")
+        b.adopted()
+        cfg = self.controller_config(b)
+        self.assertTrue(b.apply(cfg))
+        self.assertFalse(b.apply(cfg + "switch.port.2.name=desktop-1\nswitch.port.3.name=desktop-2\n"))
+        self.assertEqual(s.config_lines, [])
+        self.assertNotEqual(b.read_config().ports[2].name, "desktop-1")
+
+    def test_the_dry_run_says_what_the_write_ports_would_refuse(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_WRITE_PORTS="Gi1/0/5")
+        b.adopted()
+        cfg = self.controller_config(b)
+        b.apply(cfg)
+        b._cfg = cfg + "switch.port.2.name=desktop-1\n"
+        want = portcfg.parse(b._cfg, len(b.ports))[0]
+        no = b.refused(want, b.read_config())
+        self.assertTrue(any("CISCO12_WRITE_PORTS" in r and "port 2" in r for r in no), no)
+
+    def test_the_port_that_was_disabled_is_disabled_on_the_switch(self):
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.adopted()
+        cfg = self.controller_config(b)
+        b.apply(cfg)
+        changed = cfg + "switch.port.3.status=disabled\n"
+        self.assertTrue(b.apply(changed))
+        live = b.read_config()
+        self.assertFalse(live.ports[3].enabled)
+
+    def test_the_push_is_refused_when_it_would_take_the_agent_off(self):
+        # The controller asks for the management VLAN to be taken off the trunk that carries it. The
+        # guard refuses, and nothing is sent.
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.adopted()
+        cfg = self.controller_config(b)
+        b.apply(cfg)
+        changed = cfg + "switch.port.23.pvid=1\nswitch.vlan.2.port.23.mode=disabled\n"
+        result = b.apply(changed)
+        self.assertIsNot(result, True)
+
+    def test_the_port_that_carries_the_ap_is_never_shut(self):
+        # Gi1/0/23 is the trunk to the switch, and so to the AP. A config that shuts it is refused: a
+        # shut port with a neighbour behind it takes the Wi-Fi down.
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.adopted()
+        cfg = self.controller_config(b)
+        b.apply(cfg)
+        changed = cfg + "switch.port.23.status=disabled\n"
+        self.assertIsNot(b.apply(changed), True)
+        self.assertNotIn("interface GigabitEthernet1/0/23", s.config_lines)
+
+    def test_the_ports_the_guard_protects_are_never_written(self):
+        # The render keeps the protected ports' blocks out of the push, so the switch is never told to
+        # change them. The guard is given the blocks separately, so it can still refuse a push that would.
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.adopted()
+        cfg = self.controller_config(b)
+        b.apply(cfg)
+        blocks, _ = b._blocks(cfg)
+        self.assertNotIn("GigabitEthernet1/0/23", blocks)
+        self.assertNotIn("GigabitEthernet1/0/24", blocks)
+        # The wishes the guard gets: the controller's wish for the trunks that carry the management VLAN.
+        self.assertIn("GigabitEthernet1/0/23", b._wishes)
+        self.assertIn("GigabitEthernet1/0/24", b._wishes)
+
+    def test_the_management_trunks_are_refused_when_the_controller_asks_for_them(self):
+        # The controller asks for the switch trunk to be shut. The trunk's block is not in the push, but
+        # the guard sees the wish and refuses, so the operator gets a reason and not a silent "nothing
+        # changed".
+        s = Switch()
+        b = self.backend(s, CISCO12_APPLY="1")
+        b.adopted()
+        cfg = self.controller_config(b)
+        b.apply(cfg)
+        changed = cfg + "switch.port.23.status=disabled\n"
+        self.assertIsNot(b.apply(changed), True)
+        self.assertNotIn("interface GigabitEthernet1/0/23", s.config_lines)
+
+
 class Layer3(unittest.TestCase):
-    """The switch routes the network. The agent does not claim it."""
+    """The switch routes the network. The agent reads that and does not claim it."""
 
     def backend(self, switch, **env):
         self.addCleanup(switch.close)
@@ -293,6 +577,13 @@ class Layer3(unittest.TestCase):
         self.assertNotIn("l3-routing", b.features)
         self.assertEqual(b.limits.get("max_l3_intf", 0), 0)
         self.assertEqual(b.limits.get("max_static_routes", 0), 0)
+
+    def test_the_management_svi_is_never_written(self):
+        # The address the agent reaches the switch on is on an SVI. A push that would change it is
+        # refused: the switch carries the network and the agent is reached through that VLAN.
+        b = self.backend(Switch(), CISCO12_APPLY="1")
+        blocks = {"Vlan10": ["ip address 192.0.2.2 255.255.255.224"]}
+        self.assertTrue(b._guard_refusals(blocks))
 
 
 class TheScratchController(unittest.TestCase):

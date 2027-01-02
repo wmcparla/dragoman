@@ -24,6 +24,7 @@ The emulator is a test helper, not a product: it lives under tests/.
 """
 import asyncio
 import os
+import re
 import threading
 
 import asyncssh
@@ -244,8 +245,13 @@ class Switch:
     """An SSH server that answers as the WS-C3750G-24T-S does, in a thread with an event loop of its own."""
 
     def __init__(self, privileged=True, refuse=(), algorithms=None, garbled=(), refuse_config=(),
-                 drop_after=None):
+                 drop_after=None, errdisabled=()):
         self.privileged, self.refuse, self.garbled = privileged, refuse, garbled
+        # The ports (long names) the switch has err-disabled: `show interfaces status` says so until the port is shut and
+        # brought up again, which is how IOS 12.2 clears it.
+        self.errdisabled = set(errdisabled)
+        self._bounced = set()
+        self.cleared = []               # what `clear counters` was confirmed for: an interface name, or "" for all
         # The configuration lines the switch refuses with "% Invalid input detected at '^' marker.": the
         # emulator answers them the way IOS 12.2 does, so the write path's "stop at the first refusal" is
         # exercised against the device's own answer.
@@ -309,6 +315,13 @@ class Switch:
                     # a modified config first (an agent that says yes has written its own revert point away),
                     # then "Proceed with reload? [confirm]" (Enter goes on, anything else cancels).
                     kind, minutes = awaiting
+                    if kind == "clear":
+                        # Enter confirms; anything else cancels.
+                        awaiting = None
+                        if cmd == "":
+                            self.cleared.append(minutes)
+                        p.stdout.write(f"SW3750{sign}")
+                        continue
                     if kind == "save":
                         if cmd.strip().lower() in ("y", "yes"):
                             self.saved_by_reload_prompt = True
@@ -353,6 +366,10 @@ class Switch:
                         # The line goes into the running config, the way IOS takes it.
                         self.config.apply(block, cmd)
                         self.configured = True
+                        if cmd.strip() == "shutdown":
+                            self._bounced.add(block)
+                        elif cmd.strip() == "no shutdown" and block in self._bounced:
+                            self.errdisabled.discard(block)
                     self.config_lines.append(cmd)
                     p.stdout.write(_prompt(mode, sign))
                     continue
@@ -386,6 +403,12 @@ class Switch:
                 if cmd in self.refuse or (cmd in NO_SUCH_COMMAND and cmd not in ANSWERS):
                     p.stdout.write(INVALID_INPUT.replace("\n", "\r\n") + f"SW3750{sign}")
                     continue
+                if cmd.startswith("clear counters") and cmd not in self.refuse:
+                    target = cmd[len("clear counters"):].strip()
+                    awaiting = ("clear", target)
+                    p.stdout.write('Clear "show interface" counters on ' + ("this interface" if target else "all interfaces")
+                                   + " [confirm]")
+                    continue
                 if cmd == "show reload":
                     # IOS 12.2: "No reload is scheduled." or the countdown.
                     body = ("Reload scheduled in %d minutes and 55 seconds" % (self.reload_minutes - 1)
@@ -407,6 +430,10 @@ class Switch:
                     p.stdout.write(f"SW3750{sign}")
                     continue
                 body = transcript(cmd)
+                if cmd == "show interfaces status" and self.errdisabled:
+                    for long in self.errdisabled:
+                        short = long.replace("GigabitEthernet", "Gi").replace("FastEthernet", "Fa")
+                        body = re.sub(rf"(?m)^({re.escape(short)}\s.*?)notconnect", r"\1err-disabled", body)
                 if cmd in self.garbled:
                     # Garbled output: the bytes arrive in the wrong order and with noise in them. The lines come
                     # back in the wrong order and each one is written backwards, so the answer is not a table
