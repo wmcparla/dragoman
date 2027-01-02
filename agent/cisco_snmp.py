@@ -12,10 +12,16 @@ STAT = {f"{way}_{field}": f"{direction}-{suffix}" for way, direction in (("rx", 
         for field, suffix in SUFFIX.items()}
 
 
+def _channel(raw):
+    m = re.fullmatch(r"Po(?:rt-channel)?([1-9][0-9]{0,9})", snmp.label(raw))
+    return int(m.group(1)) if m else None
+
+
 class Telemetry:
     def __init__(self, host, port, community, names):
         self.client = snmp.Client(host, port, community)
         self.links = cisco_telemetry.LinkWatch()
+        self._last_interfaces = {}
         self.names = tuple(names)
         if not self.names or len(set(self.names)) != len(self.names):
             raise snmp.SnmpError("CISCO_PORTS: expected distinct interface names")
@@ -24,7 +30,7 @@ class Telemetry:
             short = name.replace("TenGigabitEthernet", "Te").replace("GigabitEthernet", "Gi")
             self.aliases[short] = self.aliases[name] = name
 
-    def _indices(self):
+    def _indices(self, channels=None):
         """Resolve each configured port again after a reboot or stack change. Require both names to agree."""
         types, names, descriptions = (self.client.walk(snmp.PORT_COLUMNS[k]) for k in ("type", "name", "descr"))
         found = {}
@@ -32,6 +38,13 @@ class Telemetry:
             name = self.aliases.get(snmp.label(names.get(i)))
             descr = snmp.label(descriptions.get(i))
             if name is None and descr not in self.aliases:
+                if channels is not None:
+                    short, long = _channel(names.get(i)), _channel(descriptions.get(i))
+                    for lag in {short, long} - {None}:
+                        # Never guess which of two ifIndexes is the channel. 161 is ieee8023adLag.
+                        valid = (short == long and lag not in channels and types.get(i) in (*snmp.ETHERNET, 161)
+                                 and re.fullmatch(r"[1-9][0-9]{0,9}", i) and int(i) <= 2147483647)
+                        channels[lag] = i if valid else None
                 continue
             if (not name or name != descr or name in found or types.get(i) not in snmp.ETHERNET
                     or not re.fullmatch(r"[1-9][0-9]{0,9}", i) or int(i) > 2147483647):
@@ -44,10 +57,12 @@ class Telemetry:
 
     @snmp.in_time
     def interfaces(self):
-        """All configured interfaces, or a failed poll. Missing state must never look like a link down."""
+        """Carry an unknown port forward by name. Publish the new snapshot only after a complete poll."""
         indices = self._indices()
         walk = self.client.walk
         admin, oper, speed = (walk(snmp.PORT_COLUMNS[k]) for k in ("admin", "oper", "speed"))
+        if not any(i in oper for i in indices.values()):
+            raise snmp.SnmpError("no IF-MIB operational state for the mapped ports")
         changed, mtu = walk(f"{snmp.IF}.9"), walk(f"{snmp.IF}.4")
         counters = snmp.read_counters(walk)
         out = {}
@@ -55,8 +70,14 @@ class Telemetry:
             i = indices[name]
             a, o, rate = admin.get(i), oper.get(i), speed.get(i, 0)
             stats = {STAT[k]: column[i] for k, column in counters.items() if i in column}
-            # Exclude testing and unknown. A missing optic or a lower layer down is a known down state.
-            if (a not in (1, 2) or o not in (1, 2, 6, 7) or (o == 1 and (a != 1 or not rate))
+            # No current state for just this port. Never invent a down link, even on the first poll.
+            if o in (None, 4):
+                if name not in self._last_interfaces:
+                    raise snmp.SnmpError(f"no previous IF-MIB state for {name}")
+                out[name] = self._last_interfaces[name]
+                continue
+            # testing (3) and dormant (5) are reported states, neither is up.
+            if (a not in (1, 2, 3) or o not in (1, 2, 3, 5, 6, 7) or (o == 1 and (a != 1 or not rate))
                     or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in (rate, changed.get(i, 0), mtu.get(i, 0)))
                     or any(type(v) is not int or not 0 <= v < 2**64 for v in stats.values())):
                 raise snmp.SnmpError(f"invalid or missing IF-MIB state for {name}")
@@ -66,11 +87,17 @@ class Telemetry:
                 "full_duplex": True, "flowctrl": False, "mtu": mtu.get(i, 0), "flaps": 0,
                 "stats": stats,
             }
+        self._last_interfaces = out
         return out
 
     @snmp.in_time
-    def macs(self):
-        indices = self._indices()
+    def macs(self, lags=None):
+        channels = {}
+        indices = self._indices(channels if lags else None)
+        names = {i: name for name, i in indices.items()}
+        for lag, members in (lags or {}).items():
+            if channels.get(lag) and members and 1 <= min(members) <= len(self.names):
+                names[channels[lag]] = self.names[min(members) - 1]   # the same master as RESTCONF
         base = {int(p): str(i) for p, i in self.client.walk(f"{snmp.D1D}.1.4.1.2").items()}
 
         def complete(table, late):
@@ -79,8 +106,17 @@ class Telemetry:
             if late or len(table) > snmp.MAX_ROWS:
                 raise snmp.SnmpError("incomplete forwarding table")
 
-        learned, _ = snmp.bridge_macs(self.client, base, complete)
-        return {name: learned[i] for name, i in indices.items() if i in learned}
+        learned, tagged = snmp.bridge_macs(self.client, base, complete)
+        if not tagged:
+            # Do not reuse a deferred VLAN's clients after an ifIndex or channel reassignment.
+            if getattr(self, "_mac_names", None) != names:
+                self._mac_names, self._vlan_macs = names, snmp.VlanMacs(self.client)
+            self._vlan_macs.add_to(learned)
+        out = {}
+        for i, entries in learned.items():
+            if i in names:
+                out.setdefault(names[i], []).extend(entries)
+        return out
 
     @snmp.in_time
     def lldp(self):

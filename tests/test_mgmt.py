@@ -115,6 +115,8 @@ class AclTest(unittest.TestCase):
     def test_no_rules_no_list(self):
         desired, _ = render(REMOVED, keep_open=("198.18.13.5",))
         self.assertEqual(desired["acl"], [])
+        desired, _ = render(REMOVED, keep_open=("198.18.13.5",), snmp_port=161)
+        self.assertEqual(desired["acl"], [])
 
 
 class BackendTest(unittest.TestCase):
@@ -166,6 +168,40 @@ class BackendTest(unittest.TestCase):
         self.assertIn("managed out of band (GigabitEthernet0/0, vrf Mgmt-vrf)", text)
         self.assertIn("  ip routing", text)
         self.assertIn("  interface Vlan3913", text)
+
+    def test_in_band_acl_keeps_just_the_active_snmp_port_open_before_a_deny(self):
+        host = "198.18.13.5"
+        cfg = SITE + "\nswitch.acl.ip.1.action=deny\nswitch.acl.ip.1.type=ip"
+        rest = self.backend(host, INBAND, CISCO_SNMP_PORT="1161")
+        rest._observe(INBAND)
+        old = rest._render(cfg)[0]
+        self.assertEqual(old["acl"][3:], [" deny ip any any", " permit ip any any"])
+        for more, port in (({}, 161), ({"CISCO_SNMP_PORT": "1161"}, 1161)):
+            b = self.backend(host, INBAND, CISCO_READ="snmp", CISCO_SNMP_COMMUNITY="reader", **more)
+            b._observe(INBAND)
+            desired = b._render(cfg)[0]
+            permit = f" permit udp any host {host} eq {port}"
+            self.assertEqual(desired["acl"], old["acl"][:3] + [permit] + old["acl"][3:])
+            self.assertTrue(any(line.endswith(permit) for line in cisco.commands(desired, old)))
+            self.assertEqual(cisco.commands(desired, desired), [])
+
+    def test_snmp_out_of_band_needs_no_extra_permit(self):
+        b = self.backend("192.0.2.12", OOB, CISCO_READ="snmp", CISCO_SNMP_COMMUNITY="reader")
+        b._observe(OOB)
+        self.assertEqual(b._render(fixture(RELAY_ACL))[0]["acl"], render(RELAY_ACL)[0]["acl"])
+
+    def test_snmp_leaves_an_existing_acl_alone_until_the_management_interface_is_known(self):
+        b = self.backend("198.18.13.5", INBAND, CISCO_READ="snmp", CISCO_SNMP_COMMUNITY="reader")
+        old = render(RELAY_ACL, keep_open=("198.18.13.5",))[0]
+        for running in (None, OOB):   # unread, then an address not on the switch
+            if running:
+                b._observe(running)
+            desired = b._render(fixture(RELAY_ACL))[0]
+            self.assertNotIn("acl", desired)
+            self.assertFalse(any("UNIFI-ACL" in line for line in cisco.commands(desired, old)))
+            self.assertEqual(b._keep_withheld(desired, old)["acl"], old["acl"])
+        b._observe(INBAND)
+        self.assertIn(" permit udp any host 198.18.13.5 eq 161", b._render(fixture(RELAY_ACL))[0]["acl"])
 
 
 UP = "TenGigabitEthernet2/1/2"
